@@ -1,0 +1,63 @@
+{
+"asyncContinuations":[],
+"asyncEntries":[],
+"asyncReturns":[],
+"conformances":[
+{"address":"0x1000059e8","flags":196608,"protocol":"Swift.Equatable","protocolAddress":null,"protocolSymbol":"$sSQMp","protocolVia":"slot","resilient":[{"address":"0x1000059fc","function":"$s6Legacy6ColourOSQAASQ2eeoiySbx_xtFZTW","listed":true,"requirement":{"symbol":"$sSQ2eeoiySbx_xtFZTq","via":"slot"}}],"symbol":"$s6Legacy6ColourOSQAAMc","text":"protocol conformance descriptor for Legacy.Colour : Swift.Equatable in Legacy","type":"Legacy.Colour","witnessTable":null},
+{"address":"0x100005a10","flags":196608,"protocol":"Swift.Hashable","protocolAddress":null,"protocolSymbol":"$sSHMp","protocolVia":"slot","resilient":[{"address":"0x100005a24","listed":false,"requirement":{"symbol":"$sSHSQTb","via":"slot"}},{"address":"0x100005a2c","function":"$s6Legacy6ColourOSHAASH9hashValueSivgTW","listed":true,"requirement":{"symbol":"$sSH9hashValueSivgTq","via":"slot"}},{"address":"0x100005a34","function":"$s6Legacy6ColourOSHAASH4hash4intoys6HasherVz_tFTW","listed":true,"requirement":{"symbol":"$sSH4hash4intoys6HasherVz_tFTq","via":"slot"}},{"address":"0x100005a3c","function":"$s6Legacy6ColourOSHAASH13_rawHashValue4seedS2i_tFTW","listed":true,"requirement":{"symbol":"$sSH13_rawHashValue4seedS2i_tFTq","via":"slot"}}],"symbol":"$s6Legacy6ColourOSHAAMc","text":"protocol conformance descriptor for Legacy.Colour : Swift.Hashable in Legacy","type":"Legacy.Colour","witnessTable":null},
+{"address":"0x100005a50","flags":196608,"protocol":"Swift.Equatable","protocolAddress":null,"protocolSymbol":"$sSQMp","protocolVia":"slot","resilient":[{"address":"0x100005a64","function":"$s6Legacy4PairVSQAASQ2eeoiySbx_xtFZTW","listed":true,"requirement":{"symbol":"$sSQ2eeoiySbx_xtFZTq","via":"slot"}}],"symbol":"$s6Legacy4PairVSQAAMc","text":"protocol conformance descriptor for Legacy.Pair : Swift.Equatable in Legacy","type":"Legacy.Pair","witnessTable":null},
+{"address":"0x100005a78","flags":196608,"protocol":"Swift.CustomStringConvertible","protocolAddress":null,"protocolSymbol":"$ss23CustomStringConvertibleMp","protocolVia":"slot","resilient":[{"address":"0x100005a8c","function":"$s6Legacy6ColourOs23CustomStringConvertibleAAsADP11descriptionSSvgTW","listed":true,"requirement":{"symbol":"$ss23CustomStringConvertibleP11descriptionSSvgTq","via":"slot"}}],"symbol":"$s6Legacy6ColourOs23CustomStringConvertibleAAMc","text":"protocol conformance descriptor for Legacy.Colour : Swift.CustomStringConvertible in Legacy","type":"Legacy.Colour","witnessTable":null},
+{"address":"0x100005aa0","flags":196608,"protocol":"Swift.Identifiable","protocolAddress":null,"protocolSymbol":"$ss12IdentifiableMp","protocolVia":"slot","resilient":[{"address":"0x100005ab4","listed":false,"requirement":{"symbol":"$ss12IdentifiableP2IDAB_SHTn","via":"slot"}},{"address":"0x100005abc","listed":false,"requirement":{"symbol":"$s2IDs12IdentifiablePTl","via":"slot"}},{"address":"0x100005ac4","function":"$s6Legacy3DogCs12IdentifiableAAsADP2id2IDQzvgTW","listed":true,"requirement":{"symbol":"$ss12IdentifiableP2id2IDQzvgTq","via":"slot"}}],"symbol":"$s6Legacy3DogCs12IdentifiableAAMc","text":"protocol conformance descriptor for Legacy.Dog : Swift.Identifiable in Legacy","type":"Legacy.Dog","witnessTable":null}
+],
+"gaps":{},
+"image":{
+"architecture":"arm64",
+"bytes":76720,
+"chained":true,
+"fileType":"execute",
+"imageBase":"0x100000000",
+"minimumOS":"11.0.0",
+"platform":1,
+"sdk":"27.3.0",
+"sha256":"6e0f44f7c579b3f4e0b983eb2f06565cfae8b4e29bb07475499f518b25d9a5a9",
+"uuid":"86E94323-30EA-3FFA-9F6F-656C0B59B92F"
+},
+"protocols":[],
+"records":{},
+"sections":[
+{"address":"0x100005e5c","bytes":28,"name":"__swift5_types","records":7},
+{"address":"0x100005e48","bytes":20,"name":"__swift5_proto","records":5}
+],
+"symbols":{
+"$s6Legacy3DogC5soundSSyF":"0x1000036c4",
+"$s6Legacy3DogCACycfC":"0x100003700",
+"$s6Legacy3DogCMa":"0x10000414c",
+"$s6Legacy3DogCs12IdentifiableAAsADP2id2IDQzvgTW":"0x100003e30",
+"$s6Legacy4PairVMa":"0x100004768",
+"$s6Legacy4PairVSQAASQ2eeoiySbx_xtFZTW":"0x100003da4",
+"$s6Legacy6AnimalC4nameSSvM":"0x100003404",
+"$s6Legacy6AnimalC4nameSSvg":"0x100003340",
+"$s6Legacy6AnimalC4nameSSvs":"0x100003398",
+"$s6Legacy6AnimalC5soundSSyF":"0x100003458",
+"$s6Legacy6AnimalCACycfC":"0x100003524",
+"$s6Legacy6AnimalCMa":"0x100005008",
+"$s6Legacy6ColourOMa":"0x100004b04",
+"$s6Legacy6ColourOSHAASH13_rawHashValue4seedS2i_tFTW":"0x100003304",
+"$s6Legacy6ColourOSHAASH4hash4intoys6HasherVz_tFTW":"0x1000032ec",
+"$s6Legacy6ColourOSHAASH9hashValueSivgTW":"0x1000032d4",
+"$s6Legacy6ColourOSQAASQ2eeoiySbx_xtFZTW":"0x1000032b4",
+"$s6Legacy6ColourOs23CustomStringConvertibleAAsADP11descriptionSSvgTW":"0x100003e18",
+"$s6Legacy7PayloadOMa":"0x100004ff4",
+"$s6Legacy7ProgramVMa":"0x10000502c",
+"$s6Legacy8ObserverCMa":"0x100004128"
+},
+"types":[
+{"accessor":"$s6Legacy4PairVMa","address":"0x100005b98","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Legacy.Pair","resilientSuperclass":false,"symbol":"$s6Legacy4PairVMn","text":"nominal type descriptor for Legacy.Pair"},
+{"accessor":"$s6Legacy6ColourOMa","address":"0x100005bb4","completion":null,"generic":false,"initialization":0,"kind":"enum","name":"Legacy.Colour","resilientSuperclass":false,"symbol":"$s6Legacy6ColourOMn","text":"nominal type descriptor for Legacy.Colour"},
+{"accessor":"$s6Legacy7PayloadOMa","address":"0x100005bd0","completion":null,"generic":false,"initialization":0,"kind":"enum","name":"Legacy.Payload","resilientSuperclass":false,"symbol":"$s6Legacy7PayloadOMn","text":"nominal type descriptor for Legacy.Payload"},
+{"accessor":"$s6Legacy6AnimalCMa","address":"0x100005bec","completion":null,"generic":false,"initialization":0,"kind":"class","methodTableOffset":11,"methods":[{"address":"0x100005c20","flags":18,"function":"$s6Legacy6AnimalC4nameSSvg"},{"address":"0x100005c28","flags":19,"function":"$s6Legacy6AnimalC4nameSSvs"},{"address":"0x100005c30","flags":20,"function":"$s6Legacy6AnimalC4nameSSvM"},{"address":"0x100005c38","flags":16,"function":"$s6Legacy6AnimalC5soundSSyF"},{"address":"0x100005c40","flags":1,"function":"$s6Legacy6AnimalCACycfC"}],"name":"Legacy.Animal","resilientSuperclass":false,"symbol":"$s6Legacy6AnimalCMn","text":"nominal type descriptor for Legacy.Animal"},
+{"accessor":"$s6Legacy3DogCMa","address":"0x100005c48","completion":null,"generic":false,"initialization":0,"kind":"class","name":"Legacy.Dog","overrides":[{"address":"0x100005c78","class":{"address":"0x100005bec","name":"Legacy.Animal","symbol":"$s6Legacy6AnimalCMn","via":"direct"},"function":"$s6Legacy3DogC5soundSSyF","method":{"address":"0x100005c38","index":3,"via":"direct"}},{"address":"0x100005c84","class":{"address":"0x100005bec","name":"Legacy.Animal","symbol":"$s6Legacy6AnimalCMn","via":"direct"},"function":"$s6Legacy3DogCACycfC","method":{"address":"0x100005c40","index":4,"via":"direct"}}],"resilientSuperclass":false,"symbol":"$s6Legacy3DogCMn","text":"nominal type descriptor for Legacy.Dog"},
+{"accessor":"$s6Legacy8ObserverCMa","address":"0x100005c90","completion":null,"generic":false,"initialization":0,"kind":"class","name":"Legacy.Observer","resilientSuperclass":false,"symbol":"$s6Legacy8ObserverCMn","text":"nominal type descriptor for Legacy.Observer"},
+{"accessor":"$s6Legacy7ProgramVMa","address":"0x100005cbc","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Legacy.Program","resilientSuperclass":false,"symbol":"$s6Legacy7ProgramVMn","text":"nominal type descriptor for Legacy.Program"}
+]
+}

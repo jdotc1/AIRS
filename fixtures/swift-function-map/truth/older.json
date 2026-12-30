@@ -1,0 +1,52 @@
+{
+"asyncContinuations":[],
+"asyncEntries":[],
+"asyncReturns":[],
+"conformances":[
+{"address":"0x61a8","flags":196608,"protocol":"Swift.Error","protocolAddress":null,"protocolSymbol":"$ss5ErrorMp","protocolVia":"slot","resilient":[{"address":"0x61bc","function":"$s5Older7FailureVs5ErrorAAsADP7_domainSSvgTW","listed":true,"requirement":{"symbol":"$ss5ErrorP7_domainSSvgTq","via":"slot"}},{"address":"0x61c4","function":"$s5Older7FailureVs5ErrorAAsADP5_codeSivgTW","listed":true,"requirement":{"symbol":"$ss5ErrorP5_codeSivgTq","via":"slot"}},{"address":"0x61cc","function":"$s5Older7FailureVs5ErrorAAsADP9_userInfoyXlSgvgTW","listed":true,"requirement":{"symbol":"$ss5ErrorP9_userInfoyXlSgvgTq","via":"slot"}},{"address":"0x61d4","function":"$s5Older7FailureVs5ErrorAAsADP19_getEmbeddedNSErroryXlSgyFTW","listed":true,"requirement":{"symbol":"$ss5ErrorP19_getEmbeddedNSErroryXlSgyFTq","via":"slot"}}],"symbol":"$s5Older7FailureVs5ErrorAAMc","text":"protocol conformance descriptor for Older.Failure : Swift.Error in Older","type":"Older.Failure","witnessTable":null}
+],
+"gaps":{
+"genericTypesWhoseMetadataPatternIsNotListed":1
+},
+"image":{
+"architecture":"arm64",
+"bytes":72744,
+"chained":true,
+"fileType":"dylib",
+"imageBase":"0x0",
+"minimumOS":"12.0.0",
+"platform":1,
+"sdk":"27.3.0",
+"sha256":"07eaf4573da30f8f41d1e6b2c92e4822b6a68d3bf2302b2516d47642330e22cf",
+"uuid":"7CEC8572-C557-3305-B0FC-2E6E073F91A0"
+},
+"protocols":[
+{"address":"0x6414","name":"Older.One","requirements":[{"address":"0x642c","default":null,"flags":7}],"resilient":false,"symbol":"$s5Older3OneMp","text":"protocol descriptor for Older.One"}
+],
+"records":{},
+"sections":[
+{"address":"0x6548","bytes":24,"name":"__swift5_types","records":6},
+{"address":"0x6540","bytes":4,"name":"__swift5_protos","records":1},
+{"address":"0x6544","bytes":4,"name":"__swift5_proto","records":1}
+],
+"symbols":{
+"$s5Older12ExistentialsVMa":"0x3ff8",
+"$s5Older6PackedVMa":"0x3618",
+"$s5Older7FailureVMa":"0x3948",
+"$s5Older7FailureVs5ErrorAAsADP19_getEmbeddedNSErroryXlSgyFTW":"0x290c",
+"$s5Older7FailureVs5ErrorAAsADP5_codeSivgTW":"0x28e4",
+"$s5Older7FailureVs5ErrorAAsADP7_domainSSvgTW":"0x28d0",
+"$s5Older7FailureVs5ErrorAAsADP9_userInfoyXlSgvgTW":"0x28f8",
+"$s5Older8OrdinaryVMa":"0x5998",
+"$s5Older8ThrowingVMa":"0x583c",
+"$s5Older8UnpackedVMa":"0x5340"
+},
+"types":[
+{"accessor":"$s5Older7FailureVMa","address":"0x6434","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Older.Failure","resilientSuperclass":false,"symbol":"$s5Older7FailureVMn","text":"nominal type descriptor for Older.Failure"},
+{"accessor":"$s5Older12ExistentialsVMa","address":"0x6450","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Older.Existentials","resilientSuperclass":false,"symbol":"$s5Older12ExistentialsVMn","text":"nominal type descriptor for Older.Existentials"},
+{"accessor":"$s5Older6PackedVMa","address":"0x646c","completion":null,"generic":true,"initialization":0,"kind":"struct","name":"Older.Packed","resilientSuperclass":false,"symbol":"$s5Older6PackedVMn","text":"nominal type descriptor for Older.Packed"},
+{"accessor":"$s5Older8UnpackedVMa","address":"0x64a8","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Older.Unpacked","resilientSuperclass":false,"symbol":"$s5Older8UnpackedVMn","text":"nominal type descriptor for Older.Unpacked"},
+{"accessor":"$s5Older8ThrowingVMa","address":"0x64c4","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Older.Throwing","resilientSuperclass":false,"symbol":"$s5Older8ThrowingVMn","text":"nominal type descriptor for Older.Throwing"},
+{"accessor":"$s5Older8OrdinaryVMa","address":"0x64e0","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Older.Ordinary","resilientSuperclass":false,"symbol":"$s5Older8OrdinaryVMn","text":"nominal type descriptor for Older.Ordinary"}
+]
+}

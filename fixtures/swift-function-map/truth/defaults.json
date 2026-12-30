@@ -1,0 +1,55 @@
+{
+"asyncContinuations":[],
+"asyncEntries":[],
+"asyncReturns":[],
+"conformances":[
+{"address":"0x2188","flags":131072,"protocol":"Defaults.Producer","protocolAddress":"0x23c8","protocolSymbol":"$s8Defaults8ProducerMp","protocolVia":"direct","symbol":"$s8Defaults7MinimalVAA8ProducerAAMc","text":"protocol conformance descriptor for Defaults.Minimal : Defaults.Producer in Defaults","type":"Defaults.Minimal","witnessTable":{"address":"0x8010","slots":["$s8Defaults7MinimalVAA8ProducerAAMc","$s8Defaults7MinimalVAA4RootAAWP","associated conformance 8Defaults7MinimalVAA8ProducerAA3BagAaDP_Sl","associated conformance 8Defaults7MinimalVAA8ProducerAA3KeyAaDP_SH","symbolic Si","symbolic SS","symbolic SaySiG","symbolic SS_SiSgt","$s8Defaults7MinimalVAA8ProducerA2aDP6acceptyy4ItemQzFTW","$s8Defaults7MinimalVAA8ProducerA2aDP5labelSSvgTW","$s8Defaults7MinimalVAA8ProducerA2aDPxycfCTW","$s8Defaults7MinimalVAA8ProducerA2aDP5countSivgZTW"],"symbol":"$s8Defaults7MinimalVAA8ProducerAAWP"}},
+{"address":"0x21a4","flags":0,"protocol":"Defaults.Root","protocolAddress":"0x23a0","protocolSymbol":"$s8Defaults4RootMp","protocolVia":"direct","symbol":"$s8Defaults7MinimalVAA4RootAAMc","text":"protocol conformance descriptor for Defaults.Minimal : Defaults.Root in Defaults","type":"Defaults.Minimal","witnessTable":{"address":"0x8070","slots":["$s8Defaults7MinimalVAA4RootAAMc","symbolic Si","$s8Defaults7MinimalVAA4RootA2aDP4seed4SeedQzyFTW"],"symbol":"$s8Defaults7MinimalVAA4RootAAWP"}}
+],
+"gaps":{},
+"image":{
+"architecture":"arm64",
+"bytes":55248,
+"chained":true,
+"fileType":"dylib",
+"imageBase":"0x0",
+"minimumOS":"27.0.0",
+"platform":1,
+"sdk":"27.3.0",
+"sha256":"e71f6a1a427541c8182eeab77a45520bbc7a94e7d8e3d771fd98fefade16e118",
+"uuid":"BB9257D6-A45C-37B2-ACDB-FEC9577B97AF"
+},
+"protocols":[
+{"address":"0x23a0","name":"Defaults.Root","requirements":[{"address":"0x23b8","default":null,"flags":7},{"address":"0x23c0","default":null,"flags":17}],"resilient":true,"symbol":"$s8Defaults4RootMp","text":"protocol descriptor for Defaults.Root"},
+{"address":"0x23c8","name":"Defaults.Producer","requirements":[{"address":"0x2404","default":null,"flags":0},{"address":"0x240c","default":null,"flags":8,"otherDefault":true},{"address":"0x2414","default":null,"flags":8,"otherDefault":true},{"address":"0x241c","default":null,"flags":7,"otherDefault":true},{"address":"0x2424","default":null,"flags":7,"otherDefault":true},{"address":"0x242c","default":null,"flags":7,"otherDefault":true},{"address":"0x2434","default":null,"flags":7,"otherDefault":true},{"address":"0x243c","default":"$s8Defaults8ProducerP6acceptyy4ItemQzF","flags":17},{"address":"0x2444","default":"$s8Defaults8ProducerP5labelSSvg","flags":19},{"address":"0x244c","default":"$s8Defaults8ProducerPxycfC","flags":2},{"address":"0x2454","default":"$s8Defaults8ProducerP5countSivgZ","flags":3}],"resilient":true,"symbol":"$s8Defaults8ProducerMp","text":"protocol descriptor for Defaults.Producer"}
+],
+"records":{},
+"sections":[
+{"address":"0x24f8","bytes":20,"name":"__swift5_types","records":5},
+{"address":"0x24e8","bytes":8,"name":"__swift5_protos","records":2},
+{"address":"0x24f0","bytes":8,"name":"__swift5_proto","records":2}
+],
+"symbols":{
+"$s8Defaults11FixedChoiceOMa":"0x1ba0",
+"$s8Defaults5FixedVMa":"0x1454",
+"$s8Defaults6ChoiceOMa":"0x2044",
+"$s8Defaults7MinimalVAA4RootA2aDP4seed4SeedQzyFTW":"0xaec",
+"$s8Defaults7MinimalVAA8ProducerA2aDP5countSivgZTW":"0xad8",
+"$s8Defaults7MinimalVAA8ProducerA2aDP5labelSSvgTW":"0xab0",
+"$s8Defaults7MinimalVAA8ProducerA2aDP6acceptyy4ItemQzFTW":"0xa9c",
+"$s8Defaults7MinimalVAA8ProducerA2aDPxycfCTW":"0xac4",
+"$s8Defaults7MinimalVMa":"0x1178",
+"$s8Defaults8FlexibleVMa":"0x1890",
+"$s8Defaults8ProducerP5countSivgZ":"0xa60",
+"$s8Defaults8ProducerP5labelSSvg":"0x908",
+"$s8Defaults8ProducerP6acceptyy4ItemQzF":"0x8a0",
+"$s8Defaults8ProducerPxycfC":"0x95c"
+},
+"types":[
+{"accessor":"$s8Defaults7MinimalVMa","address":"0x245c","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Defaults.Minimal","resilientSuperclass":false,"symbol":"$s8Defaults7MinimalVMn","text":"nominal type descriptor for Defaults.Minimal"},
+{"accessor":"$s8Defaults5FixedVMa","address":"0x2478","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Defaults.Fixed","resilientSuperclass":false,"symbol":"$s8Defaults5FixedVMn","text":"nominal type descriptor for Defaults.Fixed"},
+{"accessor":"$s8Defaults8FlexibleVMa","address":"0x2494","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Defaults.Flexible","resilientSuperclass":false,"symbol":"$s8Defaults8FlexibleVMn","text":"nominal type descriptor for Defaults.Flexible"},
+{"accessor":"$s8Defaults11FixedChoiceOMa","address":"0x24b0","completion":null,"generic":false,"initialization":0,"kind":"enum","name":"Defaults.FixedChoice","resilientSuperclass":false,"symbol":"$s8Defaults11FixedChoiceOMn","text":"nominal type descriptor for Defaults.FixedChoice"},
+{"accessor":"$s8Defaults6ChoiceOMa","address":"0x24cc","completion":null,"generic":false,"initialization":0,"kind":"enum","name":"Defaults.Choice","resilientSuperclass":false,"symbol":"$s8Defaults6ChoiceOMn","text":"nominal type descriptor for Defaults.Choice"}
+]
+}
