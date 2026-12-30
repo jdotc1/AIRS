@@ -25,6 +25,11 @@ according to this signature:
 | Checked PCs | Ordered offsets from each function start |
 | Evidence | Ordered code, expected, observed and relative-address facts |
 
+The table is the rule of a comparison that records no `observation_rule`. A
+comparison that records `finding-observation-v2` additionally reads the addresses
+and table offsets that a move rewrites in `expected`, `observed` and a DWARF-mode
+encoding; see [Matched change labels](MATCHED_CHANGE_LABELS.md#observation-rules).
+
 Evidence expected/observed values retain schema 1 string-or-null admission.
 Missing and null values compare alike; an empty string is distinct. Free-form
 strings compare their UTF-8 bytes so canonically equivalent but differently

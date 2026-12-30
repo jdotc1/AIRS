@@ -118,6 +118,11 @@
             "additionalProperties": false
           },
           "maxItems": 50000
+        },
+        "observation_rule": {
+          "enum": [
+            "finding-observation-v2"
+          ]
         }
       },
       "required": [

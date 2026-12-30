@@ -22,7 +22,9 @@ public extension ComparisonReport {
             }
             let expected: String
             if comparable {
-                expected = try FindingObservationSignature(old) == FindingObservationSignature(new) ? "unchanged" : "changed"
+                let rule = comparison.observationRule
+                expected = try FindingObservationSignature(old, rule: rule)
+                    == FindingObservationSignature(new, rule: rule) ? "unchanged" : "changed"
             } else {
                 expected = "ambiguous"
             }

@@ -2,9 +2,32 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import re
 
 from .report import validate_report
 from .types import InputError
+
+
+# A comparison that records no rule was labelled with _signature_v1.
+OBSERVATION_RULE = 'finding-observation-v2'
+# Exactly what hex() and the #x format write for 0 through 2**64-1.
+_HEX = r'0x(0|[1-9a-f][0-9a-f]{0,15})'
+_CONSTANT = re.compile('constant ' + _HEX)
+_BRANCH_TARGET = re.compile(r'ARM64 instruction word 0x([0-9a-f]{8}); preferred VM target ' + _HEX)
+_WORD = re.compile(r'ARM64 instruction word 0x([0-9a-f]{8})')
+_METADATA_RANGE = re.compile(r'preferred_vm=\[' + _HEX + ', ' + _HEX
+                             + r'\) encoding=0x([0-9a-f]{8}) mode=(none|frame|frameless|dwarf|pauth_frame|unknown)')
+_ENCODING = re.compile(r'0x([0-9a-f]{8})')
+# (mask, value, displacement bits) for every branch a refusal records a target for.
+_BRANCHES = ((0x7c000000, 0x14000000, 0x03ffffff),  # B, BL
+             (0xff000010, 0x54000000, 0x00ffffe0),  # B.cond
+             (0x7e000000, 0x34000000, 0x00ffffe0),  # CBZ, CBNZ
+             (0x7e000000, 0x36000000, 0x0007ffe0))  # TBZ, TBNZ
+# The same for the PC-relative instructions that a refusal records without a target.
+_ADDRESSING = ((0x1f000000, 0x10000000, 0x60ffffe0),  # ADR, ADRP
+               (0x3b000000, 0x18000000, 0x00ffffe0))  # LDR, LDRSW and PRFM of a literal
+# The low bits of a DWARF-mode compact encoding locate a table entry.
+_DWARF_OFFSET = 0x00ffffff
 
 
 def _identity(report: dict) -> dict:
@@ -29,10 +52,78 @@ def _usable_symbol(name: str) -> bool:
     return True
 
 
-def _signature(finding: dict) -> tuple:
+def _signature_v1(finding: dict) -> tuple:
+    """The rule of comparisons that record none: observation text as written."""
     start = int(finding["function"]["address"], 16)
     evidence = tuple((e["code"], e.get("expected"), e.get("observed"), int(e["address"], 16) - start if e.get("address") else None) for e in finding["evidence"])
     return (finding["verdict"], finding["coverage"], finding["mode"], finding["scope"], finding.get("encoding"), tuple(sorted(finding["reason_codes"])), tuple(int(pc, 16) - start for pc in finding["checked_pcs"]), evidence)
+
+
+def _observation(text: str | None, start: int, end: int):
+    """One expected or observed value without the addresses a move changes.
+
+    Only a whole value in exactly its producer's form is read. It becomes a
+    tuple, which never equals literal text. Everything else stays as it is.
+    """
+    if text is None:
+        return None
+    match = _CONSTANT.fullmatch(text)
+    if match:
+        value = int(match[1], 16)
+        # Inclusive: the return address of a last call can equal the end.
+        return ('constant', value - start) if start <= value <= end else text
+    match = _BRANCH_TARGET.fullmatch(text)
+    if match:
+        word, target = int(match[1], 16), int(match[2], 16)
+        for mask, value, displacement in _BRANCHES:
+            if word & mask != value:
+                continue
+            if start <= target < end:
+                return ('target', word, target - start)
+            # The linker chooses the displacement of a branch that leaves.
+            return ('outside_target', word & ~displacement)
+        return text
+    match = _WORD.fullmatch(text)
+    if match:
+        word = int(match[1], 16)
+        for mask, value, displacement in _ADDRESSING:
+            if word & mask == value:
+                return ('address_word', word & ~displacement)
+        return text
+    match = _METADATA_RANGE.fullmatch(text)
+    if match:
+        encoding, mode = int(match[3], 16), match[4]
+        if mode == 'dwarf':
+            encoding &= ~_DWARF_OFFSET
+        # The part inside the function: a range also covers neighbours, which can move apart.
+        lower, upper = (_within(int(bound, 16) - start, end - start) for bound in match.group(1, 2))
+        return ('metadata_range', lower, upper, encoding, mode)
+    return text
+
+
+def _within(offset: int, size: int) -> int:
+    return min(max(offset, 0), size)
+
+
+def _evidence_v2(row: tuple, start: int, end: int) -> tuple:
+    code, expected, observed, address = row
+    expected, observed = _observation(expected, start, end), _observation(observed, start, end)
+    if address is not None and any(isinstance(value, tuple) and value[0] == 'metadata_range' for value in (expected, observed)):
+        address = _within(address, end - start)  # Such a row's address is where its range starts.
+    return (code, expected, observed, address)
+
+
+def _signature_v2(finding: dict) -> tuple:
+    """finding-observation-v2: a function that only moved compares equal."""
+    start = int(finding["function"]["address"], 16)
+    end = int(finding["function"]["end_address"], 16)
+    verdict, coverage, mode, scope, encoding, reasons, checked_pcs, evidence = _signature_v1(finding)
+    if mode == 'dwarf' and encoding is not None:
+        match = _ENCODING.fullmatch(encoding)
+        if match:
+            encoding = ('dwarf', int(match[1], 16) & ~_DWARF_OFFSET)
+    return (verdict, coverage, mode, scope, encoding, reasons, checked_pcs,
+            tuple(_evidence_v2(row, start, end) for row in evidence))
 
 
 def _validated_pairs(pairs, baseline: dict, current: dict, same_image: bool) -> tuple:
@@ -159,7 +250,7 @@ def compare_reports(baseline: dict, current: dict, *, manual_pairs=(), match_exa
                 change = "ambiguous"
                 notes.append("Analysis configuration differs or is missing from one report. Reanalyze both inputs with one configuration before interpreting a finding change.")
             else:
-                change = "unchanged" if _signature(before) == _signature(after) else "changed"
+                change = "unchanged" if _signature_v2(before) == _signature_v2(after) else "changed"
             if basis == 'exact_body_candidate':
                 notes.append('Unique exact-byte body fingerprint is a review candidate; it does not prove source-function identity or a regression/fix. Imported digests are not authenticated and relocations may change encoded bytes.')
             if basis == 'manual_review':
@@ -190,7 +281,7 @@ def compare_reports(baseline: dict, current: dict, *, manual_pairs=(), match_exa
     limitations = ["Different build addresses are never joined solely because they are equal.", "Cross-build symbol matches are candidates for review, not guaranteed source identity.", "Generated address labels and generic entry/section labels provide no cross-build matching evidence.", "Added/removed unmatched functions are not automatically regressions/fixes.", "An agreement still has the scope and limitations of its source report."]
     if configuration_changed:
         limitations.append("Analysis configuration differs or is missing from one report; budget-related scope changes require review.")
-    result = {"schema_version": 1, "report_kind": "airs.diff", "comparison": {"baseline_image": _identity(baseline), "current_image": _identity(current), "same_image": same_image, "model_compatible": compatible, "analysis_configuration_changed": configuration_changed, "matching_policy": "exact_digest_then_unique_symbol", "exact_body_candidates": match_exact_bodies}, "summary": summary, "changes": changes, "limitations": limitations}
+    result = {"schema_version": 1, "report_kind": "airs.diff", "comparison": {"baseline_image": _identity(baseline), "current_image": _identity(current), "same_image": same_image, "model_compatible": compatible, "analysis_configuration_changed": configuration_changed, "matching_policy": "exact_digest_then_unique_symbol", "exact_body_candidates": match_exact_bodies, "observation_rule": OBSERVATION_RULE}, "summary": summary, "changes": changes, "limitations": limitations}
     if pairs:
         result['comparison']['matching_policy'] = 'manual_then_unique_symbol'
         result['comparison']['manual_pairs'] = [
