@@ -829,10 +829,11 @@ inhabitants u32. The word holds the alignment in bits 0–15 and `bitwiseTakable
 another bit set the record is declined `builtinFlags`.
 
 **Field descriptors.** Every record of `__swift5_fieldmd` is walked with the head of §7.5 and record
-size 12. A kind above 7 is declined `fieldKind`. A descriptor that the `fields` pointer of an entry
-of `types` names is read there. Any other is an entry of `unattachedFields`, with the type, the
-superclass and the fields it records itself. In such an entry a null type of a field is allowed,
-`type` is then left out, and no count is compared. Its own type may be a protocol.
+size 12. A kind above 7 is declined `fieldKind`, also when a type points to the descriptor. A
+descriptor that the `fields` pointer of an entry of `types` names is `read` there, whatever that
+entry says about it. Any other is an entry of `unattachedFields`, with the type, the superclass and
+the fields it records itself. In such an entry a null type of a field is allowed, `type` is then
+left out, and no count is compared. Its own type may be a protocol.
 
 ## 12. Document
 
