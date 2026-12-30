@@ -1635,6 +1635,10 @@ def tables_base() -> Base:
     layouts.label("layout.one").rel("to.point").u32(8, 0x10008, 8, 0x7FFFFFFF)
     layouts.label("layout.two").rel("si").u32(1, 1, 1, 0)
     parts.tables["types"].label("rec.point").rel("point")
+    # Names that only the cases point to.
+    parts.got.label("slot.int").bind("_$sSiMn")
+    parts.mangled("imported", (2, "slot.int"))
+    parts.typeref.label("no.referent").u8(1).u32(0).u8(0)
     return parts.build("synthetic-records-tables")
 
 
@@ -1728,6 +1732,17 @@ def table_cases() -> None:
          [("/associatedTypes/0/protocol", {"mangled": "Si", "declined": "malformedMangling"}), ("/sections/2/read", 2)],
          [base.point("assoc.one", 4, a("si"))])
 
+    no_referent = {"mangled": "_____", "references": [NULL_NAME], "declined": "reference:nullReference"}
+    imported_int = one_reference(imported("$sSiMn", "nominal", "Swift.Int"), "Swift.Int")
+    for word, (key, other, value) in enumerate((("conforming", "protocol", shape), ("protocol", "conforming", point))):
+        case(f"associated-{key}-reference-null", base, "§8.2, §11", "The name is read and its one reference is not.",
+             [(f"/associatedTypes/0/{key}", no_referent), (f"/associatedTypes/0/{other}", value), ("/sections/2/read", 2),
+              ("/typeReferences", {"declined": {"reference:nullReference": 1}, "read": 19, "total": 20})],
+             [base.point("assoc.one", 4 * word, a("no.referent"))])
+    case("associated-conforming-imported", base, "§8.2, §11", "The conforming type is an imported one.",
+         [("/associatedTypes/0/conforming", imported_int), ("/sections/2/read", 2)],
+         [base.point("assoc.one", 0, a("imported"))])
+
     # -- built-in layouts ------------------------------------------------------------------
 
     def built(name: str, why: str, word: int, changed: dict) -> None:
@@ -1745,6 +1760,12 @@ def table_cases() -> None:
     case("builtin-type-null", base, "§5, §11", "A null type leaves the record read.",
          [("/builtinLayouts/0/type", NULL_NAME), ("/builtinLayouts/0/size", 8), ("/sections/3/read", 2)],
          [base.word("layout.one", 0, 0)])
+    case("builtin-type-reference-null", base, "§8.2, §11", "The name is read and its one reference is not.",
+         [("/builtinLayouts/0", {**layout, "type": no_referent}), ("/sections/3/read", 2)],
+         [base.point("layout.one", 0, a("no.referent"))])
+    case("builtin-type-imported", base, "§8.2, §11", "The type is an imported one.",
+         [("/builtinLayouts/0", {**layout, "type": imported_int}), ("/typeReferences", {"read": 20, "total": 20})],
+         [base.point("layout.one", 0, a("imported"))])
     case("builtin-partial-record", base, "§3", "A remainder is one more record.",
          under("/sections/3", records=3, read=2, declined={"partialRecord": 1}, bytes=44) + [("/builtinLayouts", [layout, second])],
          [resize("__swift5_builtin", 44)])
@@ -1781,6 +1802,9 @@ def table_cases() -> None:
            unattached("fd.class", nsobject, [{"name": "c", "type": SI, "mutable": True}]))
     lonely("unattached-null-type", "The descriptor's own type is required.", 3, [base.word("fd.multi", 0, 0)],
            unattached("fd.multi", NULL_NAME))
+    for bits, keys, label in ((1, {"indirect": True}, "indirect"), (4, {"artificial": True}, "artificial")):
+        lonely(f"unattached-field-{label}", "Each named bit of a field record gives its key.", 2,
+               [base.word("fd.enum", 16, bits)], unattached("fd.enum", SI, [{"name": "e", **keys}]))
     lonely("unattached-field-flags", "A field of an unattached descriptor is judged like any other.", 1,
            [base.word("fd.class", 16, 10)],
            unattached("fd.class", nsobject, [{"name": "c", "type": SI, "mutable": True, "declined": "fieldFlags"}], nsobject))

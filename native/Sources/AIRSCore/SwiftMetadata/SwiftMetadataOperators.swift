@@ -6,7 +6,7 @@ extension SMProgram {
 
     mutating func run(_ graph: inout SMGraph, _ work: inout SMWork) throws {
         while position < tokens.count {
-            let before = stack.count
+            let before = stack.count, built = graph.count
             if case .reference(let number) = tokens[position] {
                 position += 1
                 let reference = references[number]
@@ -17,6 +17,8 @@ extension SMProgram {
                 try step(&graph, &work)
             }
             try work.add(max(1, stack.count - before))
+            try work.add(values: graph.count - built)
+            try graph.requireRoom()
         }
     }
 
@@ -33,9 +35,9 @@ extension SMProgram {
             let discriminator = try pop { $0.cls == .identifier }
             let name = try pop { $0.cls == .identifier }
             try push(.privateName, name.node, [discriminator, name])
-        case "s": try push(.module, graph.word("Swift"), [])
-        case "S": try standard(&graph, &work)
-        case "A": try substitution(&work)
+        case "s": try push(.module, swift(&graph), [])
+        case "S": try standard(&graph)
+        case "A": try substitution()
         case "C", "O", "V", "a":
             let name = try popName()
             popped = [name]
@@ -52,18 +54,18 @@ extension SMProgram {
         case "E":
             let module = try pop { $0.cls == .identifier || $0.cls == .module }
             let type = try pop { $0.cls == .nominal }
-            guard !bound(type.node, graph) else { throw Self.malformed }
+            guard !graph[type.node].bound else { throw Self.malformed }
             try push(.extensionContext, graph.add(.extensionContext(module: module.node, type: type.node)), [module, type])
         case "G":
             retroactives(&popped)
             let lists = try argumentLists(&popped)
             let type = try pop { $0.cls == .nominal }
             popped.append(type)
-            guard !bound(type.node, graph) else { throw Self.malformed }
+            guard !graph[type.node].bound else { throw Self.malformed }
             try push(.nominal, try apply(lists, to: type.node, &graph), popped, substitute: true)
         case "x": try push(.type, graph.add(.parameter(depth: 0, index: 0)), [])
         case "q": try push(.type, parameter(&graph), [])
-        case "Q": try qualified(&graph, &work)
+        case "Q": try qualified(&graph)
         case "t":
             var elements: [(label: Int?, type: Int, variadic: Bool)] = []
             if let empty = pop(if: .emptyList) {
@@ -89,7 +91,7 @@ extension SMProgram {
         case "p":
             let protocols = try protocolList(&popped, &graph)
             try push(.type, graph.add(.existential(protocols: protocols, anyObject: false, superclass: nil)), popped)
-        case "X": try extended(&graph)
+        case "X": try extended(&graph, &work)
         case "m":
             let type = try popType()
             try push(.type, graph.add(.metatype(type.node)), [type])
@@ -121,7 +123,7 @@ extension SMProgram {
         try push(.type, graph.add(.modifier(word, type.node)), [type])
     }
 
-    mutating func standard(_ graph: inout SMGraph, _ work: inout SMWork) throws {
+    mutating func standard(_ graph: inout SMGraph) throws {
         var next = peek
         var copies = 1
         if next == UInt8(ascii: "o") { position += 1; try push(.module, graph.word("__C"), []); return }
@@ -129,8 +131,7 @@ extension SMProgram {
         if next == UInt8(ascii: "g") {
             position += 1
             let type = try popType()
-            let swift = graph.word("Swift")
-            let node = graph.add(.nominal(parent: swift, name: "Optional", length: 8, arguments: [type.node], bound: true))
+            let node = graph.add(.nominal(parent: swift(&graph), name: "Optional", length: 8, arguments: [type.node], bound: true))
             try push(.nominal, node, [type], substitute: true)
             return
         }
@@ -143,7 +144,7 @@ extension SMProgram {
         var letter = String(UnicodeScalar(try take()))
         if letter == "c" { letter += String(UnicodeScalar(try take())) }
         let item: SMItem
-        let swift = graph.word("Swift")
+        let swift = swift(&graph)
         if let name = SMStandardNames.types[letter] {
             item = .init(cls: .nominal, node: graph.add(.nominal(parent: swift, name: name, length: name.utf8.count,
                                                                 arguments: [], bound: false)), depth: 1)
@@ -153,11 +154,10 @@ extension SMProgram {
         } else {
             throw Self.malformed
         }
-        try work.add(copies)
         for _ in 0..<copies { try push(item) }
     }
 
-    mutating func substitution(_ work: inout SMWork) throws {
+    mutating func substitution() throws {
         while true {
             var count: Int?
             if Self.isDigit(peek) { count = try number() }
@@ -178,7 +178,6 @@ extension SMProgram {
                 throw Self.malformed
             }
             guard entry < substitutions.count else { throw Self.malformed }
-            try work.add(repeats)
             for _ in 0..<repeats { try push(substitutions[entry]) }
             if last { return }
         }
@@ -209,7 +208,7 @@ extension SMProgram {
         return (protocolType, name.node)
     }
 
-    mutating func qualified(_ graph: inout SMGraph, _ work: inout SMWork) throws {
+    mutating func qualified(_ graph: inout SMGraph) throws {
         let next = try second()
         var popped: [SMItem] = []
         switch next {
@@ -244,7 +243,6 @@ extension SMProgram {
             let opaque = try pop { $0.cls == .opaque }
             popped.append(opaque)
             let arguments = lists.reversed().flatMap { $0 }
-            try work.add(arguments.count)
             try push(.type, graph.add(.opaqueResult(opaque: opaque.node, index: number, arguments: arguments)),
                      popped, substitute: true)
         default: throw unsupported("Q", next)
@@ -279,7 +277,7 @@ extension SMProgram {
         }
     }
 
-    mutating func extended(_ graph: inout SMGraph) throws {
+    mutating func extended(_ graph: inout SMGraph, _ work: inout SMWork) throws {
         let next = try second()
         var popped: [SMItem] = []
         switch next {
@@ -304,7 +302,7 @@ extension SMProgram {
             arguments.reverse()
             guard let shape = stack.popLast(), case .shape(let parameters) = shape.cls else { throw Self.malformed }
             guard arguments.count == parameters else { throw SMDeclined("existentialShape") }
-            let value = graph.substituting(shape.node, arguments)
+            let value = try graph.substituting(shape.node, arguments, &work)
             let total = shape.depth + (popped.isEmpty ? 0 : popped.reduce(0) { max($0, $1.depth) })
             try push(SMItem(cls: .type, node: value, depth: total))
         case "p":

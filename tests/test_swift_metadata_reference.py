@@ -164,7 +164,8 @@ class FormTests(unittest.TestCase):
 
     def test_image_refusals(self):
         image = IMAGES['plain-c']
-        for code, data in (('notMachO64', image[:31]), ('notMachO64', b'\0' * 64),
+        for code, data in (('imageTooLarge', bytes(536_870_913)), ('notMachO64', bytes(536_870_912)),
+                           ('notMachO64', image[:31]), ('notMachO64', b'\0' * 64),
                            ('unsupportedCPU', image[:4] + b'\x07\0\0\x01' + image[8:]),
                            ('unsupportedFileType', image[:12] + b'\x01\0\0\0' + image[16:]),
                            ('malformedLoadCommands', image[:16] + b'\xff\xff\0\0' + image[20:]),

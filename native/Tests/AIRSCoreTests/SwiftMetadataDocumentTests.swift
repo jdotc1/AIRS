@@ -55,5 +55,9 @@ final class SwiftMetadataDocumentTests: XCTestCase {
         refused(replacingFirst("\"kind\":\"airs", "\"kind\": \"airs"), "space")
         refused(replacingFirst("\"associatedTypes\":", "\"associatedTypes\":[],\"associatedTypes\":"), "duplicate key")
         refused("[" + String(repeating: "[", count: 100_000), "deep nesting")
+        // Two sections of one name, both with counts that add up. The reader takes the first of each name.
+        var document = try read("generics")
+        document.sections.append(try XCTUnwrap(document.sections.first { $0.name == "__swift5_proto" }))
+        refused(String(decoding: document.canonicalData(), as: UTF8.self), "repeated section")
     }
 }

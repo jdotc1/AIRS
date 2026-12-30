@@ -158,4 +158,15 @@ final class SwiftMetadataReaderTests: XCTestCase {
         XCTAssertEqual(code { $0[12] = 1 }, "unsupportedFileType")
         XCTAssertEqual(code { $0[36] = 4 }, "malformedLoadCommands")
     }
+
+    func testImageSizeLimit() {
+        var bytes = [UInt8](repeating: 0, count: 536_870_913)
+        func code() -> String? {
+            do { _ = try SwiftMetadataReader().read(bytes); return nil }
+            catch { return (error as? SwiftMetadataRefusal)?.code }
+        }
+        XCTAssertEqual(code(), "imageTooLarge")
+        bytes.removeLast()
+        XCTAssertEqual(code(), "notMachO64")
+    }
 }

@@ -1665,6 +1665,81 @@ def bare_cases(base: Base) -> None:
                   put(header + 32, u64(BASE + 0x22000)), put(first + 24, u64(BASE + 0x100000)),
                   put(0x22000, le("i", 0x100040 - 0x22000))],
          values=types_values(1, 1) + names("W.X"))
+    end_cases(base)
+
+
+def end_cases(base: Base) -> None:
+    """The segment ends exactly at 2^64. Its last byte, at 2^64 - 1, is never mapped (§1)."""
+    size = 0x24000
+    segment, header = base.segments["__TEXT"], base.sections["__TEXT", "__swift5_types"]
+    record, probe, text = base.at("record.probe"), base.at("probe"), 0x21060  # free bytes of __const
+    top = END - size
+    moved = [put(segment + 24, u64(top)), put(segment + 72 + 32, u64(top + 0x21000)), put(header + 32, u64(top + record))]
+    one = types_values(1, 1)
+
+    def to(field: int, target: int, add: int = 0) -> list:
+        """The self-relative word at one file offset, pointed to another."""
+        return put(field, le("i", target + add - field))
+
+    def lost(reason: str) -> list:
+        return types_values(1, 0, {reason: 1}) + [["/types", []]]
+
+    def word(name: str, rule: str, why: str, edits: list, values: list) -> None:
+        case(f"end-{name}", BARE, rule, why, moved + edits, values=values)
+
+    word("segment", "§1, §2", "The rest of the image is read.", [],
+         one + names("Demo.Probe") + [["/image/imageBase", address(top)], ["/types/0/address", address(top + probe)]])
+    word("record-section", "§2 step 6", "A record section may end 4 bytes before 2^64.",
+         [put(header + 32, u64(END - 8)), to(size - 8, probe)], one + names("Demo.Probe"))
+    case("end-record-section-at-2-64", BARE, "§2 step 6", "A record section that ends at 2^64.",
+         moved + [put(header + 32, u64(END - 4)), to(size - 4, probe)], refusal="malformedSegment")
+    word("empty-section", "§2 step 6, §3", "An empty section at the last byte ends at 2^64 - 1, so it is only misaligned.",
+         [put(header + 32, u64(END - 1)), put(header + 40, u64(0))], lost("misalignedAddress"))
+
+    # contexts: 12 bytes for an extension, then the 8 bytes of its generic context
+    def context_at(offset: int, flags: int) -> list:
+        return [to(record, offset), put(offset, le("I", flags)), to(offset + 4, base.at("demo")), put(text, b"Si\0")]
+
+    for flags, kind in ((0x01, "extension"), (0x81, "generic-extension")):
+        word(f"{kind}-at-2-64", "§1, §6 step 4", "The 12 bytes of an extension end at 2^64.",
+             context_at(size - 12, flags), lost("unmappedAddress"))
+    word("extension", "§6", "The same extension 4 bytes earlier has a full name and is no type.",
+         context_at(size - 16, 0x01) + [to(size - 8, text)], lost("contextKind:1"))
+    word("generic-context-past-2-64", "§1, §6.2", "The generic context would start 4 bytes before 2^64 and end past it.",
+         context_at(size - 16, 0x81) + [to(size - 8, text)], lost("extendedType"))
+    word("context-past-2-64", "§1, §6 step 1", "The first 8 bytes of a context would end past 2^64.",
+         [to(record, size - 4)], lost("unmappedAddress"))
+
+    # a type's name, accessor and superclass
+    def named(offset: int) -> list:
+        return [to(probe + 8, offset), put(offset, b"A\0")]
+
+    word("name", "§5", "The zero byte of a C string is the last mapped byte.", named(size - 3), one + names("Demo.A"))
+    word("name-zero-at-last-byte", "§1, §5", "The zero byte of a C string is not mapped.", named(size - 2),
+         lost("invalidText"))
+    word("accessor", "§7", "An accessor at the last mapped byte.", [to(probe + 12, size - 2)],
+         one + [["/types/0/accessor", address(END - 2)], ["/types/0/declined", None]])
+    word("accessor-at-last-byte", "§1, §7", "One byte further it is not mapped.", [to(probe + 12, size - 1)],
+         one + [["/types/0/accessor", None], ["/types/0/declined", ["accessor:unmappedAddress"]]])
+
+    def superclass(offset: int) -> list:
+        return [put(probe, le("I", 0x50)), to(probe + 20, offset), put(offset, b"Si\0")]
+
+    word("mangled-name", "§5", "The zero byte of a mangled name is the last mapped byte.", superclass(size - 4),
+         one + [["/types/0/kind", "class"], ["/types/0/superclass", int_type()], ["/typeReferences", {"total": 1, "read": 1}]])
+    unmapped = {"declined": "unmappedAddress"}
+    word("mangled-name-zero-at-last-byte", "§1, §5", "The zero byte of a mangled name is not mapped.",
+         superclass(size - 3), one + [["/types/0/superclass", unmapped],
+                                      ["/typeReferences", {"total": 1, "read": 0, "declined": {"unmappedAddress": 1}}]])
+    word("reference-past-2-64", "§1, §5", "Four bytes of a reference would end past 2^64.",
+         [put(probe, le("I", 0x50)), to(probe + 20, size - 4), put(size - 4, b"\x01\x10\x10\x10")],
+         one + [["/types/0/superclass", unmapped]])
+
+    # pointer slots; this image has no chained fixups
+    word("slot", "§1, §4.1", "The 8 bytes of a slot end 4 bytes before 2^64.", [to(record, size - 12, 1)],
+         lost("noChainedFixups"))
+    word("slot-at-2-64", "§1, §4.1", "The 8 bytes of a slot end at 2^64.", [to(record, size - 8, 1)],
+         lost("unmappedAddress"))
 
 
 def long_cases(base: Base) -> None:
@@ -1703,6 +1778,28 @@ def long_cases(base: Base) -> None:
     case("mangled-padding-at-limit", LONG, "§5", "65,536 bytes of which one is padding.",
          type_name(long + 1) + padded, values=shown({"mangled": "a" * 65535, "declined": "malformedMangling"}))
 
+    # The byte with number 65,536 stands after as many bytes as a name may have.
+    def limit(name: str, why: str, offset: int, data: bytes, expected: dict, start: int = 0) -> None:
+        case(f"mangled-limit-{name}", LONG, "§5", why, type_name(long + start) + [put(base.at("long") + start + offset, data)],
+             values=shown(expected))
+
+    for key, byte, reason in (("control-18", 0x18, "absoluteSymbolicReference"), ("high-80", 0x80, "invalidMangledByte"),
+                              ("padding", 0xFF, None)):
+        limit(f"{key}-past", "After 65,536 bytes any byte but zero is past the limit.", 65536, bytes([byte]),
+              {"declined": "mangledNameLimit"})
+        if reason:
+            limit(f"{key}-before", "One byte earlier it has its own reason.", 65535, bytes([byte]), {"declined": reason})
+    limit("zero", "The zero byte may follow 65,536 bytes.", 65536, b"\0",
+          {"mangled": "a" * 65536, "declined": "malformedMangling"})
+    limit("reference-past", "A reference whose last byte would be byte 65,536.", 65532, b"\x01",
+          {"declined": "mangledNameLimit"})
+    word = base.va("long") + 1 + 65532  # of a reference that is the last five of 65,536 bytes
+    limit("reference-before", "A reference may end the longest name.", 65531,
+          b"\x01" + le("i", base.va("probe") - word),
+          {"mangled": "a" * 65531 + "_____", "declined": "malformedMangling",
+           "references": [{"form": "direct", "kind": "struct", "address": address(base.va("probe")), "name": "Demo.Probe"}]},
+          start=1)
+
     nested = [base.rel("record.probe", "t4")]
     case("full-name-262144", LONG, "§5", "Demo and four names give exactly 262,144 bytes.", nested,
          values=probe_struct + [["/types/0/address", address(base.va("t4"))], ["/types/0/module", "Demo"],
@@ -1714,6 +1811,14 @@ def long_cases(base: Base) -> None:
     case("reference-name-262145", LONG, "§5, §8.2", "A reference to a context with too long a name.",
          type_name("m.t4") + over,
          values=shown({"mangled": "_____", "references": [reference], "declined": "reference:textLimit"}))
+
+    # The records of the section behind the first 28 bytes are free: an extension context stands there.
+    free = base.at("case.1")
+    home = base.va("case.1")
+    case("extension-of-long-name", LONG, "§6.2", "The extended type is 65,536 bytes that give no type.",
+         [base.rel("record.probe", home), put(free, le("I", 0x41)), base.rel("case.1", "demo", plus=4),
+          base.rel("case.1", long + 1, plus=8)],
+         values=types_values(1, 0, {"extendedType": 1}) + [["/types", []]])
 
     # the symbol of a bind
     entry = base.command(0x80000034)

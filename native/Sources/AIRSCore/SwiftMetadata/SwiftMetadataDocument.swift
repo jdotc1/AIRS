@@ -118,6 +118,9 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
     /// The counts of §13.6 against the lists they describe.
     private var countsAgree: Bool {
         guard typeReferences == Self.count(writtenTypeReferences) else { return false }
+        // Only the first section of each name is read.
+        let present = Set(sections.map(\.name))
+        guard present.count == sections.count else { return false }
         for section in sections {
             var total = section.read
             for count in section.declined.values {
@@ -137,7 +140,6 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
             if let listed, listed != section.read { return false }
         }
         // A list without its section cannot have come from an image.
-        let present = Set(sections.map(\.name))
         return types.allSatisfy { present.contains($0.section) }
             && (protocols.isEmpty || present.contains("__swift5_protos"))
             && (conformances.isEmpty || present.contains("__swift5_proto"))

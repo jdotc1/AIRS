@@ -22,6 +22,8 @@ struct SMName {
     var declined: String?
     /// The one item the program left.
     var item: SMItem?
+    /// Where the values of this name alone begin in the graph.
+    var mark = 0
 }
 
 extension SMResolver {
@@ -49,9 +51,13 @@ extension SMResolver {
         else { throw SMDeclined("importedSymbolKind") }
         if suffix == "MQ" { return .init(suffix: suffix, node: graph.add(.opaque(parent: nil, symbol: symbol)), module: nil) }
         let entity = bytes[2..<(bytes.count - suffix.utf8.count)]
-        if suffix != "MXE", suffix != "MXX", entity.allSatisfy({ $0 >= 0x21 && $0 <= 0x7e }),
-           let node = try entityNode(Array(entity), suffix: suffix) {
-            return .init(suffix: suffix, node: node, module: module(of: node))
+        if suffix != "MXE", suffix != "MXX", entity.allSatisfy({ $0 >= 0x21 && $0 <= 0x7e }) {
+            let mark = graph.count
+            if let found = try entityNode(Array(entity), suffix: suffix) {
+                let node = graph.compact(from: mark, keeping: found)
+                return .init(suffix: suffix, node: node, module: module(of: node))
+            }
+            graph.truncate(to: mark)
         }
         return .init(suffix: suffix, node: graph.add(.symbolNamed("«\(symbol)»", arguments: [])), module: nil)
     }
@@ -68,7 +74,7 @@ extension SMResolver {
             return stack.count == 1 && stack[0].cls == .identifier ? stack[0].node : nil
         }
         if suffix == "Mn" {
-            guard stack.count == 1, stack[0].cls == .nominal, isUnbound(stack[0].node) else { return nil }
+            guard stack.count == 1, stack[0].cls == .nominal, !graph[stack[0].node].bound else { return nil }
             return stack[0].node
         }
         // One item is a standard protocol, `SH` or `ScA`; an entity never has a `P`.
@@ -76,16 +82,9 @@ extension SMResolver {
            entity.count == (entity.dropFirst().first == UInt8(ascii: "c") ? 3 : 2) { return stack[0].node }
         guard stack.count == 2, stack[1].cls == .identifier,
               stack[0].cls == .identifier || stack[0].cls == .module || stack[0].cls == .extensionContext
-              || (stack[0].cls == .nominal && isUnbound(stack[0].node)),
+              || (stack[0].cls == .nominal && !graph[stack[0].node].bound),
               case .word(let name, let length) = graph[stack[1].node].kind else { return nil }
         return graph.add(.protocolType(parent: stack[0].node, name: name, length: length))
-    }
-
-    private func isUnbound(_ node: Int) -> Bool {
-        graph.reachable(node).allSatisfy {
-            if case .nominal(_, _, _, let arguments, let bound) = graph[$0].kind { return !bound && arguments.isEmpty }
-            return true
-        }
     }
 
     /// The module that declares the innermost extension of the chain, else the outermost context.
@@ -167,7 +166,7 @@ extension SMResolver {
             case 0x01, 0x02:
                 record.form = control == 1 ? "direct" : "indirect"
                 var target = SMSlotTarget.local(try SMImage.add(at, Int(word)))
-                if control == 2, case .local(let slot) = target { target = try pointers.resolve(slot) }
+                if control == 2, case .local(let slot) = target { target = try resolve(slot) }
                 let resolved = try reference(target, form: control == 1 ? "direct" : "indirect",
                                              position: .mangled, level: level)
                 record = resolved.record
@@ -258,16 +257,19 @@ extension SMResolver {
 
     mutating func scan(_ address: UInt64) throws -> SMScan {
         var result = SMScan()
-        var consumed = 0
+        var at = address, consumed = 0
+        // The bytes left in the segment that holds `at`. A name may go on in the next segment.
+        var offset = 0, left = 0
         while true {
-            let at = try SMImage.add(address, consumed)
-            let byte = try image.byte(at)
-            if byte == 0 { break }
-            let size = (0x01...0x17).contains(byte) ? 5 : 1
-            guard consumed + size <= 65_536 else {
-                if byte >= 0x18 && byte <= 0x1f { throw SMDeclined("absoluteSymbolicReference") }
-                throw SMDeclined("mangledNameLimit")
+            if left == 0 {
+                guard let region = image.region(at) else { throw SMDeclined("unmappedAddress") }
+                (offset, left) = region
             }
+            let byte = image.bytes[offset]
+            let size = (0x01...0x17).contains(byte) ? 5 : 1
+            try work.add(size)
+            if byte == 0 { break }
+            guard consumed + size <= 65_536 else { throw SMDeclined("mangledNameLimit") }
             switch byte {
             case 0x01...0x17:
                 let word = try SMImage.add(at, 1)
@@ -283,38 +285,45 @@ extension SMResolver {
             default: throw SMDeclined("invalidMangledByte")
             }
             consumed += size
+            at = try SMImage.add(at, size)
+            offset += size
+            left = max(0, left - size)
         }
-        try work.add(consumed + 1)
         return result
     }
 
-    /// Scans, resolves and runs the name at `address`. `item` stays valid only for values made by contexts and,
-    /// with `keepValue`, for the value itself.
+    /// Scans, resolves and runs the name at `address`. With `keepValue` the values since `mark` stay in the graph
+    /// when the name is read, and the caller drops them; otherwise only the class of `item` may be used.
     mutating func evaluate(_ address: UInt64, level: Int, keepValue: Bool = true) throws -> SMName {
         var name = SMName()
-        do {
-            let scanned = try scan(address)
-            name.mangled = scanned.mangled.isEmpty ? nil : String(decoding: scanned.mangled, as: UTF8.self)
-            var items: [SMReferenceItem] = []
-            for reference in scanned.references {
-                let (record, item) = try symbolic(reference.control, at: reference.address, level: level)
-                name.references.append(record)
-                items.append(item)
+        let scanned: SMScan
+        do { scanned = try scan(address) } catch let declined as SMDeclined {
+            name.declined = declined.reason
+            return name
+        }
+        name.mangled = scanned.mangled.isEmpty ? nil : String(decoding: scanned.mangled, as: UTF8.self)
+        name.references = Array(repeating: .init(), count: scanned.references.count)
+        var items = [SMReferenceItem](repeating: .init(), count: scanned.references.count)
+        // Contexts are kept for other names, so they come first. All that follows them is this name's alone.
+        for keptForOthers in [true, false] {
+            name.mark = graph.count
+            for (index, reference) in scanned.references.enumerated() where (reference.control <= 2) == keptForOthers {
+                (name.references[index], items[index]) = try symbolic(reference.control, at: reference.address, level: level)
             }
-            let mark = graph.count
-            defer { if !keepValue { graph.truncate(to: mark) } }
+        }
+        do {
             var program = SMProgram(tokens: scanned.grammar, references: items)
             try program.run(&graph, &work)
             guard program.stack.count == 1, let item = program.stack.first,
                   item.isType || item.cls == .protocolItem else { throw SMProgram.malformed }
             name.item = item
-            if !keepValue {
-                name.text = try graph.text(item.node)
-                try work.add(name.text?.utf8.count ?? 0)
-            }
+            if keepValue { return name }
+            name.text = try graph.text(item.node)
+            try work.add(name.text?.utf8.count ?? 0)
         } catch let declined as SMDeclined {
             name.declined = declined.reason
         }
+        graph.truncate(to: name.mark)
         return name
     }
 

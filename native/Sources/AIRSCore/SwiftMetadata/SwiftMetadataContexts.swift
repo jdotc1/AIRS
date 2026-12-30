@@ -40,8 +40,10 @@ struct SMResolver {
         if value == 0 { throw SMDeclined("nullReference") }
         let target = try SMImage.add(field, Int(value & ~mask))
         if value & 1 == 0 { return .local(target) }
-        return try pointers.resolve(target)
+        return try resolve(target)
     }
+
+    mutating func resolve(_ slot: UInt64) throws -> SMSlotTarget { try pointers.resolve(slot, &work) }
 
     mutating func direct(_ field: UInt64) throws -> UInt64? {
         let value = Int32(bitPattern: try image.word(field))
@@ -53,9 +55,10 @@ struct SMResolver {
         return target
     }
 
+    /// A C string, ended inside the mapped range it starts in.
     mutating func string(_ address: UInt64) throws -> String {
-        let text = try image.cString(address)
-        try work.add(text.utf8.count + 1)
+        guard let region = image.region(address) else { throw SMDeclined("unmappedAddress") }
+        guard let text = try image.text(file: region.offset, room: region.available, &work) else { throw SMDeclined("invalidText") }
         return text
     }
 
@@ -125,6 +128,19 @@ struct SMResolver {
             break
         }
 
+        let mark = graph.count
+        do {
+            let found = try named(steps, outer: outer)
+            try graph.requireRoom()
+            return found
+        } catch {
+            graph.truncate(to: mark)
+            throw error
+        }
+    }
+
+    /// The context of the first step, whose parents follow it. Every value it adds belongs to the result.
+    private mutating func named(_ steps: [Step], outer: SMImported?) throws -> SMContext {
         var node = outer?.node
         var module = outer?.module
         var isPrivate = outer?.suffix == "MXX"
@@ -193,6 +209,8 @@ struct SMResolver {
             let value = try evaluate(try requiredDirect(address + 8), level: level)
             guard value.declined == nil, let item = value.item else { throw refused }
             if case .parameter(0, 0) = graph[item.node].kind {
+                // What follows is kept for other names.
+                graph.truncate(to: value.mark)
                 guard let layout else { throw refused }
                 var found: [Int] = []
                 for index in 0..<layout.requirementCount {
@@ -213,7 +231,7 @@ struct SMResolver {
                 extensionGroups[address] = .some(nil)
                 return found[0]
             }
-            guard item.cls == .nominal else { throw refused }
+            guard item.cls == .nominal else { graph.truncate(to: value.mark); throw refused }
             var groups: [Int] = []
             var current = item.node
             var chain: [Int] = []
@@ -245,7 +263,8 @@ struct SMResolver {
                 default: break
                 }
             }
-            return replacement[item.node] ?? item.node
+            // The arguments are not needed any more.
+            return graph.compact(from: value.mark, keeping: replacement[item.node] ?? item.node)
         } catch is SMDeclined {
             throw refused
         }

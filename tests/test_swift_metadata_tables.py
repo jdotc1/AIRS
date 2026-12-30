@@ -2,7 +2,11 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import struct
+import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,10 +56,14 @@ class TableTests(unittest.TestCase):
         self.assertEqual(len(layouts), len(names))
         for index, (entry, layout) in enumerate(zip(names, layouts)):
             with self.subTest(index, mangled=entry.get('mangled')):
-                for key in ('text', 'declined'):
+                for key in ('text', 'declined', 'mangled'):
                     self.assertEqual(layout['type'].get(key), entry.get(key))
-                if 'mangled' in entry and 'bytes' not in entry:
-                    self.assertEqual(layout['type'].get('mangled'), entry['mangled'])
+                found = layout['type'].get('references', [])
+                for reference in found:
+                    local = (reference.get('form') == 'direct'
+                             and reference.get('declined') not in ('misalignedAddress', 'unmappedAddress'))
+                    self.assertEqual(reference.pop('address', None) is not None, local)
+                self.assertEqual(found, entry.get('found', []))
 
     def test_cases_worked_out_by_hand(self):
         for table in E.CASES:
@@ -72,6 +80,25 @@ class TableTests(unittest.TestCase):
                     found = json.loads(document)
                     for pointer, value in case['values']:
                         self.assertEqual(value_at(found, pointer), value, pointer)
+
+    def test_generators_give_the_committed_files(self):
+        """The scripts that need no tool, in a folder that holds only what they read."""
+        scripts = ('names.py', 'cases_records.py', 'cases_image.py')
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / 'images').mkdir()
+            for name in ('image_builder.py', *scripts):
+                shutil.copy(FIXTURES / name, folder)
+            shutil.copy(FIXTURES / 'images/kinds-onone.macho', folder / 'images')
+            for script in scripts:
+                subprocess.run([sys.executable, '-B', script], cwd=folder, check=True, capture_output=True)
+            tables = {'names.json', *(table + '.json' for table in E.CASES)}
+            self.assertEqual({path.name for path in folder.glob('*.json')}, tables)
+            assembled = {path.stem for path in (folder / 'images').iterdir()} - {'kinds-onone'}
+            self.assertEqual(assembled, set(DIGESTS['images']) - set(COMPILED))
+            for path in [*tables, *(f'images/{name}.macho' for name in assembled)]:
+                with self.subTest(path):
+                    self.assertEqual((folder / path).read_bytes(), (FIXTURES / path).read_bytes())
 
     def test_changed_copies(self):
         self.assertEqual(len(DIGESTS['changed']), 1000)

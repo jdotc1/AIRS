@@ -36,8 +36,8 @@ reader must decline.
 Where more than one check fails, the one stated first gives the reason.
 
 All integers are little-endian. Addresses, lengths and counts are computed as mathematical integers:
-an address below 0, or an address or end of a range above 2^64 − 1, is `unmappedAddress`. No value
-wraps.
+an address below 0, or an address or end of a range above 2^64 − 1, is `unmappedAddress`. So the last
+byte of the address space is never mapped. No value wraps.
 
 ## 2. Image
 
@@ -56,7 +56,7 @@ one code and no document. The checks run in this order:
    size above the memory size; two segments of nonzero memory size that overlap; not exactly one
    segment with file offset 0 and a nonzero file size; a section that §3 reads, or the
    `__objc_imageinfo` used below, whose address range does not lie inside the file-backed part of
-   its segment, also when it is empty.
+   its segment, also when it is empty, or ends above 2^64 − 1.
 7. `encryptedImage`: an `LC_ENCRYPTION_INFO_64` with a nonzero encryption identifier.
 
 | Command | Number | Fixed part |
@@ -131,8 +131,9 @@ reader works, because each is a property of the document it would write:
   contains it, keys not included.
 
 A reader may also refuse with `workLimit` when the bytes it has scanned, the items it has pushed
-(§8.3) and the bytes of text it has produced add up to more than 2^30. That is a guard for hostile
-input, not a result; no fixture reaches it.
+(§8.3), 16 for each value it has made for them and the bytes of text it has produced add up to more
+than 2^30, or when it holds more than 2^22 such values or items at one time. That is a guard for
+hostile input, not a result; no fixture reaches it.
 
 ## 4. Pointers
 
@@ -198,7 +199,9 @@ A mangled name is scanned from its first byte. The first failure from the left i
 - `0x21`–`0x7e` is a character.
 - Any other byte is `invalidMangledByte`; a byte that is not mapped is `unmappedAddress`. A name may
   go on in the next segment.
-- More than 65,536 bytes before the end, references and padding included, is `mangledNameLimit`.
+- A name has at most 65,536 bytes before its end, references and padding included. After that many
+  only the zero byte may follow: any other byte there, or a reference that would go past them, is
+  `mangledNameLimit`, whatever else is wrong with it.
 
 `mangled` is the spelling the compiler uses for its own private symbols: the characters as they are,
 each reference as five underscores. `Kinds.Point?` is `_____Sg` with one reference. A leading `$s`
@@ -938,17 +941,19 @@ part failed, only the first one that failed is named.
 
 ## 13. Checks
 
-1. **Toolchain truth.** Every fixture is built from owned source and stripped. The compiler's symbol
-   names in an unstripped twin, its IR and its syntax tree, `dyld_info` and `swift-demangle` say
-   what must be found at each address, without a metadata reader. The document must hold every
-   expected item, no other, and no declined value beyond those the expectation explains.
-2. **Two readers.** The document of the reference reader is committed for each fixture, after it has
-   passed check 1. Both readers must reproduce its bytes.
+1. **Toolchain truth.** Each compiled fixture is built from owned source and stripped. The
+   compiler's symbol names in an unstripped twin, its IR and its syntax tree, `dyld_info` and
+   `swift-demangle` say what must be found at each address, without a metadata reader. The document
+   must hold every expected item, no other, and no declined value beyond those the expectation
+   explains. The assembled images of checks 3 and 4 have no such source.
+2. **Two readers.** The document of the reference reader is committed for each compiled fixture,
+   after it has passed check 1. Both readers must reproduce its bytes.
 3. **Mangled names.** A committed table of names, with their references, holds the text
    `swift-demangle` gives for the equivalent complete name, or the reason for which this contract
-   declines it.
-4. **Cases and changed copies.** Two committed tables of cases change single bytes of assembled
-   images (wrong counts, flags and pointers, loops, limits, names that grow) and list the values that
+   declines it. 23 texts have no such name and rest on this contract alone: 22 hold a symbol in
+   guillemets (§8.6), and one is a type of depth 512, which the tool does not print.
+4. **Cases and changed copies.** Two committed tables of cases change some bytes of an assembled
+   image (wrong counts, flags and pointers, loops, limits, names that grow) and list the values that
    this contract calls for, worked out by hand. A third table holds the digest of the reference
    reader's document, or its refusal code, for each case and for 1,000 copies of the images with one
    changed word. Both readers must reproduce it.

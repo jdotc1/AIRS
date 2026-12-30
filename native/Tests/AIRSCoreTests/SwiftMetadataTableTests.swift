@@ -148,6 +148,28 @@ final class SwiftMetadataTableTests: XCTestCase {
     }
 
     /// Symbol, string and indirect symbol tables can hold anything without changing a value.
+    /// A value is dropped with the name it was made for, so a reader holds few of them at any size of image.
+    func testFewValuesAreHeld() throws {
+        func held(_ bytes: [UInt8]) throws -> Int {
+            var reading = SMReading(try SMImage(bytes))
+            _ = try reading.document()
+            return reading.resolver.graph.count
+        }
+        for name in SwiftMetadataFixtures.names + ["names"] {
+            XCTAssertLessThan(try held(SwiftMetadataFixtures.image(name)), 256, name)
+        }
+        // An extension whose extended type is 65,536 operators, each of which makes a value.
+        let table = try decoded(CaseTable.self, "cases-image.json").cases
+        let entry = try XCTUnwrap(table.first { $0.name == "extension-of-long-name" })
+        var bytes = Self.changed(try SwiftMetadataFixtures.image(entry.image), entry.edits ?? [])
+        let letter = UInt8(ascii: "a")
+        let start = try XCTUnwrap(bytes.firstRange(of: [UInt8](repeating: letter, count: 100))).lowerBound
+        let end = try XCTUnwrap(bytes[start...].firstIndex { $0 != letter })
+        XCTAssertGreaterThan(end - start, 65_536)
+        bytes.replaceSubrange(start..<end, with: repeatElement(UInt8(ascii: "y"), count: end - start))
+        XCTAssertLessThan(try held(bytes), 256)
+    }
+
     func testSymbolsAreNotRead() throws {
         for name in SwiftMetadataFixtures.names {
             var bytes = try SwiftMetadataFixtures.image(name)

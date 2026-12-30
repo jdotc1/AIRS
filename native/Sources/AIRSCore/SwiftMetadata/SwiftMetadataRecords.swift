@@ -9,7 +9,7 @@ extension SMReading {
         guard value & 2 == 0 else { throw SMDeclined("protocolRecordBit") }
         var address = try SMImage.add(record, Int(value & ~3))
         if value & 1 != 0 {
-            guard case .local(let target) = try resolver.pointers.resolve(address) else {
+            guard case .local(let target) = try resolver.resolve(address) else {
                 throw SMDeclined("importedProtocolRecord")
             }
             address = target
@@ -171,7 +171,7 @@ extension SMReading {
                 record.name = "__C." + name
                 return record
             }
-            if kind == 1 { target = try resolver.pointers.resolve(address) }
+            if kind == 1 { target = try resolver.resolve(address) }
             return try resolver.reference(target, form: kind == 1 ? "indirect" : "direct",
                                           position: .typeDescriptor, level: 0).record
         } catch let failure as SMDeclined {

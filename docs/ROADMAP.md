@@ -339,7 +339,7 @@ conformances. It gives no verdict, is not a profile, and changes no audit result
 1. Done: the reader. One ARM64 slice gives one `airs.swift-metadata` document, from the
    core module and from the command line
    ([contract](swift/SWIFT_RUNTIME_METADATA_CONTRACT.md),
-   [command](ENTITLEMENT_CLI.md)). The compiler's own output says what each owned
+   [command](ENTITLEMENT_CLI.md)). The compiler's own output says what each compiled
    fixture must hold, and a second reader, written from the contract alone, gives the
    same bytes for every fixture, every hand-made case and 1,000 changed copies.
 2. The application: a page that shows the types as declarations, with what could not be

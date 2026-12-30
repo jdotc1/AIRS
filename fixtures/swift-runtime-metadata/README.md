@@ -44,15 +44,17 @@ than the other three. A few cases need a reader to build a document of up to 2,0
 
 `names.json` is the committed table of mangled names (check 3 of the reader contract). Record i
 of `__swift5_builtin` in `images/names.macho` points to the name of entry i, so a reader's
-`builtinLayouts[i].type` must match the entry: `mangled`, `text` or `declined`, and the
-references. `names.py` holds the list and writes both files without any tool. `python3 names.py
---check`, which needs Xcode, has `swift-demangle` confirm the text of every entry that has an
-`official` name; declined entries and names written in guillemets rest on the contract alone.
-In an entry, `bytes` gives the stored name where `mangled` and `references` do not. With
-`references`, its reference words are zero in the table and filled in the image; without, they
-are literal. Names start at multiples of 4. An entry with neither `mangled` nor `bytes` has a
-type word of zero (`nullReference`) or one that points past the image (`unmappedAddress`). A
-`control` reference points to a module context. `names.macho` is not listed in `manifest.json`.
+`builtinLayouts[i].type` must match the entry: `mangled`, `text` or `declined`, and in `found`
+its `references`, without the address of a local target. `names.py` holds the list and writes both
+files without any tool. `python3 names.py --check`, which needs Xcode, has `swift-demangle` confirm
+the text of every entry that has an `official` name, and the names of the referents. The contract
+alone stands behind the declined entries, the names written in guillemets and one text of 511 nested
+optionals, which the tool does not print. In an entry, `bytes` gives the stored name where `mangled`
+and `references` do not. With `references`, which say what the image's writer points each word to,
+the reference words are zero in the table and filled in the image; without, they are literal. Names
+start at multiples of 4. An entry with neither `mangled` nor `bytes` has a type word of zero
+(`nullReference`) or one that points past the image (`unmappedAddress`). A `control` reference points
+to a module context. `names.macho` is not listed in `manifest.json`.
 
 `expected/NAME.json` is the document that `scripts/swift_metadata_reference.py` gives for each
 compiled image, and `digests.json` holds the SHA-256 of the document, or the refusal code, for

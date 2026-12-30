@@ -83,6 +83,8 @@ class Segment:
     def __init__(self, name, address, size, offset, filesize):
         self.name, self.address, self.size = name, address, size
         self.offset, self.filesize = offset, filesize
+        # The bytes that an address can reach: a range that ends above 2^64 - 1 is not mapped.
+        self.mapped = min(filesize, max(0, U64_END - 1 - address))
         self.sections: list[tuple[bytes, int, int]] = []
 
 
@@ -178,17 +180,15 @@ class Image:
                 if name == b'__objc_imageinfo' and self.image_info is None:
                     self.image_info = (address, size)
                     used = True
-                if used and not (segment.address <= address
+                if used and not (segment.address <= address and address + size < U64_END
                                  and address + size <= segment.address + segment.filesize):
                     raise Refusal('malformedSegment')
 
     def segment_of(self, address: int, size: int):
         """The segment whose file-backed part holds the range, or None."""
-        if address < 0 or address + size >= U64_END:
-            return None
         for segment in self.segments:
-            if segment.address <= address and address + size <= segment.address + segment.filesize \
-                    and address < segment.address + segment.filesize:
+            end = segment.address + segment.mapped
+            if segment.address <= address < end and address + size <= end:
                 return None if segment.name == b'__LINKEDIT' else segment
         return None
 
@@ -322,7 +322,7 @@ class Fixups:
         reached = self.chains.get(key)
         if reached is None:
             reached = self.chains[key] = set()
-            position, end = page * 0x4000 + start, min((page + 1) * 0x4000, segment.filesize)
+            position, end = page * 0x4000 + start, min((page + 1) * 0x4000, segment.mapped)
             while position + 8 <= end:
                 reached.add(position)
                 value = int.from_bytes(self.image.read(segment.address + position, 8), 'little')
@@ -1345,7 +1345,7 @@ class Reader:
         if segment is None:
             raise Declined('unmappedAddress')
         start = segment.offset + address - segment.address
-        limit = min(start + C_STRING_LIMIT + 1, segment.offset + segment.filesize)
+        limit = min(start + C_STRING_LIMIT + 1, segment.offset + segment.mapped)
         end = image.data.find(b'\0', start, limit)
         self.work((end if end >= 0 else limit) - start + 1)
         if end < 0:
@@ -1364,7 +1364,7 @@ class Reader:
         code, references = [], []
         segment, at = None, address
         while True:
-            if segment is None or not segment.address <= at < segment.address + segment.filesize:
+            if segment is None or not segment.address <= at < segment.address + segment.mapped:
                 segment = image.segment_of(at, 1)
                 if segment is None:
                     raise Declined('unmappedAddress')

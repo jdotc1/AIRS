@@ -258,28 +258,26 @@ class Module:
         """The symbol a constant that is one pointer holds."""
         if name in self.definitions and self.definitions[name].startswith("ptr "):
             _, value, _ = self.constant(name)
-            if value[0] == "auth":
-                value = value[1]
+            value = self.unsigned(value[1] if value[0] == "auth" else value)
             if value[0] == "symbol":
-                return self.signed(value[1])
+                return value[1]
         return None
 
-    def signed(self, name: str) -> str:
-        """The symbol that an arm64e signing constant wraps."""
-        if name.endswith(".ptrauth") and name in self.definitions:
-            _, value, _ = self.constant(name)
-            return value[1][0][1][1]
-        return name
+    def unsigned(self, value):
+        """What an arm64e signing constant wraps: a symbol, or a place inside one."""
+        if value[0] == "symbol" and value[1].endswith(".ptrauth") and value[1] in self.definitions:
+            return self.constant(value[1])[1][1][0][1]
+        return value
 
     def target(self, value) -> tuple[str, int]:
         """(symbol, string or pointer slot; bytes past it) of a reference."""
-        past = 0
+        value, past = self.unsigned(value), 0
         if value[0] == "element":
             past = self.offset(value[2], value[3])
             value = value[1]
         if value[0] != "symbol":
             raise TruthError(f"IR reference target not understood: {value[0]}")
-        name = self.signed(value[1])
+        name = value[1]
         if (held := self.slot_of(name)) is not None:
             text = f"*{held}"
         elif (string := self.text_of(name)) is not None:

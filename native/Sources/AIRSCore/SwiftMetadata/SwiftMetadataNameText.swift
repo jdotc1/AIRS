@@ -1,7 +1,7 @@
 import Foundation
 
-/// A value and the pieces of its text. Children are made before their owners, so length, simplicity and
-/// text never need recursion along the depth of a value.
+/// A value and what its text needs. Children are made before their owners, so length, simplicity and text
+/// never need recursion along the depth of a value.
 struct SMNode {
     enum Kind {
         /// An identifier or module; `length` may exceed the retained text.
@@ -29,34 +29,85 @@ struct SMNode {
         case metatype(Int)
         case existentialMetatype(Int)
         case modifier(String, Int)
-        case function(prefix: String, isolation: String, actor: Int?, sendable: Bool, parameters: Int?,
-                      isAsync: Bool, throwing: Bool, thrown: Int?, sending: Bool, result: Int?)
+        /// Stored apart, so that the many other values stay small.
+        indirect case function(prefix: String, isolation: String, actor: Int?, sendable: Bool, parameters: Int?,
+                               isAsync: Bool, throwing: Bool, thrown: Int?, sending: Bool, result: Int?)
         case opaqueResult(opaque: Int, index: Int, arguments: [Int])
         /// Conformances are parsed and dropped.
         case dropped
     }
-    enum Part { case text(String, Int), child(Int) }
+    /// `rest` is a child without its first piece.
+    enum Part { case text(String, Int), child(Int), rest(Int) }
     let kind: Kind
-    let parts: [Part]
     let length: Int
     let simple: Bool
+    /// A context that has generic arguments at any level.
+    let bound: Bool
 }
 
 struct SMGraph {
     static let textLimit = 262_144
+    /// Values or items held at one time. Only what later names need is kept, so real images stay far below.
+    static let limit = 1 << 22
     private(set) var nodes: [SMNode] = []
 
     subscript(_ index: Int) -> SMNode { nodes[index] }
     var count: Int { nodes.count }
     mutating func truncate(to count: Int) { nodes.removeLast(nodes.count - count) }
 
+    func requireRoom() throws {
+        if nodes.count > Self.limit { throw SwiftMetadataRefusal(code: "workLimit") }
+    }
+
+    /// Drops everything made since `mark` except `root` and what it is made of, and returns where `root` is now.
+    mutating func compact(from mark: Int, keeping root: Int) -> Int {
+        guard root >= mark else { truncate(to: mark); return root }
+        // The new place of each value, counted from `mark`. An owner always comes after its children.
+        var places = [Int?](repeating: nil, count: root - mark + 1)
+        places[root - mark] = root
+        for index in stride(from: root, through: mark, by: -1) where places[index - mark] != nil {
+            for child in Self.children(nodes[index].kind) where child >= mark { places[child - mark] = child }
+        }
+        var next = mark
+        for index in mark...root where places[index - mark] != nil {
+            let node = nodes[index]
+            nodes[next] = .init(kind: Self.map(node.kind) { $0 < mark ? $0 : places[$0 - mark] ?? $0 },
+                                length: node.length, simple: node.simple, bound: node.bound)
+            places[index - mark] = next
+            next += 1
+        }
+        truncate(to: next)
+        return next - 1
+    }
+
     mutating func word(_ text: String) -> Int { add(.word(text, length: text.utf8.count)) }
 
     mutating func add(_ kind: SMNode.Kind) -> Int {
-        var parts: [SMNode.Part] = []
+        var length = 0
+        let simple = spell(kind) { part in
+            let size: Int = switch part {
+            case .text(_, let size): size
+            case .child(let index): nodes[index].length
+            case .rest(let index): nodes[index].length - Self.builtin.utf8.count
+            }
+            length = min(1 << 40, length + min(size, 1 << 40))
+        }
+        let bound = switch kind {
+        case .nominal(let parent, _, _, let arguments, let bound): bound || !arguments.isEmpty || nodes[parent].bound
+        case .symbolNamed(_, let arguments): !arguments.isEmpty
+        case .protocolType(let parent, _, _): nodes[parent].bound
+        case .extensionContext(_, let type): nodes[type].bound
+        default: false
+        }
+        nodes.append(.init(kind: kind, length: length, simple: simple, bound: bound))
+        return nodes.count - 1
+    }
+
+    /// Gives the pieces of a value's text in order. The result says that a suffix needs no parentheses.
+    private func spell(_ kind: SMNode.Kind, _ piece: (SMNode.Part) -> Void) -> Bool {
         var simple = false
-        func lit(_ value: String) { parts.append(.text(value, value.utf8.count)) }
-        func child(_ index: Int) { parts.append(.child(index)) }
+        func lit(_ value: String) { piece(.text(value, value.utf8.count)) }
+        func child(_ index: Int) { piece(.child(index)) }
         func list(_ items: [Int], _ separator: String) {
             for (position, item) in items.enumerated() { if position > 0 { lit(separator) }; child(item) }
         }
@@ -64,7 +115,7 @@ struct SMGraph {
             if nodes[index].simple { child(index) } else { lit("("); child(index); lit(")") }
         }
         switch kind {
-        case .word(let text, let length): parts.append(.text(text, length))
+        case .word(let text, let length): piece(.text(text, length))
         case .nominal(let parent, let name, let length, let arguments, _):
             simple = true
             let sugar = swiftType(parent)
@@ -75,7 +126,7 @@ struct SMGraph {
             } else if sugar && name == "Dictionary" && arguments.count == 2 {
                 lit("["); child(arguments[0]); lit(" : "); child(arguments[1]); lit("]")
             } else {
-                child(parent); lit("."); parts.append(.text(name, length))
+                child(parent); lit("."); piece(.text(name, length))
                 if !arguments.isEmpty { lit("<"); list(arguments, ", "); lit(">") }
             }
         case .symbolNamed(let text, let arguments):
@@ -83,7 +134,7 @@ struct SMGraph {
             lit(text)
             if !arguments.isEmpty { lit("<"); list(arguments, ", "); lit(">") }
         case .protocolType(let parent, let name, let length):
-            child(parent); lit("."); parts.append(.text(name, length))
+            child(parent); lit("."); piece(.text(name, length))
         case .extensionContext(let module, let type):
             lit("(extension in "); child(module); lit("):"); child(type)
         case .opaque(let parent, let symbol):
@@ -111,14 +162,10 @@ struct SMGraph {
         case .pack(let items): simple = true; lit("Pack{"); list(items, ", "); lit("}")
         case .expansion(let pattern): lit("repeat "); child(pattern)
         case .integer(let value): simple = true; lit(String(value))
-        case .builtin(let name): simple = true; lit("Builtin."); lit(name)
+        case .builtin(let name): simple = true; lit(Self.builtin); lit(name)
         case .builtinVector(let count, let element):
-            simple = true
-            lit("Builtin.Vec\(count)x")
-            // The element is written without its `Builtin.` prefix.
-            var inner = element
-            while case .builtinVector(let innerCount, let next) = nodes[inner].kind { lit("Vec\(innerCount)x"); inner = next }
-            if case .builtin(let name) = nodes[inner].kind { lit(name) }
+            // The element is one of these two kinds, and is written without its prefix.
+            simple = true; lit(Self.builtin); lit("Vec\(count)x"); piece(.rest(element))
         case .builtinArray(let count, let element):
             simple = true
             lit("Builtin.FixedArray<"); child(count); lit(", "); child(element); lit(">")
@@ -162,20 +209,13 @@ struct SMGraph {
             if !arguments.isEmpty { lit("<"); list(arguments, ", "); lit(">") }
         case .dropped: break
         }
-        var length = 0
-        for part in parts {
-            let size: Int = switch part {
-            case .text(_, let size): size
-            case .child(let index): nodes[index].length
-            }
-            length = min(1 << 40, length + min(size, 1 << 40))
-        }
-        nodes.append(.init(kind: kind, parts: parts, length: length, simple: simple))
-        return nodes.count - 1
+        return simple
     }
 
+    private static let builtin = "Builtin."
+
     private func swiftType(_ parent: Int) -> Bool {
-        if case .word(let name, _) = nodes[parent].kind { return name.utf8.elementsEqual("Swift".utf8) }
+        if case .word(let name, _) = nodes[parent].kind { return name == "Swift" }
         return false
     }
 
@@ -192,11 +232,15 @@ struct SMGraph {
         var result: [UInt8] = []
         result.reserveCapacity(nodes[root].length)
         var stack: [SMNode.Part] = [.child(root)]
+        var parts: [SMNode.Part] = []
         while let part = stack.popLast() {
+            parts.removeAll(keepingCapacity: true)
             switch part {
             case .text(let value, _): result.append(contentsOf: value.utf8)
-            case .child(let index): stack.append(contentsOf: nodes[index].parts.reversed())
+            case .child(let index), .rest(let index): _ = spell(nodes[index].kind) { parts.append($0) }
             }
+            if case .rest = part { parts.removeFirst() }
+            stack.append(contentsOf: parts.reversed())
         }
         return String(decoding: result, as: UTF8.self)
     }
@@ -255,9 +299,11 @@ struct SMGraph {
     }
 
     /// The value with each parameter of depth 0 replaced by the argument of its index.
-    mutating func substituting(_ root: Int, _ arguments: [Int]) -> Int {
+    mutating func substituting(_ root: Int, _ arguments: [Int], _ work: inout SMWork) throws -> Int {
         var replacement: [Int: Int] = [:]
-        for index in reachable(root) {
+        let values = reachable(root)
+        try work.add(values: values.count)
+        for index in values {
             if case .parameter(0, let position) = nodes[index].kind, position >= 0, position < arguments.count {
                 replacement[index] = arguments[position]
             } else if Self.children(nodes[index].kind).contains(where: { replacement[$0] != nil }) {

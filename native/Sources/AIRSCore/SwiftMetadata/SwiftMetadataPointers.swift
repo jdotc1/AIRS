@@ -15,7 +15,8 @@ struct SMPointers {
     private var headerFailure: String?
     /// Per segment record offsets; nil when the per-image table is unusable.
     private var table: [Int]?
-    private var pages: [Int: [Int: Set<Int>]] = [:]
+    /// Per segment and page, one bit for each byte offset that the chain reaches.
+    private var pages: [Int: [Int: [UInt64]]] = [:]
     let encoding: String
     private(set) var formats: [Int] = []
     private(set) var importsFormat: Int?
@@ -56,12 +57,11 @@ struct SMPointers {
         return .init(data: offset, size: size, starts: starts, imports: imports, symbols: symbols, count: count, format: format)
     }
 
-    mutating func resolve(_ slot: UInt64) throws -> SMSlotTarget {
+    mutating func resolve(_ slot: UInt64, _ work: inout SMWork) throws -> SMSlotTarget {
         try image.requireRecord(slot, 8)
         if let headerFailure { throw SMDeclined(headerFailure) }
         guard let header, let table else { throw SMDeclined("fixupSegment") }
-        guard let index = image.segments.firstIndex(where: { slot >= $0.address && slot - $0.address < $0.fileSize })
-        else { throw SMDeclined("unmappedAddress") }
+        guard let index = image.segmentIndex(slot) else { throw SMDeclined("unmappedAddress") }
         let segment = image.segments[index]
         guard index < table.count, table[index] != 0 else { throw SMDeclined("slotNotAFixup") }
         let record = header.starts + table[index]
@@ -81,18 +81,20 @@ struct SMPointers {
         if pages[index]?[page] == nil {
             pages[index, default: [:]][page] = chain(segment, page: page, start: start, format: format)
         }
-        guard pages[index]?[page]?.contains(inPage) == true else { throw SMDeclined("slotNotAFixup") }
-        return try decode(image.quad(slot), format: format, header: header)
+        guard let reached = pages[index]?[page], reached[inPage / 64] >> UInt64(inPage % 64) & 1 != 0 else {
+            throw SMDeclined("slotNotAFixup")
+        }
+        return try decode(image.quad(slot), format: format, header: header, &work)
     }
 
-    private func chain(_ segment: SMSegment, page: Int, start: Int, format: Int) -> Set<Int> {
-        var reached = Set<Int>()
+    private func chain(_ segment: SMSegment, page: Int, start: Int, format: Int) -> [UInt64] {
+        var reached = [UInt64](repeating: 0, count: 0x4000 / 64)
         var position = start
         let first = UInt64(page) * 0x4000
         while position <= 0x4000 - 8 {
             let at = first + UInt64(position)
-            guard at <= segment.fileSize, segment.fileSize - at >= 8 else { break }
-            reached.insert(position)
+            guard at <= segment.mappedSize, segment.mappedSize - at >= 8 else { break }
+            reached[position / 64] |= 1 << UInt64(position % 64)
             let value = image.u64(file: segment.fileOffset + Int(at))
             let next = format == 12 ? Int(value >> 51 & 0x7ff) * 8 : Int(value >> 51 & 0xfff) * 4
             if next == 0 { break }
@@ -101,7 +103,7 @@ struct SMPointers {
         return reached
     }
 
-    private func decode(_ value: UInt64, format: Int, header: Header) throws -> SMSlotTarget {
+    private func decode(_ value: UInt64, format: Int, header: Header, _ work: inout SMWork) throws -> SMSlotTarget {
         let authenticated = format == 12 && value >> 63 != 0
         let bind = format == 12 ? value >> 62 & 1 != 0 : value >> 63 != 0
         if !bind {
@@ -143,12 +145,7 @@ struct SMPointers {
         }
         let room = header.size - header.symbols
         guard nameOffset < room else { throw SMDeclined("importName") }
-        let start = header.data + header.symbols + nameOffset
-        let limit = min(room - nameOffset, 65_537)
-        var length = 0
-        while length < limit, image.bytes[start + length] != 0 { length += 1 }
-        guard length < limit,
-              var name = String(validating: image.bytes[start..<(start + length)], as: UTF8.self)
+        guard var name = try image.text(file: header.data + header.symbols + nameOffset, room: room - nameOffset, &work)
         else { throw SMDeclined("importName") }
         if name.utf8.first == UInt8(ascii: "_") { name = String(decoding: name.utf8.dropFirst(), as: UTF8.self) }
         guard !name.isEmpty else { throw SMDeclined("importName") }

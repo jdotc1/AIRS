@@ -17,6 +17,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -1099,10 +1100,80 @@ no(GROWTH + "Z", "unsupportedOperator:Z", why="a name that does not parse has no
 no(f"4Main121{ELEMENT}V_A2047CtSgSi", MALFORMED, why="a name that does not parse has no text")
 
 
+# ------------------------------------------------------------ what the document says of a reference
+
+# Names of referents: of an imported symbol, of an Objective-C protocol record and of a shape's type.
+# A symbol with a good suffix that is not here is written in guillemets.
+NAMES = {
+    "$s4Main1GVMn": "Main.G", "$s4Main1PMp": "Main.P", "$s4Main1QMp": "Main.Q", "$s4Main1SVMn": "Main.S",
+    "$s4Main3Foo33_0123456789ABCDEF0123456789ABCDEFLLVMn": "Main.Foo",
+    "$s4Main4BaseCMn": "Main.Base", "$s4Main5OuterV5InnerVMn": "Main.Outer.Inner",
+    "$sSHMp": "Swift.Hashable", "$sSiMn": "Swift.Int", "$sSo8NSStringCMn": "__C.NSString",
+    "$sSo9NSRunLoopC10FoundationE16SchedulerOptionsVMn": "(extension in Foundation):__C.NSRunLoop.SchedulerOptions",
+    "$ss5ErrorMp": "Swift.Error",
+}
+RECORDS = {"4Main2OP_p": "Main.OP", "SH_p": "Swift.Hashable", "So16NSWindowDelegate_p": "__C.NSWindowDelegate",
+           "So9NSCopying_p": "__C.NSCopying"}
+SHAPES = {
+    "3Inv3Tok_pRi_s_XP": "any Inv.Tok<Self: ~Swift.Copyable>",
+    "4Main6Source_px7ElementAaBPRts_XP": "any Main.Source<Self.Main.Source.Element == A>",
+    "4Main6Source_px7ElementAaBPRts_XPXp": "any Main.Source<Self.Main.Source.Element == A>.Type",
+    "ypRi_s_XP": "any Any<Self: ~Swift.Copyable>",
+    "ypq_xRS_XP": "any Any<A == B>", "ypxq_RS_XP": "any Any<B == A>",
+}
+SYMBOL_KINDS = {"Mn": "nominal", "Mp": "protocol", "MQ": "opaqueType", "MXM": "module", "MXE": "extension",
+                "MXX": "anonymous"}
+CONTROL_KINDS = {0x01: {"form": "direct"}, 0x02: {"form": "indirect"}, 0x09: {"form": "direct", "kind": "accessor"},
+                 0x0A: {"form": "direct", "kind": "existentialShape"}, 0x0B: {"form": "direct", "kind": "existentialShape"},
+                 0x0C: {"form": "direct", "kind": "objcProtocol"}}
+
+
+def referent(reference, reason: str) -> dict:
+    """One reference of the document. `reason` is the entry's own, where a reference gave it."""
+    if isinstance(reference, str):
+        found = {"form": "indirect", "symbol": reference}
+        suffix = next((s for s in SUFFIXES if reference.startswith("$s") and reference.endswith(s)), None)
+        if suffix:
+            found["kind"] = SYMBOL_KINDS[suffix]
+        if suffix not in ("Mn", "Mp", "MQ"):
+            return {**found, "declined": "importedSymbolKind"}
+        if suffix == "MQ":
+            return {**found, "name": f"<<opaque return type of {reference}>>"}
+        return {**found, "name": NAMES.get(reference, f"\u00ab{reference}\u00bb")}
+    if "control" in reference:
+        number = reference["control"]
+        declined = {0x01: "contextKind:0", 0x02: "slotNotAFixup", 0x09: None, 0x0A: "existentialShape"}
+        found = dict(CONTROL_KINDS.get(number, {}))
+        if number == 0x01:
+            found["kind"] = "module"
+        why = declined.get(number, f"symbolicReference:{number}")
+        return {**found, "declined": why} if why else found
+    if "objcProtocol" in reference:
+        found, why = CONTROL_KINDS[0x0C], "objcProtocolReference"
+        name = RECORDS.get(reference["objcProtocol"])
+    else:
+        found, why = CONTROL_KINDS[0x0B], "existentialShape"
+        name = SHAPES.get(reference["shape"]["type"])
+    return {**found, "declined": why} if reason == why else {**found, "name": name}
+
+
+def referents(entry: dict) -> list[dict]:
+    """The references of the document for one entry, without the address of a local target."""
+    declined = entry.get("declined", "")
+    reason = declined.removeprefix("reference:") if declined.startswith("reference:") else ""
+    if "references" in entry:
+        return [referent(reference, reason) for reference in entry["references"]]
+    if entry.get("mangled") == WRITTEN:  # one reference word given by its bytes
+        control = CONTROL_KINDS.get(bytes.fromhex(entry["bytes"])[0], {})
+        return [{"declined": reason} if reason == "nullReference" else {**control, "declined": reason}]
+    return []
+
+
 # ------------------------------------------------------------ the two files
 
 def table() -> str:
-    lines = ",\n".join(json.dumps(entry, sort_keys=True, separators=(",", ":")) for entry in ENTRIES)
+    entries = [{**entry, "found": referents(entry)} if referents(entry) else entry for entry in ENTRIES]
+    lines = ",\n".join(json.dumps(entry, sort_keys=True, separators=(",", ":")) for entry in entries)
     return f'{{"kind":{json.dumps(KIND)},"names":[\n{lines}\n],"schemaVersion":1}}\n'
 
 
@@ -1178,6 +1249,11 @@ def image() -> bytes:
 
 def check() -> int:
     named = [(index, entry) for index, entry in enumerate(ENTRIES) if "official" in entry]
+    for symbol, name in NAMES.items():
+        described = "protocol" if symbol.endswith("Mp") else "nominal type"
+        named.append((symbol, {"official": symbol, "text": f"{described} descriptor for {name}"}))
+    for name, text in {**RECORDS, **SHAPES}.items():
+        named.append((name, {"official": f"$s{name}D", "text": text}))
     given = "".join(entry["official"] + "\n" for _, entry in named)
     result = subprocess.run(["xcrun", "swift-demangle", "-compact"], input=given, capture_output=True, text=True,
                             encoding="utf-8")
@@ -1190,6 +1266,8 @@ def check() -> int:
         return 1
     for (index, entry), line in zip(named, printed):
         expected = entry.get("officialText", entry.get("text"))
+        if isinstance(index, str):  # the document leaves out the discriminator of a private name
+            line = re.sub(r"\((\w+) in _[0-9A-F]{32}\)", r"\1", line)
         if line == entry["official"] or line != expected:
             print(f"entry {index} not confirmed: {entry['official'][:200]}\n expected {expected[:400]!r}\n"
                   f" printed  {line[:400]!r}", file=sys.stderr)
@@ -1200,8 +1278,9 @@ def check() -> int:
             return 1
     unnamed = sum("text" in entry and "official" not in entry for entry in ENTRIES)
     declined = sum("declined" in entry for entry in ENTRIES)
-    print(f"{len(ENTRIES)} entries: {len(named)} texts confirmed, {declined} declined and "
-          f"{unnamed} texts without an official name, both from the contract alone")
+    confirmed = sum(isinstance(index, int) for index, _ in named)
+    print(f"{len(ENTRIES)} entries: {confirmed} texts and {len(named) - confirmed} names of referents confirmed, "
+          f"{declined} declined and {unnamed} texts without an official name, both from the contract alone")
     print("by group: " + ", ".join(f"{number}: {count}" for number, count in sorted(Counter(GROUPS).items())))
     return 0
 

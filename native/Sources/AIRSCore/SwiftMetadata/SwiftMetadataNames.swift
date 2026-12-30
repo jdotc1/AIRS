@@ -35,6 +35,8 @@ struct SMWork {
         total += min(amount, 1 << 31)
         if total > 1 << 30 { throw SwiftMetadataRefusal(code: "workLimit") }
     }
+    /// Making or walking a value takes as long as scanning many bytes.
+    mutating func add(values: Int) throws { try add(values * 16) }
 }
 
 /// A mangled name as a program for a stack machine.
@@ -46,6 +48,7 @@ struct SMProgram {
     var stack: [SMItem] = []
     var substitutions: [SMItem] = []
     var words: [String] = []
+    private var swiftModule: Int?
 
     init(tokens: [SMToken], references: [SMReferenceItem] = []) {
         self.tokens = tokens
@@ -98,11 +101,18 @@ struct SMProgram {
     }
     mutating func push(_ item: SMItem, substitute: Bool = false) throws {
         if item.depth > 512 { throw SMDeclined("depthLimit") }
+        if stack.count >= SMGraph.limit { throw SwiftMetadataRefusal(code: "workLimit") }
         stack.append(item)
         if substitute { substitutions.append(item) }
     }
     mutating func mark(_ mark: SMItem.Mark, _ graph: inout SMGraph, node: Int? = nil, popped: [SMItem] = []) throws {
         try push(.mark(mark), node ?? graph.add(.dropped), popped)
+    }
+    /// One value for all uses of the module in this name.
+    mutating func swift(_ graph: inout SMGraph) -> Int {
+        let module = swiftModule ?? graph.word("Swift")
+        swiftModule = module
+        return module
     }
     mutating func pop() throws -> SMItem {
         guard let item = stack.popLast() else { throw Self.malformed }
@@ -118,26 +128,12 @@ struct SMProgram {
     }
     mutating func popType() throws -> SMItem { try pop { $0.isType } }
     mutating func popName() throws -> SMItem { try pop { $0.cls == .identifier || $0.cls == .privateName } }
-    func bound(_ node: Int, _ graph: SMGraph) -> Bool {
-        var current = node
-        while true {
-            switch graph[current].kind {
-            case .nominal(let parent, _, _, let arguments, let bound):
-                if bound || !arguments.isEmpty { return true }
-                current = parent
-            case .symbolNamed(_, let arguments): return !arguments.isEmpty
-            case .protocolType(let parent, _, _): current = parent
-            case .extensionContext(_, let type): current = type
-            default: return false
-            }
-        }
-    }
     mutating func popContext(_ graph: inout SMGraph, _ popped: inout [SMItem]) throws -> Int {
         let item = try pop()
         popped.append(item)
         switch item.cls {
         case .identifier, .module, .extensionContext: return item.node
-        case .nominal where !bound(item.node, graph): return item.node
+        case .nominal where !graph[item.node].bound: return item.node
         default: throw Self.malformed
         }
     }

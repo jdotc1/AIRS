@@ -183,7 +183,7 @@ struct SMReading {
         guard value & 3 <= 1 else { throw SMDeclined("typeRecordKind") }
         var address = try SMImage.add(record, Int(value & ~3))
         if value & 3 == 1 {
-            guard case .local(let target) = try resolver.pointers.resolve(address) else {
+            guard case .local(let target) = try resolver.resolve(address) else {
                 throw SMDeclined("importedTypeRecord")
             }
             address = target

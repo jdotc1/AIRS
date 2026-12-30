@@ -37,11 +37,18 @@ struct SMSegment {
     let size: UInt64
     let fileOffset: Int
     let fileSize: UInt64
+    /// The file-backed bytes that an address can reach: a range that ends above 2^64 - 1 is not mapped.
+    var mappedSize: UInt64 { min(fileSize, .max - address) }
 }
 
 struct SMImage {
+    /// The mapped part of one segment, for the search by address.
+    private struct Part { let address: UInt64, size: UInt64, offset: Int, segment: Int, isLinkedit: Bool }
+
     let bytes: [UInt8]
     var segments: [SMSegment] = []
+    /// By address. They never overlap, because whole segments do not.
+    private var parts: [Part] = []
     var sections: [SMSection] = []
     var imageBase: UInt64 = 0
     var fileType: UInt32 = 0
@@ -141,6 +148,11 @@ struct SMImage {
         for (first, second) in zip(occupied, occupied.dropFirst()) where second.address - first.address < first.size {
             throw bad
         }
+        let linkedit = Array("__LINKEDIT".utf8)
+        parts = segments.enumerated().filter { $0.element.mappedSize != 0 }.map { index, segment in
+            Part(address: segment.address, size: segment.mappedSize, offset: segment.fileOffset, segment: index,
+                 isLinkedit: segment.name == linkedit)
+        }.sorted { $0.address < $1.address }
         let bases = segments.filter { $0.fileOffset == 0 && $0.fileSize != 0 }
         guard bases.count == 1 else { throw bad }
         imageBase = bases[0].address
@@ -149,7 +161,8 @@ struct SMImage {
         for section in checked {
             let segment = segments[section.segment]
             guard section.address >= segment.address, section.address - segment.address <= segment.fileSize,
-                  section.size <= segment.fileSize - (section.address - segment.address) else { throw bad }
+                  section.size <= segment.fileSize - (section.address - segment.address),
+                  section.size <= .max - section.address else { throw bad }
         }
     }
 
@@ -171,15 +184,25 @@ struct SMImage {
 
     // MARK: Address access
 
-    /// The file range that backs `address`, to the end of its segment's file-backed part.
-    func region(_ address: UInt64) -> (offset: Int, available: Int)? {
-        for segment in segments where address >= segment.address && address - segment.address < segment.fileSize {
-            if segment.name == Array("__LINKEDIT".utf8) { return nil }
-            let delta = address - segment.address
-            return (segment.fileOffset + Int(delta), Int(segment.fileSize - delta))
+    private func part(_ address: UInt64) -> Part? {
+        var low = 0, high = parts.count
+        while low < high {
+            let middle = (low + high) / 2
+            if parts[middle].address <= address { low = middle + 1 } else { high = middle }
         }
-        return nil
+        guard low > 0, address - parts[low - 1].address < parts[low - 1].size, !parts[low - 1].isLinkedit else { return nil }
+        return parts[low - 1]
     }
+
+    /// The file range that backs `address`, to the end of its segment's mapped part. It is never empty.
+    func region(_ address: UInt64) -> (offset: Int, available: Int)? {
+        guard let part = part(address) else { return nil }
+        let delta = address - part.address
+        return (part.offset + Int(delta), Int(part.size - delta))
+    }
+
+    /// The position among the segment commands of the segment that holds a mapped address.
+    func segmentIndex(_ address: UInt64) -> Int? { part(address)?.segment }
 
     func isMapped(_ address: UInt64, _ count: Int) -> Bool {
         if count == 0 { return true }
@@ -211,14 +234,12 @@ struct SMImage {
     }
     static func add(_ address: UInt64, _ delta: Int) throws -> UInt64 { try add(address, Int64(delta)) }
 
-    /// UTF-8 of at most 65,536 bytes, ended inside the mapped range it starts in.
-    func cString(_ address: UInt64) throws -> String {
-        guard let region = region(address) else { throw SMDeclined("unmappedAddress") }
-        let limit = min(region.available, 65_537)
+    /// UTF-8 of at most 65,536 bytes that a zero byte ends within the next `room` bytes, or nil.
+    func text(file start: Int, room: Int, _ work: inout SMWork) throws -> String? {
+        let limit = min(room, 65_537)
         var length = 0
-        while length < limit, bytes[region.offset + length] != 0 { length += 1 }
-        guard length < limit, let text = String(validating: bytes[region.offset..<(region.offset + length)], as: UTF8.self)
-        else { throw SMDeclined("invalidText") }
-        return text
+        while length < limit, bytes[start + length] != 0 { length += 1 }
+        try work.add(length + 1)
+        return length < limit ? String(validating: bytes[start..<(start + length)], as: UTF8.self) : nil
     }
 }
