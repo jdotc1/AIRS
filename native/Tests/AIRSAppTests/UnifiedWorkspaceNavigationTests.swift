@@ -143,6 +143,12 @@ final class UnifiedWorkspaceNavigationTests: XCTestCase {
         navigation.select(.entitlements, audit: audit, entitlements: entitlements, fileOpen: fileOpen)
         XCTAssertEqual(navigation.page, .entitlements)
         XCTAssertFalse(navigation.showsSwiftFlow)
+        // The other Swift page is left the same way.
+        navigation.select(.swiftTypes, audit: audit, entitlements: entitlements, fileOpen: fileOpen)
+        XCTAssertEqual(navigation.destination(audit: audit, entitlements: entitlements), .swiftTypes)
+        XCTAssertEqual(AIRSDestination.swiftTypes.title, "Swift Types")
+        navigation.performAudit {}
+        XCTAssertEqual(navigation.page, .unwind)
     }
 
 }
