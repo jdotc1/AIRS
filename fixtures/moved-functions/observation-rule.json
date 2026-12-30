@@ -6684,6 +6684,758 @@
       },
       "equal_v1": false,
       "equal_v2": true
+    },
+    {
+      "name": "adr of the next word",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x10000008"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x10000028"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": true
+    },
+    {
+      "name": "adrp into a register that differs in bit 1",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x90000020"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x90000022"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "literal load into a register that differs in bit 1",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x58000040"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x58000042"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "adrp into a register that differs in bit 2",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x90000020"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x90000024"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "literal load into a register that differs in bit 2",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x58000040"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x58000044"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "adrp into a register that differs in bit 3",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x90000020"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x90000028"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "literal load into a register that differs in bit 3",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x58000040"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x58000048"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "adrp into a register that differs in bit 4",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x90000020"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x90000030"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "literal load into a register that differs in bit 4",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x58000040"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x58000050"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "literal load became a signed literal load",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x18000048"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x98000048"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "add of another immediate",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x11000428"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x11000828"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "logical operation with another immediate",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x12000028"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x12000428"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "unscaled release store at another offset",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x19001028"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x19002028"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "conditional select of another register",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "ARM64 instruction word 0x1a820020"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "fact",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "ARM64 instruction word 0x1a830020"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
+    },
+    {
+      "name": "metadata range in the expected value of a row before the function",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "metadata_range",
+            "message": "Fixed message; not compared",
+            "address": "0x100000fc0",
+            "expected": "preferred_vm=[0x100000fc0, 0x100001020) encoding=0x04000000 mode=frame"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "metadata_range",
+            "message": "Fixed message; not compared",
+            "address": "0x100001f80",
+            "expected": "preferred_vm=[0x100001f80, 0x100002020) encoding=0x04000000 mode=frame"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": true
+    },
+    {
+      "name": "metadata range ends one byte before the end or at it",
+      "before": {
+        "function": {
+          "name": "owned",
+          "address": "0x100001000",
+          "end_address": "0x100001040",
+          "image_offset": "0x1000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100001010"
+        ],
+        "evidence": [
+          {
+            "code": "metadata_range",
+            "message": "Fixed message; not compared",
+            "address": "0x100001010",
+            "observed": "preferred_vm=[0x100001000, 0x10000103f) encoding=0x04000000 mode=frame"
+          }
+        ]
+      },
+      "after": {
+        "function": {
+          "name": "owned",
+          "address": "0x100002000",
+          "end_address": "0x100002040",
+          "image_offset": "0x2000",
+          "size": 64,
+          "boundary_source": "lc_function_starts"
+        },
+        "checked_pcs": [
+          "0x100002010"
+        ],
+        "evidence": [
+          {
+            "code": "metadata_range",
+            "message": "Fixed message; not compared",
+            "address": "0x100002010",
+            "observed": "preferred_vm=[0x100002000, 0x100002040) encoding=0x04000000 mode=frame"
+          }
+        ]
+      },
+      "equal_v1": false,
+      "equal_v2": false
     }
   ]
 }

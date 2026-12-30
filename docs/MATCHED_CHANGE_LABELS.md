@@ -64,9 +64,9 @@ keeps everything the original rule compares and reads five producer forms. Let
 | `finding.encoding` of a finding whose mode is `dwarf` | The low 24 bits do not compare. |
 
 The first four apply to `expected` and `observed` under any evidence code. A form
-is read only when the whole value matches it exactly: `constant` and target
-numbers are lowercase hexadecimal without leading zeros up to 2^64 - 1, words and
-encodings have eight lowercase digits, and the mode is `none`, `frame`,
+is read only when the whole value matches it exactly: `constant` numbers, targets
+and range bounds are lowercase hexadecimal without leading zeros up to 2^64 - 1,
+words and encodings have eight lowercase digits, and the mode is `none`, `frame`,
 `frameless`, `dwarf`, `pauth_frame` or `unknown`. A value that was read never
 equals literal text. Any other value compares as written; hexadecimal numbers in
 free text are never rewritten.

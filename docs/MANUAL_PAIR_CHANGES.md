@@ -28,14 +28,16 @@ according to this signature:
 The table is the rule of a comparison that records no `observation_rule`. A
 comparison that records `finding-observation-v2` additionally reads the addresses
 and table offsets that a move rewrites in `expected`, `observed` and a DWARF-mode
-encoding; see [Matched change labels](MATCHED_CHANGE_LABELS.md#observation-rules).
+encoding, and limits the offset of a metadata-range row to the function; see
+[Matched change labels](MATCHED_CHANGE_LABELS.md#observation-rules).
 
 Evidence expected/observed values retain schema 1 string-or-null admission.
 Missing and null values compare alike; an empty string is distinct. Free-form
 strings compare their UTF-8 bytes so canonically equivalent but differently
 encoded strings are not collapsed by native String equality. Evidence offsets
 use signed magnitude across the full admitted UInt64 VM range, including addresses
-before function start. No subtraction underflow or clamping is used.
+before function start. There is no subtraction underflow, and no clamping under
+the original rule.
 
 Names, absolute relocation, evidence messages, limitations, body fingerprints,
 instruction counts and other facts outside the existing host signature do not
