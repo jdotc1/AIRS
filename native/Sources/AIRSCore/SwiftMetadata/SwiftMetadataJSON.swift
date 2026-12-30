@@ -1,32 +1,40 @@
 import Foundation
 
 /// The canonical form of §12.1: keys in byte order, no spaces, ASCII only, one final line feed.
-indirect enum SMJSON: Equatable, Sendable {
+indirect enum SMJSON: Sendable {
     case object([String: SMJSON])
     case array([SMJSON])
+    /// An object to be written: its keys once each, in any order.
+    case fields([(key: String, value: SMJSON)])
+    /// A list whose elements are made one at a time while it is written, so that a long one is never held.
+    case list(count: Int, element: @Sendable (Int) -> SMJSON)
     case string(String)
     case integer(UInt64)
     case bool(Bool)
 
     static func invalid() -> SwiftMetadataRefusal { .init(code: "invalidDocument") }
+    static func list<Element: Sendable>(_ elements: [Element], _ make: @escaping @Sendable (Element) -> SMJSON) -> SMJSON {
+        .list(count: elements.count) { make(elements[$0]) }
+    }
 
     func write(into output: inout [UInt8]) {
         switch self {
-        case .object(let values):
+        case .object(let values): SMJSON.fields(values.map { ($0.key, $0.value) }).write(into: &output)
+        case .fields(let values):
             output.append(123)
-            let keys = values.keys.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
-            for (position, key) in keys.enumerated() {
+            for (position, field) in values.sorted(by: { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }).enumerated() {
                 if position > 0 { output.append(44) }
-                Self.quote(key, into: &output)
+                Self.quote(field.key, into: &output)
                 output.append(58)
-                values[key]?.write(into: &output)
+                field.value.write(into: &output)
             }
             output.append(125)
-        case .array(let values):
+        case .array(let values): SMJSON.list(values) { $0 }.write(into: &output)
+        case .list(let count, let element):
             output.append(91)
-            for (position, value) in values.enumerated() {
+            for position in 0..<count {
                 if position > 0 { output.append(44) }
-                value.write(into: &output)
+                element(position).write(into: &output)
             }
             output.append(93)
         case .string(let value): Self.quote(value, into: &output)
@@ -59,11 +67,24 @@ indirect enum SMJSON: Equatable, Sendable {
     func measure(items: inout Int, strings: inout Int) {
         switch self {
         case .object(let values): for value in values.values { value.measure(items: &items, strings: &strings) }
-        case .array(let values):
-            items += values.count
-            for value in values { value.measure(items: &items, strings: &strings) }
+        case .fields(let values): for field in values { field.value.measure(items: &items, strings: &strings) }
+        case .array(let values): SMJSON.list(values) { $0 }.measure(items: &items, strings: &strings)
+        case .list(let count, let element):
+            items += count
+            for position in 0..<count { element(position).measure(items: &items, strings: &strings) }
         case .string(let value): strings += value.utf8.count
         case .integer, .bool: break
+        }
+    }
+
+    /// None of the keys stands anywhere in the value.
+    func isFree(of keys: Set<String>) -> Bool {
+        switch self {
+        case .object(let values): values.allSatisfy { !keys.contains($0.key) && $0.value.isFree(of: keys) }
+        case .fields(let values): values.allSatisfy { !keys.contains($0.key) && $0.value.isFree(of: keys) }
+        case .array(let values): values.allSatisfy { $0.isFree(of: keys) }
+        case .list(let count, let element): (0..<count).allSatisfy { element($0).isFree(of: keys) }
+        case .string, .integer, .bool: true
         }
     }
 
@@ -163,18 +184,20 @@ indirect enum SMJSON: Equatable, Sendable {
 
 /// Builds an object, leaving out what §12.1 leaves out: absent, false and empty values.
 struct SMBuilder {
-    private var values: [String: SMJSON] = [:]
-    var json: SMJSON { .object(values) }
+    private var values: [(key: String, value: SMJSON)] = []
+    var json: SMJSON { .fields(values) }
 
-    mutating func put(_ key: String, _ value: SMJSON) { values[key] = value }
-    mutating func text(_ key: String, _ value: String?) { if let value, !value.isEmpty { values[key] = .string(value) } }
-    mutating func number(_ key: String, _ value: Int?) { if let value { values[key] = .integer(UInt64(max(0, value))) } }
-    mutating func flag(_ key: String, _ value: Bool) { if value { values[key] = .bool(true) } }
-    mutating func address(_ key: String, _ value: UInt64?) { if let value { values[key] = .string("0x" + String(value, radix: 16)) } }
-    mutating func list(_ key: String, _ value: [SMJSON]) { if !value.isEmpty { values[key] = .array(value) } }
-    mutating func strings(_ key: String, _ value: [String]) { list(key, value.map(SMJSON.string)) }
+    mutating func put(_ key: String, _ value: SMJSON) { values.append((key, value)) }
+    mutating func text(_ key: String, _ value: String?) { if let value, !value.isEmpty { put(key, .string(value)) } }
+    mutating func number(_ key: String, _ value: Int?) { if let value { put(key, .integer(UInt64(max(0, value)))) } }
+    mutating func flag(_ key: String, _ value: Bool) { if value { put(key, .bool(true)) } }
+    mutating func address(_ key: String, _ value: UInt64?) { if let value { put(key, .string("0x" + String(value, radix: 16))) } }
+    mutating func list<Element: Sendable>(_ key: String, _ value: [Element], _ make: @escaping @Sendable (Element) -> SMJSON) {
+        if !value.isEmpty { put(key, .list(value, make)) }
+    }
+    mutating func strings(_ key: String, _ value: [String]) { list(key, value) { .string($0) } }
     mutating func counts(_ key: String, _ value: [String: Int]) {
-        if !value.isEmpty { values[key] = .object(value.mapValues { .integer(UInt64(max(0, $0))) }) }
+        if !value.isEmpty { put(key, .object(value.mapValues { .integer(UInt64(max(0, $0))) })) }
     }
 }
 
@@ -203,6 +226,12 @@ struct SMObject {
     func requiredNumber(_ key: String) throws -> Int {
         guard let value = try number(key) else { throw SMJSON.invalid() }
         return value
+    }
+    /// A number that may not fit `Int`.
+    func unsigned(_ key: String) throws -> UInt64? {
+        guard let value = values[key] else { return nil }
+        guard case .integer(let number) = value else { throw SMJSON.invalid() }
+        return number
     }
     func word(_ key: String) throws -> UInt32? {
         guard let value = try number(key) else { return nil }

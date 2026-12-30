@@ -202,6 +202,9 @@ final class SwiftMetadataFileTests: XCTestCase {
             XCTAssertThrowsError(try SwiftMetadataFile.read(input, architecture: nil, afterReading: {
                 XCTAssertEqual(truncate(image.path, 600), 0)
             })) { XCTAssertEqual($0 as? SwiftMetadataFileError, .changed) }
+            XCTAssertThrowsError(try SwiftMetadataFile.readWithFunctionMap(input, architecture: nil, afterReading: {
+                XCTAssertEqual(truncate(image.path, 500), 0)
+            })) { XCTAssertEqual($0 as? SwiftMetadataFileError, .changed) }
         }
     }
 }

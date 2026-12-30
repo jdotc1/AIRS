@@ -29,6 +29,7 @@ struct SMSection {
     let address: UInt64
     let size: UInt64
     let segment: Int
+    let flags: UInt32
 }
 
 struct SMSegment {
@@ -141,7 +142,8 @@ struct SMImage {
             for section in 0..<Int(u32(file: offset + 64)) {
                 let at = offset + 72 + section * 80
                 sections.append(.init(segmentName: segments[index].name, name: name16(at),
-                                      address: u64(file: at + 32), size: u64(file: at + 40), segment: index))
+                                      address: u64(file: at + 32), size: u64(file: at + 40), segment: index,
+                                      flags: u32(file: at + 64)))
             }
         }
         let occupied = segments.filter { $0.size != 0 }.sorted { $0.address < $1.address }

@@ -24,13 +24,13 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
         .object([
             "kind": .string(Self.kind), "schemaVersion": .integer(UInt64(Self.schemaVersion)),
             "model": .string(Self.model), "pointerModel": .string(Self.pointerModel), "image": image.json,
-            "sections": .array(sections.map(\.json)),
-            "uninterpretedSections": .array(uninterpretedSections.map(SMJSON.string)),
-            "types": .array(types.map(\.json)), "protocols": .array(protocols.map(\.json)),
-            "conformances": .array(conformances.map(\.json)),
-            "associatedTypes": .array(associatedTypes.map(\.json)),
-            "builtinLayouts": .array(builtinLayouts.map(\.json)),
-            "unattachedFields": .array(unattachedFields.map(\.json)),
+            "sections": .list(sections) { $0.json },
+            "uninterpretedSections": .list(uninterpretedSections) { .string($0) },
+            "types": .list(types) { $0.json }, "protocols": .list(protocols) { $0.json },
+            "conformances": .list(conformances) { $0.json },
+            "associatedTypes": .list(associatedTypes) { $0.json },
+            "builtinLayouts": .list(builtinLayouts) { $0.json },
+            "unattachedFields": .list(unattachedFields) { $0.json },
             "typeReferences": typeReferences.json
         ])
     }
@@ -44,16 +44,8 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
 
     /// No declined record, part, name or unrecognized flag anywhere.
     public var isComplete: Bool {
-        func complete(_ value: SMJSON) -> Bool {
-            switch value {
-            case .object(let values):
-                values["declined"] == nil && values["unrecognizedFlags"] == nil && values.values.allSatisfy(complete)
-            case .array(let values): values.allSatisfy(complete)
-            case .string, .integer, .bool: true
-            }
-        }
         // A type's field descriptor carries its reason in `fieldMetadata` alone.
-        return complete(json) && !types.contains { $0.fieldMetadata.hasPrefix("declined:") }
+        json.isFree(of: ["declined", "unrecognizedFlags"]) && !types.contains { $0.fieldMetadata.hasPrefix("declined:") }
     }
 
     /// Every typeRef, once for each time it is written.
