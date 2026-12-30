@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -72,6 +73,24 @@ public enum SwiftMetadataFile {
 
     static func readWithFunctionMap(_ url: URL, architecture: String?, afterReading: () throws -> Void) throws -> (metadata: SwiftMetadataDocument, functions: SwiftFunctionMap, slice: SwiftMetadataSlice, image: URL) {
         let loaded = try load(url, architecture: architecture, afterReading: afterReading)
+        let read = try SwiftFunctionMapReader().readWithMetadata(loaded.bytes)
+        return (read.metadata, read.functions, loaded.slice, loaded.image)
+    }
+
+    /// Both documents of the ARM64 slice that has this size and SHA-256, or nil when no slice has both.
+    /// The name of an architecture does not decide: two ARM64 subtypes are both called `arm64`.
+    public static func readWithFunctionMap(_ url: URL, sliceSize: UInt64, sliceSHA256: String) throws -> (metadata: SwiftMetadataDocument, functions: SwiftFunctionMap, slice: SwiftMetadataSlice, image: URL)? {
+        let loaded: (bytes: [UInt8], slice: SwiftMetadataSlice, image: URL)? = try withImage(url) { fd, size, image in
+            for slice in try enumerate(fd, size: size)
+            where (slice.architecture == "arm64" || slice.architecture == "arm64e") && slice.size == sliceSize {
+                guard slice.size <= maximumSliceBytes else { throw SwiftMetadataFileError.sliceTooLarge }
+                let bytes = try contents(fd, offset: slice.offset, count: Int(slice.size))
+                guard SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == sliceSHA256 else { continue }
+                return (bytes: bytes, slice: slice, image: image)
+            }
+            return nil
+        }
+        guard let loaded else { return nil }
         let read = try SwiftFunctionMapReader().readWithMetadata(loaded.bytes)
         return (read.metadata, read.functions, loaded.slice, loaded.image)
     }

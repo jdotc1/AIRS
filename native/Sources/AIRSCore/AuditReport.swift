@@ -266,7 +266,8 @@ public struct AuditReport: Codable, Sendable {
         return !bytes.isEmpty && bytes.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
-    private static func address(_ text: String) throws -> UInt64 {
+    /// The number of an address string of a report.
+    package static func address(_ text: String) throws -> UInt64 {
         let digits = String(text.dropFirst(2))
         guard text.hasPrefix("0x"), digits.utf8.count <= 16, isLowerHex(digits),
               let value = UInt64(digits, radix: 16) else {
