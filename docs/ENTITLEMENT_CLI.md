@@ -1,7 +1,8 @@
 # The airs-entitlements command
 
 `airs-entitlements` is built from the package in `native`. `airs-entitlements --help`
-prints the usage of its comparison, batch, review, project and Swift metadata commands.
+prints the usage of its comparison, batch, review, project, Swift metadata and Swift function
+map commands.
 
 ## Swift metadata
 
@@ -19,4 +20,19 @@ output is empty. A type that is absent from the document may still exist in the 
 
 ```sh
 airs-entitlements swift-metadata --input Example.app --arch arm64e --output example-swift-metadata.json
+```
+
+## Swift function map
+
+`swift-functions` reads which functions the Swift tables of one ARM64 slice hold (type
+accessors and completion functions, methods, overrides, protocol defaults, witnesses and the
+parts of async functions) and prints one canonical `airs.swift-function-map` JSON document
+([reader contract](swift/SWIFT_FUNCTION_MAP_CONTRACT.md)). It takes the arguments of
+`swift-metadata`, reads the input the same way and refuses the same destinations. An entry says
+that a table holds that function at that position; it says nothing about which call reaches it,
+and a function that is not listed may still exist. Exit statuses are those described above; the
+sentence on standard error counts the declined records, functions and parts.
+
+```sh
+airs-entitlements swift-functions --input Example.app --arch arm64e --output example-swift-functions.json
 ```

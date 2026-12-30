@@ -31,7 +31,10 @@ It has two parts:
   conformances after it is stripped. The [`airs-entitlements`](docs/ENTITLEMENT_CLI.md)
   command reads that description from one ARM64 slice and gives a reason for each
   record it could not read
-  ([reader contract](docs/swift/SWIFT_RUNTIME_METADATA_CONTRACT.md)).
+  ([reader contract](docs/swift/SWIFT_RUNTIME_METADATA_CONTRACT.md)). It also reads which
+  functions the same tables name as methods, overrides, protocol witnesses and parts of
+  async functions
+  ([function map contract](docs/swift/SWIFT_FUNCTION_MAP_CONTRACT.md)).
 - **Saved reports.** Results are saved as files that can be reopened, summarised and
   compared across builds ([examples](docs/SAVED_REPORT_COMMAND_EXAMPLES.md)).
 
