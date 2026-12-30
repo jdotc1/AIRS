@@ -40,6 +40,51 @@ prerequisites. Unknown matching-basis strings cannot bypass the host's observati
 label checks; a future producer with different label conventions may be refused
 by this strict opt-in API. Default decoding remains unchanged.
 
+## Observation rules
+
+A comparison names the rule that labelled it in `comparison.observation_rule`.
+Every new comparison records `finding-observation-v2`. A document without the key
+was labelled by the original rule and is still judged by it: addresses in
+`checked_pcs` and `evidence[].address` compare as offsets from the function start,
+and `expected`, `observed` and `encoding` compare as written. The check refuses a
+name it does not know, including `null`. Report schema and engine model
+identities do not change.
+
+Under the original rule a function that only moved could be `changed`, because
+some text holds absolute addresses or table offsets. `finding-observation-v2`
+keeps everything the original rule compares and reads five producer forms. Let
+`start` and `end` be the finding's `function.address` and `function.end_address`.
+
+| Text, as its producer writes it | Comparison under `finding-observation-v2` |
+| --- | --- |
+| `constant 0x…`, the whole value | Within `[start, end]`: the offset from `start`. Outside: as written. The end is inside because the return address of a last call can equal it. |
+| `ARM64 instruction word 0x…; preferred VM target 0x…`, with the word of a B, BL, B.cond, CBZ, CBNZ, TBZ or TBNZ | Target within `[start, end)`: its offset from `start`, with the whole word. Outside: one fixed value, with the word compared without its displacement bits, which the linker chooses. |
+| `ARM64 instruction word 0x…`, with the word of an ADR, an ADRP or a load or prefetch of a literal | The word without its displacement bits, which depend on where the code and its data were placed. |
+| `preferred_vm=[a, b) encoding=0x… mode=…` | The part of the range inside `[start, end]`, as offsets from `start`, and the row's address, limited in the same way. A range can also cover neighbouring functions. When the mode is `dwarf`, the low 24 bits of the encoding, a table offset, do not compare. |
+| `finding.encoding` of a finding whose mode is `dwarf` | The low 24 bits do not compare. |
+
+The first four apply to `expected` and `observed` under any evidence code. A form
+is read only when the whole value matches it exactly: `constant` numbers, targets
+and range bounds are lowercase hexadecimal without leading zeros up to 2^64 - 1,
+words and encodings have eight lowercase digits, and the mode is `none`, `frame`,
+`frameless`, `dwarf`, `pauth_frame` or `unknown`. A value that was read never
+equals literal text. Any other value compares as written; hexadecimal numbers in
+free text are never rewritten.
+
+The rule does not compare which destination outside the function a branch or call
+reaches, or which address one of these address instructions names. A call sent to
+another function, or a reference to other data, is therefore not reported as a
+change by this evidence. `unchanged` means that the recorded observations agree;
+it is not a statement that the code is identical.
+
+A constant derived from a code address that falls outside the function, such as
+its low 32 bits, compares as written, so a function that only moved can still be
+`changed`. A plain data constant that happens to fall inside one build's function
+range is read as an offset there.
+
+The shared cases in `fixtures/moved-functions/observation-rule.json` hold the
+Python and native implementations to the same answers.
+
 ## Limits of success
 
 This verifies recorded observation labels, not whether functions should have been

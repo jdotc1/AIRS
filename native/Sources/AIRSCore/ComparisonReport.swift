@@ -29,6 +29,12 @@ public struct ComparisonReport: Codable, Sendable {
     }
 }
 
+/// The observation rule a saved comparison names. A document without the key was
+/// labelled by the original rule, which compares observation text as written.
+public enum ComparisonObservationRule: String, Codable, Sendable {
+    case findingObservationV2 = "finding-observation-v2"
+}
+
 public struct ComparisonContext: Codable, Sendable {
     public let baselineImage: ComparisonImage
     public let currentImage: ComparisonImage
@@ -38,6 +44,7 @@ public struct ComparisonContext: Codable, Sendable {
     public let analysisConfigurationChanged: Bool?
     public let exactBodyCandidates: Bool?
     public let manualPairs: [ComparisonManualPair]?
+    public let observationRule: ComparisonObservationRule?
 
     enum CodingKeys: String, CodingKey {
         case baselineImage = "baseline_image"
@@ -48,6 +55,7 @@ public struct ComparisonContext: Codable, Sendable {
         case analysisConfigurationChanged = "analysis_configuration_changed"
         case exactBodyCandidates = "exact_body_candidates"
         case manualPairs = "manual_pairs"
+        case observationRule = "observation_rule"
     }
 
     public init(from decoder: Decoder) throws {
@@ -62,6 +70,17 @@ public struct ComparisonContext: Codable, Sendable {
             ? try values.decode(Bool.self, forKey: .analysisConfigurationChanged) : nil
         exactBodyCandidates = values.contains(.exactBodyCandidates)
             ? try values.decode(Bool.self, forKey: .exactBodyCandidates) : nil
+        // Only an absent key selects the original rule. Null, other types and
+        // unknown names are refused rather than judged by a guessed rule.
+        if values.contains(.observationRule) {
+            let name = try values.decode(String.self, forKey: .observationRule)
+            guard name.utf8.elementsEqual(ComparisonObservationRule.findingObservationV2.rawValue.utf8) else {
+                throw ReportError.invalidContents("Unknown comparison observation rule.")
+            }
+            observationRule = .findingObservationV2
+        } else {
+            observationRule = nil
+        }
         if values.contains(.manualPairs) {
             var entries = try values.nestedUnkeyedContainer(forKey: .manualPairs)
             if let count = entries.count, count > 50_000 {

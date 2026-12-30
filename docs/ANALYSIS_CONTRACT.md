@@ -1831,3 +1831,14 @@ checks this boundary independently. Its acquisition and raw oracle are test
 tooling and do not confer live filesystem authority on imported reports or the
 pure analyzer. Missing usable Info evidence is unavailable; staleness requires
 a mismatch against previously usable captured bytes.
+
+## Observation rule of saved comparisons
+
+A new comparison records `comparison.observation_rule` as
+`finding-observation-v2`: a function that only moved is compared by offsets from
+its own start where its observation text holds addresses or table offsets. A
+document without the key keeps the original rule, which compares that text as
+written, so it still opens. The native label checks apply the rule the document
+names and refuse an unknown one. The exact forms read and their limits are in
+[Matched change labels](MATCHED_CHANGE_LABELS.md#observation-rules). Matching,
+report schema and engine model identities are unchanged.
