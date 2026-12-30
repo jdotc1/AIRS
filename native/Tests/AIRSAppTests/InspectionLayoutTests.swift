@@ -28,7 +28,7 @@ final class InspectionLayoutTests: XCTestCase {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         for standalone in [true] {
             let navigation = AIRSNavigation()
-            navigation.showsEntitlements = true
+            navigation.show(.entitlements)
             let host = NSHostingView(rootView: AIRSWindowView(audit: AuditWorkspace(), entitlements: workspace,
                 navigation: navigation, fileOpen: AIRSFileOpen(hasModal: { false })))
             let size = NSSize(width: 1000, height: 660)

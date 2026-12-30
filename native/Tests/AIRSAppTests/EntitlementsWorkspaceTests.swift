@@ -67,7 +67,7 @@ final class EntitlementsWorkspaceTests: XCTestCase {
     @MainActor
     func testAuditCommandRevealsAuditWorkspaceBeforeApplyingAction() {
         let navigation = AIRSNavigation()
-        navigation.showsEntitlements = true
+        navigation.show(.entitlements)
         var actionCalled = false
         navigation.performAudit {
             actionCalled = true

@@ -170,7 +170,7 @@ final class EntitlementsNavigationTests: XCTestCase {
                                   from: project.appendingPathComponent("examples/before.audit.json"))
         let auditRevision = audit.reportRevision
         XCTAssertFalse(navigation.allowsEntitlementNavigation(audit: audit, fileOpen: router))
-        navigation.showsEntitlements = true
+        navigation.show(.entitlements)
         XCTAssertTrue(navigation.allowsEntitlementNavigation(audit: audit, fileOpen: router))
         audit.showingError = true
         XCTAssertFalse(navigation.allowsEntitlementNavigation(audit: audit, fileOpen: router))

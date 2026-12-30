@@ -263,13 +263,13 @@ final class AIRSFileOpen {
                         auditRevision: auditRevision, entitlementRevision: entitlementRevision)
                 case .audit(let report, let bytes):
                     audit.openValidatedReport(report, data: bytes, from: url)
-                    navigation.showsEntitlements = false
+                    navigation.show(.unwind)
                 case .inspection(let document, let bytes):
                     entitlements.reviewValidatedInspection(document, data: bytes, from: url)
-                    navigation.showsEntitlements = true
+                    navigation.show(.entitlements)
                 case .entitlements(let report):
                     entitlements.reviewValidatedReport(report, from: url)
-                    navigation.showsEntitlements = true
+                    navigation.show(.entitlements)
                 }
                 status = ""
             } catch {
@@ -330,15 +330,15 @@ final class AIRSFileOpen {
                 case .audit(let value, let bytes):
                     archiveReview = nil
                     audit.openValidatedReport(value, data: bytes, from: review.sourceURL)
-                    navigation.showsEntitlements = false
+                    navigation.show(.unwind)
                 case .inspection(let value, let bytes):
                     archiveReview = nil
                     entitlements.reviewValidatedInspection(value, data: bytes, from: review.sourceURL)
-                    navigation.showsEntitlements = true
+                    navigation.show(.entitlements)
                 case .entitlements(let value):
                     archiveReview = nil
                     entitlements.reviewValidatedReport(value, from: review.sourceURL)
-                    navigation.showsEntitlements = true
+                    navigation.show(.entitlements)
                 case .assessments(let value):
                     archiveReview = nil
                     assessmentReview = .init(document:value,archiveBytes:review.bytes,sourceURLs:[review.sourceURL])
@@ -379,9 +379,9 @@ final class AIRSFileOpen {
         switch review.request {
         case .chooseTask(let url), .inspect(let url):
             if unwind { navigation.performAudit { audit.analyze(url) } }
-            else { navigation.showsEntitlements = true; entitlements.inspectSingle(url) }
+            else { navigation.show(.entitlements); entitlements.inspectSingle(url) }
         case .compare(let previous, let current):
-            navigation.showsEntitlements = true
+            navigation.show(.entitlements)
             entitlements.inspectPair(previous: previous, current: current)
         }
     }
@@ -722,7 +722,7 @@ final class AIRSFileOpen {
                 }
                 audit.openValidatedReport(value.1,data:value.0,from:source)
                 audit.selection = .finding(value.2);audit.revealSelectedFinding()
-                navigation.showsEntitlements=false;decodeInventoryReview=nil
+                navigation.show(.unwind);decodeInventoryReview=nil
                 status="Matching saved audit opened; its observations and limits remain independent of the decoder inventory."
             } catch {
                 guard !Task.isCancelled,!isTerminating else {return}

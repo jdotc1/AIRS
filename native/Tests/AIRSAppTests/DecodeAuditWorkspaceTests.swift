@@ -23,9 +23,9 @@ final class DecodeAuditWorkspaceTests:XCTestCase {
     func testMatchingSavedAuditSelectsOriginalFindingWithoutRunningAnalysis() async throws {
         let (inventory,_,url)=try input();defer {try? FileManager.default.removeItem(at:url)}
         let owner=AIRSFileOpen(hasModal:{false}),audit=AuditWorkspace(),entitlements=EntitlementsWorkspace(),navigation=AIRSNavigation()
-        owner.decodeInventoryReview=DecodeInventorySession(inventory:inventory,sourceURL:url);navigation.showsEntitlements=true
+        owner.decodeInventoryReview=DecodeInventorySession(inventory:inventory,sourceURL:url);navigation.show(.swiftFlow)
         await owner.openDecodeAudit(inventory.functions[0].id,source:url,audit:audit,entitlements:entitlements,navigation:navigation)?.value
-        XCTAssertNil(owner.decodeInventoryReview);XCTAssertFalse(navigation.showsEntitlements)
+        XCTAssertNil(owner.decodeInventoryReview);XCTAssertEqual(navigation.page,.unwind)
         XCTAssertEqual(audit.selectedFinding?.checkedPCs,["0x10000100c"])
         XCTAssertEqual(audit.report?.summary.functionCount,3);XCTAssertFalse(owner.isBusy)
     }

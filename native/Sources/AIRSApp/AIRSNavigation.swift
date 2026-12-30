@@ -1,22 +1,26 @@
 import Observation
 
+/// The pages exclude one another, so one value names the page in front.
+enum AIRSPage: Sendable { case unwind, entitlements, swiftFlow }
+
 /// One AIRS window owns navigation for both workspaces and their commands.
 @Observable
 @MainActor
 final class AIRSNavigation {
-    var showsEntitlements = false
-    var showsSwiftFlow = false
+    private(set) var page: AIRSPage = .unwind
+    var showsEntitlements: Bool { page == .entitlements }
+    var showsSwiftFlow: Bool { page == .swiftFlow }
+    func show(_ page: AIRSPage) { self.page = page }
     let swiftFlow: SwiftFlowWorkspace
     private var rememberedUnwind: AIRSDestination = .audit
     private var rememberedEntitlements: AIRSDestination = .entitlements
     init(swiftFlow: SwiftFlowWorkspace? = nil) { self.swiftFlow = swiftFlow ?? SwiftFlowWorkspace() }
     func allowsEntitlementNavigation(audit: AuditWorkspace, fileOpen: AIRSFileOpen) -> Bool {
-        showsEntitlements && !showsSwiftFlow && !swiftFlow.isBusy && !audit.blocksFileOpen && !fileOpen.blocksActions && fileOpen.errorMessage == nil
+        showsEntitlements && !swiftFlow.isBusy && !audit.blocksFileOpen && !fileOpen.blocksActions && fileOpen.errorMessage == nil
     }
     func performAudit(_ action: () -> Void) {
         guard !swiftFlow.isBusy else { return }
-        showsSwiftFlow = false
-        showsEntitlements = false
+        show(.unwind)
         action()
     }
 }
@@ -81,13 +85,15 @@ extension AIRSNavigation {
     }
 
     func destination(audit: AuditWorkspace, entitlements: EntitlementsWorkspace) -> AIRSDestination {
-        if showsSwiftFlow { return .swiftFlow }
-        if showsEntitlements {
+        switch page {
+        case .swiftFlow: return .swiftFlow
+        case .entitlements:
             if entitlements.showingBatchRecovery { return .entitlementRecovery }
             if entitlements.showingBatchHistory { return .entitlementHistory }
             if entitlements.showingBatch { return .entitlementBatch }
             if entitlements.showingLibrary { return .entitlementLibrary }
             return .entitlements
+        case .unwind: break
         }
         if audit.showingBatchHistory { return .auditHistory }
         if audit.showingBatch { return .auditBatch }
@@ -105,20 +111,19 @@ extension AIRSNavigation {
         guard canSelectDestination(audit: audit, entitlements: entitlements, fileOpen: fileOpen) else { return }
         // A failed checkpoint must retain a visible route to its settlement controls.
         guard !audit.hasUnsavedBatchHistory || destination == .auditBatch else { return }
-        showsSwiftFlow = destination == .swiftFlow
         switch destination {
-        case .swiftFlow: showsEntitlements = false
+        case .swiftFlow: show(.swiftFlow)
         case .audit:
-            showsEntitlements = false
+            show(.unwind)
             audit.showingBatch = false; audit.showingBatchHistory = false; audit.showingLibrary = false
-        case .auditBatch: showsEntitlements = false; audit.showBatchResults()
-        case .auditHistory: showsEntitlements = false; audit.openBatchHistory()
-        case .auditLibrary: showsEntitlements = false; audit.openLibrary()
-        case .entitlements: showsEntitlements = true; entitlements.showComparison()
-        case .entitlementBatch: showsEntitlements = true; entitlements.openBatch()
-        case .entitlementHistory: showsEntitlements = true; entitlements.openBatchHistory()
-        case .entitlementLibrary: showsEntitlements = true; entitlements.openLibrary()
-        case .entitlementRecovery: showsEntitlements = true; entitlements.openBatchRecovery()
+        case .auditBatch: show(.unwind); audit.showBatchResults()
+        case .auditHistory: show(.unwind); audit.openBatchHistory()
+        case .auditLibrary: show(.unwind); audit.openLibrary()
+        case .entitlements: show(.entitlements); entitlements.showComparison()
+        case .entitlementBatch: show(.entitlements); entitlements.openBatch()
+        case .entitlementHistory: show(.entitlements); entitlements.openBatchHistory()
+        case .entitlementLibrary: show(.entitlements); entitlements.openLibrary()
+        case .entitlementRecovery: show(.entitlements); entitlements.openBatchRecovery()
         }
         remember(destination)
     }

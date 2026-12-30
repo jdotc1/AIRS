@@ -51,7 +51,7 @@ final class SwiftFlowWorkspaceTests: XCTestCase {
         let workspace = SwiftFlowWorkspace(execute: { _, _, _ in try await Task.sleep(for: .seconds(20)); return Data() })
         let navigation = AIRSNavigation(swiftFlow: workspace)
         let audit = AuditWorkspace(), entitlements = EntitlementsWorkspace(), fileOpen = AIRSFileOpen(hasModal: { false })
-        navigation.showsSwiftFlow = true
+        navigation.show(.swiftFlow)
         // Navigation cannot hide an active owned job.
         XCTAssertTrue(navigation.swiftFlow.isHistorical)
         XCTAssertEqual(AIRSDestination.swiftFlow.title, "Swift Error Flow")
@@ -144,7 +144,7 @@ final class SwiftFlowWorkspaceTests: XCTestCase {
         let audit = AuditWorkspace(), entitlements = EntitlementsWorkspace(), fileOpen = AIRSFileOpen(hasModal: { false })
         let delegate = AIRSApplicationDelegate()
         delegate.configureFileOpening(audit: audit, entitlements: entitlements, navigation: navigation, fileOpen: fileOpen)
-        navigation.showsSwiftFlow = true
+        navigation.show(.swiftFlow)
         workspace.selectInput(URL(fileURLWithPath: "/owned/input")); workspace.run(configuration: configuration)
         XCTAssertNil(fileOpen.open([URL(fileURLWithPath: "/missing/New.app")], audit: audit, entitlements: entitlements, navigation: navigation))
         delegate.receiveOpenURLs([URL(fileURLWithPath: "/missing/report.json")])

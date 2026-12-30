@@ -26,9 +26,9 @@ final class SettledSidebarNavigationTests: XCTestCase {
             navigation: navigation, fileOpen: fileOpen).lumenMetrics(.standard))
         window.orderFront(nil)
         defer { window.orderOut(nil); window.contentView = nil }
-        navigation.showsSwiftFlow = true
+        navigation.show(.swiftFlow)
         try await Task.sleep(nanoseconds: 150_000_000)
-        navigation.showsSwiftFlow = false; navigation.showsEntitlements = true
+        navigation.show(.entitlements)
         try await Task.sleep(nanoseconds: 150_000_000)
         navigation.selectWorkspace(.unwind, audit: audit, entitlements: entitlements, fileOpen: fileOpen)
         XCTAssertEqual(navigation.destination(audit: audit, entitlements: entitlements), .swiftFlow)
@@ -70,7 +70,7 @@ final class SettledSidebarNavigationTests: XCTestCase {
         let navigation = AIRSNavigation()
         let fileOpen = AIRSFileOpen(hasModal: { false }, projectStore: InspectionProjectStore(root: root.appendingPathComponent("projects")))
         navigation.select(.swiftFlow, audit: audit, entitlements: entitlements, fileOpen: fileOpen)
-        navigation.showsSwiftFlow = false; navigation.showsEntitlements = true
+        navigation.show(.entitlements)
         navigation.selectWorkspace(.unwind, audit: audit, entitlements: entitlements, fileOpen: fileOpen)
         XCTAssertEqual(navigation.destination(audit: audit, entitlements: entitlements), .swiftFlow)
     }

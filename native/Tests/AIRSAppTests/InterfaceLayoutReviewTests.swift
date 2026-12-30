@@ -21,7 +21,7 @@ final class InterfaceLayoutReviewTests: XCTestCase {
             let audit = AuditWorkspace()
             let entitlements = EntitlementsWorkspace(), navigation = AIRSNavigation()
             let fileOpen = AIRSFileOpen(hasModal: { false })
-            navigation.showsEntitlements = isEntitlements
+            navigation.show(isEntitlements ? .entitlements : .unwind)
             if populated && isEntitlements {
                 entitlements.loadExample(); entitlements.moveToChange(.next)
             } else if populated {
