@@ -57,8 +57,9 @@ def outcome(reader, data: bytes) -> tuple[str, bytes | None]:
     return hashlib.sha256(document).hexdigest(), document
 
 
-def interesting(data: bytes) -> list[list[int]]:
-    """File offsets of 4-byte words: load commands, chained fixups, and what Swift records use."""
+def interesting(data: bytes, more: tuple[str, ...] = ()) -> list[list[int]]:
+    """File offsets of 4-byte words: load commands, chained fixups, and what Swift records use.
+    `more` names further section prefixes that count as records."""
     commands, fixups, records = [], [], []
     commands += range(0, 32 + struct.unpack_from("<I", data, 20)[0], 4)
     at = 32
@@ -73,18 +74,21 @@ def interesting(data: bytes) -> list[list[int]]:
                 name = data[section:section + 16].rstrip(b"\0").decode()
                 length, = struct.unpack_from("<Q", data, section + 40)
                 start, = struct.unpack_from("<I", data, section + 48)
-                if start and (name.startswith(("__swift5", "__constg_swiftt"))
+                if start and (name.startswith(("__swift5", "__constg_swiftt", *more))
                               or name in ("__const", "__data", "__got", "__objc_imageinfo")):
                     records += range(start, start + length - 3, 4)
         at += size
     return [words for words in (commands, fixups, records, records, records, records, records, records) if words]
 
 
-def changed_copies(reader, name: str) -> list[list]:
-    """Rows [image, offset, bytes, outcome] whose document differs in more than the image's digest."""
-    data, state = image(name), int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "little") | 1
+def changed_copies(reader, name: str, data: bytes | None = None, groups: list | None = None,
+                   count: int = ROWS, refusals: int = REFUSED) -> list[list]:
+    """Rows [image, offset, bytes, outcome] whose document differs in more than the image's digest.
+    Without `data` and `groups`: the image of this folder with that name, and its interesting words."""
+    data = image(name) if data is None else data
+    state = int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "little") | 1
     base = reader.read_image(data)
-    groups, rows, refused, seen = interesting(data), [], 0, set()
+    groups, rows, refused, seen = groups or interesting(data), [], 0, set()
 
     def draw(bound: int) -> int:
         nonlocal state
@@ -107,7 +111,7 @@ def changed_copies(reader, name: str) -> list[list]:
         result, document = outcome(reader, copy)
         if document is None:
             refused += 1
-            if refused > REFUSED:
+            if refused > refusals:
                 continue
         else:
             found = json.loads(document)
@@ -115,7 +119,7 @@ def changed_copies(reader, name: str) -> list[list]:
             if found == base:
                 continue
         rows.append([name, offset, written, result])
-        if len(rows) == ROWS:
+        if len(rows) == count:
             break
     return rows
 

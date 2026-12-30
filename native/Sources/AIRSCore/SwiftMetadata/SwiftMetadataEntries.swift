@@ -21,7 +21,7 @@ public struct SwiftMetadataPointerInfo: Equatable, Sendable {
     var json: SMJSON {
         var b = SMBuilder()
         b.put("encoding", .string(encoding))
-        b.list("formats", formats.map { .integer(UInt64(max(0, $0))) })
+        b.list("formats", formats) { .integer(UInt64(max(0, $0))) }
         b.number("importsFormat", importsFormat); b.number("importCount", importCount)
         return b.json
     }
@@ -136,7 +136,7 @@ public struct SwiftMetadataType: Equatable, Sendable, Identifiable {
         b.strings("traits", traits); b.address("accessor", accessor)
         if let generic, !generic.isEmpty { b.put("generic", generic.json) }
         if let superclass { b.put("superclass", superclass.json) }
-        b.put("fieldMetadata", .string(fieldMetadata)); b.list("fields", fields.map(\.json))
+        b.put("fieldMetadata", .string(fieldMetadata)); b.list("fields", fields) { $0.json }
         b.number("payloadCases", payloadCases); b.number("emptyCases", emptyCases)
         b.number("fieldOffsetVector", fieldOffsetVector); b.strings("declined", declined)
         return b.json
@@ -177,8 +177,8 @@ public struct SwiftMetadataProtocol: Equatable, Sendable, Identifiable {
         b.number("unrecognizedFlags", unrecognizedFlags.map(Int.init))
         b.flag("classConstrained", classConstrained); b.flag("resilient", resilient); b.text("special", special)
         b.strings("associatedTypes", associatedTypes)
-        b.list("requirementSignature", requirementSignature.map(\.json))
-        b.list("requirements", requirements.map(\.json)); b.strings("declined", declined)
+        b.list("requirementSignature", requirementSignature) { $0.json }
+        b.list("requirements", requirements) { $0.json }; b.strings("declined", declined)
         return b.json
     }
 }
@@ -214,7 +214,7 @@ public struct SwiftMetadataConformance: Equatable, Sendable, Identifiable {
         var b = SMBuilder()
         b.address("address", address); b.put("type", type.json); b.put("protocol", `protocol`.json)
         b.number("flags", Int(flags)); b.number("unrecognizedFlags", unrecognizedFlags.map(Int.init))
-        b.strings("traits", traits); b.list("conditions", conditions.map(\.json))
+        b.strings("traits", traits); b.list("conditions", conditions) { $0.json }
         if let globalActor { b.put("globalActor", globalActor.json) }
         b.address("witnessTable", witnessTable)
         if let retroactiveContext { b.put("retroactiveContext", retroactiveContext.json) }
@@ -243,7 +243,7 @@ public struct SwiftMetadataAssociatedTypes: Equatable, Sendable, Identifiable {
     var json: SMJSON {
         var b = SMBuilder()
         b.address("address", address); b.put("conforming", conforming.json); b.put("protocol", `protocol`.json)
-        b.put("types", .array(types.map(\.json)))
+        b.put("types", .list(types) { $0.json })
         return b.json
     }
 }
@@ -300,7 +300,7 @@ public struct SwiftMetadataUnattachedFields: Equatable, Sendable, Identifiable {
         var b = SMBuilder()
         b.address("address", address); b.put("kind", .string(kind)); b.put("type", type.json)
         if let superclass { b.put("superclass", superclass.json) }
-        b.list("fields", fields.map(\.json))
+        b.list("fields", fields) { $0.json }
         return b.json
     }
 }

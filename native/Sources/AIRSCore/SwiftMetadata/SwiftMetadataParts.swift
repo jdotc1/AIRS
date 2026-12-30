@@ -38,7 +38,7 @@ public struct SwiftMetadataTypeRef: Equatable, Sendable {
     }
     var json: SMJSON {
         var b = SMBuilder()
-        b.text("mangled", mangled); b.list("references", references.map(\.json))
+        b.text("mangled", mangled); b.list("references", references) { $0.json }
         b.text("text", text); b.text("declined", declined)
         return b.json
     }
@@ -110,7 +110,7 @@ public struct SwiftMetadataGeneric: Equatable, Sendable {
     var isEmpty: Bool { parameters.isEmpty && requirements.isEmpty && conditionalProtocols.isEmpty }
     var json: SMJSON {
         var b = SMBuilder()
-        b.list("parameters", parameters.map(\.json)); b.list("requirements", requirements.map(\.json))
+        b.list("parameters", parameters) { $0.json }; b.list("requirements", requirements) { $0.json }
         b.strings("conditionalProtocols", conditionalProtocols)
         return b.json
     }

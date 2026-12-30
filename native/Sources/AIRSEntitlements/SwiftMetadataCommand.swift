@@ -38,19 +38,27 @@ public struct SwiftMetadataCommand:Sendable {
         public let diagnostic:String?
     }
     public func run() throws -> Result {
+        try run {input,architecture in
+            let document=try SwiftMetadataFile.read(input,architecture:architecture).document
+            let bytes=document.canonicalData()
+            return (bytes,document.isComplete ? nil:Self.diagnostic(for:bytes))
+        }
+    }
+    /// The destination checks, the writing and the status, which `swift-functions` shares.
+    /// `read` gives the document and, only when it is incomplete, the diagnostic.
+    func run(_ read:(URL,String?) throws -> (document:Data,diagnostic:String?)) throws -> Result {
         try Task.checkCancellation()
         // Refuse a bad destination before the input is read.
         if let outputURL {
             guard (try? FileManager.default.attributesOfItem(atPath:outputURL.path)) == nil else {throw SwiftMetadataCommandError.outputExists}
             try ReportDestination.validate(outputURL,excluding:[inputURL])
         }
-        let document=try SwiftMetadataFile.read(inputURL,architecture:architecture).document
-        let bytes=document.canonicalData()
+        let (bytes,diagnostic)=try read(inputURL,architecture)
         try Task.checkCancellation()
         if let outputURL {try bytes.write(to:outputURL,options:.withoutOverwriting)}
-        if document.isComplete {return .init(standardOutput:bytes,exitStatus:0,diagnostic:nil)}
-        return .init(standardOutput:bytes,exitStatus:2,diagnostic:Self.diagnostic(for:bytes))
+        return .init(standardOutput:bytes,exitStatus:diagnostic == nil ? 0:2,diagnostic:diagnostic)
     }
+    static func count(_ value:Int,_ noun:String)->String {"\(value) \(noun)\(value == 1 ? "":"s")"}
     /// Counts from the document: declined section records, and type references without a name.
     static func diagnostic(for document:Data)->String {
         let object=(try? JSONSerialization.jsonObject(with:document)) as? [String:Any]
@@ -62,7 +70,6 @@ public struct SwiftMetadataCommand:Sendable {
         guard records+names > 0 else {
             return "Swift metadata is incomplete: no record or name was declined, but some parts or flags were declined or not recognized; the document gives the reasons."
         }
-        func count(_ value:Int,_ noun:String)->String {"\(value) \(noun)\(value == 1 ? "":"s")"}
         return "Swift metadata is incomplete: \(count(records,"record")) and \(count(names,"name")) were declined; the document gives the reasons."
     }
 }

@@ -1,0 +1,84 @@
+{
+"asyncContinuations":[],
+"asyncEntries":[],
+"asyncReturns":[],
+"conformances":[
+{"address":"0x4058","flags":0,"protocol":"Library.Plugin","protocolAddress":"0x44b8","protocolSymbol":"$s7Library6PluginMp","protocolVia":"direct","symbol":"$s7Library6VeiledVAA6PluginAAMc","text":"protocol conformance descriptor for Library.Veiled : Library.Plugin in Library","type":"Library.Veiled","witnessTable":{"address":"0xc1c0","slots":["$s7Library6VeiledVAA6PluginAAMc","symbolic Si","$s7Library6VeiledVAA6PluginA2aDP7produce6OutputQzyFTW","$s7Library6VeiledVAA6PluginA2aDP4nameSSyFTW","$s7Library6VeiledVAA6PluginA2aDP8prioritySiyFTW","$s7Library6VeiledVAA6PluginA2aDP7summarySSvgTW"],"symbol":"$s7Library6VeiledVAA6PluginAAWP"}}
+],
+"gaps":{
+"genericTypesWhoseMetadataPatternIsNotListed":4
+},
+"image":{
+"architecture":"arm64",
+"bytes":78880,
+"chained":true,
+"fileType":"dylib",
+"imageBase":"0x0",
+"minimumOS":"27.0.0",
+"platform":1,
+"sdk":"27.3.0",
+"sha256":"025d20f7e0964f16b0e9a328ede83255f44add562eab068088f19c36058c666f",
+"uuid":"9EF9CC20-F8E1-34D0-956B-2EEAA09D9035"
+},
+"protocols":[
+{"address":"0x44b8","name":"Library.Plugin","requirements":[{"address":"0x44d0","default":null,"flags":7},{"address":"0x44d8","default":null,"flags":17},{"address":"0x44e0","default":"$s7Library6PluginP4nameSSyF","flags":17},{"address":"0x44e8","default":"$s7Library6PluginP8prioritySiyF","flags":17},{"address":"0x44f0","default":"$s7Library6PluginP7summarySSvg","flags":19}],"resilient":true,"symbol":"$s7Library6PluginMp","text":"protocol descriptor for Library.Plugin"},
+{"address":"0x44f8","name":"Library.Sink","requirements":[{"address":"0x451c","default":null,"flags":17},{"address":"0x4524","default":"$s7Library4SinkP5flushyyF","flags":17}],"resilient":true,"symbol":"$s7Library4SinkMp","text":"protocol descriptor for Library.Sink"}
+],
+"records":{},
+"sections":[
+{"address":"0x47d8","bytes":44,"name":"__swift5_types","records":11},
+{"address":"0x47cc","bytes":8,"name":"__swift5_protos","records":2},
+{"address":"0x47d4","bytes":4,"name":"__swift5_proto","records":1}
+],
+"symbols":{
+"$s7Library10ClosedBaseC5countSivM":"0x1654",
+"$s7Library10ClosedBaseC5countSivg":"0x15a4",
+"$s7Library10ClosedBaseC5countSivs":"0x15f8",
+"$s7Library10ClosedBaseCACycfC":"0x16b4",
+"$s7Library10ClosedBaseCMa":"0x23cc",
+"$s7Library10FixedCrateVMa":"0x3d2c",
+"$s7Library11FixedChoiceOMa":"0x2e9c",
+"$s7Library11GenericOpenC5valuexSgvM":"0x130c",
+"$s7Library11GenericOpenC5valuexSgvg":"0xfa4",
+"$s7Library11GenericOpenC5valuexSgvs":"0x10d0",
+"$s7Library11GenericOpenC7refreshyyF":"0x1420",
+"$s7Library11GenericOpenCACyxGycfC":"0x138c",
+"$s7Library11GenericOpenCMa":"0x2308",
+"$s7Library14FlexibleChoiceOMa":"0x3400",
+"$s7Library4SinkP5flushyyF":"0x19cc",
+"$s7Library5CrateVMa":"0x1c48",
+"$s7Library5FixedVMa":"0x2744",
+"$s7Library6PluginP4nameSSyF":"0x18f4",
+"$s7Library6PluginP7summarySSvg":"0x1978",
+"$s7Library6PluginP8prioritySiyF":"0x1948",
+"$s7Library6VeiledVAA6PluginA2aDP4nameSSyFTW":"0x1a18",
+"$s7Library6VeiledVAA6PluginA2aDP7produce6OutputQzyFTW":"0x1a04",
+"$s7Library6VeiledVAA6PluginA2aDP7summarySSvgTW":"0x1a40",
+"$s7Library6VeiledVAA6PluginA2aDP8prioritySiyFTW":"0x1a2c",
+"$s7Library6VeiledVMa":"0x37c0",
+"$s7Library8FlexibleVMa":"0x2b80",
+"$s7Library8OpenBaseC10identifierSivM":"0xca8",
+"$s7Library8OpenBaseC10identifierSivg":"0xbf8",
+"$s7Library8OpenBaseC10identifierSivs":"0xc4c",
+"$s7Library8OpenBaseC3runyyF":"0xd68",
+"$s7Library8OpenBaseC5titleSSvg":"0xb08",
+"$s7Library8OpenBaseC6finishyS2iF":"0xd7c",
+"$s7Library8OpenBaseCACycfC":"0xd08",
+"$s7Library8OpenBaseCMa":"0x2130",
+"$s7Library8RegistryCACyxGycfC":"0x1f84",
+"$s7Library8RegistryCMa":"0x3de8"
+},
+"types":[
+{"accessor":"$s7Library8OpenBaseCMa","address":"0x4318","completion":null,"generic":false,"initialization":0,"kind":"class","methodTableOffset":11,"methods":[{"address":"0x434c","flags":18,"function":"$s7Library8OpenBaseC5titleSSvg"},{"address":"0x4354","flags":18,"function":"$s7Library8OpenBaseC10identifierSivg"},{"address":"0x435c","flags":19,"function":"$s7Library8OpenBaseC10identifierSivs"},{"address":"0x4364","flags":20,"function":"$s7Library8OpenBaseC10identifierSivM"},{"address":"0x436c","flags":1,"function":"$s7Library8OpenBaseCACycfC"},{"address":"0x4374","flags":16,"function":"$s7Library8OpenBaseC3runyyF"},{"address":"0x437c","flags":16,"function":"$s7Library8OpenBaseC6finishyS2iF"}],"name":"Library.OpenBase","resilientSuperclass":false,"symbol":"$s7Library8OpenBaseCMn","text":"nominal type descriptor for Library.OpenBase"},
+{"accessor":"$s7Library11GenericOpenCMa","address":"0x4384","completion":null,"generic":true,"initialization":0,"kind":"class","methodTableOffset":12,"methods":[{"address":"0x43cc","flags":18,"function":"$s7Library11GenericOpenC5valuexSgvg"},{"address":"0x43d4","flags":19,"function":"$s7Library11GenericOpenC5valuexSgvs"},{"address":"0x43dc","flags":20,"function":"$s7Library11GenericOpenC5valuexSgvM"},{"address":"0x43e4","flags":1,"function":"$s7Library11GenericOpenCACyxGycfC"},{"address":"0x43ec","flags":16,"function":"$s7Library11GenericOpenC7refreshyyF"}],"name":"Library.GenericOpen","resilientSuperclass":false,"symbol":"$s7Library11GenericOpenCMn","text":"nominal type descriptor for Library.GenericOpen"},
+{"accessor":"$s7Library10ClosedBaseCMa","address":"0x43f4","completion":null,"generic":false,"initialization":0,"kind":"class","methodTableOffset":11,"methods":[{"address":"0x4428","flags":18,"function":"$s7Library10ClosedBaseC5countSivg"},{"address":"0x4430","flags":19,"function":"$s7Library10ClosedBaseC5countSivs"},{"address":"0x4438","flags":20,"function":"$s7Library10ClosedBaseC5countSivM"},{"address":"0x4440","flags":1,"function":"$s7Library10ClosedBaseCACycfC"}],"name":"Library.ClosedBase","resilientSuperclass":false,"symbol":"$s7Library10ClosedBaseCMn","text":"nominal type descriptor for Library.ClosedBase"},
+{"accessor":"$s7Library5FixedVMa","address":"0x4448","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Library.Fixed","resilientSuperclass":false,"symbol":"$s7Library5FixedVMn","text":"nominal type descriptor for Library.Fixed"},
+{"accessor":"$s7Library8FlexibleVMa","address":"0x4464","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Library.Flexible","resilientSuperclass":false,"symbol":"$s7Library8FlexibleVMn","text":"nominal type descriptor for Library.Flexible"},
+{"accessor":"$s7Library11FixedChoiceOMa","address":"0x4480","completion":null,"generic":false,"initialization":0,"kind":"enum","name":"Library.FixedChoice","resilientSuperclass":false,"symbol":"$s7Library11FixedChoiceOMn","text":"nominal type descriptor for Library.FixedChoice"},
+{"accessor":"$s7Library14FlexibleChoiceOMa","address":"0x449c","completion":null,"generic":false,"initialization":0,"kind":"enum","name":"Library.FlexibleChoice","resilientSuperclass":false,"symbol":"$s7Library14FlexibleChoiceOMn","text":"nominal type descriptor for Library.FlexibleChoice"},
+{"accessor":"$s7Library6VeiledVMa","address":"0x452c","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Library.Veiled","resilientSuperclass":false,"symbol":"$s7Library6VeiledVMn","text":"nominal type descriptor for Library.Veiled"},
+{"accessor":"$s7Library5CrateVMa","address":"0x4548","completion":null,"generic":true,"initialization":0,"kind":"struct","name":"Library.Crate","resilientSuperclass":false,"symbol":"$s7Library5CrateVMn","text":"nominal type descriptor for Library.Crate"},
+{"accessor":"$s7Library10FixedCrateVMa","address":"0x4578","completion":null,"generic":true,"initialization":0,"kind":"struct","name":"Library.FixedCrate","resilientSuperclass":false,"symbol":"$s7Library10FixedCrateVMn","text":"nominal type descriptor for Library.FixedCrate"},
+{"accessor":"$s7Library8RegistryCMa","address":"0x45a8","completion":null,"generic":true,"initialization":0,"kind":"class","methodTableOffset":13,"methods":[{"address":"0x45fc","flags":1,"function":"$s7Library8RegistryCACyxGycfC"}],"name":"Library.Registry","resilientSuperclass":false,"symbol":"$s7Library8RegistryCMn","text":"nominal type descriptor for Library.Registry"}
+]
+}

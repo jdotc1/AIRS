@@ -1,0 +1,70 @@
+{
+"asyncContinuations":[],
+"asyncEntries":[],
+"asyncReturns":[],
+"conformances":[
+{"address":"0xb1b0","flags":196608,"protocol":"Swift.Error","protocolAddress":null,"protocolSymbol":"$ss5ErrorMp","protocolVia":"slot","resilient":[{"address":"0xb1c4","function":"$s9Functions7FailureVs5ErrorAAsADP7_domainSSvgTW","listed":true,"requirement":{"symbol":"$ss5ErrorP7_domainSSvgTq","via":"slot"}},{"address":"0xb1cc","function":"$s9Functions7FailureVs5ErrorAAsADP5_codeSivgTW","listed":true,"requirement":{"symbol":"$ss5ErrorP5_codeSivgTq","via":"slot"}},{"address":"0xb1d4","function":"$s9Functions7FailureVs5ErrorAAsADP9_userInfoyXlSgvgTW","listed":true,"requirement":{"symbol":"$ss5ErrorP9_userInfoyXlSgvgTq","via":"slot"}},{"address":"0xb1dc","function":"$s9Functions7FailureVs5ErrorAAsADP19_getEmbeddedNSErroryXlSgyFTW","listed":true,"requirement":{"symbol":"$ss5ErrorP19_getEmbeddedNSErroryXlSgyFTq","via":"slot"}}],"symbol":"$s9Functions7FailureVs5ErrorAAMc","text":"protocol conformance descriptor for Functions.Failure : Swift.Error in Functions","type":"Functions.Failure","witnessTable":null}
+],
+"gaps":{
+"genericTypesWhoseMetadataPatternIsNotListed":2
+},
+"image":{
+"architecture":"arm64",
+"bytes":106480,
+"chained":true,
+"fileType":"dylib",
+"imageBase":"0x0",
+"minimumOS":"27.0.0",
+"platform":1,
+"sdk":"27.3.0",
+"sha256":"69763520441e2d726573b75af5d68bc6b3fd641a5bc274e1735ee0b01b2a7a9d",
+"uuid":"7F8C18B4-9E45-3DD5-B7D3-3B6A9D896785"
+},
+"protocols":[
+{"address":"0xbb68","name":"Functions.P","requirements":[],"resilient":false,"symbol":"$s9Functions1PMp","text":"protocol descriptor for Functions.P"},
+{"address":"0xbb80","name":"Functions.Q","requirements":[],"resilient":false,"symbol":"$s9Functions1QMp","text":"protocol descriptor for Functions.Q"},
+{"address":"0xbb98","name":"Functions.One","requirements":[{"address":"0xbbb0","default":null,"flags":7}],"resilient":false,"symbol":"$s9Functions3OneMp","text":"protocol descriptor for Functions.One"},
+{"address":"0xbbb8","name":"Functions.Two","requirements":[{"address":"0xbbd0","default":null,"flags":7},{"address":"0xbbd8","default":null,"flags":7}],"resilient":false,"symbol":"$s9Functions3TwoMp","text":"protocol descriptor for Functions.Two"}
+],
+"records":{},
+"sections":[
+{"address":"0xbf78","bytes":52,"name":"__swift5_types","records":13},
+{"address":"0xbf64","bytes":16,"name":"__swift5_protos","records":4},
+{"address":"0xbf74","bytes":4,"name":"__swift5_proto","records":1}
+],
+"symbols":{
+"$s9Functions10ParametersVMa":"0x6024",
+"$s9Functions11ConstrainedVMa":"0x841c",
+"$s9Functions12ExistentialsVMa":"0x7c44",
+"$s9Functions4BaseCACycfC":"0x990",
+"$s9Functions4BaseCMa":"0x4e84",
+"$s9Functions5SizedVMa":"0x8660",
+"$s9Functions6HigherVMa":"0x67f8",
+"$s9Functions6PackedVMa":"0x4930",
+"$s9Functions6TuplesVMa":"0x6f20",
+"$s9Functions6ValuesVMa":"0x898c",
+"$s9Functions7EffectsVMa":"0x577c",
+"$s9Functions7FailureVMa":"0x4ea8",
+"$s9Functions7FailureVs5ErrorAAsADP19_getEmbeddedNSErroryXlSgyFTW":"0xa2c",
+"$s9Functions7FailureVs5ErrorAAsADP5_codeSivgTW":"0xa04",
+"$s9Functions7FailureVs5ErrorAAsADP7_domainSSvgTW":"0x9f0",
+"$s9Functions7FailureVs5ErrorAAsADP9_userInfoyXlSgvgTW":"0xa18",
+"$s9Functions8UnpackedVMa":"0xb01c",
+"$s9Functions9MetatypesVMa":"0x7298"
+},
+"types":[
+{"accessor":"$s9Functions4BaseCMa","address":"0xbbe0","completion":null,"generic":false,"initialization":0,"kind":"class","methodTableOffset":10,"methods":[{"address":"0xbc14","flags":1,"function":"$s9Functions4BaseCACycfC"}],"name":"Functions.Base","resilientSuperclass":false,"symbol":"$s9Functions4BaseCMn","text":"nominal type descriptor for Functions.Base"},
+{"accessor":"$s9Functions7FailureVMa","address":"0xbc1c","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Functions.Failure","resilientSuperclass":false,"symbol":"$s9Functions7FailureVMn","text":"nominal type descriptor for Functions.Failure"},
+{"accessor":"$s9Functions7EffectsVMa","address":"0xbc38","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Functions.Effects","resilientSuperclass":false,"symbol":"$s9Functions7EffectsVMn","text":"nominal type descriptor for Functions.Effects"},
+{"accessor":"$s9Functions10ParametersVMa","address":"0xbc54","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Functions.Parameters","resilientSuperclass":false,"symbol":"$s9Functions10ParametersVMn","text":"nominal type descriptor for Functions.Parameters"},
+{"accessor":"$s9Functions6HigherVMa","address":"0xbc70","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Functions.Higher","resilientSuperclass":false,"symbol":"$s9Functions6HigherVMn","text":"nominal type descriptor for Functions.Higher"},
+{"accessor":"$s9Functions6TuplesVMa","address":"0xbc8c","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Functions.Tuples","resilientSuperclass":false,"symbol":"$s9Functions6TuplesVMn","text":"nominal type descriptor for Functions.Tuples"},
+{"accessor":"$s9Functions9MetatypesVMa","address":"0xbca8","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Functions.Metatypes","resilientSuperclass":false,"symbol":"$s9Functions9MetatypesVMn","text":"nominal type descriptor for Functions.Metatypes"},
+{"accessor":"$s9Functions12ExistentialsVMa","address":"0xbcc4","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Functions.Existentials","resilientSuperclass":false,"symbol":"$s9Functions12ExistentialsVMn","text":"nominal type descriptor for Functions.Existentials"},
+{"accessor":"$s9Functions11ConstrainedVMa","address":"0xbce0","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Functions.Constrained","resilientSuperclass":false,"symbol":"$s9Functions11ConstrainedVMn","text":"nominal type descriptor for Functions.Constrained"},
+{"accessor":"$s9Functions5SizedVMa","address":"0xbcfc","completion":null,"generic":true,"initialization":0,"kind":"struct","name":"Functions.Sized","resilientSuperclass":false,"symbol":"$s9Functions5SizedVMn","text":"nominal type descriptor for Functions.Sized"},
+{"accessor":"$s9Functions6ValuesVMa","address":"0xbd34","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Functions.Values","resilientSuperclass":false,"symbol":"$s9Functions6ValuesVMn","text":"nominal type descriptor for Functions.Values"},
+{"accessor":"$s9Functions6PackedVMa","address":"0xbd50","completion":null,"generic":true,"initialization":0,"kind":"struct","name":"Functions.Packed","resilientSuperclass":false,"symbol":"$s9Functions6PackedVMn","text":"nominal type descriptor for Functions.Packed"},
+{"accessor":"$s9Functions8UnpackedVMa","address":"0xbd8c","completion":null,"generic":false,"initialization":0,"kind":"struct","name":"Functions.Unpacked","resilientSuperclass":false,"symbol":"$s9Functions8UnpackedVMn","text":"nominal type descriptor for Functions.Unpacked"}
+]
+}

@@ -44,8 +44,8 @@ public enum SwiftMetadataFileError: Error, LocalizedError, Equatable, Sendable {
 }
 
 /// Opens one Mach-O file, or the principal executable of an app, and hands one
-/// ARM64 slice to the Swift metadata reader. Input bytes are data: nothing is
-/// loaded or executed.
+/// ARM64 slice to the Swift readers. Input bytes are data: nothing is loaded
+/// or executed.
 public enum SwiftMetadataFile {
     static let maximumSliceBytes: UInt64 = 536_870_912
 
@@ -61,14 +61,30 @@ public enum SwiftMetadataFile {
 
     /// `afterReading` runs while the descriptor is still open, before the file is checked again.
     static func read(_ url: URL, architecture: String?, afterReading: () throws -> Void) throws -> (document: SwiftMetadataDocument, slice: SwiftMetadataSlice, image: URL) {
-        let loaded = try withImage(url) { fd, size, image in
+        let loaded = try load(url, architecture: architecture, afterReading: afterReading)
+        return (try SwiftMetadataReader().read(loaded.bytes), loaded.slice, loaded.image)
+    }
+
+    /// The metadata document and the function map of one ARM64 slice, from one pass over the bytes.
+    public static func readWithFunctionMap(_ url: URL, architecture: String? = nil) throws -> (metadata: SwiftMetadataDocument, functions: SwiftFunctionMap, slice: SwiftMetadataSlice, image: URL) {
+        try readWithFunctionMap(url, architecture: architecture, afterReading: {})
+    }
+
+    static func readWithFunctionMap(_ url: URL, architecture: String?, afterReading: () throws -> Void) throws -> (metadata: SwiftMetadataDocument, functions: SwiftFunctionMap, slice: SwiftMetadataSlice, image: URL) {
+        let loaded = try load(url, architecture: architecture, afterReading: afterReading)
+        let read = try SwiftFunctionMapReader().readWithMetadata(loaded.bytes)
+        return (read.metadata, read.functions, loaded.slice, loaded.image)
+    }
+
+    /// Opens the input, selects the slice and reads its bytes.
+    private static func load(_ url: URL, architecture: String?, afterReading: () throws -> Void) throws -> (bytes: [UInt8], slice: SwiftMetadataSlice, image: URL) {
+        try withImage(url) { fd, size, image in
             let slice = try choose(architecture, from: enumerate(fd, size: size))
             guard slice.size <= maximumSliceBytes else { throw SwiftMetadataFileError.sliceTooLarge }
             let bytes = try contents(fd, offset: slice.offset, count: Int(slice.size))
             try afterReading()
             return (bytes: bytes, slice: slice, image: image)
         }
-        return (try SwiftMetadataReader().read(loaded.bytes), loaded.slice, loaded.image)
     }
 
     /// Opens the file once, read-only. A link is resolved first; the last path

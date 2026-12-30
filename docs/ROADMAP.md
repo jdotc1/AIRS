@@ -344,14 +344,19 @@ conformances. It gives no verdict, is not a profile, and changes no audit result
    same bytes for every fixture, every hand-made case and 1,000 changed copies.
 2. The application: a page that shows the types as declarations, with what could not be
    read.
-3. Functions: which addresses the image's own tables name as methods, protocol
-   witnesses, default implementations and metadata functions, so that a function without
-   a symbol in an audit can be described by its place in a table. This says nothing
-   about which call reaches it, and does not move the indirect calls of section 4.3.
-4. Comparison: the types, fields and conformances that differ between two builds.
+3. Done: the function map. One `airs.swift-function-map` document says which functions the
+   image's own tables name as methods, overrides, protocol witnesses, default
+   implementations, metadata functions and parts of async functions
+   ([contract](swift/SWIFT_FUNCTION_MAP_CONTRACT.md), [command](ENTITLEMENT_CLI.md)). It
+   says nothing about which call reaches a function, and does not move the indirect
+   calls of section 4.3.
+4. The function map beside an audit: a function without a symbol, described by its place
+   in a table. The rules of the join are section 9 of the same contract; nothing uses
+   them yet.
+5. Comparison: the types, fields and conformances that differ between two builds.
 
-Each of 3 and 4 is its own document kind with its own contract, owned fixtures and two
-readers.
+Items 3 and 5 are document kinds of their own, each with its own contract, owned fixtures
+and two readers.
 
 ## 5. Not planned
 
