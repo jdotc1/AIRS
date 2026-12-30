@@ -120,6 +120,9 @@ struct ComparisonView: View {
             }
         }
         .frame(minWidth: 780, idealWidth: 940, minHeight: 600, idealHeight: 740)
+        // Explicit fitted sizing avoids the automatic sheet-size feedback that
+        // can re-enter AppKit layout while preserving native resizing.
+        .presentationSizing(.fitted)
         .appDialogSurface()
         .sheet(item: $sourceDetail) { detail in
             VStack(spacing: 0) {

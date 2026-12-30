@@ -55,6 +55,21 @@ final class ComparisonSheetLayoutTests: XCTestCase {
         sheet.setContentSize(NSSize(width: 780, height: 600))
         try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertTrue(sheet.frame.width.isFinite && sheet.frame.height.isFinite)
+        let resizedContent = try XCTUnwrap(sheet.contentView)
+        XCTAssertEqual(resizedContent.bounds.width, 780, accuracy: 2)
+        XCTAssertEqual(resizedContent.bounds.height, 600, accuracy: 2)
+        sheet.setContentSize(NSSize(width: 900, height: 700))
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(resizedContent.bounds.width, 900, accuracy: 2)
+        // AppKit keeps a sheet on its screen, so a short display (hosted runners)
+        // may stop it before 700 points. It must still have grown.
+        let visible = try XCTUnwrap(sheet.screen).visibleFrame
+        let frames = "sheet \(sheet.frame), visible \(visible)"
+        if sheet.frame.maxY - 700 >= visible.minY + 40 {
+            XCTAssertEqual(resizedContent.bounds.height, 700, accuracy: 2, frames)
+        } else {
+            XCTAssertGreaterThan(resizedContent.bounds.height, 602, frames)
+        }
         workspace.comparisonDocument = nil
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertNil(window.attachedSheet)
