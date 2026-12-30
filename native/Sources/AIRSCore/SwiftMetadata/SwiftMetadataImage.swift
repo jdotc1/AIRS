@@ -239,7 +239,7 @@ struct SMImage {
         let limit = min(room, 65_537)
         var length = 0
         while length < limit, bytes[start + length] != 0 { length += 1 }
-        try work.add(length + 1)
+        try work.add(text: length + 1)
         return length < limit ? String(validating: bytes[start..<(start + length)], as: UTF8.self) : nil
     }
 }

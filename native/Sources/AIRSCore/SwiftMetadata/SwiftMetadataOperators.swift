@@ -6,7 +6,7 @@ extension SMProgram {
 
     mutating func run(_ graph: inout SMGraph, _ work: inout SMWork) throws {
         while position < tokens.count {
-            let before = stack.count, built = graph.count
+            let before = stack.count, held = graph.held
             if case .reference(let number) = tokens[position] {
                 position += 1
                 let reference = references[number]
@@ -17,7 +17,7 @@ extension SMProgram {
                 try step(&graph, &work)
             }
             try work.add(max(1, stack.count - before))
-            try work.add(values: graph.count - built)
+            try work.add(values: graph.held - held)
             try graph.requireRoom()
         }
     }
@@ -502,7 +502,7 @@ extension SMProgram {
         func append(_ bytes: [UInt8]) throws {
             // Repeated words can grow without bound; only the length of an oversize name matters.
             length = min(length + bytes.count, 1 << 40)
-            if length <= SMGraph.textLimit { text += bytes; try work.add(bytes.count) }
+            if length <= SMGraph.textLimit { text += bytes; try work.add(text: bytes.count) }
             else { try work.add(1) }
         }
         if take("0") {

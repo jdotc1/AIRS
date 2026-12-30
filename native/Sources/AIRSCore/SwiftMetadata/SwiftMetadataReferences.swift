@@ -121,7 +121,7 @@ extension SMResolver {
                 case .any: Array(kinds.keys)
                 }
                 guard allowed.contains(found.suffix) else { throw SMDeclined("importedSymbolKind") }
-                result.record.name = try graph.text(found.node)
+                result.record.name = try graph.text(found.node, &work)
                 let cls: SMItem.Class = found.suffix == "Mp" ? .protocolItem : found.suffix == "MQ" ? .opaque : .nominal
                 result.item = SMItem(cls: cls, node: found.node, depth: 1)
             } catch let declined as SMDeclined {
@@ -142,14 +142,13 @@ extension SMResolver {
                 case .any: Array(Self.kindNames.keys)
                 }
                 guard allowed.contains(found.kind) else { throw SMDeclined("contextKind:\(found.kind)") }
-                result.record.name = try graph.text(found.node)
+                result.record.name = try graph.text(found.node, &work)
                 let cls: SMItem.Class = found.kind == 3 ? .protocolItem : found.kind == 4 ? .opaque : .nominal
                 result.item = SMItem(cls: cls, node: found.node, depth: 1)
             } catch let declined as SMDeclined {
                 result.record.declined = declined.reason
             }
         }
-        if let name = result.record.name { try work.add(name.utf8.count) }
         return result
     }
 
@@ -194,7 +193,7 @@ extension SMResolver {
                 let target = try SMImage.add(at, Int(word))
                 if target % 4 == 0 && image.isMapped(target, 8) { record.address = target }
                 let node = try objcProtocol(target)
-                record.name = try graph.text(node)
+                record.name = try graph.text(node, &work)
                 item = SMItem(cls: .protocolItem, node: node, depth: 1)
                 substitutes = true
             default:
@@ -217,12 +216,23 @@ extension SMResolver {
         return program.stack.count == 1 ? program.stack[0] : nil
     }
 
-    private mutating func objcProtocol(_ address: UInt64) throws -> Int {
+    /// Of the values that `make` adds, only those of its result are kept. A name can hold many references.
+    private mutating func keepingResult(_ make: (inout Self) throws -> Int) throws -> Int {
+        let mark = graph.count
+        do { return graph.compact(from: mark, keeping: try make(&self)) } catch {
+            graph.truncate(to: mark)
+            throw error
+        }
+    }
+
+    mutating func objcProtocol(_ address: UInt64) throws -> Int {
         try image.requireRecord(address, 8)
-        guard let name = try direct(address + 4), let value = try plainValue(name),
-              case .existential(let protocols, false, nil) = graph[value.node].kind, protocols.count == 1
-        else { throw SMDeclined("objcProtocolReference") }
-        return protocols[0]
+        return try keepingResult { resolver in
+            guard let name = try resolver.direct(address + 4), let value = try resolver.plainValue(name),
+                  case .existential(let protocols, false, nil) = resolver.graph[value.node].kind, protocols.count == 1
+            else { throw SMDeclined("objcProtocolReference") }
+            return protocols[0]
+        }
     }
 
     private mutating func shape(_ address: UInt64) throws -> (String, SMItem) {
@@ -233,14 +243,22 @@ extension SMResolver {
         guard image.isMapped(address, generalized ? 28 : 20) else { throw SMDeclined("unmappedAddress") }
         guard flags & 0xff <= 2, flags & ~UInt32(0x1bff) == 0 else { throw bad }
         let parameters = generalized ? Int(try image.half(address + 20)) : 0
-        guard let name = try direct(address + 8), let value = try plainValue(name), value.isType else { throw bad }
-        var existential = value.node
-        if case .existentialMetatype(let inner) = graph[existential].kind { existential = inner }
-        guard case .constrained = graph[existential].kind else { throw bad }
-        for node in graph.reachable(value.node) {
-            if case .parameter(let depth, let index) = graph[node].kind, depth != 0 || index >= parameters { throw bad }
+        var text = "", depth = 0
+        let node = try keepingResult { resolver in
+            guard let name = try resolver.direct(address + 8), let value = try resolver.plainValue(name), value.isType
+            else { throw bad }
+            let graph = resolver.graph
+            var existential = value.node
+            if case .existentialMetatype(let inner) = graph[existential].kind { existential = inner }
+            guard case .constrained = graph[existential].kind else { throw bad }
+            for node in graph.reachable(value.node) {
+                if case .parameter(let depth, let index) = graph[node].kind, depth != 0 || index >= parameters { throw bad }
+            }
+            text = try graph.text(value.node, &resolver.work)
+            depth = value.depth
+            return value.node
         }
-        return (try graph.text(value.node), SMItem(cls: .shape(parameters: parameters), node: value.node, depth: value.depth))
+        return (text, SMItem(cls: .shape(parameters: parameters), node: node, depth: depth))
     }
 
     // MARK: Names
@@ -267,7 +285,7 @@ extension SMResolver {
             }
             let byte = image.bytes[offset]
             let size = (0x01...0x17).contains(byte) ? 5 : 1
-            try work.add(size)
+            try work.add(text: size)
             if byte == 0 { break }
             guard consumed + size <= 65_536 else { throw SMDeclined("mangledNameLimit") }
             switch byte {
@@ -318,8 +336,7 @@ extension SMResolver {
                   item.isType || item.cls == .protocolItem else { throw SMProgram.malformed }
             name.item = item
             if keepValue { return name }
-            name.text = try graph.text(item.node)
-            try work.add(name.text?.utf8.count ?? 0)
+            name.text = try graph.text(item.node, &work)
         } catch let declined as SMDeclined {
             name.declined = declined.reason
         }

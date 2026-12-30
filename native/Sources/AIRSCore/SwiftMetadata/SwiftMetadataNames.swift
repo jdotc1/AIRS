@@ -35,13 +35,17 @@ struct SMWork {
         total += min(amount, 1 << 31)
         if total > 1 << 30 { throw SwiftMetadataRefusal(code: "workLimit") }
     }
-    /// Making or walking a value takes as long as scanning many bytes.
+    /// Making or walking a value, or a part of one, takes as long as scanning many bytes.
     mutating func add(values: Int) throws { try add(values * 16) }
+    /// Text is kept, so it costs more than the bytes that are only looked at.
+    mutating func add(text: Int) throws { try add(min(text, 1 << 31) * 4) }
 }
 
 /// A mangled name as a program for a stack machine.
 struct SMProgram {
     static let malformed = SMDeclined("malformedMangling")
+    /// Every item but a mark adds to the text, so a name with more of them has none within its limit.
+    static let stackLimit = 1 << 20
     let tokens: [SMToken]
     let references: [SMReferenceItem]
     var position = 0
@@ -101,7 +105,7 @@ struct SMProgram {
     }
     mutating func push(_ item: SMItem, substitute: Bool = false) throws {
         if item.depth > 512 { throw SMDeclined("depthLimit") }
-        if stack.count >= SMGraph.limit { throw SwiftMetadataRefusal(code: "workLimit") }
+        if stack.count >= Self.stackLimit { throw SwiftMetadataRefusal(code: "workLimit") }
         stack.append(item)
         if substitute { substitutions.append(item) }
     }

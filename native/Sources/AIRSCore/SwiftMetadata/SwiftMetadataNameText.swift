@@ -47,16 +47,31 @@ struct SMNode {
 
 struct SMGraph {
     static let textLimit = 262_144
-    /// Values or items held at one time. Only what later names need is kept, so real images stay far below.
+    /// Values and the parts they list, held at one time. Only what later names need is kept, so real images
+    /// stay far below.
     static let limit = 1 << 22
     private(set) var nodes: [SMNode] = []
+    private(set) var held = 0
 
     subscript(_ index: Int) -> SMNode { nodes[index] }
     var count: Int { nodes.count }
-    mutating func truncate(to count: Int) { nodes.removeLast(nodes.count - count) }
+    mutating func truncate(to count: Int) {
+        for index in count..<nodes.count { held -= Self.size(nodes[index].kind) }
+        nodes.removeLast(nodes.count - count)
+    }
 
     func requireRoom() throws {
-        if nodes.count > Self.limit { throw SwiftMetadataRefusal(code: "workLimit") }
+        if held > Self.limit { throw SwiftMetadataRefusal(code: "workLimit") }
+    }
+
+    /// One for the value and one for each part of a list in it.
+    private static func size(_ kind: SMNode.Kind) -> Int {
+        switch kind {
+        case .nominal(_, _, _, let parts, _), .symbolNamed(_, let parts), .pack(let parts), .existential(let parts, _, _),
+             .constrained(_, let parts), .opaqueResult(_, _, let parts): 1 + parts.count
+        case .tuple(let elements): 1 + elements.count
+        default: 1
+        }
     }
 
     /// Drops everything made since `mark` except `root` and what it is made of, and returns where `root` is now.
@@ -71,8 +86,9 @@ struct SMGraph {
         var next = mark
         for index in mark...root where places[index - mark] != nil {
             let node = nodes[index]
-            nodes[next] = .init(kind: Self.map(node.kind) { $0 < mark ? $0 : places[$0 - mark] ?? $0 },
-                                length: node.length, simple: node.simple, bound: node.bound)
+            let kind = Self.map(node.kind) { $0 < mark ? $0 : places[$0 - mark] ?? $0 }
+            held += Self.size(kind) - Self.size(nodes[next].kind)
+            nodes[next] = .init(kind: kind, length: node.length, simple: node.simple, bound: node.bound)
             places[index - mark] = next
             next += 1
         }
@@ -100,6 +116,7 @@ struct SMGraph {
         default: false
         }
         nodes.append(.init(kind: kind, length: length, simple: simple, bound: bound))
+        held += Self.size(kind)
         return nodes.count - 1
     }
 
@@ -227,8 +244,9 @@ struct SMGraph {
     }
 
     /// The text of a value whose length the limit allows.
-    func text(_ root: Int) throws -> String {
+    func text(_ root: Int, _ work: inout SMWork) throws -> String {
         guard nodes[root].length <= Self.textLimit else { throw SMDeclined("textLimit") }
+        try work.add(text: nodes[root].length)
         var result: [UInt8] = []
         result.reserveCapacity(nodes[root].length)
         var stack: [SMNode.Part] = [.child(root)]
@@ -302,7 +320,7 @@ struct SMGraph {
     mutating func substituting(_ root: Int, _ arguments: [Int], _ work: inout SMWork) throws -> Int {
         var replacement: [Int: Int] = [:]
         let values = reachable(root)
-        try work.add(values: values.count)
+        try work.add(values: values.reduce(0) { $0 + Self.size(nodes[$1].kind) })
         for index in values {
             if case .parameter(0, let position) = nodes[index].kind, position >= 0, position < arguments.count {
                 replacement[index] = arguments[position]

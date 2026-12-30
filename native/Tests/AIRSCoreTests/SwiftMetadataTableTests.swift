@@ -147,29 +147,103 @@ final class SwiftMetadataTableTests: XCTestCase {
         run(jobs)
     }
 
-    /// Symbol, string and indirect symbol tables can hold anything without changing a value.
     /// A value is dropped with the name it was made for, so a reader holds few of them at any size of image.
     func testFewValuesAreHeld() throws {
         func held(_ bytes: [UInt8]) throws -> Int {
             var reading = SMReading(try SMImage(bytes))
             _ = try reading.document()
-            return reading.resolver.graph.count
+            return reading.resolver.graph.held
         }
         for name in SwiftMetadataFixtures.names + ["names"] {
             XCTAssertLessThan(try held(SwiftMetadataFixtures.image(name)), 256, name)
         }
         // An extension whose extended type is 65,536 operators, each of which makes a value.
-        let table = try decoded(CaseTable.self, "cases-image.json").cases
-        let entry = try XCTUnwrap(table.first { $0.name == "extension-of-long-name" })
-        var bytes = Self.changed(try SwiftMetadataFixtures.image(entry.image), entry.edits ?? [])
-        let letter = UInt8(ascii: "a")
-        let start = try XCTUnwrap(bytes.firstRange(of: [UInt8](repeating: letter, count: 100))).lowerBound
-        let end = try XCTUnwrap(bytes[start...].firstIndex { $0 != letter })
-        XCTAssertGreaterThan(end - start, 65_536)
-        bytes.replaceSubrange(start..<end, with: repeatElement(UInt8(ascii: "y"), count: end - start))
+        var (bytes, name) = try longName()
+        bytes.replaceSubrange(name, with: repeatElement(UInt8(ascii: "y"), count: name.count))
         XCTAssertLessThan(try held(bytes), 256)
     }
 
+    /// The image of the case `extension-of-long-name`, and the file range of that name.
+    private func longName() throws -> ([UInt8], Range<Int>) {
+        let table = try decoded(CaseTable.self, "cases-image.json").cases
+        let entry = try XCTUnwrap(table.first { $0.name == "extension-of-long-name" })
+        let bytes = Self.changed(try SwiftMetadataFixtures.image(entry.image), entry.edits ?? [])
+        let letter = UInt8(ascii: "a")
+        let start = try XCTUnwrap(bytes.firstRange(of: [UInt8](repeating: letter, count: 100))).lowerBound
+        let end = try XCTUnwrap(bytes[start...].firstIndex { $0 != letter })
+        // The name starts at the second letter: 65,536 bytes.
+        XCTAssertEqual(end - start, 65_537)
+        return (bytes, start + 1..<end)
+    }
+
+    /// The long name made of `count` references to one Objective-C protocol whose own name is `text`.
+    /// Gives the file offset of that protocol too.
+    private func protocolReferences(_ count: Int, _ text: String) throws -> ([UInt8], Int) {
+        var (bytes, name) = try longName()
+        func put(_ at: Int, _ value: [UInt8]) { bytes.replaceSubrange(at..<at + value.count, with: value) }
+        func relative(_ from: Int, _ to: Int) -> [UInt8] {
+            withUnsafeBytes(of: Int32(to - from).littleEndian, Array.init)
+        }
+        let target = (name.lowerBound + 5 * count + 4) & ~3
+        for at in stride(from: name.lowerBound, to: name.lowerBound + 5 * count, by: 5) {
+            put(at, [0x0c] + relative(at + 1, target))
+        }
+        put(name.lowerBound + 5 * count, [0])
+        put(target, [0, 0, 0, 0] + relative(target + 4, target + 8))
+        put(target + 8, Array(text.utf8) + [0])
+        XCTAssertLessThan(target + 9 + text.utf8.count, name.upperBound)
+        return (bytes, target)
+    }
+
+    func testPartsOfValuesCount() throws {
+        var graph = SMGraph()
+        let word = graph.word("A")
+        let tuple = graph.add(.tuple(Array(repeating: (label: nil, type: word, variadic: false), count: 1_000)))
+        XCTAssertEqual(graph.held, 1_002)
+        _ = graph.add(.metatype(tuple))
+        XCTAssertEqual(graph.compact(from: 1, keeping: tuple), tuple)
+        XCTAssertEqual(graph.held, 1_002)
+        XCTAssertEqual(graph.compact(from: 0, keeping: word), word)
+        XCTAssertEqual(graph.held, 1)
+        graph.truncate(to: 0)
+        XCTAssertEqual(graph.held, 0)
+    }
+
+    /// A name can hold thousands of references, so nothing that one of them needed may stay behind.
+    func testReferencesLeaveOnlyTheirResult() throws {
+        for (text, kept) in [("Si_S2047it", 0), ("S2047H_p", 0), ("4Main4NameP_p", 3)] {
+            let (bytes, target) = try protocolReferences(1, text)
+            let image = try SMImage(bytes)
+            let segment = try XCTUnwrap(image.segments.first {
+                $0.fileOffset <= target && target < $0.fileOffset + Int($0.fileSize)
+            })
+            var resolver = SMResolver(image: image)
+            let address = segment.address + UInt64(target - segment.fileOffset)
+            if kept == 0 {
+                XCTAssertThrowsError(try resolver.objcProtocol(address), text)
+            } else {
+                let node = try resolver.objcProtocol(address)
+                XCTAssertEqual(try resolver.graph.text(node, &resolver.work), "Main.Name")
+            }
+            XCTAssertLessThanOrEqual(resolver.graph.held, kept, text)
+        }
+    }
+
+    func testHostileNamesAreRefused() throws {
+        // More items than a readable name can have, from few bytes.
+        var (bytes, name) = try longName()
+        let items = Array(String(repeating: "S2047i", count: 520).utf8) + [0]
+        bytes.replaceSubrange(name.lowerBound..<name.lowerBound + items.count, with: items)
+        // Many references whose names are long.
+        let long = "s10000" + String(repeating: "a", count: 10_000) + "V" + String(repeating: "AAV", count: 25) + "1P_p"
+        for image in [bytes, try protocolReferences(8_000, long).0] {
+            XCTAssertThrowsError(try SwiftMetadataReader().read(image)) {
+                XCTAssertEqual($0 as? SwiftMetadataRefusal, SwiftMetadataRefusal(code: "workLimit"))
+            }
+        }
+    }
+
+    /// Symbol, string and indirect symbol tables can hold anything without changing a value.
     func testSymbolsAreNotRead() throws {
         for name in SwiftMetadataFixtures.names {
             var bytes = try SwiftMetadataFixtures.image(name)

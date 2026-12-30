@@ -1,14 +1,13 @@
 import Foundation
 
-/// The layout of §7.1 up to the parts that are always read.
+/// The layout of §7.1.
 struct SMGenericLayout {
-    var parameters: [UInt8]
-    let flags: UInt16
+    var parameters: [UInt8] = []
     var requirements: UInt64 = 0
     var requirementCount = 0
     var conditionalProtocols: [String] = []
-    /// After the requirements, or after the conditional ones when the context has them.
-    var position: UInt64 = 0
+    /// The first address after the context.
+    var end: UInt64 = 0
 }
 
 /// Positions that are only stepped over saturate, so that whatever is read after them is unmapped.
@@ -28,7 +27,7 @@ extension SMResolver {
         let requirementCount = Int(try image.half(start + 2))
         let flags = try image.half(start + 6)
         guard flags & ~7 == 0 else { throw SMDeclined("genericFlags") }
-        var layout = SMGenericLayout(parameters: [], flags: flags)
+        var layout = SMGenericLayout()
         var position = smStep(start, 8)
         guard image.isMapped(position, parameterCount) else { throw SMDeclined("unmappedAddress") }
         for index in 0..<parameterCount {
@@ -42,8 +41,8 @@ extension SMResolver {
         layout.requirementCount = requirementCount
         guard image.isMapped(position, requirementCount * 12) else { throw SMDeclined("unmappedAddress") }
         position = smStep(position, requirementCount * 12)
+        if flags & 1 != 0 { position = smStep(position, 4 + 8 * Int(try image.half(position))) }
         if flags & 2 != 0 {
-            if flags & 1 != 0 { position = smStep(position, 4 + 8 * Int(try image.half(position))) }
             let set = try image.half(position)
             guard set != 0, set & ~3 == 0 else { throw SMDeclined("invertedProtocols") }
             position = smStep(position, 2)
@@ -57,21 +56,12 @@ extension SMResolver {
             }
             position = smStep(smAlign(position), last * 12)
         }
-        layout.position = position
-        return layout
-    }
-
-    /// The first address after the generic context, needed only by what follows it.
-    func genericEnd(_ layout: SMGenericLayout) throws -> UInt64 {
-        var position = layout.position
-        if layout.flags & 1 != 0 && layout.flags & 2 == 0 {
-            position = smStep(position, 4 + 8 * Int(try image.half(position)))
-        }
-        if layout.flags & 4 != 0 {
+        if flags & 4 != 0 {
             position = smAlign(position)
             position = smStep(position, 4 + 4 * Int(try image.word(position)))
         }
-        return smAlign(position)
+        layout.end = smAlign(position)
+        return layout
     }
 
     /// The names of §7.2, one for each parameter of the record's own context.
@@ -160,7 +150,7 @@ extension SMResolver {
             }
             if let text {
                 if text.utf8.count > SMGraph.textLimit { entry.declined = "textLimit" } else { entry.text = text }
-                try work.add(text.utf8.count)
+                try work.add(text: text.utf8.count)
             }
         }
         return entry

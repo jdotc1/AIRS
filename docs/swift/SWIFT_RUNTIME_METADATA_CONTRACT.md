@@ -15,7 +15,7 @@ reader must decline.
   does, and the output of `swift-demangle -compact` from Swift 6.4.4 for how a type is written.
 - Two readers implement this contract without sharing code: the native reader in `AIRSCore` (the
   product) and `scripts/swift_metadata_reference.py` (the check). For any input, both must give the
-  same document bytes or the same refusal code.
+  same document bytes or the same refusal code, unless one of them refuses with `workLimit` (§3.1).
 
 ## 1. What a result means
 
@@ -130,10 +130,11 @@ reader works, because each is a property of the document it would write:
 - more than 134,217,728 bytes of strings, each counted in UTF-8 bytes each time the document
   contains it, keys not included.
 
-A reader may also refuse with `workLimit` when the bytes it has scanned, the items it has pushed
-(§8.3), 16 for each value it has made for them and the bytes of text it has produced add up to more
-than 2^30, or when it holds more than 2^22 such values or items at one time. That is a guard for
-hostile input, not a result; no fixture reaches it.
+A reader may also refuse with `workLimit`. That is a guard for hostile input, not a result, so each
+reader has its own, and no fixture reaches it. The native reader counts the items it pushes (§8.3),
+16 for each value it makes for them and for each part listed in one, and 4 for each byte of text that
+it scans or produces; the sum is at most 2^30. It also holds at most 2^20 items for one name, and
+2^22 values and parts in all, at one time.
 
 ## 4. Pointers
 
@@ -200,8 +201,8 @@ A mangled name is scanned from its first byte. The first failure from the left i
 - Any other byte is `invalidMangledByte`; a byte that is not mapped is `unmappedAddress`. A name may
   go on in the next segment.
 - A name has at most 65,536 bytes before its end, references and padding included. After that many
-  only the zero byte may follow: any other byte there, or a reference that would go past them, is
-  `mangledNameLimit`, whatever else is wrong with it.
+  only the zero byte may follow: any other byte there, or a reference of `0x01`–`0x17` that would go
+  past them, is `mangledNameLimit`, whatever else is wrong with it.
 
 `mangled` is the spelling the compiler uses for its own private symbols: the characters as they are,
 each reference as five underscores. `Kinds.Point?` is `_____Sg` with one reference. A leading `$s`
@@ -351,8 +352,9 @@ has two pointers, 8 bytes, which are stepped over.
    or with another bit, or a count below the one before it, is `invertedProtocols`.
 6. With flag 4: at the next multiple of 4, a u32 count and a u32 for each value parameter.
 
-Another flag bit is `genericFlags`, checked before the parameters are read. The parameters, the set
-and its counts must be mapped. The items of 4 and 6, and the requirements of 5, are stepped over.
+Another flag bit is `genericFlags`, checked before the parameters are read. The parameters, the
+requirements of 3, the set and its counts, and the pack and value counts must be mapped. The items of
+4 and 6, and the requirements of 5, are stepped over.
 
 `generic` holds `parameters`, `requirements` and `conditionalProtocols`, the names of the set of 5
 in bit order. It is complete or absent: a failure in any step, or in §7.2, is `generic:<reason>`,

@@ -195,7 +195,7 @@ struct SMReading {
         let flags = try image.word(address)
         let isClass = context.kind == 16, isEnum = context.kind == 18
         var entry = SwiftMetadataType(address: address, kind: isClass ? "class" : isEnum ? "enum" : "struct",
-                                      name: try resolver.graph.text(context.node), section: section, flags: flags)
+                                      name: try resolver.graph.text(context.node, &resolver.work), section: section, flags: flags)
         entry.module = context.module
         entry.private = context.isPrivate
         let specific = flags >> 16
@@ -262,7 +262,7 @@ struct SMReading {
             if complete && flags & 0x20 != 0 {
                 do {
                     if isClass { throw SMDeclined("invertedProtocols") }
-                    var position = try layout.map { try resolver.genericEnd($0) } ?? smStep(address, Int(fixed))
+                    var position = layout?.end ?? smStep(address, Int(fixed))
                     if specific & 3 == 2 { position = smStep(position, 4) }
                     if specific & 3 == 1 { position = smStep(position, 12) }
                     if generic && specific & 8 != 0 { throw SMDeclined("prespecialized") }

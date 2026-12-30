@@ -1665,7 +1665,43 @@ def bare_cases(base: Base) -> None:
                   put(header + 32, u64(BASE + 0x22000)), put(first + 24, u64(BASE + 0x100000)),
                   put(0x22000, le("i", 0x100040 - 0x22000))],
          values=types_values(1, 1) + names("W.X"))
+    generic_end_cases(base)
     end_cases(base)
+
+
+def generic_end_cases(base: Base) -> None:
+    """A generic context at the end of the segment, after which nothing is mapped."""
+    size, record = 0x24000, base.at("record.probe")
+    demo, name, text = base.at("demo"), 0x21060, 0x21068  # free bytes of __const
+
+    def generic(label: str, why: str, tail: list, flags: int, declined: str | None = None) -> None:
+        """A struct whose generic context, without parameters, ends the segment with the words of `tail`."""
+        start = size - 44 - 4 * len(tail)
+        words = le("IiiiiII", 0xD1, demo - start - 4, name - start - 8, 0, 0, 0, 0) + bytes(8) + le("HHHH", 0, 0, 0, flags)
+        case(f"generic-{label}", BARE, "§7.1", why,
+             [put(record, le("i", start - record)), put(name, b"A\0"), put(start, words + b"".join(map(u32, tail)))],
+             values=types_values(1, 1) + names("Demo.A") + [["/types/0/traits", ["generic"]], ["/types/0/generic", None],
+                                                            ["/types/0/declined", declined and [declined]]])
+
+    lost = "generic:unmappedAddress"
+    generic("pack-count-unmapped", "The pack count must be mapped.", [], 1, lost)
+    generic("pack-count-at-end", "The packs that it announces need not be.", [0xFFFF], 1)
+    generic("value-count-unmapped", "The value count must be mapped.", [], 4, lost)
+    generic("value-count-at-end", "The values that it announces need not be.", [0x7FFFFFFF], 4)
+    generic("value-count-after-packs-unmapped", "The value count stands after the packs.", [0], 5, lost)
+    generic("value-count-after-unmapped-packs", "The packs reach past the end, so the value count is not mapped.", [1], 5, lost)
+    generic("set-after-packs-unmapped", "The set stands after the packs.", [0], 3, lost)
+
+    for flag, part in ((1, "pack"), (4, "value")):
+        for tail, why, reason in (([], "is not mapped, so the extended type is not known", "extendedType"),
+                                  ([0], "is the last word: the extension has a full name and is no type", "contextKind:1")):
+            start = size - 20 - 4 * len(tail)
+            case(f"generic-extension-{part}-count-{'at-end' if tail else 'unmapped'}", BARE, "§6.2, §7.1",
+                 f"The {part} count of an extension's context {why}.",
+                 [put(record, le("i", start - record)), put(text, b"Si\0"),
+                  put(start, le("Iii", 0x81, demo - start - 4, text - start - 8) + le("HHHH", 0, 0, 0, flag)
+                      + b"".join(map(u32, tail)))],
+                 values=types_values(1, 0, {reason: 1}) + [["/types", []]])
 
 
 def end_cases(base: Base) -> None:

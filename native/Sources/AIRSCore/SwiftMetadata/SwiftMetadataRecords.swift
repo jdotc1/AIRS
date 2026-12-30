@@ -19,7 +19,7 @@ extension SMReading {
         guard context.kind == 3 else { throw SMDeclined("contextKind:\(context.kind)") }
 
         let flags = try image.word(address)
-        var entry = SwiftMetadataProtocol(address: address, name: try resolver.graph.text(context.node), flags: flags)
+        var entry = SwiftMetadataProtocol(address: address, name: try resolver.graph.text(context.node, &resolver.work), flags: flags)
         entry.module = context.module
         entry.private = context.isPrivate
         let specific = flags >> 16
