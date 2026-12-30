@@ -62,6 +62,7 @@ final class ComponentInventoryTests: XCTestCase {
     }
     func testEachTraversalBudgetRemainsPartial() throws {
         let app = try fixture(); defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        for index in 0..<200 { try Data(repeating: 0, count: 32).write(to: app.appendingPathComponent("Contents/Helpers/note\(index)")) }
         for limits in [BundleDiscovery.Limits(entries: 1), .init(depth: 1), .init(candidates: 1), .init(headerBytes: 4096)] {
             let result = try ComponentInventoryBuilder(limits: limits).build(app)
             XCTAssertEqual(result.scope.completion, .partial)
@@ -95,6 +96,28 @@ final class ComponentInventoryTests: XCTestCase {
         XCTAssertTrue(result.components.first { $0.relativePath.hasSuffix("unknown") }?.architectures.first?.contains("12345678") == true)
         XCTAssertEqual(result.components.first { $0.relativePath.hasSuffix("pac") }?.architectures, ["arm64e"])
         XCTAssertFalse(result.observedIntelOnly.contains { $0.relativePath.hasSuffix("unknown") })
+    }
+    func testCapabilityBitsDoNotHideKnownSlices() throws {
+        let app = try fixture(); defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        try thin(subtype: 0x80000002).write(to: app.appendingPathComponent("Contents/Helpers/pac"))
+        try thin(cpu: 0x01000007, subtype: 0x80000003).write(to: app.appendingPathComponent("Contents/Helpers/lib64"))
+        let result = try ComponentInventoryBuilder().build(app)
+        for (name, architecture) in [("pac", "arm64e"), ("lib64", "x86_64")] {
+            let record = try XCTUnwrap(result.components.first { $0.relativePath == "Contents/Helpers/" + name })
+            XCTAssertEqual(record.architectures, [architecture])
+            XCTAssertFalse(record.readIssues.contains { $0.contains("Unknown CPU") })
+        }
+        XCTAssertTrue(result.observedIntelOnly.contains { $0.relativePath == "Contents/Helpers/lib64" })
+    }
+    func testManyOtherFilesDoNotExhaustImageMetadata() throws {
+        let app = try fixture(); defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        for index in 0..<300 { try Data(repeating: 0x20, count: 5120).write(to: app.appendingPathComponent("Contents/MacOS/resource\(index)")) }
+        let discovery = try BundleDiscovery().discover(app)
+        XCTAssertFalse(discovery.partial)
+        XCTAssertLessThan(discovery.headerBytes, 16_384)
+        let result = try ComponentInventoryBuilder().build(app)
+        XCTAssertEqual(result.components.count, 6)
+        XCTAssertTrue(result.components.allSatisfy { !$0.architectures.isEmpty })
     }
     func testStrictUniversalLayoutAndThinHeaderWidth() throws {
         let app = try fixture(); defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }

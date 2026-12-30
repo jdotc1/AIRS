@@ -237,7 +237,9 @@ public struct ComponentMetadataReader: Sendable {
         }
         guard position == commands.count else { throw invalid("Load-command count/size do not cover the declared region.") }
         let architecture: String
-        switch (cpu, subtype) {
+        // The high subtype byte holds capability bits (pointer authentication ABI,
+        // LIB64), which do not change which architecture the slice is.
+        switch (cpu, subtype & 0x00ffffff) {
         case (0x0100000c, 0): architecture = "arm64"
         case (0x0100000c, 2): architecture = "arm64e"
         case (0x01000007, 3): architecture = "x86_64"

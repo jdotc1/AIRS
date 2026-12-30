@@ -62,6 +62,27 @@ final class SecurityDeltaArchiveTests: XCTestCase {
             XCTAssertEqual(($0 as? SecurityDeltaRefusal)?.code, .unsupportedModelVersion)
         }
     }
+    /// The fixture was saved by the last revision that used rules version 1.
+    func testRulesVersionOneDocumentKeepsItsOwnRules() throws {
+        let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let bytes = try Data(contentsOf: project.appendingPathComponent("fixtures/component-security-delta/rules-v1.json"))
+        let saved = try ComponentSecurityDeltaArchive.decode(bytes)
+        XCTAssertEqual(try saved.data(), bytes)
+        let changes: Set<SecurityDeltaFindingKind> = [.componentAdded, .xpcAdded, .componentRemoved]
+        XCTAssertTrue(changes.isDisjoint(with: saved.report.findings.map(\.kind)))
+        XCTAssertEqual(saved.report.observations.filter { $0.limitations.contains { $0.code == "inventory_excluded" } }.count, 2)
+
+        let current = try ComponentSecurityDeltaArchive.create(sourceReviewArchive: saved.sourceReviewArchive)
+        XCTAssertEqual(changes.intersection(current.report.findings.map(\.kind)), [.xpcAdded, .componentRemoved])
+        let rewritten = try current.data()
+        XCTAssertEqual(try ComponentSecurityDeltaArchive.decode(rewritten).data(), rewritten)
+        // Neither report holds under the other version's rules.
+        for (document, rules) in [(bytes, "component-security-delta-rules-v2"), (rewritten, "component-security-delta-rules-v1")] {
+            XCTAssertThrowsError(try ComponentSecurityDeltaArchive.decode(modified(document) { $0["rulesVersion"] = rules })) {
+                XCTAssertEqual(($0 as? SecurityDeltaRefusal)?.code, .invalidReview)
+            }
+        }
+    }
     func testFreshCaptureTokenRoundTripsLegacyNumericRepresentation() throws {
         func inventory() -> ComponentInventory {
             .init(scope: .init(searchedLocations: ["Contents/MacOS"], completion: .completeWithinScope, exclusions: [], issues: []),

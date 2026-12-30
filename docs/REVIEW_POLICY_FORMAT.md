@@ -61,6 +61,8 @@ provenance is normalized before comparison encoding, so live/archive reopening
 does not change identity through notices. Random archive attachment UUIDs are
 excluded from this identity. Component matching is reconstructed before both
 evaluation and acknowledgment authoring; caller-supplied matching is not authority.
+A saved review whose added or removed claims differ once matching is reconstructed
+has a new digest; acknowledgments bound to the earlier digest do not apply to it.
 These are identities of the recorded review, not hashes of an original app binary.
 
 PolicyEvaluationContext carries id, expectedContentIdentities, explicit mode,

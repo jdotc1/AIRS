@@ -105,8 +105,9 @@ public enum ComponentComparison {
     /// Schema-safe display name; archive match references bind this ID to its exact UTF-8 path.
     public static func sourceName(componentID: UUID) -> String { "component-" + componentID.uuidString }
     public static func review(previous: ComponentInventory, current: ComponentInventory, architecture: Architecture,
-        entitlementResults: [ComponentEntitlementResult], previousDeclarations: [DeclarationObservation] = [], currentDeclarations: [DeclarationObservation] = []) throws -> ComponentReview {
-        let matching = try ComponentMatcher.match(previous: previous, current: current)
+        entitlementResults: [ComponentEntitlementResult], previousDeclarations: [DeclarationObservation] = [], currentDeclarations: [DeclarationObservation] = [],
+        absence: ComponentAbsenceRule = .namedPaths) throws -> ComponentReview {
+        let matching = try ComponentMatcher.match(previous: previous, current: current, absence: absence)
         guard entitlementResults.count <= matching.matches.count, Set(entitlementResults.map(\.matchID)).count == entitlementResults.count else { throw InspectionArchiveError.invalid }
         for outcome in entitlementResults {
             guard outcome.architecture == architecture, let match = matching.matches.first(where: { $0.id == outcome.matchID }) else { throw InspectionArchiveError.invalid }

@@ -191,7 +191,16 @@ public struct SecurityDeltaCoverage: Codable, Sendable {
 public struct ComponentSecurityDeltaReport: Codable, Sendable {
     public static let kind = "airs.component.security-delta"
     public static let modelVersion = "component-security-delta-v1"
-    public static let rulesVersion = "component-security-delta-rules-v1"
+    /// The rules of a newly derived report.
+    public static let rulesVersion = rulesVersion(for: .namedPaths)
+    /// Version 1 withheld every absence claim when anything was excluded. A saved
+    /// document is derived again under the rules that wrote it.
+    static func rulesVersion(for absence: ComponentAbsenceRule) -> String {
+        switch absence {
+        case .anyExclusion: "component-security-delta-rules-v1"
+        case .namedPaths: "component-security-delta-rules-v2"
+        }
+    }
     public let identity: SecurityDeltaReviewIdentity
     public let options: SecurityDeltaOptions
     public let observations: [SecurityDeltaObservation]

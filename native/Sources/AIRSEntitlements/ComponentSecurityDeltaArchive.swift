@@ -1,4 +1,5 @@
 import Foundation
+import AIRSCore
 
 /// A self-contained historical document. It never carries live capabilities.
 /// Imported report bytes are compared with a fresh derivation rather
@@ -55,7 +56,7 @@ public struct ComponentSecurityDeltaArchive: Sendable {
             if $0.side != $1.side { return $0.side == .previous }
             return $0.componentID.uuidString < $1.componentID.uuidString
         }
-        let report = try ComponentSecurityDeltaAnalyzer.analyze(input: .init(review: admittedReview.review, signatureEvidence: supplements, entitlementEvidence: entitlements, signatureRefusals: refusals), options: options)
+        let report = try ComponentSecurityDeltaAnalyzer.analyze(input: .init(review: admittedReview.review, signatureEvidence: supplements, entitlementEvidence: entitlements, signatureRefusals: refusals), options: options, absence: admittedReview.absence)
         let bytes = try encodeReport(report)
         try Task.checkCancellation()
         return .init(sourceReviewArchive: sourceReviewArchive, admittedReview: admittedReview, signatureEvidence: supplements, entitlementEvidence: entitlements, signatureRefusals: refusals, report: report, reportBytes: bytes)
@@ -74,8 +75,10 @@ public struct ComponentSecurityDeltaArchive: Sendable {
         guard required.isSubset(of: Set(object.keys)), Set(object.keys).isSubset(of: required.union(["signatureEvidence", "entitlementEvidence", "signatureRefusals"])) else { throw InspectionArchiveError.invalid }
         guard try BoundJSON.text(object["kind"]).utf8.elementsEqual(ComponentSecurityDeltaReport.kind.utf8) else { throw InspectionArchiveError.invalid }
         guard try BoundJSON.integer(object["schemaVersion"]) == 1 else { throw SecurityDeltaRefusal(.unsupportedSchemaVersion) }
+        let rules = try BoundJSON.text(object["rulesVersion"])
         guard try BoundJSON.text(object["modelVersion"]).utf8.elementsEqual(ComponentSecurityDeltaReport.modelVersion.utf8),
-              try BoundJSON.text(object["rulesVersion"]).utf8.elementsEqual(ComponentSecurityDeltaReport.rulesVersion.utf8) else { throw SecurityDeltaRefusal(.unsupportedModelVersion) }
+              let absence = ComponentAbsenceRule.allCases.first(where: { rules.utf8.elementsEqual(ComponentSecurityDeltaReport.rulesVersion(for: $0).utf8) })
+        else { throw SecurityDeltaRefusal(.unsupportedModelVersion) }
         guard let optionNode = object["options"] else { throw InspectionArchiveError.invalid }
         let optionFields = try BoundJSON.object(optionNode, keys: ["maximumObservations", "maximumFindings"])
         let maximumObservations = try BoundJSON.integer(optionFields["maximumObservations"], positive: true)
@@ -121,7 +124,7 @@ public struct ComponentSecurityDeltaArchive: Sendable {
             guard case .array(let entries) = node, !entries.isEmpty, entries.count <= 128 else { throw InspectionArchiveError.invalid }
             for entry in entries { refusals.append(try SecurityDeltaSignatureRefusal.admit(payload(entry))) }
         }
-        let admittedReview = try ComponentReviewArchive.admit(review)
+        let admittedReview = try ComponentReviewArchive.admit(review, absence: absence)
         guard admittedReview.sourceRecordCount + supplements.count + entitlements.count + refusals.count <= 256 else { throw SecurityDeltaRefusal(.sourceRecordLimit) }
         let admitted = try create(admittedReview: admittedReview, signatureEvidence: supplements, entitlementEvidence: entitlements, signatureRefusals: refusals, options: options)
         guard claimedReport == admitted.reportBytes else { throw SecurityDeltaRefusal(.invalidReview) }
@@ -156,7 +159,7 @@ public struct ComponentSecurityDeltaArchive: Sendable {
         }
         try Self.exportBudget(sourceCount: sourceReviewArchive.count, reportCount: reportBytes.count, supplements: signatureEvidence, entitlements: entitlementEvidence, refusals: signatureRefusals)
         let wire = Wire(kind: ComponentSecurityDeltaReport.kind, schemaVersion: 1,
-                        modelVersion: ComponentSecurityDeltaReport.modelVersion, rulesVersion: ComponentSecurityDeltaReport.rulesVersion,
+                        modelVersion: ComponentSecurityDeltaReport.modelVersion, rulesVersion: ComponentSecurityDeltaReport.rulesVersion(for: admittedReview.absence),
                         options: report.options,
                         reviewChunks: try chunks(sourceReviewArchive), reportChunks: try chunks(reportBytes),
                         signatureEvidence: signatureEvidence.isEmpty ? nil : try signatureEvidence.map {

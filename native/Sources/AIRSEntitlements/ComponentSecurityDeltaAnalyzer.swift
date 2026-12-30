@@ -10,11 +10,11 @@ public enum ComponentSecurityDeltaAnalyzer {
         try analyze(input: .init(review: review), options: options)
     }
 
-    public static func analyze(input: SecurityDeltaInput, options: SecurityDeltaOptions = .default) throws -> ComponentSecurityDeltaReport {
-        try securityDeltaBoundary { try analyzeAdmitted(input: input, options: options) }
+    public static func analyze(input: SecurityDeltaInput, options: SecurityDeltaOptions = .default, absence: ComponentAbsenceRule = .namedPaths) throws -> ComponentSecurityDeltaReport {
+        try securityDeltaBoundary { try analyzeAdmitted(input: input, options: options, absence: absence) }
     }
 
-    private static func analyzeAdmitted(input: SecurityDeltaInput, options: SecurityDeltaOptions) throws -> ComponentSecurityDeltaReport {
+    private static func analyzeAdmitted(input: SecurityDeltaInput, options: SecurityDeltaOptions, absence: ComponentAbsenceRule) throws -> ComponentSecurityDeltaReport {
         let review = input.review
         try options.validate()
         try Task.checkCancellation()
@@ -105,7 +105,7 @@ public enum ComponentSecurityDeltaAnalyzer {
         }
         let admitted = try ComponentComparison.review(previous: review.previous, current: review.current,
             architecture: review.architecture, entitlementResults: review.entitlementResults,
-            previousDeclarations: review.previousDeclarations, currentDeclarations: review.currentDeclarations)
+            previousDeclarations: review.previousDeclarations, currentDeclarations: review.currentDeclarations, absence: absence)
         var signatures = Set<String>()
         for item in input.signatureEvidence {
             let inventory = item.side == .previous ? admitted.previous : admitted.current
@@ -179,7 +179,7 @@ public enum ComponentSecurityDeltaAnalyzer {
         }
         try appendBasis(Data("airs.security-delta.basis.v1".utf8))
         try appendBasis(Data(ComponentSecurityDeltaReport.modelVersion.utf8))
-        try appendBasis(Data(ComponentSecurityDeltaReport.rulesVersion.utf8))
+        try appendBasis(Data(ComponentSecurityDeltaReport.rulesVersion(for: absence).utf8))
         try appendBasis(encoder.encode(options))
         try appendBasis(Data(admitted.architecture.rawValue.utf8))
         for (side, inventory) in [("previous", admitted.previous), ("current", admitted.current)] {
@@ -914,7 +914,7 @@ public enum ComponentSecurityDeltaAnalyzer {
             case .uniqueIdentifierCandidate, .ambiguous, .unobservedInOtherScope:
                 let otherScope = a == nil ? admitted.previous.scope : admitted.current.scope
                 let scopeReason: String
-                if !otherScope.exclusions.isEmpty { scopeReason = "inventory_excluded" }
+                if ComponentMatcher.excludes(otherScope, path: (a ?? b)?.relativePath ?? "", absence: absence) { scopeReason = "inventory_excluded" }
                 else if otherScope.completion != .completeWithinScope || !otherScope.issues.isEmpty { scopeReason = "inventory_incomplete" }
                 else { scopeReason = "scope_unsearched" }
                 try add(match, a, b, subject: "component", disposition: .unresolved,

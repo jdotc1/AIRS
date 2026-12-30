@@ -13,8 +13,11 @@ and `issues`. Completion is `completeWithinScope`, `partial`, `cancelled` or
 `failed`. Neither completion nor the absence of findings implies whole-app
 coverage or compatibility. Missing optional code directories can be covered as
 absent within this explicit scope; symlinks and special/hardlinked duplicate
-entries remain exclusions. A stopped traversal does not list later locations
-as searched. Failed root selection produces an error without an empty-success
+entries remain exclusions, each written as `<path>: <message>`. An exclusion
+prevents an added or removed claim only for the path it names and the paths
+below it; other locations remain covered. An exclusion list at its cap (255 or
+more entries) prevents every such claim. A stopped traversal does not list later
+locations as searched. Failed root selection produces an error without an empty-success
 inventory.
 
 Each component contains UUID `id`, optional `parentID`, exact `relativePath`,
@@ -30,8 +33,9 @@ Bundle labels are associated only with a bounded safe CFBundleExecutable at its
 exact conventional path. An image at another location cannot borrow labels via
 a matching basename. Versioned frameworks use their physical version's resource
 plist; symbolic aliases are not followed. Naked images and missing/bad plists
-keep labels unavailable. Unknown CPU/subtype values are retained as hexadecimal
-strings. ARM64e metadata is not supported unwind coverage. Minimum OS values come
+keep labels unavailable. A slice is named by its CPU type and subtype with the
+capability bits of the subtype ignored. Unknown CPU/subtype values are retained,
+capability bits included, as hexadecimal strings. ARM64e metadata is not supported unwind coverage. Minimum OS values come
 from one unambiguous macOS build/minimum command, not an execution test;
 contradictory platform commands make the image metadata unavailable.
 
@@ -44,8 +48,10 @@ its depth/node/string budgets. Future document versions and unknown fields
 reject. These bounds do not claim a process RSS ceiling.
 
 Native discovery retains its 4,096-entry, depth-12, 128-candidate traversal limits.
-The 1 MiB header budget is shared across discovery and metadata reads, with
-per-plist 64 KiB bounds. Thin and fat32/fat64 headers are read without loading
+Discovery has a 1 MiB header budget and reads a 32-byte prefix of each regular
+file, plus the architecture table of a universal header. Metadata reading has a
+separate budget of at most 1 MiB for one image and 16 MiB for one inventory,
+with per-plist 64 KiB bounds. Thin and fat32/fat64 headers are read without loading
 or executing the target. Descriptor-bound file identity is revalidated through
 the read. Header/table overlap, out-of-file ranges, excessive alignment,
 duplicate/overlapping slices, inner/outer CPU disagreement, invalid command sizes,

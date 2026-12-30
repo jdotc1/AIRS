@@ -26,15 +26,21 @@ public struct ComponentMatchResult: Codable, Sendable {
         self.matches = matches; self.previousScope = previousScope; self.currentScope = currentScope
     }
 }
+/// How an exclusion in one inventory limits claims that a component is absent from it.
+public enum ComponentAbsenceRule: CaseIterable, Sendable {
+    /// Any exclusion leaves every absence unproven. Kept to read documents saved under it.
+    case anyExclusion
+    /// An exclusion bears on the path it names and the paths below it.
+    case namedPaths
+}
 public enum ComponentMatcher {
     private struct Identity: Hashable { let kind: ExactUTF8Key; let label: ExactUTF8Key }
-    public static func match(previous: ComponentInventory, current: ComponentInventory) throws -> ComponentMatchResult {
+    public static func match(previous: ComponentInventory, current: ComponentInventory, absence: ComponentAbsenceRule = .namedPaths) throws -> ComponentMatchResult {
         try previous.validate(); try current.validate()
         var old = Set(previous.components.map(\.id)), new = Set(current.components.map(\.id)), matches: [ComponentMatch] = []
         func append(_ a: ComponentRecord?, _ b: ComponentRecord?, _ relation: ComponentRelation, _ reasons: [String]) throws {
             let fields = ["airs.component.match.v1", previous.id.uuidString, current.id.uuidString, a?.id.uuidString ?? "", b?.id.uuidString ?? "", relation.rawValue]
-            let digest = Array(SHA256.hash(data: try JSONEncoder().encode(fields)).prefix(16))
-            let id = UUID(uuid: (digest[0],digest[1],digest[2],digest[3],digest[4],digest[5],digest[6],digest[7],digest[8],digest[9],digest[10],digest[11],digest[12],digest[13],digest[14],digest[15]))
+            let id = try identifier(fields)
             matches.append(.init(id: id, previousID: a?.id, currentID: b?.id, relation: relation, reasons: reasons))
             if let a { old.remove(a.id) }; if let b { new.remove(b.id) }
         }
@@ -62,7 +68,7 @@ public enum ComponentMatcher {
                     try append(a, b, .uniqueIdentifierCandidate, ["Unique same-kind declared identifier suggests a move; not accepted as identity or authorized for comparison."])
                 } else { try append(a, nil, .ambiguous, ["Duplicate or already-corresponding declared identifiers cannot establish a move."]) }
             } else {
-                let covered = covers(current.scope, path: a.relativePath)
+                let covered = covers(current.scope, path: a.relativePath, absence)
                 try append(a, nil, covered ? .removedWithinScope : .unobservedInOtherScope,
                     [covered ? "Not observed in the other's complete recorded search scope." : "Other scope is incomplete, excluded or did not cover this location; removal is unproven."])
             }
@@ -71,17 +77,36 @@ public enum ComponentMatcher {
             if let key = identity(b), oldIDs[key] != nil {
                 try append(nil, b, .ambiguous, ["Declared identifier does not provide a unique unmatched correspondence."])
             } else {
-                let covered = covers(previous.scope, path: b.relativePath)
+                let covered = covers(previous.scope, path: b.relativePath, absence)
                 try append(nil, b, covered ? .addedWithinScope : .unobservedInOtherScope,
                     [covered ? "Not observed in the other's complete recorded search scope." : "Other scope is incomplete, excluded or did not cover this location; addition is unproven."])
             }
         }
         return .init(matches: matches, previousScope: previous.scope, currentScope: current.scope)
     }
-    private static func covers(_ scope: InventoryScope, path: String) -> Bool {
-        // Exclusions are legacy human-readable strings, not exact range records.
-        // Conservatively decline absence claims instead of guessing their ranges.
-        guard scope.completion == .completeWithinScope, scope.issues.isEmpty, scope.exclusions.isEmpty else { return false }
+    private static func identifier(_ fields: [String]) throws -> UUID {
+        let digest = Array(SHA256.hash(data: try JSONEncoder().encode(fields)).prefix(16))
+        return UUID(uuid: (digest[0],digest[1],digest[2],digest[3],digest[4],digest[5],digest[6],digest[7],digest[8],digest[9],digest[10],digest[11],digest[12],digest[13],digest[14],digest[15]))
+    }
+    /// The ID this one-sided match has when absence is unproven. A match ID covers
+    /// its relation, and saved reviews name outcomes by ID, so a review saved
+    /// while the same observations proved less must still be recognised.
+    public static func unobservedID(previousInventory: UUID, currentInventory: UUID, match: ComponentMatch) throws -> UUID {
+        try identifier(["airs.component.match.v1", previousInventory.uuidString, currentInventory.uuidString,
+            match.previousID?.uuidString ?? "", match.currentID?.uuidString ?? "", ComponentRelation.unobservedInOtherScope.rawValue])
+    }
+    /// Exclusions read "<path>: <message>". Under `namedPaths` one bears on a
+    /// location only when it names that path or a directory above it. A list at
+    /// its cap may have dropped the one that does, so it bears on every location.
+    public static func excludes(_ scope: InventoryScope, path: String, absence: ComponentAbsenceRule = .namedPaths) -> Bool {
+        if absence == .anyExclusion { return !scope.exclusions.isEmpty }
+        if scope.exclusions.count >= 255 { return true }
+        let bytes = Array(path.utf8)
+        let names = (bytes.indices.filter { bytes[$0] == 0x2f } + [bytes.count]).map { bytes[..<$0] + Array(": ".utf8) }
+        return scope.exclusions.contains { exclusion in names.contains { exclusion.utf8.starts(with: $0) } }
+    }
+    private static func covers(_ scope: InventoryScope, path: String, _ absence: ComponentAbsenceRule) -> Bool {
+        guard scope.completion == .completeWithinScope, scope.issues.isEmpty, !excludes(scope, path: path, absence: absence) else { return false }
         return scope.searchedLocations.contains { path.utf8.starts(with: ($0 + "/").utf8) }
     }
 }

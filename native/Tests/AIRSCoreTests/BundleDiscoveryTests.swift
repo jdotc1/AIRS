@@ -60,6 +60,7 @@ final class BundleDiscoveryTests: XCTestCase {
         let candidates = try BundleDiscovery(limits: .init(candidates: 1)).discover(app)
         XCTAssertTrue(candidates.partial); XCTAssertEqual(candidates.entries.filter(\.selectable).count, 1)
         XCTAssertTrue(candidates.entries.contains { $0.state == "candidate_limit" })
+        for index in 0..<200 { try Data(repeating: 0, count: 32).write(to: app.appendingPathComponent("Contents/Helpers/note\(index)")) }
         let header = try BundleDiscovery(limits: .init(headerBytes: 4096)).discover(app)
         XCTAssertTrue(header.partial); XCTAssertTrue(header.entries.contains { $0.state == "header_limit" })
         XCTAssertLessThanOrEqual(header.headerBytes, 4096)
