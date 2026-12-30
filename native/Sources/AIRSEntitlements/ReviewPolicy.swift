@@ -166,7 +166,8 @@ public struct ReviewPolicy:Codable,Sendable {
                 }
                 switch rule.check {
                 case .requiredArchitectures:
-                    guard review.current.scope.completion == .completeWithinScope,review.current.scope.issues.isEmpty,review.current.scope.exclusions.isEmpty else {missing.append(label+": inventory scope is incomplete.");continue}
+                    // Exclusions cannot retract the observation of this component required above.
+                    guard review.current.scope.completion == .completeWithinScope,review.current.scope.issues.isEmpty else {missing.append(label+": inventory scope is incomplete.");continue}
                 case .acknowledgedEntitlementChanges:
                     guard let record,let match=review.matching.matches.first(where:{$0.currentID == record.id && $0.relation == .sameLocation}),
                           let outcome=review.entitlementResults.first(where:{$0.matchID == match.id}),case .compared(_,_,let report)=outcome else {missing.append(label+": no performed exact-location entitlement comparison.");continue}

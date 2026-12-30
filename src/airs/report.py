@@ -252,6 +252,21 @@ def load_report(path: Path | str) -> dict:
     return validate_report(parsed)
 
 
+def _inside(destination: Path, directory: Path) -> bool:
+    # A bundle is read through many files, and only identity comparison survives case-insensitive volumes.
+    # The write replaces the last path component itself, so only the folder that holds it is resolved.
+    if not directory.is_dir():
+        return False
+    folder = destination.parent.resolve()
+    for parent in (folder, *folder.parents):
+        try:
+            if parent.exists() and os.path.samefile(parent, directory):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def atomic_write(path: Path | str, text: str, *, protected: tuple[Path | str, ...] = ()) -> None:
     destination = Path(path).expanduser().absolute()
     for item in protected:
@@ -261,7 +276,7 @@ def atomic_write(path: Path | str, text: str, *, protected: tuple[Path | str, ..
             same_file = destination.exists() and source.exists() and os.path.samefile(destination, source)
         except OSError:
             same_file = False
-        if same_path or same_file:
+        if same_path or same_file or _inside(destination, source):
             raise InputError("input_overwrite", "An output file must not replace an input file")
     if destination.is_dir():
         raise InputError("output_is_directory", "Choose a file path for the report output")

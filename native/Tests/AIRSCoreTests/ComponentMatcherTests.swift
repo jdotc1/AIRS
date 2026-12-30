@@ -30,9 +30,23 @@ final class ComponentMatcherTests: XCTestCase {
         let result = try ComponentMatcher.match(previous: inventory([row("é")]), current: inventory([row("e\u{301}")]))
         XCTAssertEqual(Set(result.matches.map(\.relation)), [.addedWithinScope, .removedWithinScope])
     }
+    func testOnlyExclusionsNamingThePathOrAnAncestorPreventRemoval() throws {
+        let old = inventory([row("removed")])
+        func relation(_ exclusions: [String]) throws -> ComponentRelation {
+            try ComponentMatcher.match(previous: old, current: inventory([], exclusions: exclusions)).matches[0].relation
+        }
+        for exclusion in ["Contents/Helpers/other: skipped", "Contents/Helpers/remove: skipped",
+                          "Contents/Helpers/removed/below: skipped", "Contents/Help: skipped"] {
+            XCTAssertEqual(try relation([exclusion]), .removedWithinScope, exclusion)
+        }
+        for exclusion in ["Contents/Helpers/removed: skipped", "Contents/Helpers: skipped", "Contents: skipped"] {
+            XCTAssertEqual(try relation([exclusion]), .unobservedInOtherScope, exclusion)
+        }
+        XCTAssertEqual(try relation((0..<255).map { "Contents/Frameworks/\($0): skipped" }), .unobservedInOtherScope)
+    }
     func testPartialTraversalCannotProveRemoval() throws {
         let old = inventory([row("removed")])
-        for other in [inventory([], completion: .partial), inventory([], locations: ["Contents/Frameworks"]), inventory([], exclusions: ["unreadable path"])] {
+        for other in [inventory([], completion: .partial), inventory([], locations: ["Contents/Frameworks"]), inventory([], exclusions: ["Contents/Helpers/removed: Symbolic link not followed."])] {
             let result = try ComponentMatcher.match(previous: old, current: other)
             XCTAssertEqual(result.matches[0].relation, .unobservedInOtherScope)
         }

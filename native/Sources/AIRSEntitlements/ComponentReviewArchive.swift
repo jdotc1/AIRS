@@ -9,10 +9,13 @@ public struct AdmittedComponentReview: Sendable {
     public let review: ComponentReview
     public let sourceArchive: Data
     public let sourceRecordCount: Int
+    /// The rule the review's matches were derived under.
+    public let absence: ComponentAbsenceRule
     private let entitlementSources: [UUID: Data]
-    fileprivate init(review: ComponentReview, sourceArchive: Data, sourceRecordCount: Int, entitlementSources: [UUID: Data]) {
+    fileprivate init(review: ComponentReview, sourceArchive: Data, sourceRecordCount: Int, entitlementSources: [UUID: Data],
+                     absence: ComponentAbsenceRule = .namedPaths) {
         self.review = review; self.sourceArchive = sourceArchive; self.sourceRecordCount = sourceRecordCount
-        self.entitlementSources = entitlementSources
+        self.entitlementSources = entitlementSources; self.absence = absence
     }
     /// Returns retained schema-1 comparison bytes without re-opening or
     /// revalidating the original archive; nil means no comparison attachment.
@@ -86,18 +89,18 @@ public enum ComponentReviewArchive {
     }
 
     /// First admission of incoming bytes. The token does not authorize live reads.
-    public static func admit(_ bytes: Data) throws -> AdmittedComponentReview {
+    public static func admit(_ bytes: Data, absence: ComponentAbsenceRule = .namedPaths) throws -> AdmittedComponentReview {
         let archive = try InspectionArchive.decode(bytes)
-        return try admitted(archive, sourceBytes: bytes)
+        return try admitted(archive, sourceBytes: bytes, absence: absence)
     }
     /// Reuse an archive already admitted in this process. A manually
     /// constructed archive has no retained admission pairing and is refused.
     public static func admit(_ archive: InspectionArchive) throws -> AdmittedComponentReview {
         guard let bytes = archive.admittedSourceBytes else { throw InspectionArchiveError.invalid }
-        return try admitted(archive, sourceBytes: bytes)
+        return try admitted(archive, sourceBytes: bytes, absence: .namedPaths)
     }
-    private static func admitted(_ archive: InspectionArchive, sourceBytes: Data) throws -> AdmittedComponentReview {
-        let review = try decode(archive)
+    private static func admitted(_ archive: InspectionArchive, sourceBytes: Data, absence: ComponentAbsenceRule) throws -> AdmittedComponentReview {
+        let review = try decode(archive, absence: absence)
         guard let record = archive.attachments.first(where: { $0.kind == kind && $0.schemaVersion == 1 && $0.mediaType == "application/json" }) else { throw InspectionArchiveError.invalid }
         let value = try manifest(record.bytes)
         var sources: [UUID: Data] = [:]
@@ -106,9 +109,9 @@ public enum ComponentReviewArchive {
             guard let item = archive.attachments.first(where: { $0.id == attachmentID }), sources[outcome.matchID] == nil else { throw InspectionArchiveError.invalid }
             sources[outcome.matchID] = item.bytes
         }
-        return .init(review: review, sourceArchive: sourceBytes, sourceRecordCount: archive.attachments.count, entitlementSources: sources)
+        return .init(review: review, sourceArchive: sourceBytes, sourceRecordCount: archive.attachments.count, entitlementSources: sources, absence: absence)
     }
-    public static func decode(_ archive: InspectionArchive) throws -> ComponentReview {
+    public static func decode(_ archive: InspectionArchive, absence: ComponentAbsenceRule = .namedPaths) throws -> ComponentReview {
         let manifests = archive.attachments.filter { $0.kind == kind && $0.schemaVersion == 1 && $0.mediaType == "application/json" }
         guard manifests.count == 1, let item = manifests.first else { throw InspectionArchiveError.invalid }
         let value = try manifest(item.bytes)
@@ -122,6 +125,12 @@ public enum ComponentReviewArchive {
               let architecture = Architecture(rawValue: value.architecture) else { throw InspectionArchiveError.limit }
         guard value.previousID != value.currentID else { throw InspectionArchiveError.invalid }
         var used = Set<UUID>(), results: [ComponentEntitlementResult] = []
+        var earlierIDs: [UUID: UUID] = [:]
+        if absence == .namedPaths {
+            for match in try ComponentMatcher.match(previous: a, current: b).matches where match.relation == .addedWithinScope || match.relation == .removedWithinScope {
+                earlierIDs[try ComponentMatcher.unobservedID(previousInventory: a.id, currentInventory: b.id, match: match)] = match.id
+            }
+        }
         for outcome in value.outcomes {
             guard let requested = Architecture(rawValue: outcome.architecture) else { throw InspectionArchiveError.invalid }
             if let id = outcome.attachmentID {
@@ -133,10 +142,10 @@ public enum ComponentReviewArchive {
                     report: try .init(previous: saved.previous, current: saved.current)))
             } else {
                 guard let reason = outcome.reason else { throw InspectionArchiveError.invalid }
-                results.append(.unavailable(matchID: outcome.matchID, architecture: requested, reason: reason))
+                results.append(.unavailable(matchID: earlierIDs[outcome.matchID] ?? outcome.matchID, architecture: requested, reason: reason))
             }
         }
         return try ComponentComparison.review(previous: a, current: b, architecture: architecture,
-            entitlementResults: results, previousDeclarations: value.previousDeclarations, currentDeclarations: value.currentDeclarations)
+            entitlementResults: results, previousDeclarations: value.previousDeclarations, currentDeclarations: value.currentDeclarations, absence: absence)
     }
 }

@@ -9,8 +9,9 @@ paths during analysis.
 The existing inventory and matcher establish the recorded scope and component
 relationships. Only accepted exact UTF-8 locations support direct before/after
 declaration comparisons. Identifier-based relocation candidates and ambiguous
-matches remain unresolved. Incomplete inventory, exclusions and failed reads
-do not establish absence.
+matches remain unresolved. Incomplete inventory and failed reads do not
+establish absence, and neither does an exclusion for the path it names or any
+path below it.
 
 `ComponentSecurityDeltaAnalyzer` consumes the captured review and side-bound
 supplemental evidence without opening a bundle. It derives inventory, Info

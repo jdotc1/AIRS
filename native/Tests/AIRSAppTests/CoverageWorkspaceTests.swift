@@ -6,7 +6,7 @@ final class CoverageWorkspaceTests:XCTestCase {
     @MainActor
     func testInventoryStagesAndSourceDetailReturnsWithoutReplacingWorkspace() async throws {
         let owner=AIRSFileOpen(hasModal:{false}),audit=AuditWorkspace(),entitlements=EntitlementsWorkspace(),navigation=AIRSNavigation(),revision=audit.reportRevision
-        navigation.showsEntitlements=true
+        navigation.show(.entitlements)
         await owner.openCoverage(root.appendingPathComponent("single.json"),audit:audit,entitlements:entitlements)?.value
         XCTAssertNotNil(owner.coverageReview);XCTAssertTrue(owner.blocksActions);XCTAssertEqual(audit.reportRevision,revision);XCTAssertNil(audit.report)
         let inventory=try XCTUnwrap(owner.coverageReview?.inventory),reason=try XCTUnwrap(inventory.reasons.first),example=try XCTUnwrap(reason.examples.first)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,50 @@ class CLITests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(json.loads(result.stderr)["error"]["code"], "input_overwrite")
         self.assertEqual(path.read_bytes(), before)
+
+    def test_output_cannot_replace_files_inside_selected_bundles(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "Owned.app"
+            (bundle / "Contents" / "MacOS").mkdir(parents=True)
+            (bundle / "Contents" / "MacOS" / "Owned").write_bytes((self.directory / "before.macho").read_bytes())
+            plist = bundle / "Contents" / "Info.plist"
+            plist.write_bytes(plistlib.dumps({"CFBundleExecutable": "Owned"}))
+            report = Path(temporary) / "report.json"
+            self.assertEqual(self.run_cli("audit", "--output", report, "--", bundle).returncode, 0)
+            dsym = Path(temporary) / "Owned.dSYM"
+            dwarf = dsym / "Contents" / "Resources" / "DWARF" / "Owned"
+            dwarf.parent.mkdir(parents=True)
+            dwarf.write_bytes((self.directory / "before.macho").read_bytes())
+            elsewhere = Path(temporary) / "elsewhere.json"
+            elsewhere.write_text("{}", encoding="utf-8")
+            link = bundle / "Contents" / "linked.json"
+            link.symlink_to(elsewhere)
+            cases = (
+                (link, ("audit", "--output", link, "--", bundle)),
+                (plist, ("audit", "--output", plist, "--", bundle)),
+                (plist, ("decode-blockers", "--output", plist, "--", bundle)),
+                (plist, ("swift-error-flow", "--output", plist, "--", bundle)),
+                (dwarf, ("symbols", "--report", report, "--dsym", dsym, "--output", dwarf)),
+            )
+            for target, arguments in cases:
+                with self.subTest(arguments[0]):
+                    before = target.read_bytes()
+                    result = self.run_cli(*arguments)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(json.loads(result.stderr)["error"]["code"], "input_overwrite")
+                    self.assertEqual(target.read_bytes(), before)
+            self.assertTrue(link.is_symlink())
+
+    def test_coverage_reports_unreadable_paths_as_input_errors(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            report = Path(temporary) / "report.json"
+            self.assertEqual(self.run_cli("audit", "--output", report, "--", self.directory / "before.macho").returncode, 0)
+            for bad in (Path(temporary) / "absent.json", report / "child.json"):
+                with self.subTest(bad.name):
+                    result = self.run_cli("coverage", "--report", report, "--report", bad)
+                    other = self.run_cli("summary", "--report", bad)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(json.loads(result.stderr)["error"], json.loads(other.stderr)["error"])
 
     def test_diff_and_handoff_commands_use_saved_reports(self):
         with tempfile.TemporaryDirectory() as temporary:

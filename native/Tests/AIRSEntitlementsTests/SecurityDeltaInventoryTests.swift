@@ -151,7 +151,7 @@ final class SecurityDeltaInventoryTests: XCTestCase {
     }
     func testPartialAndExcludedInventoriesDoNotProveRemoval() throws {
         let old = inventory([record("Old")])
-        for current in [inventory([], completion: .partial), inventory([], exclusions: ["symbolic link skipped"])] {
+        for current in [inventory([], completion: .partial), inventory([], exclusions: ["Contents/XPCServices/Old: Symbolic link not followed."])] {
             let result = try ComponentSecurityDeltaAnalyzer.analyze(review: review(old, current))
             XCTAssertFalse(result.findings.contains { $0.kind == .componentRemoved })
             XCTAssertEqual(result.observations.first?.disposition, .unresolved)

@@ -1,6 +1,8 @@
 import Foundation
 import XCTest
+import CryptoKit
 import AIRSCore
+import AIRSEntitlements
 import EntitlementDiffCore
 @testable import AIRSApp
 
@@ -18,6 +20,13 @@ private actor RoutingGate {
     }
     func finish(_ result: Result<AIRSOpenedReport, Error>) {
         continuation?.resume(with: result); continuation = nil
+    }
+}
+
+/// Fails every read at once, so intake settles without reading an app from disk.
+private struct RefusingSnapshotReader: SnapshotReading {
+    func read(at url: URL, architecture: Architecture) async throws -> EntitlementSnapshot {
+        throw CocoaError(.fileReadUnknown)
     }
 }
 
@@ -90,13 +99,13 @@ final class FileOpenRoutingTests: XCTestCase {
         let entitlements = EntitlementsWorkspace(), navigation = AIRSNavigation()
         entitlements.loadExample()
         let revision = entitlements.model.reportRevision
-        navigation.showsEntitlements = true
+        navigation.show(.swiftFlow)
         let router = AIRSFileOpen(hasModal: { false })
         let pending = try XCTUnwrap(router.open([auditURL], audit: actualAudit, entitlements: entitlements, navigation: navigation))
         XCTAssertTrue(recents.recentDocumentURLs.isEmpty)
-        XCTAssertTrue(navigation.showsEntitlements, "Do not change workspace before validation")
+        XCTAssertEqual(navigation.page, .swiftFlow, "Do not change workspace before validation")
         await pending.value
-        XCTAssertFalse(navigation.showsEntitlements)
+        XCTAssertEqual(navigation.page, .unwind)
         XCTAssertNotNil(actualAudit.report)
         XCTAssertEqual(recents.recentDocumentURLs, [auditURL])
         XCTAssertEqual(entitlements.model.reportRevision, revision)
@@ -111,8 +120,9 @@ final class FileOpenRoutingTests: XCTestCase {
         entitlements.loadExample()
         let original = entitlements.model.reportRevision
         let router = AIRSFileOpen(hasModal: { false })
+        navigation.show(.swiftFlow)
         await router.open([entitlementURL], audit: audit, entitlements: entitlements, navigation: navigation)?.value
-        XCTAssertTrue(navigation.showsEntitlements)
+        XCTAssertEqual(navigation.page, .entitlements)
         XCTAssertNotNil(entitlements.savedReport)
         XCTAssertEqual(entitlements.model.reportRevision, original, "Review must precede adoption")
         XCTAssertEqual(audit.reportRevision, auditRevision)
@@ -130,13 +140,13 @@ final class FileOpenRoutingTests: XCTestCase {
         audit.openValidatedReport(try AuditReport.decode(bytes), data: bytes, from: auditURL)
         entitlements.loadExample()
         let ar = audit.reportRevision, er = entitlements.model.reportRevision
-        navigation.showsEntitlements = true
+        navigation.show(.swiftFlow)
         let router = AIRSFileOpen(read: { _ in try AIRSOpenedReport.parse(Data(#"{"schema_version":1,"report_kind":"airs.comparison"}"#.utf8)) }, hasModal: { false })
         await router.open([auditURL], audit: audit, entitlements: entitlements, navigation: navigation)?.value
         XCTAssertNotNil(router.errorMessage)
         XCTAssertEqual(audit.reportRevision, ar)
         XCTAssertEqual(entitlements.model.reportRevision, er)
-        XCTAssertTrue(navigation.showsEntitlements)
+        XCTAssertEqual(navigation.page, .swiftFlow)
         XCTAssertEqual(recents.recentDocumentURLs, [auditURL])
     }
 
@@ -233,5 +243,62 @@ final class FileOpenRoutingTests: XCTestCase {
         XCTAssertNotNil(router.errorMessage)
         XCTAssertNil(audit.report)
         XCTAssertNil(entitlements.savedReport)
+    }
+
+    @MainActor
+    func testInspectionOpenLeavesSwiftErrorFlowForItsReview() async throws {
+        let bytes = try InspectionDocumentCodec.encode(.init(snapshot: ExampleSnapshots.pair(architecture: .arm64).current,
+            capturedAt: Date(timeIntervalSince1970: 1_800_000_000), producerVersion: "0.2.0-test"))
+        let report = try AIRSOpenedReport.parse(bytes)
+        let audit = AuditWorkspace(recents: RoutingRecents()), entitlements = EntitlementsWorkspace(), navigation = AIRSNavigation()
+        let router = AIRSFileOpen(read: { _ in report }, hasModal: { false })
+        navigation.show(.swiftFlow)
+        await router.open([URL(fileURLWithPath: "/owned/test.airsinspect")], audit: audit, entitlements: entitlements, navigation: navigation)?.value
+        XCTAssertNotNil(entitlements.inspectionReview)
+        XCTAssertEqual(navigation.page, .entitlements)
+    }
+
+    @MainActor
+    func testAppIntakeLeavesSwiftErrorFlowForTheInspectionItStarts() async throws {
+        let one = [URL(fileURLWithPath: "/missing/New.app")]
+        for urls in [one, [URL(fileURLWithPath: "/missing/Old.app")] + one] {
+            let audit = AuditWorkspace(recents: RoutingRecents()), navigation = AIRSNavigation()
+            let entitlements = EntitlementsWorkspace(reader: RefusingSnapshotReader())
+            let router = AIRSFileOpen(hasModal: { false })
+            navigation.show(.swiftFlow)
+            router.open(urls, audit: audit, entitlements: entitlements, navigation: navigation)
+            XCTAssertNotNil(router.intakeReview)
+            router.confirmIntake(audit: audit, entitlements: entitlements, navigation: navigation)
+            XCTAssertNil(router.intakeReview)
+            XCTAssertEqual(navigation.page, .entitlements)
+            for _ in 0..<500 { if !entitlements.isWorking { break }; try await Task.sleep(nanoseconds: 10_000_000) }
+            XCTAssertFalse(entitlements.isWorking)
+        }
+    }
+
+    @MainActor
+    func testArchiveAttachmentLeavesSwiftErrorFlowForThePageHoldingIt() async throws {
+        let pair = ExampleSnapshots.pair(architecture: .arm64)
+        let inspection = try InspectionDocumentCodec.encode(.init(snapshot: pair.current,
+            capturedAt: Date(timeIntervalSince1970: 1_800_000_000), producerVersion: "0.2.0-test"))
+        let cases: [(String, Data, AIRSPage)] = [
+            ("airs.inspection", inspection, .entitlements),
+            ("airs.audit", try Data(contentsOf: auditURL), .unwind),
+            ("EntitlementDiff", try EntitlementDiffCore.ComparisonReport(previous: pair.previous, current: pair.current).jsonData(), .entitlements)
+        ]
+        for (kind, bytes, page) in cases {
+            let data = try InspectionArchive(attachments: [.init(id: UUID(), kind: kind, schemaVersion: 1,
+                mediaType: "application/json", sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
+                byteCount: bytes.count, bytes: bytes)]).encode()
+            let report = try AIRSOpenedReport.parse(data)
+            let audit = AuditWorkspace(recents: RoutingRecents()), entitlements = EntitlementsWorkspace(), navigation = AIRSNavigation()
+            let router = AIRSFileOpen(read: { _ in report }, hasModal: { false })
+            navigation.show(.swiftFlow)
+            await router.open([URL(fileURLWithPath: "/owned/test.airsreview")], audit: audit, entitlements: entitlements, navigation: navigation)?.value
+            let review = try XCTUnwrap(router.archiveReview)
+            await router.openArchiveAttachment(review.archive.attachments[0].id, audit: audit, entitlements: entitlements, navigation: navigation)?.value
+            XCTAssertNil(router.archiveReview, kind)
+            XCTAssertEqual(navigation.page, page, kind)
+        }
     }
 }

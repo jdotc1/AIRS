@@ -111,7 +111,7 @@ final class EntitlementBatchHistoryWorkspaceTests: XCTestCase {
         await workspace.openInspectionLibrary()?.value
         XCTAssertTrue(workspace.showingInspectionLibrary)
         let audit = AuditWorkspace(); let navigation = AIRSNavigation(); let fileOpen = AIRSFileOpen(hasModal: { false })
-        navigation.showsEntitlements = false
+        navigation.show(.swiftFlow)
         let delegate = AIRSApplicationDelegate()
         delegate.configureFileOpening(audit: audit, entitlements: workspace, navigation: navigation, fileOpen: fileOpen)
         let ready = await delegate.settleBeforeQuit()

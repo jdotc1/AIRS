@@ -101,7 +101,9 @@ public struct ComponentInventoryBuilder: Sendable {
     public func build(_ selectedApp: URL) throws -> ComponentInventory { try capture(selectedApp).inventory }
     public func capture(_ selectedApp: URL) throws -> LiveComponentInventory {
         let discovery = try BundleDiscovery(limits: limits).discover(selectedApp)
-        var budget = limits.headerBytes - discovery.headerBytes
+        // Separate from discovery's budget: telling images apart from a large
+        // app's other files must not leave nothing to read the images with.
+        var budget = 16 * 1_048_576
         var records: [ComponentRecord] = [], issues: [String] = [], exclusions: [String] = []
         var partial = discovery.partial
         for entry in discovery.entries {
@@ -121,7 +123,7 @@ public struct ComponentInventoryBuilder: Sendable {
             guard records.count < 128 else { partial = true; if issues.count < 255 { issues.append("Component record limit reached.") }; break }
             do {
                 if Task.isCancelled { throw CancellationError() }
-                var reader = ComponentMetadataReader(maximumHeaderBytes: budget)
+                var reader = ComponentMetadataReader(maximumHeaderBytes: min(budget, 1_048_576))
                 defer { budget -= reader.bytesRead }
                 let record = try reader.readConsuming(entry)
                 records.append(record)

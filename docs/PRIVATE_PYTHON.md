@@ -31,6 +31,12 @@ prepared cache; `--external-python` explicitly builds the source-only developer
 variant. The historical `verify-macos.sh` gate uses that developer variant.
 Do not rerun unchanged gates merely to package another copy.
 
+Packaging strips and neutralizes paths in its own copy of the runtime, which
+breaks that copy's code signatures. It therefore signs the staged framework ad
+hoc again and verifies each signature, with or without `--ad-hoc-sign`. It also
+removes the staged `idle3` and `pydoc3` aliases, whose omitted targets would fail
+strict verification. The prepared runtime and its receipt are not changed.
+
 First preparation relocates native references into the framework and rejects
 non-system dependencies outside it, including escaping relative references.
 It removes Tcl/Tk, tkinter, IDLE, static archives, unused tools and bytecode caches.

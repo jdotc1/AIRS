@@ -3,7 +3,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 OUTPUT_DIR="$PROJECT_DIR/dist"
 CONFIGURATION="debug"
 AD_HOC_SIGN=0
@@ -26,7 +26,9 @@ The app includes owned engine source and the prepared private Python 3.15.0 runt
 --python-runtime selects a prepared runtime directory with its reusable receipt.
 --external-python deliberately creates a source-only developer package instead.
 Debug is the default for a quick first build; --release opts into optimization.
---ad-hoc-sign signs only the newly assembled local app with codesign -s -.
+The bundled Python copy is always signed again with codesign -s -, because
+packaging changes its code.
+--ad-hoc-sign also signs the newly assembled local app with codesign -s -.
 No distribution identity, notarization, upload, or release publication is used.
 An existing AIRS.app at the destination is left untouched and is an error.
 USAGE
@@ -102,7 +104,8 @@ case "$OUTPUT_DIR" in
     *) OUTPUT_DIR="$PWD/$OUTPUT_DIR" ;;
 esac
 mkdir -p "$OUTPUT_DIR"
-OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
+# Staging and provenance refuse linked path components, such as /tmp on macOS.
+OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd -P)"
 APP_PATH="$OUTPUT_DIR/AIRS.app"
 if [ -e "$APP_PATH" ] || [ -L "$APP_PATH" ]; then
     printf 'Destination already exists: %s\nChoose another --output-dir or move the existing app first.\n' "$APP_PATH" >&2
@@ -200,9 +203,17 @@ if [ "$EXTERNAL_PYTHON" -eq 0 ]; then
     # Trim only this fresh bundle copy; preserve the prepared runtime and receipt.
     rm -rf "$CONTENTS/Frameworks/Python.framework/Versions/3.15/lib/python3.15/test" \
         "$CONTENTS/Frameworks/Python.framework/Versions/3.15/lib/python3.15/ensurepip"
-    python3 -B "$SCRIPT_DIR/sanitize_runtime_staging.py" \
-        --framework "$CONTENTS/Frameworks/Python.framework" \
-        > "$CONTENTS/Resources/RuntimeNotices/runtime-staging.json"
+    STAGING_REPORT="$CONTENTS/Resources/RuntimeNotices/runtime-staging.json"
+    if ! python3 -B "$SCRIPT_DIR/sanitize_runtime_staging.py" \
+        --framework "$CONTENTS/Frameworks/Python.framework" > "$STAGING_REPORT"; then
+        # The refusal is in the report, which the cleanup trap is about to delete.
+        printf '%s\n' 'Cannot sanitize the staged private Python runtime:' >&2
+        cat "$STAGING_REPORT" >&2
+        exit 3
+    fi
+    # Sanitizing changes signed code, with or without --ad-hoc-sign on the app.
+    python3 -I -B "$SCRIPT_DIR/sign_runtime_staging.py" \
+        --framework "$CONTENTS/Frameworks/Python.framework"
     # Keep machine-specific verification metadata local. This is informational
     # provenance only; the sealed receipt above remains the reuse authority.
     python3 -I -B - "$PRIVATE_PYTHON/runtime-receipt.json" "$CONTENTS/Resources/RuntimeNotices/runtime-info.json" <<'PYINFO'

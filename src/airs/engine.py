@@ -40,8 +40,12 @@ def resolve_input(path: Path | str) -> Path:
             if plist.stat().st_size > 1024 * 1024:
                 raise InputError("oversized_plist", "The app Info.plist exceeds the 1 MiB input limit")
             with plist.open("rb") as handle:
-                contents = plistlib.loads(handle.read(1024 * 1024 + 1))
+                raw = handle.read(1024 * 1024 + 1)
         except (OSError, ValueError, plistlib.InvalidFileException) as exc:
+            raise InputError("invalid_bundle", f"Cannot read the selected app's Info.plist: {exc}") from exc
+        try:
+            contents = plistlib.loads(raw)
+        except Exception as exc:  # Damaged input raises parser-specific types that share no useful base.
             raise InputError("invalid_bundle", f"Cannot read the selected app's Info.plist: {exc}") from exc
         name = contents.get("CFBundleExecutable") if isinstance(contents, dict) else None
         if not isinstance(name, str) or not name or name in (".", "..") or Path(name).name != name or "\\" in name:

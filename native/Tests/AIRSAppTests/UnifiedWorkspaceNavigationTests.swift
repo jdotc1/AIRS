@@ -49,7 +49,7 @@ final class UnifiedWorkspaceNavigationTests: XCTestCase {
     func testSidebarCannotHideAnActiveReviewOrOutstandingError() throws {
         let audit = AuditWorkspace(recents: InterfaceRecents()), entitlements = EntitlementsWorkspace()
         let navigation = AIRSNavigation(), fileOpen = AIRSFileOpen(hasModal: { false })
-        navigation.showsEntitlements = true
+        navigation.show(.entitlements)
         entitlements.loadExample(); entitlements.beginFindEntitlement()
         let session = try XCTUnwrap(entitlements.entitlementFind)
         navigation.select(.auditBatch, audit: audit, entitlements: entitlements, fileOpen: fileOpen)
@@ -74,7 +74,7 @@ final class UnifiedWorkspaceNavigationTests: XCTestCase {
         XCTAssertEqual(navigation.destination(audit: audit, entitlements: entitlements), .auditLibrary)
         audit.showingBatchHistory = true
         XCTAssertEqual(navigation.destination(audit: audit, entitlements: entitlements), .auditHistory)
-        navigation.showsEntitlements = true; entitlements.openBatch()
+        navigation.show(.entitlements); entitlements.openBatch()
         XCTAssertEqual(navigation.destination(audit: audit, entitlements: entitlements), .entitlementBatch)
         entitlements.showComparison()
         XCTAssertEqual(navigation.destination(audit: audit, entitlements: entitlements), .entitlements)
@@ -117,6 +117,32 @@ final class UnifiedWorkspaceNavigationTests: XCTestCase {
         audit.showingBatch = false; audit.showingError = true
         navigation.select(.auditBatch, audit: audit, entitlements: entitlements, fileOpen: fileOpen)
         XCTAssertFalse(audit.showingBatch, "An active error presentation must still block navigation")
+        audit.showingError = false
+        let delegate = AIRSApplicationDelegate()
+        delegate.configureFileOpening(audit: audit, entitlements: entitlements, navigation: navigation, fileOpen: fileOpen)
+        for front in [AIRSPage.swiftFlow, .entitlements] {
+            audit.showingBatch = false; audit.showingError = false
+            navigation.show(front)
+            let ready = await delegate.settleBeforeQuit()
+            XCTAssertFalse(ready)
+            XCTAssertEqual(navigation.destination(audit: audit, entitlements: entitlements), .auditBatch,
+                           "A refused quit must show the page that presents the reason")
+            XCTAssertTrue(audit.showingError)
+        }
+    }
+
+    @MainActor
+    func testAuditCommandsAndSidebarLeaveSwiftErrorFlowForOnePage() {
+        let audit = AuditWorkspace(recents: InterfaceRecents()), entitlements = EntitlementsWorkspace()
+        let navigation = AIRSNavigation(), fileOpen = AIRSFileOpen(hasModal: { false })
+        navigation.show(.swiftFlow)
+        XCTAssertTrue(navigation.showsSwiftFlow); XCTAssertFalse(navigation.showsEntitlements)
+        navigation.performAudit {}
+        XCTAssertEqual(navigation.page, .unwind)
+        navigation.show(.swiftFlow)
+        navigation.select(.entitlements, audit: audit, entitlements: entitlements, fileOpen: fileOpen)
+        XCTAssertEqual(navigation.page, .entitlements)
+        XCTAssertFalse(navigation.showsSwiftFlow)
     }
 
 }

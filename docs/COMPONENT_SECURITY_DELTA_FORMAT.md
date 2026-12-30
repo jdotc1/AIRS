@@ -1,7 +1,12 @@
 # Component security-delta document
 
 The separate JSON document kind is `airs.component.security-delta`, schema 1,
-model `component-security-delta-v1`, rules `component-security-delta-rules-v1`.
+model `component-security-delta-v1`, rules `component-security-delta-rules-v2`.
+The rules versions differ only in what an inventory exclusion means. Under
+version 1 any exclusion left every added or removed claim unresolved. Under
+version 2 an exclusion bears on the path it names and the paths below it. New
+documents use version 2. A saved version 1 document still opens: its report is
+derived again under version 1, and it keeps that version when saved again.
 The legacy component-review archive format is unchanged. The delta envelope
 retains the exact source review archive as fixed-size base64 chunks, optional
 side-bound signature documents, strict entitlement documents and signature
@@ -13,7 +18,7 @@ architecture binding, duplicate checks and report rederivation. It compares the
 claimed canonical report bytes against the newly derived result; imported
 explanations, IDs or validation claims cannot grant trust or live authority.
 Unknown attachments inside the legacy source archive remain byte-for-byte
-retained and uninterpreted. Unsupported schema/model/rules versions refuse.
+retained and uninterpreted. Any other schema, model or rules version refuses.
 
 IDs use domain-separated SHA-256 over canonical length-delimited evidence and
 version-bound fields. The basis sorts semantically unordered inventory and

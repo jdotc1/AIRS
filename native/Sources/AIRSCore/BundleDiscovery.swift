@@ -144,9 +144,15 @@ public struct BundleDiscovery: Sendable {
                         let file = try openChild(directory, name: name, directory: false); defer { Darwin.close(file) }
                         let before = try metadata(file)
                         guard same(info, before), (before.st_mode & S_IFMT) == S_IFREG else { throw failure("Entry changed before header read.") }
-                        let count = Int(min(before.st_size, 4096))
-                        guard count >= 0, count <= limits.headerBytes - result.headerBytes else { result.partial = true; stopped = true; row(path, "header_limit", "Header-read budget reached."); break }
-                        let data = try prefix(file, count: count); result.headerBytes += data.count
+                        // Most files here are not images, so start short and go on only
+                        // for a universal header's architecture table.
+                        var data = Data(), wanted = Int(min(before.st_size, 32))
+                        while wanted > data.count, wanted - data.count <= limits.headerBytes - result.headerBytes {
+                            let more = try prefix(file, count: wanted - data.count, offset: data.count)
+                            result.headerBytes += more.count; data.append(more)
+                            wanted = Int(min(before.st_size, off_t(Self.universalHeaderBytes(data))))
+                        }
+                        guard wanted <= data.count else { result.partial = true; stopped = true; row(path, "header_limit", "Header-read budget reached."); break }
                         guard same(before, try metadata(file)) else { throw failure("File changed during header read.") }
                         let classification = Self.classify(data, size: UInt64(before.st_size))
                         guard classification.0 else { row(path, classification.1, classification.2); continue }
@@ -286,9 +292,9 @@ public struct BundleDiscovery: Sendable {
     private func metadata(_ fd: Int32) throws -> stat {
         var info = stat(); guard Darwin.fstat(fd, &info) == 0 else { throw failure("Descriptor metadata unavailable.") }; return info
     }
-    private func prefix(_ fd: Int32, count: Int) throws -> Data {
+    private func prefix(_ fd: Int32, count: Int, offset: Int = 0) throws -> Data {
         var bytes = [UInt8](repeating: 0, count: count)
-        let read = bytes.withUnsafeMutableBytes { Darwin.pread(fd, $0.baseAddress, count, 0) }
+        let read = bytes.withUnsafeMutableBytes { Darwin.pread(fd, $0.baseAddress, count, off_t(offset)) }
         guard read == count else { throw failure("Header changed or could not be read completely.") }; return Data(bytes)
     }
     private func safe(_ name: String) -> Bool { !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\\") && !name.contains("\0") }
@@ -298,6 +304,23 @@ public struct BundleDiscovery: Sendable {
             && a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec
     }
     private func failure(_ message: String) -> Error { ReportError.invalidContents(message) }
+
+    /// Length of a universal header with a plausible slice count; otherwise zero.
+    private static func universalHeaderBytes(_ data: Data) -> Int {
+        let bytes = [UInt8](data.prefix(8))
+        guard bytes.count == 8 else { return 0 }
+        let stride: Int, little: Bool
+        switch Array(bytes.prefix(4)) {
+        case [0xca,0xfe,0xba,0xbe]: stride = 20; little = false
+        case [0xbe,0xba,0xfe,0xca]: stride = 20; little = true
+        case [0xca,0xfe,0xba,0xbf]: stride = 32; little = false
+        case [0xbf,0xba,0xfe,0xca]: stride = 32; little = true
+        default: return 0
+        }
+        let field = little ? Array(bytes[4..<8].reversed()) : Array(bytes[4..<8])
+        let count = field.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        return count > 0 && count <= 64 ? 8 + Int(count) * stride : 0
+    }
 
     // Header hints only. AIRS's owned parser remains the authority on valid slices.
     private static func classify(_ data: Data, size: UInt64) -> (Bool, String, String) {

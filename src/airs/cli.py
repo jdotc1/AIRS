@@ -165,7 +165,13 @@ def main(argv: list[str] | None = None) -> int:
             minimum_count = validate_coverage_minimum_count(args.minimum_count)
             if len(args.report) > 128:
                 raise InputError("inventory_limit", "At most 128 reports may be inventoried")
-            if sum(path.stat().st_size for path in args.report) > 128 * 1024 * 1024:
+            combined_size = 0
+            for path in args.report:
+                try:
+                    combined_size += path.stat().st_size
+                except OSError:
+                    pass  # load_report names the bad file with the same error as other commands.
+            if combined_size > 128 * 1024 * 1024:
                 raise InputError("inventory_limit", "Combined saved reports exceed 128 MiB")
             report = coverage_inventory([load_report(path) for path in args.report], reason_codes=selected_reasons)
             if minimum_count is not None:

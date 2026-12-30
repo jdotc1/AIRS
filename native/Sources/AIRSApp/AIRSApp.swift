@@ -66,7 +66,7 @@ struct AIRSApp: App {
                     workspace.refreshEngineAvailability()
                     #if DEBUG
                     if let path = ProcessInfo.processInfo.environment["AIRS_SWIFT_FLOW_REVIEW_REPORT"] {
-                        navigation.showsSwiftFlow = true
+                        navigation.show(.swiftFlow)
                         navigation.swiftFlow.importReport(URL(fileURLWithPath: path))
                     }
                     #endif
@@ -96,7 +96,7 @@ struct AIRSApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 if settingsReview == nil {
-                Button("Open Binary or App…") { navigation.showsSwiftFlow = false; navigation.showsEntitlements = false; workspace.chooseBinary() }
+                Button("Open Binary or App…") { navigation.show(.unwind); workspace.chooseBinary() }
                     .keyboardShortcut("o")
                     .disabled(navigation.swiftFlow.isBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Open Report…") {
@@ -104,7 +104,7 @@ struct AIRSApp: App {
                 }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                     .disabled(navigation.swiftFlow.isBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
-                Button("Open Audit Report…") { navigation.showsSwiftFlow = false; navigation.showsEntitlements = false; workspace.chooseReport() }
+                Button("Open Audit Report…") { navigation.show(.unwind); workspace.chooseReport() }
                     .disabled(navigation.swiftFlow.isBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
                 Menu("Open Recent Report") {
                     ForEach(workspace.recentReports, id: \.self) { url in
@@ -169,8 +169,8 @@ struct AIRSApp: App {
                     .disabled(!navigation.allowsEntitlementNavigation(audit: workspace, fileOpen: fileOpen) || !entitlements.canMoveToChange(.next))
                 Divider()
                 Button("Open Entitlement Report…") {
-                    navigation.showsSwiftFlow = false; navigation.showsEntitlements = true; entitlements.chooseSavedReport()
-                }.disabled(navigation.swiftFlow.isBusy || entitlements.isBusy || fileOpen.blocksActions)
+                    navigation.show(.entitlements); entitlements.chooseSavedReport()
+                }.disabled(navigation.swiftFlow.isBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Batch Entitlement Comparisons", action: entitlements.openBatch)
                     .disabled(!navigation.allowsEntitlementNavigation(audit: workspace, fileOpen: fileOpen) || entitlements.isBusy)
                 Button("Entitlement Batch History") { entitlements.openBatchHistory() }
@@ -279,9 +279,13 @@ final class AIRSApplicationDelegate: NSObject, NSApplicationDelegate {
         let shouldQuit: Bool
         if entitlementReady {
             shouldQuit = await workspace?.finishBeforeQuit() ?? true
-            if !shouldQuit { entitlements?.resumeAfterCancelledQuit() }
+            if !shouldQuit {
+                // The audit's reason is presented only by its own page.
+                navigation?.show(.unwind)
+                entitlements?.resumeAfterCancelledQuit()
+            }
         } else {
-            navigation?.showsEntitlements = true
+            navigation?.show(.entitlements)
             shouldQuit = false
         }
         if !shouldQuit { fileOpen?.resumeAfterCancelledQuit(); navigation?.swiftFlow.resumeAfterCancelledQuit() }

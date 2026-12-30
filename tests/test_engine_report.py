@@ -134,6 +134,25 @@ class EngineReportTests(unittest.TestCase):
             with self.assertRaises(InputError):
                 resolve_input(bundle)
 
+    def test_damaged_app_plist_is_an_invalid_bundle(self):
+        head = b'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0">'
+        damaged = {
+            "truncated": plistlib.dumps({"CFBundleExecutable": "Owned"})[:-20],
+            "missing value": head + b"<dict><key>a</key></dict></plist>",
+            "key outside dict": head + b"<key>a</key></plist>",
+            "bad date": head + b"<date>soon</date></plist>",
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "Owned.app"
+            (bundle / "Contents").mkdir(parents=True)
+            for name, data in damaged.items():
+                with self.subTest(name):
+                    (bundle / "Contents" / "Info.plist").write_bytes(data)
+                    with self.assertRaises(InputError) as caught:
+                        resolve_input(bundle)
+                    self.assertEqual(caught.exception.code, "invalid_bundle")
+                    self.assertEqual(str(caught.exception).count("Cannot read"), 1)
+
     def test_import_rejects_inflated_success_counts_and_unknown_verdicts(self):
         for mutation in ("count", "verdict", "scope", "id"):
             report = self.report("before.macho")
@@ -209,6 +228,25 @@ class EngineReportTests(unittest.TestCase):
                 with self.assertRaises(InputError):
                     atomic_write(destination, "replace", protected=(source,))
             self.assertEqual(source.read_text(), "preserve")
+
+    def test_atomic_output_refuses_destinations_inside_protected_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bundle = root / "Owned.dSYM"
+            (bundle / "Contents").mkdir(parents=True)
+            inner = bundle / "Contents" / "data"
+            inner.write_text("preserve", encoding="utf-8")
+            alias = root / "alias"
+            alias.symlink_to(bundle, target_is_directory=True)
+            for destination in (inner, alias / "Contents" / "data", bundle / "new.json", bundle / "absent" / "new.json"):
+                with self.subTest(destination=destination.relative_to(root)):
+                    with self.assertRaises(InputError) as caught:
+                        atomic_write(destination, "replace", protected=(bundle,))
+                    self.assertEqual(caught.exception.code, "input_overwrite")
+            self.assertEqual(inner.read_text(), "preserve")
+            self.assertFalse((bundle / "new.json").exists())
+            atomic_write(root / "beside.json", "written", protected=(bundle,))
+            self.assertEqual((root / "beside.json").read_text(), "written")
 
     def test_diff_detects_supported_rule_changes_by_unique_symbol(self):
         diff = compare_reports(self.report("before.macho"), self.report("after.macho"))
