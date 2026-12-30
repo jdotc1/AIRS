@@ -40,7 +40,8 @@ private struct OpenedAudit: Sendable {
 }
 
 private enum WorkspaceResult: Sendable {
-    case audit(OpenedAudit, source: String, inspectedInput: URL?)
+    /// `chosenNow` marks the analysis of a file the person chose in this session.
+    case audit(OpenedAudit, source: String, inspectedInput: URL?, chosenNow: Bool = false)
     case symbols(OpenedAudit, symbolInput: URL)
     case comparison(ComparisonDocument)
     case handoff(Data, filename: String)
@@ -201,13 +202,23 @@ final class AuditWorkspace: ObservableObject {
     private var manualComparisonSessionID: UUID?
     private var terminationRequested = false
     private var exportFailedDuringQuit = false
+    /// The Swift tables of the image of the open report. Reading them is no part of the analysis:
+    /// it never makes the workspace busy, delays quitting or raises an alert.
+    @Published private(set) var swiftRoles: SwiftRolesState = .none
+    private(set) var swiftRolesTask: Task<Void, Never>?
+    private let swiftRolesReader: SwiftRolesReader
+    private var swiftRolesToken = UUID()
+    private var swiftRolesInputs: [URL] = []
 
     init(library: ReportLibrary? = nil, recents: (any WorkspaceRecentsRecording)? = nil,
          batchAudit: (@Sendable (URL) async throws -> Data)? = nil, batchHistory: BatchHistory? = nil,
          batchCompare: (@Sendable (Data, Data) async throws -> Data)? = nil,
          compareSavedReports: (@Sendable (Data, Data, ManualPairSelection) async throws -> Data)? = nil,
          boundReviewLedger: BoundReviewLedger? = nil,
-         supportRoot: URL? = nil, preferences: UserDefaults = .standard) {
+         supportRoot: URL? = nil, preferences: UserDefaults = .standard,
+         swiftRolesReader: SwiftRolesReader? = nil) {
+        let swiftWorker = SwiftRolesWorker()
+        self.swiftRolesReader = swiftRolesReader ?? { try await swiftWorker.read($0, for: $1) }
         self.preferences = preferences
         let support = supportRoot ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
@@ -228,7 +239,15 @@ final class AuditWorkspace: ObservableObject {
     }
 
     var visibleFindings: [Finding] {
-        report?.findings.filter { verdictFilter.includes($0.verdict) && $0.matches(search) } ?? []
+        report?.findings.filter { verdictFilter.includes($0.verdict) && matchesSearch($0) } ?? []
+    }
+
+    /// The finding's own words, or those of its Swift table entries.
+    private func matchesSearch(_ finding: Finding) -> Bool {
+        if finding.matches(search) { return true }
+        guard case .read(let roles, _) = swiftRoles else { return false }
+        return roles.searchText(finding.id)
+            .localizedCaseInsensitiveContains(search.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     var selectedFinding: Finding? {
@@ -238,7 +257,7 @@ final class AuditWorkspace: ObservableObject {
 
     var selectedFindingIsHidden: Bool {
         guard let finding = selectedFinding else { return false }
-        return !verdictFilter.includes(finding.verdict) || !finding.matches(search)
+        return !verdictFilter.includes(finding.verdict) || !matchesSearch(finding)
     }
 
     /// Reveal the same finding; filtering never replaces its evidence or report.
@@ -262,6 +281,79 @@ final class AuditWorkspace: ObservableObject {
         guard let snapshot = batchSnapshot, !isBusy, !hasUnretainedBatchReports, !hasUnsavedBatchHistory,
               !snapshot.items.contains(where: { $0.status == .running }) else { return false }
         return snapshot.items.contains { [.queued, .cancelled, .notStarted].contains($0.status) }
+    }
+
+    /// What a list row says about a finding that has no name of its own.
+    func swiftSummary(for finding: Finding) -> String? {
+        guard case .read(let roles, _) = swiftRoles, finding.isUnnamed else { return nil }
+        let count = roles.count(finding.id)
+        if count > 1 { return "In \(count.formatted()) Swift table entries" }
+        return count == 1 ? roles.roles(finding.id, limit: 1).first?.summary : nil
+    }
+
+    func swiftFindingRoles(_ findingID: String) -> SwiftFindingRoles? {
+        guard case .read(let roles, _) = swiftRoles else { return nil }
+        let count = roles.count(findingID)
+        return count == 0 ? nil : SwiftFindingRoles(count: count) { roles.roles(findingID, limit: $0) }
+    }
+
+    func chooseSwiftTablesBinary() {
+        guard report != nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Read Swift Tables from Binary"
+        panel.message = "Choose the binary or app this report describes. It is read as data and nothing in it runs."
+        panel.prompt = "Read"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        readSwiftTables(from: url)
+    }
+
+    func readSwiftTables(from url: URL) {
+        guard let report, !terminationRequested else { return }
+        swiftRolesTask?.cancel()
+        let token = UUID()
+        swiftRolesToken = token
+        // Protected from here on, so that no export can replace a file while it is read.
+        swiftRolesInputs.append(url)
+        swiftRoles = .reading
+        swiftRolesTask = Task(priority: .utility) { [weak self, swiftRolesReader] in
+            let outcome: Result<SwiftRolesRead, Error>
+            do { outcome = .success(try await swiftRolesReader(url, report)) }
+            catch { outcome = .failure(error) }
+            self?.receiveSwiftRoles(outcome, token: token, image: report.image, source: url.lastPathComponent)
+        }
+    }
+
+    private func receiveSwiftRoles(_ outcome: Result<SwiftRolesRead, Error>, token: UUID,
+                                   image: ImageInfo, source: String) {
+        guard token == swiftRolesToken, report?.image.sliceSHA256 == image.sliceSHA256,
+              report?.image.architecture == image.architecture else { return }
+        swiftRolesTask = nil
+        switch outcome {
+        case .success(let read):
+            swiftRolesInputs.append(read.image)
+            swiftRoles = .read(read.roles, source: source)
+        case .failure(let error):
+            swiftRoles = .failed(swiftRolesFailure(error))
+        }
+    }
+
+    /// Attached symbols leave the findings as they are; another image has other roles.
+    private func keepSwiftRoles(for image: ImageInfo) {
+        if report?.image.sliceSHA256 != image.sliceSHA256 || report?.image.architecture != image.architecture {
+            dropSwiftRoles()
+        }
+    }
+
+    private func dropSwiftRoles() {
+        swiftRolesTask?.cancel()
+        swiftRolesTask = nil
+        swiftRolesToken = UUID()
+        swiftRolesInputs = []
+        swiftRoles = .none
     }
 
     func chooseBundleDiscovery() {
@@ -596,7 +688,7 @@ final class AuditWorkspace: ObservableObject {
                 let before = useReuse ? try? await analysisReuse.ticket(input: url, configuration: configuration) : nil
                 if let before, let hit = try? await analysisReuse.lookup(before, input: url, configuration: configuration) {
                     let document = try await documents.audit(hit.data)
-                    return .audit(document, source: "Reused analysis from \(hit.generatedAt.formatted()) · \(url.lastPathComponent)", inspectedInput: url)
+                    return .audit(document, source: "Reused analysis from \(hit.generatedAt.formatted()) · \(url.lastPathComponent)", inspectedInput: url, chosenNow: true)
                 }
                 let artifact = try await runner.run(.audit(input: url), configuration: configuration)
                 let document = try await documents.audit(artifact.data)
@@ -606,7 +698,7 @@ final class AuditWorkspace: ObservableObject {
                         provenance: LibraryProvenance(sourceLabel: "Analysis of \(url.lastPathComponent)", inspectedInput: url))
                     retention = id == nil ? " · saved reuse unavailable" : " · retained for reuse"
                 }
-                return .audit(document, source: "Analysis of \(url.lastPathComponent)" + retention, inspectedInput: url)
+                return .audit(document, source: "Analysis of \(url.lastPathComponent)" + retention, inspectedInput: url, chosenNow: true)
             }
         } catch { present(error) }
     }
@@ -634,6 +726,11 @@ final class AuditWorkspace: ObservableObject {
         pendingRecentReport = url
         apply(.retained(OpenedAudit(report: report, data: data),
                         provenance: LibraryProvenance(sourceLabel: "Imported \(url.path)"), sourceURL: url))
+    }
+
+    /// Applies an enriched report as a finished symbol attachment does.
+    func applySymbols(_ report: AuditReport, data: Data, symbolInput: URL) {
+        apply(.symbols(OpenedAudit(report: report, data: data), symbolInput: symbolInput))
     }
 
     func clearRecentReports() {
@@ -933,7 +1030,7 @@ final class AuditWorkspace: ObservableObject {
     func validateExportDestination(_ url: URL, protectedInputs: [URL]) throws {
         try ComparisonExportProtection.validate(url, sources: [savedReportURL].compactMap { $0 } + protectedInputs)
         if !projectProtectedInputs.isEmpty {try ReportDestination.validate(url,excluding:projectProtectedInputs)}
-        for input in [inspectedInput, attachedSymbolInput, discoveredBundleInput].compactMap({ $0 }) + protectedInputs {
+        for input in [inspectedInput, attachedSymbolInput, discoveredBundleInput].compactMap({ $0 }) + swiftRolesInputs + protectedInputs {
             let protectedPath = input.resolvingSymlinksInPath().standardizedFileURL.path
             let destinationPath = url.resolvingSymlinksInPath().standardizedFileURL.path
             let isInsideBundle = ["app", "dsym"].contains(input.pathExtension.lowercased())
@@ -947,7 +1044,7 @@ final class AuditWorkspace: ObservableObject {
     // Shared by the save panel and native lifecycle tests.
     func exportJSON(_ data: Data, to url: URL, protectedInputs: [URL] = []) {
         let inputs = [savedReportURL, inspectedInput, attachedSymbolInput, discoveredBundleInput].compactMap { $0 }
-            + protectedInputs + projectProtectedInputs
+            + swiftRolesInputs + protectedInputs + projectProtectedInputs
         // Once the user chooses a destination, the atomic commit reports its real result.
         perform("Exporting \(url.lastPathComponent)…", cancellable: false) { [documents] in
             try await documents.write(data, to: url, protectedInputs: inputs)
@@ -1006,7 +1103,8 @@ final class AuditWorkspace: ObservableObject {
 
     private func apply(_ result: WorkspaceResult) {
         switch result {
-        case .audit(let document, let source, let inspectedInput):
+        case .audit(let document, let source, let inspectedInput, let chosenNow):
+            dropSwiftRoles()
             manualPairSession?.close()
             manualPairSession = nil
             savedReportURL = nil
@@ -1027,6 +1125,7 @@ final class AuditWorkspace: ObservableObject {
             comparisonDocument = nil
             status = "\(document.report.summary.functionCount) functions in report · " +
                 "\(document.report.summary.checkedPCCount) modeled PC observations"
+            if chosenNow, let inspectedInput { readSwiftTables(from: inspectedInput) }
         case .symbols(let document, let symbolInput):
             manualPairSession?.close()
             manualPairSession = nil
@@ -1035,6 +1134,7 @@ final class AuditWorkspace: ObservableObject {
             showingBatchHistory = false
             showingBatch = false
             showingLibrary = false
+            keepSwiftRoles(for: document.report.image)
             report = document.report
             rawReport = document.data
             attachedSymbolInput = symbolInput

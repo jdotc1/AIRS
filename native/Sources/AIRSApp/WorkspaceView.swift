@@ -35,11 +35,13 @@ struct WorkspaceView: View {
                         }
                         if let finding = workspace.selectedFinding {
                             FindingDetailView(report: report, finding: finding,
-                                              isBusy: workspace.isBusy) {
-                                workspace.exportHandoff(finding)
-                            }
+                                              isBusy: workspace.isBusy,
+                                              exportHandoff: { workspace.exportHandoff(finding) },
+                                              swiftRoles: workspace.swiftFindingRoles(finding.id))
                         } else {
-                            ReportOverviewView(report: report, sourceLabel: workspace.sourceLabel)
+                            ReportOverviewView(report: report, sourceLabel: workspace.sourceLabel,
+                                               swiftTables: SwiftTablesCardState(workspace.swiftRoles),
+                                               readSwiftTables: workspace.chooseSwiftTablesBinary)
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -116,7 +118,7 @@ struct WorkspaceView: View {
                             }.padding(.vertical, Lumen.Space.s2)
                         }
                         ForEach(workspace.visibleFindings) { finding in
-                            FindingRow(finding: finding)
+                            FindingRow(finding: finding, swiftSummary: workspace.swiftSummary(for: finding))
                                 .tag(WorkspaceSelection.finding(finding.id))
                         }
                     }
@@ -160,6 +162,7 @@ private struct HiddenFindingNotice: View {
 
 struct FindingRow: View {
     let finding: Finding
+    var swiftSummary: String? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
@@ -176,6 +179,11 @@ struct FindingRow: View {
                 Text(finding.function.address)
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.secondary)
+                if let swiftSummary {
+                    Text(swiftSummary)
+                        .font(.caption)
+                        .lineLimit(8)
+                }
             }
         }
         .padding(.vertical, 4)

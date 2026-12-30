@@ -84,6 +84,10 @@ struct AIRSApp: App {
                         navigation.show(.swiftFlow)
                         navigation.swiftFlow.importReport(URL(fileURLWithPath: path))
                     }
+                    if let path = ProcessInfo.processInfo.environment["AIRS_AUDIT_REVIEW_INPUT"] {
+                        navigation.show(.unwind)
+                        workspace.analyze(URL(fileURLWithPath: path))
+                    }
                     #endif
                     fileOpen.configureProjectProtection(audit:workspace,entitlements:entitlements)
                     fileOpen.protectProjects(on: navigation)

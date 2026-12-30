@@ -6,6 +6,9 @@ import AIRSCore
 struct ReportOverviewView: View {
     let report: AuditReport
     let sourceLabel: String
+    /// Only the main workspace reads Swift tables.
+    var swiftTables: SwiftTablesCardState? = nil
+    var readSwiftTables: () -> Void = {}
 
     var body: some View {
         ScrollView {
@@ -27,6 +30,9 @@ struct ReportOverviewView: View {
                     }
                     Text("Counts describe this report’s bounded model. Select a function to inspect its verdict, coverage, observation scope, and evidence.")
                         .font(.callout).foregroundStyle(.secondary)
+                }
+                if let swiftTables {
+                    SwiftTablesCard(state: swiftTables, read: readSwiftTables)
                 }
                 SectionCard("Image identity") {
                     FactRow(label: "Architecture", value: report.image.architecture)
@@ -102,6 +108,8 @@ struct FindingDetailView: View {
     let isBusy: Bool
     let exportHandoff: () -> Void
     var permitsHandoff = true
+    /// None outside the main workspace: finding IDs repeat between reports.
+    var swiftRoles: SwiftFindingRoles? = nil
 
     var body: some View {
         ScrollView {
@@ -147,6 +155,9 @@ struct FindingDetailView: View {
                             EvidenceView(evidence: evidence)
                         }
                     }
+                }
+                if let swiftRoles {
+                    SwiftRolesCard(roles: swiftRoles).id(finding.id)
                 }
                 SectionCard("Function range") {
                     FactRow(label: "Preferred VM", value: "\(finding.function.address)–\(finding.function.endAddress)", monospaced: true)
