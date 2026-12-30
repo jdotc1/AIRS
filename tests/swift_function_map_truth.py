@@ -382,7 +382,11 @@ def main() -> int:
         print(f"usage: {Path(sys.argv[0]).name} DOCUMENT.json NAME", file=sys.stderr)
         print(f"names: {' '.join(image_names())}", file=sys.stderr)
         return 2
-    document = json.loads(Path(arguments[0]).read_bytes())
+    try:
+        document = json.loads(Path(arguments[0]).read_bytes())
+    except (OSError, ValueError, RecursionError) as error:
+        print(f"document not read: {error}", file=sys.stderr)
+        return 2
     found = compare(document, load_truth(arguments[1]), arguments[1])
     for line in found:
         print(line)
