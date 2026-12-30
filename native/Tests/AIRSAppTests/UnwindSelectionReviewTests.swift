@@ -67,4 +67,29 @@ final class UnwindSelectionReviewTests: XCTestCase {
         subject.revealSelectedFinding()
         XCTAssertEqual(subject.search, finding.function.address)
     }
+
+    /// The list is kept between two changes, and only between them.
+    @MainActor
+    func testVisibleFindingsFollowEveryChange() throws {
+        let subject = try workspace()
+        let all = try XCTUnwrap(subject.report?.findings)
+        let ids = { subject.visibleFindings.map(\.id) }
+        XCTAssertEqual(ids(), all.map(\.id))
+        let finding = try XCTUnwrap(all.first)
+        subject.search = finding.function.address
+        XCTAssertEqual(ids(), all.filter { $0.matches(finding.function.address) }.map(\.id))
+        XCTAssertEqual(ids(), ids())
+        subject.search = ""
+        subject.verdictFilter = .agreement
+        XCTAssertEqual(ids(), all.filter { $0.verdict == .agreement }.map(\.id))
+        subject.verdictFilter = .all
+        XCTAssertEqual(ids(), all.map(\.id))
+
+        let url = project.appendingPathComponent("examples/after.audit.json")
+        let data = try Data(contentsOf: url)
+        let other = try AuditReport.decode(data)
+        subject.openValidatedReport(other, data: data, from: url)
+        XCTAssertEqual(ids(), other.findings.map(\.id))
+        XCTAssertNotEqual(ids(), all.map(\.id))
+    }
 }

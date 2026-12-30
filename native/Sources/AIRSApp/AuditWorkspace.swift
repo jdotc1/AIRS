@@ -129,7 +129,7 @@ private actor DocumentWorker {
 
 @MainActor
 final class AuditWorkspace: ObservableObject {
-    @Published private(set) var report: AuditReport?
+    @Published private(set) var report: AuditReport? { didSet { filteredFindings = nil } }
     private(set) var reportRevision = UUID()
     @Published private(set) var sourceLabel = ""
     @Published private(set) var isBusy = false
@@ -137,8 +137,11 @@ final class AuditWorkspace: ObservableObject {
     @Published private(set) var status = "Open a binary, app bundle, or audit report."
     @Published private(set) var setupMessage: String?
     @Published var selection: WorkspaceSelection? = .overview
-    @Published var search = ""
-    @Published var verdictFilter: VerdictFilter = .all
+    @Published var search = "" { didSet { filteredFindings = nil } }
+    @Published var verdictFilter: VerdictFilter = .all { didSet { filteredFindings = nil } }
+    /// `visibleFindings` until something it depends on changes. A view asks for them several times in one
+    /// update, and a report can have tens of thousands.
+    private var filteredFindings: [Finding]?
     @Published var boundReviewReceipts: [BoundReviewReceiptEntry]?
     @Published var showingError = false
     @Published private(set) var errorMessage = ""
@@ -204,7 +207,7 @@ final class AuditWorkspace: ObservableObject {
     private var exportFailedDuringQuit = false
     /// The Swift tables of the image of the open report. Reading them is no part of the analysis:
     /// it never makes the workspace busy, delays quitting or raises an alert.
-    @Published private(set) var swiftRoles: SwiftRolesState = .none
+    @Published private(set) var swiftRoles: SwiftRolesState = .none { didSet { filteredFindings = nil } }
     private(set) var swiftRolesTask: Task<Void, Never>?
     private let swiftRolesReader: SwiftRolesReader
     private var swiftRolesToken = UUID()
@@ -239,15 +242,18 @@ final class AuditWorkspace: ObservableObject {
     }
 
     var visibleFindings: [Finding] {
-        report?.findings.filter { verdictFilter.includes($0.verdict) && matchesSearch($0) } ?? []
+        if let filteredFindings { return filteredFindings }
+        let words = SearchWords(search)
+        let findings = report?.findings.filter { verdictFilter.includes($0.verdict) && matches($0, words) } ?? []
+        filteredFindings = findings
+        return findings
     }
 
     /// The finding's own words, or those of its Swift table entries.
-    private func matchesSearch(_ finding: Finding) -> Bool {
-        if finding.matches(search) { return true }
+    private func matches(_ finding: Finding, _ words: SearchWords) -> Bool {
+        if finding.matches(words) { return true }
         guard case .read(let roles, _) = swiftRoles else { return false }
-        return roles.searchText(finding.id)
-            .localizedCaseInsensitiveContains(search.trimmingCharacters(in: .whitespacesAndNewlines))
+        return words.isIn(roles.searchText(finding.id))
     }
 
     var selectedFinding: Finding? {
@@ -257,7 +263,7 @@ final class AuditWorkspace: ObservableObject {
 
     var selectedFindingIsHidden: Bool {
         guard let finding = selectedFinding else { return false }
-        return !verdictFilter.includes(finding.verdict) || !matchesSearch(finding)
+        return !verdictFilter.includes(finding.verdict) || !matches(finding, SearchWords(search))
     }
 
     /// Reveal the same finding; filtering never replaces its evidence or report.

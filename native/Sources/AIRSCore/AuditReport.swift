@@ -381,13 +381,13 @@ public struct Finding: Codable, Identifiable, Sendable {
         return name
     }
 
-    public func matches(_ query: String) -> Bool {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return true }
-        let fields = [displayName, function.address, function.endAddress,
-                      function.imageOffset, verdict.title, coverage, mode, scope]
-            + reasonCodes + evidence.map(\.message)
-        return fields.contains { $0.localizedCaseInsensitiveContains(trimmed) }
+    public func matches(_ query: String) -> Bool { matches(SearchWords(query)) }
+
+    public func matches(_ words: SearchWords) -> Bool {
+        words.isEmpty || words.isIn(displayName) || words.isIn(function.address)
+            || words.isIn(function.endAddress) || words.isIn(function.imageOffset)
+            || words.isIn(verdict.title) || words.isIn(coverage) || words.isIn(mode) || words.isIn(scope)
+            || reasonCodes.contains(where: words.isIn) || evidence.contains { words.isIn($0.message) }
     }
 }
 
