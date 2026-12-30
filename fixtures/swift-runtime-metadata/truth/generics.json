@@ -987,6 +987,10 @@
 {"address":"0x1a616","forms":["direct"],"mangled":"_____","referenceText":"__C.CGPoint","referents":["So7CGPointV"]},
 {"address":"0x1a61c","forms":["indirect"],"mangled":"_____","referenceText":"CoreGraphics.CGFloat","referents":["12CoreGraphics7CGFloatV"]}
 ],
+"types2":[
+"$s8Generics7HoldingVMn",
+"$s8Generics6TicketVMn"
+],
 "words":{
 "$s8Generics10AssociatedVMF":["&symbolic _____ 8Generics10AssociatedV",0,["i16",0],["i16",12],2,2,"&symbolic 3Key_____Qz 8Generics5KeyedP","'key",2,"&symbolic 5Value_____Qz 8Generics5KeyedP","'value"],
 "$s8Generics10AssociatedVMn":[209,"&$s8GenericsMXM","'Associated","&$s8Generics10AssociatedVMa","&$s8Generics10AssociatedVMF",2,5,"&$s8Generics10AssociatedVMI","&$s8Generics10AssociatedVMP",["i16",1],["i16",2],["i16",3],["i16",0],["i8",-128],["i8",0],["i8",0],["i8",0],128,"&symbolic x","&$s8Generics5KeyedMp",128,"&symbolic 5Value_____Qz 8Generics5KeyedP","*$sSQMp+1"],

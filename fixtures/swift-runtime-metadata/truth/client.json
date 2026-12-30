@@ -397,6 +397,7 @@
 {"address":"0x872e","forms":["direct"],"mangled":"_____ySi_GSg","referenceText":"(extension in Client):Library.Crate<Swift.Int>.Ticket?","referents":["7Library5CrateV6ClientE6TicketV"]},
 {"address":"0x873c","forms":["direct"],"mangled":"_____Sg","referenceText":"(extension in Client):Library.Flexible.Detail?","referents":["7Library8FlexibleV6ClientE6DetailV"]}
 ],
+"types2":[],
 "words":{
 "$s6Client12IntermediateCMF":["&symbolic _____ 6Client12IntermediateC","&symbolic _____ 7Library8OpenBaseC",["i16",1],["i16",12],1,2,"&symbolic _____Sg 7Library8FlexibleV","'extra"],
 "$s6Client12IntermediateCMn":[-503250864,"&$s6ClientMXM","'Intermediate","&$s6Client12IntermediateCMa","&$s6Client12IntermediateCMF","&symbolic _____ 7Library8OpenBaseC","&$s6Client12IntermediateCMo",1,4,1,0,"*$s7Library8OpenBaseCMn","&$s6Client12IntermediateCMl","&$s6Client12IntermediateCMP","&$s6Client12IntermediateCMr",1,3,18,"&$s6Client12IntermediateC5extra7Library8FlexibleVSgvg",19,"&$s6Client12IntermediateC5extra7Library8FlexibleVSgvs",20,"&$s6Client12IntermediateC5extra7Library8FlexibleVSgvM",1,"*$s7Library8OpenBaseCMn+1","*$s7Library8OpenBaseCACycfCTq+1","&$s6Client12IntermediateCACycfC","&$s6Client12IntermediateCMt+8"],

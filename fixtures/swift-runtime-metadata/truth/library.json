@@ -287,6 +287,7 @@
 {"address":"0x4224","forms":["direct"],"mangled":"_____","referenceText":"Library.Registry","referents":["7Library8RegistryC"]},
 {"address":"0x422a","mangled":"SDyxSiG","referenceText":"[A : Swift.Int]"}
 ],
+"types2":[],
 "words":{
 "$s7Library10ClosedBaseCMF":["&symbolic _____ 7Library10ClosedBaseC",0,["i16",1],["i16",12],1,2,"&symbolic Si","'count"],
 "$s7Library10ClosedBaseCMn":[-2147483568,"&$s7LibraryMXM","'ClosedBase","&$s7Library10ClosedBaseCMa","&$s7Library10ClosedBaseCMF",0,3,15,5,1,10,11,4,18,"&$s7Library10ClosedBaseC5countSivg",19,"&$s7Library10ClosedBaseC5countSivs",20,"&$s7Library10ClosedBaseC5countSivM",1,"&$s7Library10ClosedBaseCACycfC"],

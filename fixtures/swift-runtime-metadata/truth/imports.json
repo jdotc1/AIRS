@@ -872,6 +872,7 @@
 {"address":"0xaec2","mangled":"$s10Foundation18_ErrorCodeProtocolP","referenceText":"Foundation._ErrorCodeProtocol"},
 {"address":"0xaee6","mangled":"$sSY","referenceText":"Swift.RawRepresentable"}
 ],
+"types2":[],
 "words":{
 "$s12CoreLocationMXM":[0,0,"'CoreLocation"],
 "$s7Imports10ReferencesCMF":["&symbolic _____ 7Imports10ReferencesC",0,["i16",1],["i16",12],6,2,"&symbolic ______pSgXw So16NSWindowDelegateP","'delegate",2,"&symbolic So6NSViewCSgXw","'view",2,"&symbolic ___________pSgXw So14NSMenuDelegateP So08NSWindowB0P","'both",2,"&symbolic So8NSWindowCXo","'owner",2,"&symbolic ______pXo So14NSMenuDelegateP","'menu",2,"&symbolic So8NSWindowCXu","'window"],

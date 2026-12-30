@@ -172,6 +172,7 @@
 {"address":"0x216c","forms":["direct"],"mangled":"_____","referenceText":"Defaults.FixedChoice","referents":["8Defaults11FixedChoiceO"]},
 {"address":"0x2172","forms":["direct"],"mangled":"_____","referenceText":"Defaults.Choice","referents":["8Defaults6ChoiceO"]}
 ],
+"types2":[],
 "words":{
 "$s8Defaults11FixedChoiceOMF":["&symbolic _____ 8Defaults11FixedChoiceO",0,["i16",2],["i16",12],2,0,"&symbolic _____ 8Defaults5FixedV","'some",0,0,"'none"],
 "$s8Defaults11FixedChoiceOMn":[82,"&$s8DefaultsMXM","'FixedChoice","&$s8Defaults11FixedChoiceOMa","&$s8Defaults11FixedChoiceOMF",1,1],

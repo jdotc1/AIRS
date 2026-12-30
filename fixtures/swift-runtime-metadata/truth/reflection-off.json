@@ -930,6 +930,11 @@
 {"address":"0x14b22","mangled":"x","referenceText":"A"},
 {"address":"0x14b24","mangled":"So8NSObjectC","referenceText":"__C.NSObject"}
 ],
+"types2":[
+"$s5Kinds8ResourceVMn",
+"$s5Kinds4SlotOMn",
+"$s5Kinds7CabinetVMn"
+],
 "words":{
 "$s5Kinds0012Cafteria_dBaVMn":[81,"&$s5KindsMXM","'Caféteria","&$s5Kinds0012Cafteria_dBaVMa",0,2,2],
 "$s5Kinds007iAyyGBdVMn":[81,"&$s5KindsMXM","'目録","&$s5Kinds007iAyyGBdVMa",0,2,2],

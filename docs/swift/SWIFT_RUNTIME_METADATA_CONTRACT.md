@@ -54,7 +54,7 @@ one code and no document. The checks run in this order:
    count.
 6. `malformedSegment`: a file range past the image; an address range that ends above 2^64; a file
    size above the memory size; two segments of nonzero memory size that overlap; not exactly one
-   segment with file offset 0 and a nonzero file size; a section of the table in §3, or the
+   segment with file offset 0 and a nonzero file size; a section that §3 reads, or the
    `__objc_imageinfo` used below, whose address range does not lie inside the file-backed part of
    its segment, also when it is empty.
 7. `encryptedImage`: an `LC_ENCRYPTION_INFO_64` with a nonzero encryption identifier.
@@ -161,11 +161,11 @@ The rules are tried in this order:
 | The per-image table (a u32 count and that many u32 offsets) lies inside the data and has no more entries than there are segment commands, whose order it follows. The entry of the slot's segment, when there is one and it is not zero, leads to a 22-byte record and its page starts inside the data, with `segment_offset` equal to the segment's address minus `imageBase` and page size `0x4000`. | `fixupSegment` |
 | The slot's segment has an entry that is not zero. | `slotNotAFixup` |
 | Its pointer format is 2, 6 or 12. | `fixupFormat:<n>` |
-| The slot's page is below the page count, its start has no high bit, and following the chain from it reaches exactly the slot without leaving the page or the mapped bytes. | `slotNotAFixup` |
+| The slot's page is below the page count, its start has no high bit, and following the chain from it reaches exactly the slot. All eight bytes of every step, the slot included, lie in that page and are mapped. | `slotNotAFixup` |
 | For a rebase, the tag bits are zero. | `taggedPointer` |
 | For a rebase, the target is mapped for one byte. | `unmappedAddress` |
 | For a bind, the ordinal is below the import count. | `importIndex` |
-| For a bind, the name is non-empty NUL-terminated UTF-8 of at most 65,536 bytes inside the data. | `importName` |
+| For a bind, the name is NUL-terminated UTF-8 of at most 65,536 bytes inside the data, and not empty once a leading underscore is taken away. | `importName` |
 | For a bind, the sum of both addends is zero modulo 2^64. | `boundAddend` |
 
 | | Formats 2 and 6 | Format 12 (arm64e) |
@@ -177,7 +177,7 @@ The rules are tried in this order:
 | bind ordinal | bits 0–23 | bits 0–23 |
 | bind addend | bits 24–31, unsigned | bits 32–50, signed, when not authenticated |
 
-`next` 0 ends a chain. Import formats: 1 is `{ordinal:8, weak:1, name:23}`; 2 adds a signed 32-bit
+`next` 0 ends a chain. The other bits of a slot are not looked at. Import formats: 1 is `{ordinal:8, weak:1, name:23}`; 2 adds a signed 32-bit
 addend; 3 is `{ordinal:16, weak:1, reserved:15, name:32}` and a 64-bit addend. A symbol is written
 without one leading underscore, if it has one: Mach-O adds it.
 
@@ -192,11 +192,12 @@ ended by a zero byte inside the same mapped range, otherwise `invalidText`.
 A mangled name is scanned from its first byte. The first failure from the left is the reason.
 
 - A zero byte that is not inside a reference ends the name.
-- `0x01`–`0x17` starts a symbolic reference with 4 more bytes.
+- `0x01`–`0x17` starts a symbolic reference with 4 more bytes, which one segment must hold.
 - `0x18`–`0x1f` would start one with 8 more bytes: `absoluteSymbolicReference`.
 - `0xff` is padding. It is dropped, and the grammar never sees it.
 - `0x21`–`0x7e` is a character.
-- Any other byte is `invalidMangledByte`; a byte that is not mapped is `unmappedAddress`.
+- Any other byte is `invalidMangledByte`; a byte that is not mapped is `unmappedAddress`. A name may
+  go on in the next segment.
 - More than 65,536 bytes before the end, references and padding included, is `mangledNameLimit`.
 
 `mangled` is the spelling the compiler uses for its own private symbols: the characters as they are,
@@ -247,11 +248,12 @@ A full name comes from a walk from the context to its module. Each context is ch
 6. An extension's `T` can be named (below): `extendedType`.
 7. A module has no parent and every other context has one: `contextChain`. The parent pointer
    resolves (§4).
-8. The parent of an extension is a module, local or an `MXM` symbol: `contextChain`.
+8. The parent of an extension is a module context or an `MXM` symbol: `contextChain`, also when the
+   first 8 bytes of the parent cannot be read.
 
 Then the walk goes on with the parent. A parent that is an imported symbol ends the walk, and the
-symbol's name (§8.6) stands for the parent's full name. More than 64 contexts on one walk is
-`contextChain`; this also ends a loop.
+symbol's name (§8.6) stands for the parent's full name. A 65th context on one walk, an imported
+symbol not counted, is `contextChain` before anything in it is checked; this also ends a loop.
 
 `module` is the name of the module that ends the walk, so for a type in an extension it is the
 module that declares the extension. When the walk ends at an imported symbol it is the module §8.6
@@ -265,17 +267,17 @@ When kind-specific bit 2 (`importInfo`) of a class, struct or enum is set, its n
 followed by further C strings, each a tag character and a value, and ends with an empty one. The
 type's own name is the value of tag `N` when there is one, otherwise the first string. With a tag
 `R` it is `related decl 'VALUE' for NAME`. Other tags are ignored, and the last string with a tag
-counts. More than 16 tagged strings is `invalidText`. (`Key`, `NNSAttributedStringKey`, `St` is
-`NSAttributedStringKey`.)
+counts. An empty first string is `emptyName`, whatever follows it. More than 16 tagged strings is
+`invalidText`. (`Key`, `NNSAttributedStringKey`, `St` is `NSAttributedStringKey`.)
 
 Names are used as stored: a raw identifier keeps its backticks and its no-break spaces.
 
 ### 6.2 Extensions
 
-The extended type is read as a type reference (§8) one level deeper than the walk that met the
-extension. The walk of a record's descriptor, and the references in a record's own mangled names,
-are level 0. An extension met at level 4 is `contextChain`. A full name therefore depends only on
-the context's address and the level.
+The extended type is read as a type reference (§8), and the extension's own generic context as in
+§7.1, both one level deeper than the walk that met the extension. The walk of a record's descriptor, and the references in a record's own mangled names,
+are level 0. An extension met at level 4 is `contextChain`, so the one that led to it is
+`extendedType`. A full name therefore depends only on the context's address and the level.
 
 `T` is
 
@@ -466,7 +468,7 @@ else `contextKind:<n>` with the kind found.
 **Objective-C protocol record.** Two words, 8 bytes, at a multiple of 4 and mapped. The second is a
 direct pointer to a mangled name without references whose value is an existential of exactly one
 protocol. That protocol is the result (`So16NSWindowDelegate_p` is `__C.NSWindowDelegate`). Anything
-else is `objcProtocolReference`.
+else, a second word of zero included, is `objcProtocolReference`.
 
 **Existential shape.** `0x0a` is declined `existentialShape`. For `0x0b` the record is: a word that
 is not interpreted, flags u32, existential type (direct, mangled name), a requirement signature
@@ -477,14 +479,14 @@ whose value is a constrained existential, or an existential metatype of one. In 
 parameter of depth 0 stands for the argument with its index, which must be below the parameter
 count, 0 without a generalization signature; the arguments follow the reference (`Xj`). There is no
 parameter of another depth. The record is at a multiple of 4, its first 12 bytes and then its
-headers are mapped, and any other content is `existentialShape`.
+headers are mapped, and any other content, a null name included, is `existentialShape`.
 
 Each reference is recorded in `references`, in order, with the keys that apply:
 
 | Key | Value |
 | --- | --- |
 | `form` | `direct`, or `indirect` when the target came from a pointer slot. Left out for a null word and an unknown control byte. |
-| `kind` | the context's kind from §6; `nominal` for an `Mn` symbol; `accessor`; `existentialShape`; `objcProtocol`; `objcClass` (§10). Left out until it is known: for a context, when its first 8 bytes are not mapped or its kind is not in the table. |
+| `kind` | the context's kind from §6; `nominal` for an `Mn` symbol; `accessor`; `existentialShape`; `objcProtocol`; `objcClass` (§10). Left out until it is known: for a context, when it is misaligned, its first 8 bytes are not mapped or its kind is not in the table. |
 | `address` | the target's address, when the target is local. Left out when it is misaligned or when its first bytes are not mapped: 8 of a context or an Objective-C protocol record, 12 of a shape, 1 of a function or a class name. |
 | `symbol` | the imported symbol, when the target is one |
 | `name` | the full name; for a shape, the text of its existential type. Left out when the reference is declined. |
@@ -502,8 +504,9 @@ a protocol where this contract asks for one or allows it (§8.6, §11). Within o
 is: its characters, the items it pops, its own conditions, the depth.
 
 An operator that is not in §8.4 is `unsupportedOperator:<op>`, where `<op>` is its first character,
-and also the next one when the first is `B`, `H`, `Q`, `R`, `X` or `Y`. The end of the name or a
-reference where a character is needed is `malformedMangling`.
+and also the next one when the first is `B`, `H`, `Q`, `R`, `X` or `Y`. An `L` without a second `L`,
+at the end of the name too, is `unsupportedOperator:L`. The end of the name or a reference where any
+other operator needs a character is `malformedMangling`.
 
 Items are: identifier, private name, module, nominal type, any other type, protocol, opaque type,
 shape, extension, requirement, conformance, dependent conformance, conformance reference,
@@ -521,7 +524,8 @@ retroactive conformance, and marks. In the table
   level;
 - INDEX is `_` for 0 or `<n>_` for n + 1; PARAM is `z` for the first parameter of depth 0, `s` for
   `Self`, `d` INDEX INDEX for depth first + 1 and index second, or INDEX for depth 0 and index INDEX
-  + 1. A number above 2^31 − 1 is `malformedMangling`.
+  + 1. A number above 2^31 − 1 as it is written is `malformedMangling`, and so is a depth or an index
+  of a parameter above it.
 
 **Identifiers** start with a digit. `<n>` is followed by a run of n characters. A leading `00` is
 Punycode: `<n>`, an optional `_`, and a run of n characters that is decoded. Any other leading `0`
@@ -582,7 +586,7 @@ A `+` in the last column means that the result joins the substitution list.
 | `t` | list of elements | tuple | |
 | `QP` | list of types | pack | |
 | `Qp` | type (the count), type (the pattern) | pack expansion | |
-| `$` INDEX, `$n` INDEX | | integer INDEX, or its negative | |
+| `$` INDEX, `$n` INDEX | | integer INDEX, or its negative; the negative of 0 is 0 | |
 | `B` and one of `A b B c D d e I j o O p P t w` | | built-in type | |
 | `Bf<n>_`, `Bi<n>_` | | built-in type with a size from 1 to 4,096 | |
 | `Bv<n>_` | built-in type, not a fixed array | built-in vector of n from 1 to 4,096 | |
@@ -630,7 +634,7 @@ guillemets (§8.6) has no levels: it takes all lists as one, outermost first.
 
 ### 8.5 Text
 
-`text` is what `swift-demangle -compact` prints for the complete name, with four differences:
+`text` is what `swift-demangle -compact` prints for the complete name, with five differences:
 
 1. A private name is written without its discriminator: `Kinds.Hidden`.
 2. An extension context is written without its generic signature:
@@ -639,6 +643,8 @@ guillemets (§8.6) has no levels: it takes all lists as one, outermost first.
    `<<opaque return type of SYMBOL>>.N` for an imported one. Its arguments, if any, follow as one
    list, outermost first: `<A, B>`.
 4. A type declared in a function is `Kinds.Choice`: the image does not name the function.
+5. The tool stops at its own depth limit and prints `<<too complex>>` for the rest. `text` is whole
+   up to the limits of §8.3.
 
 | Value | Text |
 | --- | --- |
@@ -678,7 +684,7 @@ A context can be an imported symbol. It is `$s`, an entity and a suffix; any oth
 | Suffix | Context | Entity | Name |
 | --- | --- | --- | --- |
 | `Mn` | nominal type | a program that leaves one nominal type without arguments | its text |
-| `Mp` | protocol | a program that leaves one protocol: a standard one (`SH`), or a name and a context without `P` | its text |
+| `Mp` | protocol | a standard protocol (`SH`), or a name and a context with nothing after them, not even `P` | its text |
 | `MXM` | module | one identifier | the identifier |
 | `MQ` | opaque type | not parsed | `<<opaque return type of SYMBOL>>` |
 | `MXE`, `MXX` | extension, anonymous context | not parsed | `«SYMBOL»` |
@@ -744,7 +750,8 @@ After the fixed part come, in this order:
 2. `requirements`: 8 bytes each, flags u32 and a default implementation (direct, may be null).
 3. The associated type names, which the fixed part points to: one string with one space between
    names. Their number must be the number of requirements of kind `associatedType`, a null pointer
-   counting as no names, and no name may be empty: `associatedTypes:associatedTypeNames`.
+   and an empty string counting as no names, and no name may be empty:
+   `associatedTypes:associatedTypeNames`.
    `associatedTypes` lists them, and the n-th is also the `associatedType` of the n-th such
    requirement.
 
@@ -763,7 +770,7 @@ Flags of a requirement: kind in bits 0–3, `0x10` `instance`, `0x20`, and a dis
 
 `index` is the position of the requirement in the list, from 0. `default` is an address that must be
 mapped for one byte. Another kind gives an entry with only `index` and
-`"declined":"requirementKind:<n>"`. With an unrecognized bit, which includes bits 6–15, the entry
+`"declined":"requirementKind:<n>"`, whatever its bits. With an unrecognized bit, which includes bits 6–15, the entry
 has `unrecognizedFlags` and `"declined":"unrecognizedFlags"`, and its default is not read.
 
 ## 10. Conformances
@@ -796,7 +803,7 @@ The other bits are unrecognized. The named ones are `traits`.
   that holds one, `direct` and `indirect`; the context must be a class, struct or enum, or an `Mn`
   symbol. Kind 2 is a direct pointer to the name of an Objective-C class, a C string that is not
   empty (`emptyName`): form `direct`, kind `objcClass`, name `__C.NSString`. Another kind has only
-  `"declined":"typeReferenceKind:<n>"`.
+  `"declined":"typeReferenceKind:<n>"`, whatever the word holds.
 - `witnessTable` is an address that must be mapped for one byte, else
   `witnessTable:unmappedAddress`.
 
@@ -831,7 +838,7 @@ another bit set the record is declined `builtinFlags`.
 **Field descriptors.** Every record of `__swift5_fieldmd` is walked with the head of §7.5 and record
 size 12. A kind above 7 is declined `fieldKind`, also when a type points to the descriptor. A
 descriptor that the `fields` pointer of an entry of `types` names is `read` there, whatever that
-entry says about it. Any other is an entry of `unattachedFields`, with the type, the superclass and
+entry says about it, unless the walk stops at it. Any other is an entry of `unattachedFields`, with the type, the superclass and
 the fields it records itself. In such an entry a null type of a field is allowed, `type` is then
 left out, and no count is compared. Its own type may be a protocol.
 
@@ -895,10 +902,10 @@ typeReferences total! read! declined
 | `swiftABI`, `swiftLanguage` | an integer; `major.minor` |
 | `encoding` | `chained` when there is at least one chained-fixups command, else `none` |
 | `formats`, `importsFormat`, `importCount` | written only when the header rule of §4.1 holds and the per-image table lies inside the data with no more entries than there are segments. `formats` lists the distinct pointer formats of its nonzero entries that lie inside the data, ascending |
-| `address`, `bytes` of a section | its address and size |
+| `name`, `address`, `bytes` of a section | its name without the segment, its address and size |
 | `address` of an entry | of a type, protocol or conformance, its descriptor; of any other entry, its record |
 | `kind` of a type | `struct`, `enum`, `class` |
-| `section` of a type | the section whose record listed it |
+| `section` of a type | the name of the section whose record listed it |
 | `payloadCases`, `emptyCases` | always written for an enum |
 | `fieldOffsetVector` | always written for a struct or class |
 | `superclass`, `subject`, `globalActor`, `conforming`, `defaultType`; `type` except in a conformance; `protocol` of an associated type record | typeRef |
@@ -914,7 +921,7 @@ typeReferences total! read! declined
 `module` is left out when the walk ends at an imported symbol that gives none (§8.6).
 
 `typeReferences` counts the typeRef objects in the document, once for each time they are written:
-`read` those with `text`, `declined` the others, `total` both.
+`read` those with `text`, `declined` the others by reason, `total` both.
 
 ### 12.3 Declined parts
 
@@ -940,10 +947,11 @@ part failed, only the first one that failed is named.
 3. **Mangled names.** A committed table of names, with their references, holds the text
    `swift-demangle` gives for the equivalent complete name, or the reason for which this contract
    declines it.
-4. **Hostile input.** A committed table names several hundred changed copies of the fixtures (cut at
-   section boundaries, single flipped bits in flags, counts and pointers, loops, names that grow)
-   with the digest of the reference reader's document or its refusal code. Both readers must
-   reproduce the table, each case within a second.
+4. **Cases and changed copies.** Two committed tables of cases change single bytes of assembled
+   images (wrong counts, flags and pointers, loops, limits, names that grow) and list the values that
+   this contract calls for, worked out by hand. A third table holds the digest of the reference
+   reader's document, or its refusal code, for each case and for 1,000 copies of the images with one
+   changed word. Both readers must reproduce it.
 5. **Symbols are not evidence.** A copy of a fixture whose symbol and string tables are overwritten
    gives the same document apart from `image.sha256`.
 6. **Accounting.** For every section, `records` equals `read` plus the declined counts, and `read`

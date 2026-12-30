@@ -927,7 +927,8 @@ def truth(image: Image, build: Path) -> str:
         reported["otherLocalStringSymbolsNotListed"] = dict(sorted(other.items()))
 
     lists.update(accessorStrings=accessors, defaultAssociatedTypes=defaults, fields=fields, gaps=reported, image=header, pointers=pointers, sections=sections,
-                 symbols=records, typeReferences=[entry for _, entry in references], words=words)
+                 symbols=records, typeReferences=[entry for _, entry in references],
+                 types2=[word[1:] for word in module.records("__swift5_types2")], words=words)
     return render(lists)
 
 

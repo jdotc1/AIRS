@@ -289,6 +289,7 @@
 {"address":"0x1000059d4","forms":["direct"],"mangled":"_____","referenceText":"Legacy.Observer","referents":["6Legacy8ObserverC"]},
 {"address":"0x1000059da","forms":["direct"],"mangled":"_____","referenceText":"Legacy.Program","referents":["6Legacy7ProgramV"]}
 ],
+"types2":[],
 "words":{
 "$s6Legacy3DogCMF":["&symbolic _____ 6Legacy3DogC","&symbolic _____ 6Legacy6AnimalC",["i16",1],["i16",12],1,2,"&symbolic SaySSG","'tricks"],
 "$s6Legacy3DogCMn":[1073741904,"&$s6LegacyMXM","'Dog","&$s6Legacy3DogCMa","&$s6Legacy3DogCMF","&symbolic _____ 6Legacy6AnimalC",3,17,1,1,16,2,"&$s6Legacy6AnimalCMn","&$s6Legacy6AnimalCMn+76","&$s6Legacy3DogC5soundSSyF","&$s6Legacy6AnimalCMn","&$s6Legacy6AnimalCMn+84","&$s6Legacy3DogCACycfC"],

@@ -458,6 +458,7 @@
 {"address":"0xc0e0","forms":["direct"],"mangled":"_____","referenceText":"Corners.OldShape","referents":["7Corners8OldShapeV"]},
 {"address":"0xc0ee","mangled":"qd0_0_","referenceText":"B2"}
 ],
+"types2":[],
 "words":{
 "$s7Corners0018KindOf_sgaFGJCFbhaOMF":["&symbolic _____ 7Corners0018KindOf_sgaFGJCFbhaO",0,["i16",2],["i16",12],2,0,"&symbolic x","'`one two`",0,0,"'`three four`"],
 "$s7Corners0018KindOf_sgaFGJCFbhaOMn":[210,"&$s7CornersMXM","'`Kind Of`","&$s7Corners0018KindOf_sgaFGJCFbhaOMa","&$s7Corners0018KindOf_sgaFGJCFbhaOMF",1,1,"&$s7Corners0018KindOf_sgaFGJCFbhaOMI","&$s7Corners0018KindOf_sgaFGJCFbhaOMP",["i16",1],["i16",0],["i16",1],["i16",0],["i8",-128],["i8",0],["i8",0],["i8",0]],

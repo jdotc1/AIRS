@@ -1481,6 +1481,11 @@
 {"address":"0x168b4","forms":["indirect"],"mangled":"_____","referenceText":"Swift.UInt32","referents":["s6UInt32V"]},
 {"address":"0x168ba","mangled":"Su","referenceText":"Swift.UInt"}
 ],
+"types2":[
+"$s5Kinds8ResourceVMn",
+"$s5Kinds4SlotOMn",
+"$s5Kinds7CabinetVMn"
+],
 "words":{
 "$s5Kinds0012Cafteria_dBaVMF":["&symbolic _____ 5Kinds0012Cafteria_dBaV",0,["i16",0],["i16",12],2,2,"&symbolic Si","'naïveValue",2,"&symbolic Sd","'größe"],
 "$s5Kinds0012Cafteria_dBaVMn":[81,"&$s5KindsMXM","'Caféteria","&$s5Kinds0012Cafteria_dBaVMa","&$s5Kinds0012Cafteria_dBaVMF",2,2],

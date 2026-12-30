@@ -387,6 +387,7 @@
 {"address":"0xb722","forms":["direct"],"mangled":"_____ySi_SSQPG","referenceText":"Functions.Packed<Pack{Swift.Int, Swift.String}>","referents":["9Functions6PackedV"]},
 {"address":"0xb732","forms":["direct"],"mangled":"_____yyQPG","referenceText":"Functions.Packed<Pack{}>","referents":["9Functions6PackedV"]}
 ],
+"types2":[],
 "words":{
 "$s9Functions10ParametersVMF":["&symbolic _____ 9Functions10ParametersV",0,["i16",0],["i16",12],9,2,"&symbolic y_____nYuc 9Functions4BaseC","'sendingIn",2,"&symbolic _____yYTc 9Functions4BaseC","'sendingOut",2,"&symbolic ySizc","'exclusive",2,"&symbolic ySSc","'borrowed",2,"&symbolic ySSnc","'consumed",2,"&symbolic yScA_pYic","'isolatedActor",2,"&symbolic ySiyXKc","'deferred",2,"&symbolic ySid_tc","'variadic",2,"&symbolic SbSi_SSz_____Sddtc 9Functions4BaseC","'mixed"],
 "$s9Functions10ParametersVMn":[81,"&$s9FunctionsMXM","'Parameters","&$s9Functions10ParametersVMa","&$s9Functions10ParametersVMF",9,2],

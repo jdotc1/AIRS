@@ -692,6 +692,7 @@
 {"address":"0x10000d3cc","forms":["indirect","indirect"],"mangled":"_____y_____G","referenceText":"SwiftUI.TextField<SwiftUI.Text>","referents":["7SwiftUI9TextFieldV","AA0C0V"]},
 {"address":"0x10000d3da","forms":["indirect","indirect","indirect","indirect"],"mangled":"_____y_____y_____G_____G","referenceText":"SwiftUI._ShapeView<SwiftUI._StrokedShape<SwiftUI.Rectangle._Inset>, SwiftUI.Color>","referents":["7SwiftUI10_ShapeViewV","AA08_StrokedC0V","AA9RectangleV6_InsetV","AA5ColorV"]}
 ],
+"types2":[],
 "words":{
 "$s5Views3RowV4bodyQrvpQOMQ":[131268,"&$s5ViewsMXM",["i16",1],["i16",1],["i16",2],["i16",0],["i8",-128],["i8",0],["i8",0],["i8",0],128,"&symbolic x","*$s7SwiftUI4ViewMp+1","&symbolic _____y_____y________________QPGG 7SwiftUI6HStackV AA12TupleContentV AA4TextV AA6SpacerV 5Views5Badge33_82FBF4D49B6C34CBA2444C38CE6CF8D1LLV","&get_witness_table 7SwiftUI6HStackVyAA12TupleContentVyAA4TextV_AA6SpacerV5Views5Badge33_82FBF4D49B6C34CBA2444C38CE6CF8D1LLVQPGGAA4ViewHPyHC.27"],
 "$s5Views3RowV7SwiftUI4ViewAAMA":["&symbolic _____ 5Views3RowV","&symbolic $s7SwiftUI4ViewP",1,8,"'Body","&symbolic _____y_____y________________QPGG 7SwiftUI6HStackV AA12TupleContentV AA4TextV AA6SpacerV 5Views5Badge33_82FBF4D49B6C34CBA2444C38CE6CF8D1LLV"],

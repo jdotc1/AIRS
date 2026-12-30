@@ -192,6 +192,7 @@
 {"address":"0x6322","forms":["direct"],"mangled":"_____","referenceText":"Older.Ordinary","referents":["5Older8OrdinaryV"]},
 {"address":"0x6328","mangled":"Si","referenceText":"Swift.Int"}
 ],
+"types2":[],
 "words":{
 "$s5Older12ExistentialsVMF":["&symbolic _____ 5Older12ExistentialsV",0,["i16",0],["i16",12],3,2,"&symbolic _____SiXj l5Older3One_px1ARts_XPXGMq","'one",2,"&symbolic _____SSXjSg l5Older3One_px1ARts_XPXGMq","'optional",2,"&symbolic Say_____SiXjG l5Older3One_px1ARts_XPXGMq","'list"],
 "$s5Older12ExistentialsVMn":[81,"&$s5OlderMXM","'Existentials","&$s5Older12ExistentialsVMa","&$s5Older12ExistentialsVMF",3,2],

@@ -22,6 +22,45 @@ as data. Nothing here is loaded or executed.
 | `functions` | `Functions.swift` | Function types, tuples, metatypes, existentials, value parameters and packs |
 | `defaults` | `Defaults.swift`, library evolution | Default associated types and conformances, default implementations, resilient and frozen types |
 | `older` | `Older.swift`, macOS 12 | Field types that the deployment target cannot all demangle |
+| `names` | `names.py` (assembled, no compiler) | One built-in layout record for each mangled name of the table `names.json` |
+| `synthetic-records-*` | `cases_records.py` (assembled, no compiler) | Base images for the cases of `cases-records.json` |
+| `synthetic-image*` | `cases_image.py` (assembled, no compiler) | Base images for the cases of `cases-image.json` |
+
+`cases-records.json` holds cases for §7–§11 of the reader contract: types, generic contexts,
+type references, protocols, conformances, associated types, built-in layouts and unattached
+field descriptors. Each case names a base image, cuts it or fills it with zero bytes to `length`
+when there is one, writes bytes at file offsets, and lists what the document must then hold at JSON
+pointers, where `null` means that the key is absent. The values
+are worked out from the contract by hand. `python3 cases_records.py` writes the file and the
+`synthetic-records-*` images without any tool. Two cases use `kinds-onone` instead. The
+synthetic images are not listed in `manifest.json`.
+
+`cases-image.json` holds cases in the same form for §2–§6 of the reader contract: the image,
+sections, limits, pointers, text, contexts, extensions and the imported names of types.
+`python3 cases_image.py` writes the file and the five `synthetic-image*` images without any
+tool. `-commands` carries 16,384 load commands and `-long` very long strings, so both are larger
+than the other three. A few cases need a reader to build a document of up to 2,000,000 items or
+134,217,728 bytes of strings.
+
+`names.json` is the committed table of mangled names (check 3 of the reader contract). Record i
+of `__swift5_builtin` in `images/names.macho` points to the name of entry i, so a reader's
+`builtinLayouts[i].type` must match the entry: `mangled`, `text` or `declined`, and the
+references. `names.py` holds the list and writes both files without any tool. `python3 names.py
+--check`, which needs Xcode, has `swift-demangle` confirm the text of every entry that has an
+`official` name; declined entries and names written in guillemets rest on the contract alone.
+In an entry, `bytes` gives the stored name where `mangled` and `references` do not. With
+`references`, its reference words are zero in the table and filled in the image; without, they
+are literal. Names start at multiples of 4. An entry with neither `mangled` nor `bytes` has a
+type word of zero (`nullReference`) or one that points past the image (`unmappedAddress`). A
+`control` reference points to a module context. `names.macho` is not listed in `manifest.json`.
+
+`expected/NAME.json` is the document that `scripts/swift_metadata_reference.py` gives for each
+compiled image, and `digests.json` holds the SHA-256 of the document, or the refusal code, for
+every image, for every case, and for 1,000 copies of the images with one changed 4-byte word
+(`changed`: image, file offset, bytes, outcome). They tie the native reader and the reference
+reader to each other byte for byte. They do not say that a value is right: `truth/`, `names.json`
+and the cases do. `python3 expected.py` writes them without any tool, and `python3 expected.py
+--check` compares them.
 
 `manifest.json` records each committed image's sources, flags, size, SHA-256 and toolchain.
 
@@ -63,6 +102,7 @@ leading underscore that Mach-O adds.
 | --- | --- |
 | `symbols` | Descriptor and requirement symbols: address, name, official demangled text. `aliasOf` is the descriptor and the IR element path of a requirement symbol |
 | `words` | For each descriptor symbol that the IR defines, its constant in order |
+| `types2` | The types whose record the IR places in `__swift5_types2` |
 | `typeReferences` | Each `symbolic` local symbol: address, text with `_____` per reference, `referents`, `forms`, and `referenceText` where it needs no guess |
 | `fields` | One record for each field record in the image, in section order |
 | `accessorStrings` | Strings that are a `0x09` reference to an accessor function (`get_type_metadata …`, `get_witness_table …`): address, name, and the function's name in the IR |
