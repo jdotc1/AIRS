@@ -353,7 +353,10 @@ conformances. It gives no verdict, is not a profile, and changes no audit result
 4. The function map beside an audit: a function without a symbol, described by its place
    in a table. The rules of the join are section 9 of the same contract; nothing uses
    them yet.
-5. Comparison: the types, fields and conformances that differ between two builds.
+5. Done: comparison. One `airs.swift-metadata-comparison` document lists the types, fields,
+   protocols, conformances and recorded layouts that differ between two builds, and what could
+   not be compared ([contract](swift/SWIFT_METADATA_COMPARISON_CONTRACT.md),
+   [command](ENTITLEMENT_CLI.md)). It compares what the metadata records, not code.
 
 Items 3 and 5 are document kinds of their own, each with its own contract, owned fixtures
 and two readers.

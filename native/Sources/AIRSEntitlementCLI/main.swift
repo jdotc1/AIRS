@@ -6,7 +6,7 @@ import AIRSEntitlements
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments == ["--help"] {
-    do { try FileHandle.standardOutput.write(contentsOf: Data((ComparisonCommand.usage.replacingOccurrences(of: "entitlementdiff-cli", with: "airs-entitlements") + "\n\n" + EntitlementBatchCommand.usage + "\n\n" + ReviewPolicyCommand.usage + "\n\n" + PolicyAcknowledgementCommand.usage + "\n\n" + PortableProjectCommand.usage + "\n\n" + PortableSettledProjectCommand.usage + "\n\n" + SwiftMetadataCommand.usage + "\n\n" + SwiftFunctionMapCommand.usage + "\n").utf8)) }
+    do { try FileHandle.standardOutput.write(contentsOf: Data((ComparisonCommand.usage.replacingOccurrences(of: "entitlementdiff-cli", with: "airs-entitlements") + "\n\n" + EntitlementBatchCommand.usage + "\n\n" + ReviewPolicyCommand.usage + "\n\n" + PolicyAcknowledgementCommand.usage + "\n\n" + PortableProjectCommand.usage + "\n\n" + PortableSettledProjectCommand.usage + "\n\n" + SwiftMetadataCommand.usage + "\n\n" + SwiftFunctionMapCommand.usage + "\n\n" + SwiftCompareCommand.usage + "\n").utf8)) }
     catch { exit(2) }
     exit(0)
 }
@@ -43,14 +43,17 @@ do {
         try FileHandle.standardOutput.write(contentsOf:result.standardOutput)
         exit(result.exitStatus)
     }
-    if arguments.first == "swift-metadata" || arguments.first == "swift-functions" {
-        let functions = arguments.first == "swift-functions"
-        if Array(arguments.dropFirst()) == ["--help"] {
-            let usage = functions ? SwiftFunctionMapCommand.usage : SwiftMetadataCommand.usage
-            try FileHandle.standardOutput.write(contentsOf:Data((usage+"\n").utf8));exit(0)
-        }
+    let swiftCommands: [String: (usage: String, run: ([String]) throws -> SwiftMetadataCommand.Result)] = [
+        "swift-metadata": (SwiftMetadataCommand.usage, { try SwiftMetadataCommand(arguments:$0).run() }),
+        "swift-functions": (SwiftFunctionMapCommand.usage, { try SwiftFunctionMapCommand(arguments:$0).run() }),
+        "swift-compare": (SwiftCompareCommand.usage, { try SwiftCompareCommand(arguments:$0).run() }),
+    ]
+    if let name = arguments.first, let command = swiftCommands[name] {
         let rest = Array(arguments.dropFirst())
-        let result = try functions ? SwiftFunctionMapCommand(arguments:rest).run() : SwiftMetadataCommand(arguments:rest).run()
+        if rest == ["--help"] {
+            try FileHandle.standardOutput.write(contentsOf:Data((command.usage+"\n").utf8));exit(0)
+        }
+        let result = try command.run(rest)
         try FileHandle.standardOutput.write(contentsOf:result.standardOutput)
         if let diagnostic=result.diagnostic {
             try FileHandle.standardError.write(contentsOf:Data(("airs-entitlements: "+diagnostic+"\n").utf8))

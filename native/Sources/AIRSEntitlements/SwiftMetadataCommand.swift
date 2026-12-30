@@ -20,16 +20,24 @@ public struct SwiftMetadataCommand:Sendable {
     public let architecture:String?
     public let outputURL:URL?
     public init(arguments:[String],directory:URL=URL(fileURLWithPath:FileManager.default.currentDirectoryPath)) throws {
+        guard let values=Self.values(of:arguments,keys:["--input","--arch","--output"]),
+              let input=values["--input"] else {throw SwiftMetadataCommandError.arguments}
+        inputURL=Self.resolve(input,in:directory);architecture=values["--arch"]
+        outputURL=values["--output"].map {Self.resolve($0,in:directory)}
+    }
+    /// Pairs of a key and a value, each key at most once; nil for anything else or another --arch than the two.
+    static func values(of arguments:[String],keys:Set<String>)->[String:String]? {
         var values:[String:String]=[:],index=0
         while index < arguments.count {
             let key=arguments[index]
-            guard ["--input","--arch","--output"].contains(key),values[key] == nil,index+1 < arguments.count,
-                  !arguments[index+1].isEmpty,!arguments[index+1].hasPrefix("--"),!arguments[index+1].contains("\0") else {throw SwiftMetadataCommandError.arguments}
+            guard keys.contains(key),values[key] == nil,index+1 < arguments.count,
+                  !arguments[index+1].isEmpty,!arguments[index+1].hasPrefix("--"),!arguments[index+1].contains("\0") else {return nil}
             values[key]=arguments[index+1];index += 2
         }
-        guard let input=values["--input"],["arm64","arm64e",nil].contains(values["--arch"]) else {throw SwiftMetadataCommandError.arguments}
-        func resolve(_ path:String)->URL {URL(fileURLWithPath:path.hasPrefix("/") ? path:directory.path+"/"+path).standardizedFileURL}
-        inputURL=resolve(input);architecture=values["--arch"];outputURL=values["--output"].map(resolve)
+        return ["arm64","arm64e",nil].contains(values["--arch"]) ? values:nil
+    }
+    static func resolve(_ path:String,in directory:URL)->URL {
+        URL(fileURLWithPath:path.hasPrefix("/") ? path:directory.path+"/"+path).standardizedFileURL
     }
     public struct Result:Sendable {
         public let standardOutput:Data
@@ -44,19 +52,24 @@ public struct SwiftMetadataCommand:Sendable {
             return (bytes,document.isComplete ? nil:Self.diagnostic(for:bytes))
         }
     }
-    /// The destination checks, the writing and the status, which `swift-functions` shares.
-    /// `read` gives the document and, only when it is incomplete, the diagnostic.
+    /// What `swift-functions` shares. `read` gives the document and, only when it is incomplete, the diagnostic.
     func run(_ read:(URL,String?) throws -> (document:Data,diagnostic:String?)) throws -> Result {
-        try Task.checkCancellation()
-        // Refuse a bad destination before the input is read.
-        if let outputURL {
-            guard (try? FileManager.default.attributesOfItem(atPath:outputURL.path)) == nil else {throw SwiftMetadataCommandError.outputExists}
-            try ReportDestination.validate(outputURL,excluding:[inputURL])
+        try Self.write(to:outputURL,excluding:[inputURL]) {
+            let (bytes,diagnostic)=try read(inputURL,architecture)
+            return .init(standardOutput:bytes,exitStatus:diagnostic == nil ? 0:2,diagnostic:diagnostic)
         }
-        let (bytes,diagnostic)=try read(inputURL,architecture)
+    }
+    /// Refuses a bad destination before anything is read, then writes the document of `make` to a new file.
+    static func write(to output:URL?,excluding inputs:[URL],_ make:() throws -> Result) throws -> Result {
         try Task.checkCancellation()
-        if let outputURL {try bytes.write(to:outputURL,options:.withoutOverwriting)}
-        return .init(standardOutput:bytes,exitStatus:diagnostic == nil ? 0:2,diagnostic:diagnostic)
+        if let output {
+            guard (try? FileManager.default.attributesOfItem(atPath:output.path)) == nil else {throw SwiftMetadataCommandError.outputExists}
+            try ReportDestination.validate(output,excluding:inputs)
+        }
+        let result=try make()
+        try Task.checkCancellation()
+        if let output {try result.standardOutput.write(to:output,options:.withoutOverwriting)}
+        return result
     }
     static func count(_ value:Int,_ noun:String)->String {"\(value) \(noun)\(value == 1 ? "":"s")"}
     /// Counts from the document: declined section records, and type references without a name.

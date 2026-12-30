@@ -34,7 +34,9 @@ It has two parts:
   ([reader contract](docs/swift/SWIFT_RUNTIME_METADATA_CONTRACT.md)). It also reads which
   functions the same tables name as methods, overrides, protocol witnesses and parts of
   async functions
-  ([function map contract](docs/swift/SWIFT_FUNCTION_MAP_CONTRACT.md)).
+  ([function map contract](docs/swift/SWIFT_FUNCTION_MAP_CONTRACT.md)), and lists the types,
+  fields and conformances that differ between two builds
+  ([comparison contract](docs/swift/SWIFT_METADATA_COMPARISON_CONTRACT.md)).
 - **Saved reports.** Results are saved as files that can be reopened, summarised and
   compared across builds ([examples](docs/SAVED_REPORT_COMMAND_EXAMPLES.md)).
 
