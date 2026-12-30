@@ -1,8 +1,7 @@
 # The airs-entitlements command
 
 `airs-entitlements` is built from the package in `native`. `airs-entitlements --help`
-prints the usage of its comparison, batch, review, project, Swift metadata and Swift function
-map commands.
+prints the usage of its comparison, batch, review, project and Swift commands.
 
 ## Swift metadata
 
@@ -35,4 +34,32 @@ sentence on standard error counts the declined records, functions and parts.
 
 ```sh
 airs-entitlements swift-functions --input Example.app --arch arm64e --output example-swift-functions.json
+```
+
+## Swift comparison
+
+`swift-compare` compares what two builds record about their Swift types, protocols,
+conformances, associated types and recorded layouts, and prints one canonical
+`airs.swift-metadata-comparison` JSON document
+([contract](swift/SWIFT_METADATA_COMPARISON_CONTRACT.md)). `--before` and `--after` each take a
+Mach-O file, an app or a document that `swift-metadata` saved, so that a build can be compared
+later without its binary. `--arch` chooses the slice of a binary that has both arm64 and arm64e.
+`--output` works as above.
+
+A row says that an entry was added, removed or changed, and what changed in it: fields and cases
+by name, generic requirements, superclass, traits and so on. Addresses are not compared. An entry
+that is missing on one side counts as added or removed only when that side's list was read in
+full; else the row says `unobserved`. Bodies of functions, default values and method names are not
+in the metadata, so a change to them alone gives no row. An image records imported types (their names
+begin `__C.`) and layouts only where it needs them, so compare builds made with the same settings:
+another optimization mode alone can add or remove such an entry.
+
+Exit status 0 means that everything was compared and nothing differs, 1 that everything was
+compared and something differs. Status 2 means that something could not be compared, or that a list
+of one side is not complete (the document is still printed and says which, and one sentence on
+standard error counts the differences that were found), or that the command failed, in which case
+standard output is empty.
+
+```sh
+airs-entitlements swift-compare --before Example-1.app --after Example-2.app --output example-changes.json
 ```

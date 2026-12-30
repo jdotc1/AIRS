@@ -15,6 +15,7 @@ public struct SwiftMetadataRefusal: Error, LocalizedError, Equatable, Sendable {
         case "documentLimit": "The metadata is too large to report in one document."
         case "workLimit": "Reading this image would take more work than the reader allows."
         case "invalidDocument": "The data is not a canonical Swift metadata document."
+        case "modelMismatch": "The document was not written with the metadata model that this version compares."
         default: "The image was refused (\(code))."
         }
     }

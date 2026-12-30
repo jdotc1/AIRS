@@ -4,7 +4,7 @@ import Foundation
 indirect enum SMJSON: Sendable {
     case object([String: SMJSON])
     case array([SMJSON])
-    /// An object to be written: its keys once each, in any order.
+    /// An object with its keys once each: to be written, in any order; as parsed, ascending by UTF-8 bytes.
     case fields([(key: String, value: SMJSON)])
     /// A list whose elements are made one at a time while it is written, so that a long one is never held.
     case list(count: Int, element: @Sendable (Int) -> SMJSON)
@@ -113,14 +113,17 @@ indirect enum SMJSON: Sendable {
             switch peek {
             case 123:
                 position += 1
-                var result: [String: SMJSON] = [:]
-                if peek == 125 { position += 1; return .object(result) }
+                var result: [(key: String, value: SMJSON)] = []
+                if peek == 125 { position += 1; return .fields(result) }
                 while true {
                     let key = try string()
+                    // Strictly ascending bytes: the canonical order, with no key twice. Hashing or comparing a
+                    // `String` goes by Unicode equivalence, which is quadratic on a long run of combining marks.
+                    if let last = result.last, !last.key.utf8.lexicographicallyPrecedes(key.utf8) { throw invalid() }
                     try expect(":")
-                    guard result.updateValue(try value(depth: depth + 1), forKey: key) == nil else { throw invalid() }
+                    result.append((key, try value(depth: depth + 1)))
                     let next = try take()
-                    if next == 125 { return .object(result) }
+                    if next == 125 { return .fields(result) }
                     guard next == 44 else { throw invalid() }
                 }
             case 91:
@@ -203,14 +206,30 @@ struct SMBuilder {
 
 /// A parsed object, read by key. A missing required key or a wrong type refuses the document.
 struct SMObject {
-    private let values: [String: SMJSON]
+    private let fields: [(key: String, value: SMJSON)]
+    /// Only for a parsed value: the lookup needs its keys ascending by bytes.
     init(_ json: SMJSON) throws {
-        guard case .object(let values) = json else { throw SMJSON.invalid() }
-        self.values = values
+        guard case .fields(let fields) = json else { throw SMJSON.invalid() }
+        self.fields = fields
     }
 
+    subscript(key: String) -> SMJSON? {
+        var low = 0, high = fields.count
+        while low < high {
+            let middle = (low + high) / 2
+            if fields[middle].key.utf8.lexicographicallyPrecedes(key.utf8) { low = middle + 1 } else { high = middle }
+        }
+        return low < fields.count && fields[low].key.utf8.elementsEqual(key.utf8) ? fields[low].value : nil
+    }
+
+    func holds(_ key: String, _ text: String) -> Bool {
+        guard case .string(let value)? = self[key] else { return false }
+        return value.utf8.elementsEqual(text.utf8)
+    }
+
+    /// A name or a text from the image: compare and hash it by its bytes alone.
     func text(_ key: String) throws -> String? {
-        guard let value = values[key] else { return nil }
+        guard let value = self[key] else { return nil }
         guard case .string(let text) = value else { throw SMJSON.invalid() }
         return text
     }
@@ -218,8 +237,19 @@ struct SMObject {
         guard let value = try text(key) else { throw SMJSON.invalid() }
         return value
     }
+    /// A string whose values M fixes: ASCII, checked before anything hashes or compares it.
+    private static func term(_ text: String) throws -> String {
+        guard text.utf8.allSatisfy({ $0 < 0x80 }) else { throw SMJSON.invalid() }
+        return text
+    }
+    func term(_ key: String) throws -> String? { try text(key).map(Self.term) }
+    func requiredTerm(_ key: String) throws -> String {
+        guard let value = try term(key) else { throw SMJSON.invalid() }
+        return value
+    }
+    func terms(_ key: String) throws -> [String] { try strings(key).map(Self.term) }
     func number(_ key: String) throws -> Int? {
-        guard let value = values[key] else { return nil }
+        guard let value = self[key] else { return nil }
         guard case .integer(let number) = value, let result = Int(exactly: number) else { throw SMJSON.invalid() }
         return result
     }
@@ -229,7 +259,7 @@ struct SMObject {
     }
     /// A number that may not fit `Int`.
     func unsigned(_ key: String) throws -> UInt64? {
-        guard let value = values[key] else { return nil }
+        guard let value = self[key] else { return nil }
         guard case .integer(let number) = value else { throw SMJSON.invalid() }
         return number
     }
@@ -243,12 +273,12 @@ struct SMObject {
         return value
     }
     func flag(_ key: String) throws -> Bool {
-        guard let value = values[key] else { return false }
+        guard let value = self[key] else { return false }
         guard case .bool(let flag) = value else { throw SMJSON.invalid() }
         return flag
     }
     func address(_ key: String) throws -> UInt64? {
-        guard let value = try text(key) else { return nil }
+        guard let value = try term(key) else { return nil }
         guard value.hasPrefix("0x"), let result = UInt64(value.dropFirst(2), radix: 16) else { throw SMJSON.invalid() }
         return result
     }
@@ -257,12 +287,12 @@ struct SMObject {
         return value
     }
     func list<T>(_ key: String, _ make: (SMJSON) throws -> T) throws -> [T] {
-        guard let value = values[key] else { return [] }
+        guard let value = self[key] else { return [] }
         guard case .array(let items) = value else { throw SMJSON.invalid() }
         return try items.map(make)
     }
     func object<T>(_ key: String, _ make: (SMObject) throws -> T) throws -> T? {
-        guard let value = values[key] else { return nil }
+        guard let value = self[key] else { return nil }
         return try make(SMObject(value))
     }
     func required<T>(_ key: String, _ make: (SMObject) throws -> T) throws -> T {
@@ -273,11 +303,16 @@ struct SMObject {
         try list(key) { guard case .string(let text) = $0 else { throw SMJSON.invalid() }; return text }
     }
     func counts(_ key: String) throws -> [String: Int] {
-        guard let value = values[key] else { return [:] }
-        guard case .object(let entries) = value else { throw SMJSON.invalid() }
-        return try entries.mapValues {
-            guard case .integer(let number) = $0, let result = Int(exactly: number) else { throw SMJSON.invalid() }
-            return result
+        guard let value = self[key] else { return [:] }
+        guard case .fields(let entries) = value else { throw SMJSON.invalid() }
+        var result = [String: Int](minimumCapacity: entries.count)
+        for entry in entries {
+            let reason = try Self.term(entry.key)
+            guard case .integer(let number) = entry.value, let count = Int(exactly: number) else {
+                throw SMJSON.invalid()
+            }
+            result[reason] = count
         }
+        return result
     }
 }
