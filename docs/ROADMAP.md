@@ -17,10 +17,11 @@ acceptance run on a hosted macOS 27 runner passed. See
 [RELEASE_NOTES.md](../RELEASE_NOTES.md). Build 32 (0.3.4) remains the last release for
 macOS 14 to 26.
 
-**Merged and not released.** Three pull requests have merged since the 0.4.0 freeze: the
-Python and Swift model registries generated from one source file, the core module in
-Swift 6 language mode, and the contract for the complete declaration grammar
-([DECLARATION_GRAMMAR_CONTRACT.md](swift/DECLARATION_GRAMMAR_CONTRACT.md)).
+**Merged and not released.** Since the 0.4.0 freeze: the Python and Swift model registries
+generated from one source file, the core module in Swift 6 language mode, the contract
+for the complete declaration grammar
+([DECLARATION_GRAMMAR_CONTRACT.md](swift/DECLARATION_GRAMMAR_CONTRACT.md)), and a reader of
+Swift runtime metadata (section 4.8), among others.
 
 **New in 0.4.0.** Twenty-one pull requests merged between build 32 and the 0.4.0 freeze.
 
@@ -328,6 +329,29 @@ files. Porting notes continue with each released model
 4. ANALYSIS_CONTRACT.md cites 79 pages that were never in this repository. Both it
    and ARCHITECTURE.md say so in an opening note. This is closed by disclosure, and no
    page will be restored.
+
+### 4.8 Swift runtime metadata
+
+Sections 4.3 and 4.4 read instructions. This lane reads what the compiler wrote down for
+the Swift runtime and `strip` leaves in place: the records of types, fields, protocols and
+conformances. It gives no verdict, is not a profile, and changes no audit result.
+
+1. Done: the reader. One ARM64 slice gives one `airs.swift-metadata` document, from the
+   core module and from the command line
+   ([contract](swift/SWIFT_RUNTIME_METADATA_CONTRACT.md),
+   [command](ENTITLEMENT_CLI.md)). The compiler's own output says what each owned
+   fixture must hold, and a second reader, written from the contract alone, gives the
+   same bytes for every fixture, every hand-made case and 1,000 changed copies.
+2. The application: a page that shows the types as declarations, with what could not be
+   read.
+3. Functions: which addresses the image's own tables name as methods, protocol
+   witnesses, default implementations and metadata functions, so that a function without
+   a symbol in an audit can be described by its place in a table. This says nothing
+   about which call reaches it, and does not move the indirect calls of section 4.3.
+4. Comparison: the types, fields and conformances that differ between two builds.
+
+Each of 3 and 4 is its own document kind with its own contract, owned fixtures and two
+readers.
 
 ## 5. Not planned
 

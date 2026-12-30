@@ -27,6 +27,11 @@ It has two parts:
 - **Swift error flow.** For selected images, AIRS finds calls to throwing Swift
   functions and the paths their success and error returns take, within stated limits
   ([Swift error flow](docs/SWIFT_ERROR_FLOW.md)).
+- **Swift types.** A Swift image keeps a description of its own types, protocols and
+  conformances after it is stripped. The [`airs-entitlements`](docs/ENTITLEMENT_CLI.md)
+  command reads that description from one ARM64 slice and gives a reason for each
+  record it could not read
+  ([reader contract](docs/swift/SWIFT_RUNTIME_METADATA_CONTRACT.md)).
 - **Saved reports.** Results are saved as files that can be reopened, summarised and
   compared across builds ([examples](docs/SAVED_REPORT_COMMAND_EXAMPLES.md)).
 

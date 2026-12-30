@@ -109,13 +109,12 @@ final class SwiftMetadataReaderTests: XCTestCase {
         XCTAssertEqual(try read("imports").builtinLayouts.count, 17)
     }
 
-    /// Cut and changed images end in a document or a refusal, on a thread as small as the app's.
+    /// Cut and changed images end in a document or a refusal, on threads as small as the app's: 512 KB of stack.
     func testHostileImages() throws {
-        var images: [(String, [UInt8])] = []
-        for name in SwiftMetadataFixtures.names { images.append((name, try SwiftMetadataFixtures.image(name))) }
-        let done = DispatchSemaphore(value: 0)
-        let thread = Thread { [images] in
-            var state: UInt64 = 0x9e37_79b9_7f4a_7c15
+        let images = try SwiftMetadataFixtures.names.map { ($0, try SwiftMetadataFixtures.image($0)) }
+        DispatchQueue.concurrentPerform(iterations: images.count) { index in
+            let (name, bytes) = images[index]
+            var state = 0x9e37_79b9_7f4a_7c15 + UInt64(index)
             func random(_ bound: Int) -> Int {
                 state ^= state << 13; state ^= state >> 7; state ^= state << 17
                 return Int(state % UInt64(bound))
@@ -127,26 +126,20 @@ final class SwiftMetadataReaderTests: XCTestCase {
                 catch { XCTFail("\(label): \(error)") }
                 XCTAssertLessThan(Date().timeIntervalSince(start), 5, label)
             }
-            for (name, bytes) in images {
-                for cut in 0..<40 { attempt(Array(bytes.prefix(bytes.count * cut / 40)), "\(name) cut \(cut)") }
-                guard let image = try? SMImage(bytes) else { XCTFail(name); continue }
-                let ranges = image.sections.filter { $0.name.starts(with: Array("__swift".utf8)) && $0.size > 0 }.map {
-                    (image.segments[$0.segment].fileOffset + Int($0.address - image.segments[$0.segment].address), Int($0.size))
-                }
-                if ranges.isEmpty { continue }
-                for _ in 0..<200 {
-                    let (offset, size) = ranges[random(ranges.count)]
-                    var copy = bytes
-                    let at = offset + random(size)
-                    copy[at] = UInt8(random(256))
-                    attempt(copy, "\(name) byte \(at)")
-                }
+            for cut in 0..<40 { attempt(Array(bytes.prefix(bytes.count * cut / 40)), "\(name) cut \(cut)") }
+            guard let image = try? SMImage(bytes) else { return XCTFail(name) }
+            let ranges = image.sections.filter { $0.name.starts(with: Array("__swift".utf8)) && $0.size > 0 }.map {
+                (image.segments[$0.segment].fileOffset + Int($0.address - image.segments[$0.segment].address), Int($0.size))
             }
-            done.signal()
+            if ranges.isEmpty { return }
+            for _ in 0..<200 {
+                let (offset, size) = ranges[random(ranges.count)]
+                var copy = bytes
+                let at = offset + random(size)
+                copy[at] = UInt8(random(256))
+                attempt(copy, "\(name) byte \(at)")
+            }
         }
-        thread.stackSize = 512 * 1024
-        thread.start()
-        done.wait()
     }
 
     func testRefusals() throws {
