@@ -5,7 +5,7 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
     public static let schemaVersion = 1
     public static let model = "swift-runtime-metadata-v1"
     public static let pointerModel = "swift-metadata-pointer-v1"
-    static let maximumBytes = 268_435_456
+    public static let maximumBytes = 268_435_456
 
     public var image: SwiftMetadataImageInfo
     public var sections: [SwiftMetadataSection] = []
@@ -103,13 +103,29 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
         document.builtinLayouts = try o.list("builtinLayouts") { try .init(SMObject($0)) }
         document.unattachedFields = try o.list("unattachedFields") { try .init(SMObject($0)) }
         document.typeReferences = try o.required("typeReferences", SwiftMetadataTypeReferences.init)
-        guard document.countsAgree, document.canonicalData() == data else { throw SMJSON.invalid() }
+        guard document.countsAgree, document.isOrdered,
+              document.types.allSatisfy({ ["struct", "enum", "class"].contains($0.kind) }),
+              document.canonicalData() == data else { throw SMJSON.invalid() }
         return document
+    }
+
+    /// Records are listed by address (§12.1), and each descriptor once.
+    private var isOrdered: Bool {
+        func rises(_ addresses: [UInt64], strictly: Bool) -> Bool {
+            zip(addresses, addresses.dropFirst()).allSatisfy { strictly ? $0 < $1 : $0 <= $1 }
+        }
+        return rises(types.map(\.address), strictly: true) && rises(protocols.map(\.address), strictly: true)
+            && rises(conformances.map(\.address), strictly: true)
+            && rises(associatedTypes.map(\.address), strictly: false)
+            && rises(builtinLayouts.map(\.address), strictly: false)
+            && rises(unattachedFields.map(\.address), strictly: false)
     }
 
     /// The counts of §13.6 against the lists they describe.
     private var countsAgree: Bool {
-        guard typeReferences == Self.count(writtenTypeReferences) else { return false }
+        let references = writtenTypeReferences
+        guard references.allSatisfy({ ($0.text == nil) != ($0.declined == nil) }),
+              typeReferences == Self.count(references) else { return false }
         // Only the first section of each name is read.
         let present = Set(sections.map(\.name))
         guard present.count == sections.count else { return false }
@@ -132,7 +148,9 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
             if let listed, listed != section.read { return false }
         }
         // A list without its section cannot have come from an image.
-        return types.allSatisfy { present.contains($0.section) }
+        return types.allSatisfy {
+            ["__swift5_types", "__swift5_types2"].contains($0.section) && present.contains($0.section)
+        }
             && (protocols.isEmpty || present.contains("__swift5_protos"))
             && (conformances.isEmpty || present.contains("__swift5_proto"))
             && (associatedTypes.isEmpty || present.contains("__swift5_assocty"))

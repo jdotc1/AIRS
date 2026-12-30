@@ -11,8 +11,8 @@ public struct SwiftMetadataReference: Equatable, Sendable {
     init() {}
     init(declined: String) { self.declined = declined }
     init(_ o: SMObject) throws {
-        form = try o.text("form"); kind = try o.text("kind"); address = try o.address("address")
-        symbol = try o.text("symbol"); name = try o.text("name"); declined = try o.text("declined")
+        form = try o.term("form"); kind = try o.term("kind"); address = try o.address("address")
+        symbol = try o.text("symbol"); name = try o.text("name"); declined = try o.term("declined")
     }
     var json: SMJSON {
         var b = SMBuilder()
@@ -34,7 +34,7 @@ public struct SwiftMetadataTypeRef: Equatable, Sendable {
     init(_ o: SMObject) throws {
         mangled = try o.text("mangled")
         references = try o.list("references") { try .init(SMObject($0)) }
-        text = try o.text("text"); declined = try o.text("declined")
+        text = try o.text("text"); declined = try o.term("declined")
     }
     var json: SMJSON {
         var b = SMBuilder()
@@ -50,7 +50,7 @@ public struct SwiftMetadataParameter: Equatable, Sendable {
     public var key: Bool
 
     init(name: String?, kind: String, key: Bool) { self.name = name; self.kind = kind; self.key = key }
-    init(_ o: SMObject) throws { name = try o.text("name"); kind = try o.requiredText("kind"); key = try o.flag("key") }
+    init(_ o: SMObject) throws { name = try o.text("name"); kind = try o.requiredTerm("kind"); key = try o.flag("key") }
     var json: SMJSON {
         var b = SMBuilder()
         b.text("name", name); b.put("kind", .string(kind)); b.flag("key", key)
@@ -73,13 +73,13 @@ public struct SwiftMetadataRequirement: Equatable, Sendable {
 
     init() {}
     init(_ o: SMObject) throws {
-        kind = try o.text("kind")
+        kind = try o.term("kind")
         subject = try o.object("subject", SwiftMetadataTypeRef.init)
         type = try o.object("type", SwiftMetadataTypeRef.init)
         `protocol` = try o.object("protocol", SwiftMetadataReference.init)
-        layout = try o.text("layout"); protocols = try o.strings("protocols")
+        layout = try o.term("layout"); protocols = try o.terms("protocols")
         key = try o.flag("key"); pack = try o.flag("pack"); value = try o.flag("value")
-        text = try o.text("text"); declined = try o.text("declined")
+        text = try o.text("text"); declined = try o.term("declined")
     }
     var json: SMJSON {
         var b = SMBuilder()
@@ -105,7 +105,7 @@ public struct SwiftMetadataGeneric: Equatable, Sendable {
     init(_ o: SMObject) throws {
         parameters = try o.list("parameters") { try .init(SMObject($0)) }
         requirements = try o.list("requirements") { try .init(SMObject($0)) }
-        conditionalProtocols = try o.strings("conditionalProtocols")
+        conditionalProtocols = try o.terms("conditionalProtocols")
     }
     var isEmpty: Bool { parameters.isEmpty && requirements.isEmpty && conditionalProtocols.isEmpty }
     var json: SMJSON {
@@ -128,7 +128,7 @@ public struct SwiftMetadataField: Equatable, Sendable {
     init(_ o: SMObject) throws {
         name = try o.text("name"); type = try o.object("type", SwiftMetadataTypeRef.init)
         mutable = try o.flag("mutable"); `indirect` = try o.flag("indirect"); artificial = try o.flag("artificial")
-        declined = try o.text("declined")
+        declined = try o.term("declined")
     }
     var json: SMJSON {
         var b = SMBuilder()
@@ -154,12 +154,12 @@ public struct SwiftMetadataProtocolRequirement: Equatable, Sendable {
 
     init(index: Int) { self.index = index }
     init(_ o: SMObject) throws {
-        index = try o.requiredNumber("index"); kind = try o.text("kind")
+        index = try o.requiredNumber("index"); kind = try o.term("kind")
         instance = try o.flag("instance"); async = try o.flag("async"); calleeAllocated = try o.flag("calleeAllocated")
         associatedType = try o.text("associatedType")
         defaultType = try o.object("defaultType", SwiftMetadataTypeRef.init)
         `default` = try o.address("default")
-        unrecognizedFlags = try o.word("unrecognizedFlags"); declined = try o.text("declined")
+        unrecognizedFlags = try o.word("unrecognizedFlags"); declined = try o.term("declined")
     }
     var json: SMJSON {
         var b = SMBuilder()
@@ -183,7 +183,7 @@ public struct SwiftMetadataAssociated: Equatable, Sendable {
     }
     init(_ o: SMObject) throws {
         name = try o.text("name"); type = try o.required("type", SwiftMetadataTypeRef.init)
-        declined = try o.text("declined")
+        declined = try o.term("declined")
     }
     var json: SMJSON {
         var b = SMBuilder()

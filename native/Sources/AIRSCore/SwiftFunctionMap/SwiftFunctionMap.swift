@@ -24,7 +24,7 @@ public struct SwiftFunctionMap: Equatable, Sendable {
         }
         init(_ o: SMObject) throws {
             function = try o.address("function"); asyncRecord = try o.address("asyncRecord")
-            contextSize = try o.number("contextSize"); symbol = try o.text("symbol"); declined = try o.text("declined")
+            contextSize = try o.number("contextSize"); symbol = try o.text("symbol"); declined = try o.term("declined")
         }
         func put(into b: inout SMBuilder) {
             b.address("function", function); b.address("asyncRecord", asyncRecord); b.number("contextSize", contextSize)
@@ -45,7 +45,7 @@ public struct SwiftFunctionMap: Equatable, Sendable {
 
         init(index: Int, address: UInt64) { self.index = index; self.address = address }
         init(_ o: SMObject) throws {
-            index = try o.requiredNumber("index"); address = try o.requiredAddress("address"); kind = try o.text("kind")
+            index = try o.requiredNumber("index"); address = try o.requiredAddress("address"); kind = try o.term("kind")
             instance = try o.flag("instance"); async = try o.flag("async")
             calleeAllocated = try o.flag("calleeAllocated"); unrecognizedFlags = try o.word("unrecognizedFlags")
             function = try Function(o)
@@ -94,7 +94,7 @@ public struct SwiftFunctionMap: Equatable, Sendable {
         init(_ o: SMObject) throws {
             index = try o.requiredNumber("index"); address = try o.requiredAddress("address")
             `class` = try o.required("class", SwiftMetadataReference.init)
-            method = try o.object("method", Declaration.init); kind = try o.text("kind")
+            method = try o.object("method", Declaration.init); kind = try o.term("kind")
             instance = try o.flag("instance"); async = try o.flag("async")
             calleeAllocated = try o.flag("calleeAllocated"); function = try Function(o)
         }
@@ -123,13 +123,13 @@ public struct SwiftFunctionMap: Equatable, Sendable {
 
         init(address: UInt64, kind: String, name: String) { self.address = address; self.kind = kind; self.name = name }
         init(_ o: SMObject) throws {
-            address = try o.requiredAddress("address"); kind = try o.requiredText("kind")
+            address = try o.requiredAddress("address"); kind = try o.requiredTerm("kind")
             name = try o.requiredText("name")
             accessor = try o.object("accessor", Function.init); completion = try o.object("completion", Function.init)
             methodTableOffset = try o.number("methodTableOffset")
             methods = try o.list("methods") { try .init(SMObject($0)) }
             overrides = try o.list("overrides") { try .init(SMObject($0)) }
-            declined = try o.strings("declined")
+            declined = try o.terms("declined")
         }
         var json: SMJSON {
             var b = SMBuilder()
@@ -155,7 +155,7 @@ public struct SwiftFunctionMap: Equatable, Sendable {
 
         init(index: Int, address: UInt64) { self.index = index; self.address = address }
         init(_ o: SMObject) throws {
-            index = try o.requiredNumber("index"); address = try o.requiredAddress("address"); kind = try o.text("kind")
+            index = try o.requiredNumber("index"); address = try o.requiredAddress("address"); kind = try o.term("kind")
             instance = try o.flag("instance"); async = try o.flag("async")
             calleeAllocated = try o.flag("calleeAllocated"); function = try Function(o)
         }
@@ -181,7 +181,7 @@ public struct SwiftFunctionMap: Equatable, Sendable {
         init(_ o: SMObject) throws {
             address = try o.requiredAddress("address"); name = try o.requiredText("name")
             defaults = try o.list("defaults") { try .init(SMObject($0)) }
-            declined = try o.strings("declined")
+            declined = try o.terms("declined")
         }
         var json: SMJSON {
             var b = SMBuilder()
@@ -204,7 +204,7 @@ public struct SwiftFunctionMap: Equatable, Sendable {
         init(index: Int, address: UInt64) { self.index = index; self.address = address }
         init(_ o: SMObject) throws {
             index = try o.requiredNumber("index"); address = try o.requiredAddress("address")
-            requirement = try o.object("requirement", Declaration.init); kind = try o.text("kind")
+            requirement = try o.object("requirement", Declaration.init); kind = try o.term("kind")
             instance = try o.flag("instance"); async = try o.flag("async")
             calleeAllocated = try o.flag("calleeAllocated"); function = try Function(o)
         }
@@ -235,7 +235,7 @@ public struct SwiftFunctionMap: Equatable, Sendable {
             address = try o.requiredAddress("address"); type = try o.text("type"); `protocol` = try o.text("protocol")
             witnesses = try o.list("witnesses") { try .init(SMObject($0)) }
             resilientWitnesses = try o.list("resilientWitnesses") { try .init(SMObject($0)) }
-            declined = try o.strings("declined")
+            declined = try o.terms("declined")
         }
         var json: SMJSON {
             var b = SMBuilder()
@@ -389,7 +389,7 @@ public struct SwiftFunctionMap: Equatable, Sendable {
     /// M's section object. The size of a section of async parts that is not mapped is whatever the image says.
     private static func section(_ o: SMObject) throws -> SwiftMetadataSection {
         guard let bytes = try o.unsigned("bytes") else { throw SMJSON.invalid() }
-        var section = SwiftMetadataSection(name: try o.requiredText("name"),
+        var section = SwiftMetadataSection(name: try o.requiredTerm("name"),
                                            address: try o.requiredAddress("address"), bytes: bytes)
         section.records = try o.requiredNumber("records"); section.read = try o.requiredNumber("read")
         section.declined = try o.counts("declined")

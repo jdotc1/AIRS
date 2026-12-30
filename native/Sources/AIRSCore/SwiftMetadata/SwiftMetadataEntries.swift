@@ -11,7 +11,7 @@ public struct SwiftMetadataPointerInfo: Equatable, Sendable {
         self.importsFormat = importsFormat; self.importCount = importCount
     }
     init(_ o: SMObject) throws {
-        encoding = try o.requiredText("encoding")
+        encoding = try o.requiredTerm("encoding")
         formats = try o.list("formats") {
             guard case .integer(let value) = $0, let number = Int(exactly: value) else { throw SMJSON.invalid() }
             return number
@@ -49,11 +49,11 @@ public struct SwiftMetadataImageInfo: Equatable, Sendable {
         self.sdk = sdk; self.swiftABI = swiftABI; self.swiftLanguage = swiftLanguage; self.pointers = pointers
     }
     init(_ o: SMObject) throws {
-        architecture = try o.requiredText("architecture"); fileType = try o.requiredText("fileType")
-        bytes = try o.requiredNumber("bytes"); sha256 = try o.requiredText("sha256"); uuid = try o.text("uuid")
+        architecture = try o.requiredTerm("architecture"); fileType = try o.requiredTerm("fileType")
+        bytes = try o.requiredNumber("bytes"); sha256 = try o.requiredTerm("sha256"); uuid = try o.term("uuid")
         imageBase = try o.requiredAddress("imageBase"); platform = try o.number("platform")
-        minimumOS = try o.text("minimumOS"); sdk = try o.text("sdk"); swiftABI = try o.number("swiftABI")
-        swiftLanguage = try o.text("swiftLanguage"); pointers = try o.required("pointers", SwiftMetadataPointerInfo.init)
+        minimumOS = try o.term("minimumOS"); sdk = try o.term("sdk"); swiftABI = try o.number("swiftABI")
+        swiftLanguage = try o.term("swiftLanguage"); pointers = try o.required("pointers", SwiftMetadataPointerInfo.init)
     }
     var json: SMJSON {
         var b = SMBuilder()
@@ -80,7 +80,7 @@ public struct SwiftMetadataSection: Equatable, Sendable, Identifiable {
         records = 0; read = 0; declined = [:]
     }
     init(_ o: SMObject) throws {
-        name = try o.requiredText("name"); address = try o.requiredAddress("address")
+        name = try o.requiredTerm("name"); address = try o.requiredAddress("address")
         bytes = UInt64(try o.requiredNumber("bytes")); records = try o.requiredNumber("records")
         read = try o.requiredNumber("read"); declined = try o.counts("declined")
     }
@@ -117,16 +117,16 @@ public struct SwiftMetadataType: Equatable, Sendable, Identifiable {
         self.address = address; self.kind = kind; self.name = name; self.section = section; self.flags = flags
     }
     init(_ o: SMObject) throws {
-        address = try o.requiredAddress("address"); kind = try o.requiredText("kind"); name = try o.requiredText("name")
-        module = try o.text("module"); `private` = try o.flag("private"); section = try o.requiredText("section")
+        address = try o.requiredAddress("address"); kind = try o.requiredTerm("kind"); name = try o.requiredText("name")
+        module = try o.text("module"); `private` = try o.flag("private"); section = try o.requiredTerm("section")
         flags = try o.requiredWord("flags"); unrecognizedFlags = try o.word("unrecognizedFlags")
-        traits = try o.strings("traits"); accessor = try o.address("accessor")
+        traits = try o.terms("traits"); accessor = try o.address("accessor")
         generic = try o.object("generic", SwiftMetadataGeneric.init)
         superclass = try o.object("superclass", SwiftMetadataTypeRef.init)
-        fieldMetadata = try o.requiredText("fieldMetadata")
+        fieldMetadata = try o.requiredTerm("fieldMetadata")
         fields = try o.list("fields") { try .init(SMObject($0)) }
         payloadCases = try o.number("payloadCases"); emptyCases = try o.number("emptyCases")
-        fieldOffsetVector = try o.number("fieldOffsetVector"); declined = try o.strings("declined")
+        fieldOffsetVector = try o.number("fieldOffsetVector"); declined = try o.terms("declined")
     }
     var json: SMJSON {
         var b = SMBuilder()
@@ -164,11 +164,11 @@ public struct SwiftMetadataProtocol: Equatable, Sendable, Identifiable {
         address = try o.requiredAddress("address"); name = try o.requiredText("name"); module = try o.text("module")
         `private` = try o.flag("private"); flags = try o.requiredWord("flags")
         unrecognizedFlags = try o.word("unrecognizedFlags"); classConstrained = try o.flag("classConstrained")
-        resilient = try o.flag("resilient"); special = try o.text("special")
+        resilient = try o.flag("resilient"); special = try o.term("special")
         associatedTypes = try o.strings("associatedTypes")
         requirementSignature = try o.list("requirementSignature") { try .init(SMObject($0)) }
         requirements = try o.list("requirements") { try .init(SMObject($0)) }
-        declined = try o.strings("declined")
+        declined = try o.terms("declined")
     }
     var json: SMJSON {
         var b = SMBuilder()
@@ -203,12 +203,12 @@ public struct SwiftMetadataConformance: Equatable, Sendable, Identifiable {
         type = try o.required("type", SwiftMetadataReference.init)
         `protocol` = try o.required("protocol", SwiftMetadataReference.init)
         flags = try o.requiredWord("flags"); unrecognizedFlags = try o.word("unrecognizedFlags")
-        traits = try o.strings("traits")
+        traits = try o.terms("traits")
         conditions = try o.list("conditions") { try .init(SMObject($0)) }
         globalActor = try o.object("globalActor", SwiftMetadataTypeRef.init)
         witnessTable = try o.address("witnessTable")
         retroactiveContext = try o.object("retroactiveContext", SwiftMetadataReference.init)
-        declined = try o.strings("declined")
+        declined = try o.terms("declined")
     }
     var json: SMJSON {
         var b = SMBuilder()
@@ -291,7 +291,7 @@ public struct SwiftMetadataUnattachedFields: Equatable, Sendable, Identifiable {
         self.address = address; self.kind = kind; self.type = type; self.superclass = superclass; self.fields = fields
     }
     init(_ o: SMObject) throws {
-        address = try o.requiredAddress("address"); kind = try o.requiredText("kind")
+        address = try o.requiredAddress("address"); kind = try o.requiredTerm("kind")
         type = try o.required("type", SwiftMetadataTypeRef.init)
         superclass = try o.object("superclass", SwiftMetadataTypeRef.init)
         fields = try o.list("fields") { try .init(SMObject($0)) }
