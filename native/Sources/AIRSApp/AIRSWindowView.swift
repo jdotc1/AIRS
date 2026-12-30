@@ -11,12 +11,14 @@ struct AIRSWindowView: View {
     @Bindable var fileOpen: AIRSFileOpen
 
     @Environment(\.lumenPalette) private var palette
+    @State private var columns = NavigationSplitViewVisibility.all
 
     var body: some View {
         VStack(spacing: 0) {
-            NavigationSplitView {
+            NavigationSplitView(columnVisibility: $columns) {
                 AIRSSidebar(audit: audit, entitlements: entitlements, navigation: navigation, fileOpen: fileOpen)
                     .lumenSidebarColumn()
+                    .lumenSidebarToggle(columnVisibility: $columns)
             } detail: {
                 VStack(spacing: 0) {
                     if navigation.showsSwiftFlow {
@@ -230,6 +232,7 @@ private struct AIRSSidebar: View {
 }
 
 private struct AIRSWindowToolbar: ToolbarContent {
+    @Environment(\.lumenResolvedChromeStyle) private var chromeStyle
     @ObservedObject var audit: AuditWorkspace
     @Bindable var entitlements: EntitlementsWorkspace
     @Bindable var navigation: AIRSNavigation
@@ -308,5 +311,6 @@ private struct AIRSWindowToolbar: ToolbarContent {
             .labelStyle(.titleAndIcon)
             .controlSize(.regular)
         }
+        .lumenToolbarPlatter(chromeStyle)
     }
 }
