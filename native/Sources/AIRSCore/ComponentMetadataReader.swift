@@ -27,6 +27,12 @@ public struct ComponentMetadataReader: Sendable {
         _ = try parse(fileDescriptor, size: fileSize)
         return signatureLocations
     }
+    /// The slices a universal file's own table names, or nil for any other file. What the slices hold is
+    /// not read, so a caller that needs one of them is not refused because of another one's contents.
+    mutating func readUniversalTable(fileDescriptor: Int32, fileSize: UInt64) throws -> [Slice]? {
+        bytesRead = 0
+        return try universalTable(fileDescriptor, size: fileSize)
+    }
     public func read(_ candidate: BundleDiscoveryEntry) throws -> ComponentRecord {
         var reader = self
         return try reader.readConsuming(candidate)
@@ -103,7 +109,7 @@ public struct ComponentMetadataReader: Sendable {
         default: return path.hasPrefix("Contents/Helpers/") || path.hasPrefix("Contents/Library/LoginItems/") ? "helper" : "image"
         }
     }
-    private struct Slice { let cpu: UInt32; let subtype: UInt32; let offset: UInt64; let size: UInt64 }
+    struct Slice { let cpu: UInt32; let subtype: UInt32; let offset: UInt64; let size: UInt64 }
     private struct Declarations { var architectures: [String] = []; var minimums: [String: String] = [:]; var issues: [String] = [] }
     private func invalid(_ message: String) -> Error { ReportError.invalidContents(message) }
     private mutating func read(_ fd: Int32, offset: UInt64, count: Int, end: UInt64) throws -> [UInt8] {
@@ -119,36 +125,40 @@ public struct ComponentMetadataReader: Sendable {
     private func number(_ bytes: [UInt8], _ start: Int, _ width: Int = 4, little: Bool) -> UInt64 {
         (0..<width).reduce(UInt64(0)) { $0 | UInt64(bytes[start + $1]) << UInt64((little ? $1 : width - 1 - $1) * 8) }
     }
-    private mutating func parse(_ fd: Int32, size: UInt64) throws -> Declarations {
+    private mutating func universalTable(_ fd: Int32, size: UInt64) throws -> [Slice]? {
         let first = try read(fd, offset: 0, count: 8, end: size)
         let magic = number(first, 0, little: false)
+        guard [0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca].contains(magic) else { return nil }
         var slices: [Slice] = []
-        if [0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca].contains(magic) {
-            let little = [0xbebafeca,0xbfbafeca].contains(magic), wide = [0xcafebabf,0xbfbafeca].contains(magic)
-            let count = Int(number(first, 4, little: little)), stride = wide ? 32 : 20
-            guard count > 0, count <= 64 else { throw invalid("Universal architecture count exceeds bounds.") }
-            let table = try read(fd, offset: 8, count: count * stride, end: size), tableEnd = UInt64(8 + count * stride)
-            var seen = Set<String>()
-            for index in 0..<count {
-                let base = index * stride
-                let cpu = UInt32(number(table, base, little: little)), subtype = UInt32(number(table, base + 4, little: little))
-                let offset = number(table, base + 8, wide ? 8 : 4, little: little)
-                let length = number(table, base + (wide ? 16 : 12), wide ? 8 : 4, little: little)
-                let alignment = number(table, base + (wide ? 24 : 16), little: little)
-                // MacScope's strict universal-layout contract: bounded exponent,
-                // header exclusion, non-overlap and capability-masked uniqueness.
-                guard offset >= tableEnd, offset <= size, length > 0, length <= size - offset,
-                      alignment <= 15, offset & ((UInt64(1) << alignment) - 1) == 0,
-                      seen.insert("\(cpu):\(subtype & 0x00ffffff)").inserted else { throw invalid("Invalid, overlapping or ambiguous universal slice layout.") }
-                if wide, number(table, base + 28, little: little) != 0 { throw invalid("Nonzero universal reserved field.") }
-                slices.append(.init(cpu: cpu, subtype: subtype, offset: offset, size: length))
-            }
-            let ordered = slices.sorted { $0.offset < $1.offset }
-            for (previous, next) in zip(ordered, ordered.dropFirst()) where next.offset < previous.offset + previous.size { throw invalid("Universal slice ranges overlap.") }
-        } else { slices = [.init(cpu: 0, subtype: 0, offset: 0, size: size)] }
+        let little = [0xbebafeca,0xbfbafeca].contains(magic), wide = [0xcafebabf,0xbfbafeca].contains(magic)
+        let count = Int(number(first, 4, little: little)), stride = wide ? 32 : 20
+        guard count > 0, count <= 64 else { throw invalid("Universal architecture count exceeds bounds.") }
+        let table = try read(fd, offset: 8, count: count * stride, end: size), tableEnd = UInt64(8 + count * stride)
+        var seen = Set<String>()
+        for index in 0..<count {
+            let base = index * stride
+            let cpu = UInt32(number(table, base, little: little)), subtype = UInt32(number(table, base + 4, little: little))
+            let offset = number(table, base + 8, wide ? 8 : 4, little: little)
+            let length = number(table, base + (wide ? 16 : 12), wide ? 8 : 4, little: little)
+            let alignment = number(table, base + (wide ? 24 : 16), little: little)
+            // The strict universal layout: bounded exponent, header exclusion,
+            // non-overlap and capability-masked uniqueness.
+            guard offset >= tableEnd, offset <= size, length > 0, length <= size - offset,
+                  alignment <= 15, offset & ((UInt64(1) << alignment) - 1) == 0,
+                  seen.insert("\(cpu):\(subtype & 0x00ffffff)").inserted else { throw invalid("Invalid, overlapping or ambiguous universal slice layout.") }
+            if wide, number(table, base + 28, little: little) != 0 { throw invalid("Nonzero universal reserved field.") }
+            slices.append(.init(cpu: cpu, subtype: subtype, offset: offset, size: length))
+        }
+        let ordered = slices.sorted { $0.offset < $1.offset }
+        for (previous, next) in zip(ordered, ordered.dropFirst()) where next.offset < previous.offset + previous.size { throw invalid("Universal slice ranges overlap.") }
+        return slices
+    }
+    private mutating func parse(_ fd: Int32, size: UInt64) throws -> Declarations {
+        let table = try universalTable(fd, size: size)
+        let slices = table ?? [.init(cpu: 0, subtype: 0, offset: 0, size: size)]
         var result = Declarations()
         for slice in slices {
-            let metadata = try thin(fd, slice: slice, universal: slices.count > 1 || magic == 0xcafebabe || magic == 0xcafebabf || magic == 0xbebafeca || magic == 0xbfbafeca)
+            let metadata = try thin(fd, slice: slice, universal: table != nil)
             guard !result.architectures.contains(metadata.0) else { throw invalid("Duplicate architecture declaration.") }
             result.architectures.append(metadata.0)
             if let minimum = metadata.1 { result.minimums[metadata.0] = minimum }

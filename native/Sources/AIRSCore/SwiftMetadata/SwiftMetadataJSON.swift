@@ -1,0 +1,254 @@
+import Foundation
+
+/// The canonical form of §12.1: keys in byte order, no spaces, ASCII only, one final line feed.
+indirect enum SMJSON: Equatable, Sendable {
+    case object([String: SMJSON])
+    case array([SMJSON])
+    case string(String)
+    case integer(UInt64)
+    case bool(Bool)
+
+    static func invalid() -> SwiftMetadataRefusal { .init(code: "invalidDocument") }
+
+    func write(into output: inout [UInt8]) {
+        switch self {
+        case .object(let values):
+            output.append(123)
+            let keys = values.keys.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+            for (position, key) in keys.enumerated() {
+                if position > 0 { output.append(44) }
+                Self.quote(key, into: &output)
+                output.append(58)
+                values[key]?.write(into: &output)
+            }
+            output.append(125)
+        case .array(let values):
+            output.append(91)
+            for (position, value) in values.enumerated() {
+                if position > 0 { output.append(44) }
+                value.write(into: &output)
+            }
+            output.append(93)
+        case .string(let value): Self.quote(value, into: &output)
+        case .integer(let value): output += Array(String(value).utf8)
+        case .bool(let value): output += Array((value ? "true" : "false").utf8)
+        }
+    }
+
+    private static func quote(_ value: String, into output: inout [UInt8]) {
+        let hex = Array("0123456789abcdef".utf8)
+        output.append(34)
+        for unit in value.utf16 {
+            switch unit {
+            case 34, 92: output.append(92); output.append(UInt8(unit))
+            case 8: output += [92, 98]
+            case 9: output += [92, 116]
+            case 10: output += [92, 110]
+            case 12: output += [92, 102]
+            case 13: output += [92, 114]
+            case 0x20...0x7e: output.append(UInt8(unit))
+            default:
+                output += [92, 117]
+                for shift in [12, 8, 4, 0] { output.append(hex[Int(unit >> shift & 15)]) }
+            }
+        }
+        output.append(34)
+    }
+
+    /// Elements of lists and UTF-8 bytes of string values, for the document limits.
+    func measure(items: inout Int, strings: inout Int) {
+        switch self {
+        case .object(let values): for value in values.values { value.measure(items: &items, strings: &strings) }
+        case .array(let values):
+            items += values.count
+            for value in values { value.measure(items: &items, strings: &strings) }
+        case .string(let value): strings += value.utf8.count
+        case .integer, .bool: break
+        }
+    }
+
+    /// Accepts no more than the writer produces; `decode` compares the bytes afterwards.
+    struct Parser {
+        let bytes: [UInt8]
+        var position = 0
+        var values = 0
+
+        init(_ bytes: [UInt8]) { self.bytes = bytes }
+
+        private var peek: UInt8? { position < bytes.count ? bytes[position] : nil }
+        private mutating func take() throws -> UInt8 {
+            guard let byte = peek else { throw invalid() }
+            position += 1
+            return byte
+        }
+        private mutating func expect(_ text: String) throws {
+            for byte in text.utf8 where try take() != byte { throw invalid() }
+        }
+
+        mutating func value(depth: Int = 0) throws -> SMJSON {
+            values += 1
+            guard depth < 12, values <= 24_000_000 else { throw invalid() }
+            if values & 0xfff == 0 { try Task.checkCancellation() }
+            switch peek {
+            case 123:
+                position += 1
+                var result: [String: SMJSON] = [:]
+                if peek == 125 { position += 1; return .object(result) }
+                while true {
+                    let key = try string()
+                    try expect(":")
+                    guard result.updateValue(try value(depth: depth + 1), forKey: key) == nil else { throw invalid() }
+                    let next = try take()
+                    if next == 125 { return .object(result) }
+                    guard next == 44 else { throw invalid() }
+                }
+            case 91:
+                position += 1
+                var result: [SMJSON] = []
+                if peek == 93 { position += 1; return .array(result) }
+                while true {
+                    result.append(try value(depth: depth + 1))
+                    let next = try take()
+                    if next == 93 { return .array(result) }
+                    guard next == 44 else { throw invalid() }
+                }
+            case 34: return .string(try string())
+            case 116: try expect("true"); return .bool(true)
+            case 102: try expect("false"); return .bool(false)
+            default:
+                var number: UInt64 = 0
+                var digits = 0
+                while let byte = peek, byte >= 48, byte <= 57 {
+                    let (product, first) = number.multipliedReportingOverflow(by: 10)
+                    let (sum, second) = product.addingReportingOverflow(UInt64(byte - 48))
+                    guard !first, !second else { throw invalid() }
+                    number = sum
+                    digits += 1
+                    position += 1
+                }
+                guard digits > 0 else { throw invalid() }
+                return .integer(number)
+            }
+        }
+
+        private mutating func unit() throws -> UInt16 {
+            var value: UInt16 = 0
+            for _ in 0..<4 {
+                guard let digit = Character(UnicodeScalar(try take())).hexDigitValue else { throw invalid() }
+                value = value << 4 | UInt16(digit)
+            }
+            return value
+        }
+
+        private mutating func string() throws -> String {
+            try expect("\"")
+            var units: [UInt16] = []
+            while true {
+                let byte = try take()
+                if byte == 34 { return String(decoding: units, as: UTF16.self) }
+                if byte != 92 { units.append(UInt16(byte)); continue }
+                switch try take() {
+                case 98: units.append(8)
+                case 116: units.append(9)
+                case 110: units.append(10)
+                case 102: units.append(12)
+                case 114: units.append(13)
+                case 117: units.append(try unit())
+                case let other: units.append(UInt16(other))
+                }
+            }
+        }
+    }
+}
+
+/// Builds an object, leaving out what §12.1 leaves out: absent, false and empty values.
+struct SMBuilder {
+    private var values: [String: SMJSON] = [:]
+    var json: SMJSON { .object(values) }
+
+    mutating func put(_ key: String, _ value: SMJSON) { values[key] = value }
+    mutating func text(_ key: String, _ value: String?) { if let value, !value.isEmpty { values[key] = .string(value) } }
+    mutating func number(_ key: String, _ value: Int?) { if let value { values[key] = .integer(UInt64(max(0, value))) } }
+    mutating func flag(_ key: String, _ value: Bool) { if value { values[key] = .bool(true) } }
+    mutating func address(_ key: String, _ value: UInt64?) { if let value { values[key] = .string("0x" + String(value, radix: 16)) } }
+    mutating func list(_ key: String, _ value: [SMJSON]) { if !value.isEmpty { values[key] = .array(value) } }
+    mutating func strings(_ key: String, _ value: [String]) { list(key, value.map(SMJSON.string)) }
+    mutating func counts(_ key: String, _ value: [String: Int]) {
+        if !value.isEmpty { values[key] = .object(value.mapValues { .integer(UInt64(max(0, $0))) }) }
+    }
+}
+
+/// A parsed object, read by key. A missing required key or a wrong type refuses the document.
+struct SMObject {
+    private let values: [String: SMJSON]
+    init(_ json: SMJSON) throws {
+        guard case .object(let values) = json else { throw SMJSON.invalid() }
+        self.values = values
+    }
+
+    func text(_ key: String) throws -> String? {
+        guard let value = values[key] else { return nil }
+        guard case .string(let text) = value else { throw SMJSON.invalid() }
+        return text
+    }
+    func requiredText(_ key: String) throws -> String {
+        guard let value = try text(key) else { throw SMJSON.invalid() }
+        return value
+    }
+    func number(_ key: String) throws -> Int? {
+        guard let value = values[key] else { return nil }
+        guard case .integer(let number) = value, let result = Int(exactly: number) else { throw SMJSON.invalid() }
+        return result
+    }
+    func requiredNumber(_ key: String) throws -> Int {
+        guard let value = try number(key) else { throw SMJSON.invalid() }
+        return value
+    }
+    func word(_ key: String) throws -> UInt32? {
+        guard let value = try number(key) else { return nil }
+        guard let result = UInt32(exactly: value) else { throw SMJSON.invalid() }
+        return result
+    }
+    func requiredWord(_ key: String) throws -> UInt32 {
+        guard let value = try word(key) else { throw SMJSON.invalid() }
+        return value
+    }
+    func flag(_ key: String) throws -> Bool {
+        guard let value = values[key] else { return false }
+        guard case .bool(let flag) = value else { throw SMJSON.invalid() }
+        return flag
+    }
+    func address(_ key: String) throws -> UInt64? {
+        guard let value = try text(key) else { return nil }
+        guard value.hasPrefix("0x"), let result = UInt64(value.dropFirst(2), radix: 16) else { throw SMJSON.invalid() }
+        return result
+    }
+    func requiredAddress(_ key: String) throws -> UInt64 {
+        guard let value = try address(key) else { throw SMJSON.invalid() }
+        return value
+    }
+    func list<T>(_ key: String, _ make: (SMJSON) throws -> T) throws -> [T] {
+        guard let value = values[key] else { return [] }
+        guard case .array(let items) = value else { throw SMJSON.invalid() }
+        return try items.map(make)
+    }
+    func object<T>(_ key: String, _ make: (SMObject) throws -> T) throws -> T? {
+        guard let value = values[key] else { return nil }
+        return try make(SMObject(value))
+    }
+    func required<T>(_ key: String, _ make: (SMObject) throws -> T) throws -> T {
+        guard let value = try object(key, make) else { throw SMJSON.invalid() }
+        return value
+    }
+    func strings(_ key: String) throws -> [String] {
+        try list(key) { guard case .string(let text) = $0 else { throw SMJSON.invalid() }; return text }
+    }
+    func counts(_ key: String) throws -> [String: Int] {
+        guard let value = values[key] else { return [:] }
+        guard case .object(let entries) = value else { throw SMJSON.invalid() }
+        return try entries.mapValues {
+            guard case .integer(let number) = $0, let result = Int(exactly: number) else { throw SMJSON.invalid() }
+            return result
+        }
+    }
+}

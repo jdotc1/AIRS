@@ -29,7 +29,9 @@ final class SecondaryDialogLayoutTests: XCTestCase {
                 host.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
                 XCTAssertLessThanOrEqual(host.fittingSize.width, size.width + 1, label)
-                XCTAssertLessThanOrEqual(host.fittingSize.height, size.height + 1, label)
+                // The settings view gives its window a toolbar some time after it is hosted. From then on the
+                // fitting height includes the toolbar's, which is not part of the declared size.
+                XCTAssertLessThanOrEqual(host.fittingSize.height - host.safeAreaInsets.top, size.height + 1, label)
                 let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                 host.cacheDisplay(in: host.bounds, to: bitmap)
                 try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
