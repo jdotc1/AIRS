@@ -579,8 +579,8 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
   word of a function when no edge leaves it; at a `BR` form that is no table jump and no open switch; at a `BL` or
   `BLR` form, unless it is a `BL` to a stub of a C function or a `BLR` form whose term is the `import` of one; and
   at any other branch that leaves the function. A *context use* is a word that the table of effects accepts and
-  that reads `x20` or `w20` as defined above, except a store whose only reads of `x20` are as a stored register
-  and whose base is `SP` or `x29`. A word that reads and writes `x20` is a use. This is plain reachability;
+  that reads `x20` or `w20` as defined above, except a word of the kind `store` in that table whose only reads of
+  `x20` are as a stored register and whose base is `SP` or `x29`. `BLR X20` is none: the way ends there. A word that reads and writes `x20` is a use. This is plain reachability;
   nothing is assumed about any function. A function can take neither a context nor no context; then nothing is
   said of it.
 - A *user* of a write is a word that a path from the write reaches without passing another write (that other
@@ -672,7 +672,8 @@ in `targets` reads it, that the function reached at run time does, or that the w
 function value: it can be a method's receiver.
 
 A context row also has `contextFrom` when `x`, the term that `x20` holds, is not a sibling of `v` and is one of:
-`arg(x`i`)`, `i` 0 to 7, or `stackArg(d)`: `argument`; `arg(x20)`: `ownContext`; `load` or `word`: `loaded`;
+`arg(x`i`)`, `i` 0 to 7, or `stackArg(d)`: `argument`; `arg(x20)`: `ownContext`; `load`, or `word(p, i)` when the
+base register of the load `p` is neither `SP` nor `x29` and holds no `stack(d)`: `loaded`;
 `object(T)`: `new`. It is left out for every other term. It says where this function had the word from, not
 what the source called it.
 
