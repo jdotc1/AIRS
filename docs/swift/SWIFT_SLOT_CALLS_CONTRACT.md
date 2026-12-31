@@ -166,7 +166,7 @@ flow of its own function only. After any other call, `x0` holds the first of the
 
 | Callee | Term in `x0` |
 | --- | --- |
-| stub of `swift_allocObject`, with `metadata(T)` or `address` of class metadata of `T` in `x0` before, `T` a class | `object(T)` |
+| stub of `swift_allocObject` or `swift_initStackObject`, with `metadata(T)` or `address` of class metadata of `T` in `x0` before, `T` a class | `object(T)` |
 | the function (F §3, so no stub) that is the metadata accessor of the descriptor of a type `T`, when it is that of no other descriptor | `metadata(T)` |
 | stub of an imported symbol that begins with `$s` and ends in `Ma` | `metadata` of that symbol |
 | stub of `swift_getObjectType` or `swift_getAssociatedTypeWitness` | `metadata` of no type |
@@ -224,7 +224,7 @@ Otherwise the row is `unknown`: `receiverNotProven` when `t` is `load(arg(x20), 
 
 `offset` is `o`. Three checks can still turn the row `unknown`. The *stated table* is that of the base (§5): its
 table of the kind `class` in S, the one with the lowest address when it has several, or, when it has none, `runtimeClass`; for a base that is a struct or enum the one that S's type key
-`valueWitnessTable` names; for `protocolWitness` with `basis` `address` the table at `w`. It counts only when S has it `proven` and
+`valueWitnessTable` names; for `table` `valueWitness` a class has none, since its table is one of the runtime's; for `protocolWitness` with `basis` `address` the table at `w`. It counts only when S has it `proven` and
 each of its slots has an `offset`. Without one, only the first and the last part of `noSlot` apply.
 
 - `noSlot`: `o` is not a multiple of 8; or the stated table has no slot with a method, operation or requirement
