@@ -7,30 +7,38 @@ import XCTest
 /// `fixtures/swift-view-trees`, which the Python reader writes byte for byte the same.
 final class SwiftViewTreesTests: XCTestCase {
     private static let digests: [String: String] = [
-        "forms-arm64e": "18c224038384000b3e3150d4d36c3552f2d586c4acc7dea5d62fafc3bfdf635d",
-        "forms-o": "b098b42246c0adaa0367d0c6a2a479aac503bab486947a893921bc0d83506c9e",
-        "forms-onone": "d6fe20f4436d23c3050a6bfd49e48ab7f6b2727e6449f3f7ba3da9681a812cdb",
-        "forms-osize": "2f81e51587d266714d64abbca6bcddedd58d6fd5665999d57c982ef8f944a1e2",
-        "kept-arm64e": "923f9e846e92f3a7d8244e0c731e1b399fc7f27e669abddac9cdc3329dbde379",
-        "kept-o": "441117dc637360245bcf46d54a2b21a65b671885506ffe7351841caf4c012e19",
-        "kept-onone": "dc653405863e2bd46da3e707f617ad6d67ab7f448fe6b9c0b71734ac5d2b6d8e",
-        "kept-osize": "65da59f9e033f86ce7ad3198b9cb5f7ec5218edb03fba0d18347e362a450fdbd",
-        "paths-arm64e": "f3c8dba9f83a5f90e13deabccf9b31b26b05202e8768b3ac1f28aae9df38f9bd",
-        "paths-o": "a5fd6423bfd9e0c4d1ade3265955b501eb36a9a895519a4ea978006a913067d4",
-        "paths-onone": "3377bbdcdf2f759d015a52caba51fb578e673e46c620c26b4cdff3854473872d",
-        "paths-osize": "ceff016fb2e8985ea5a0a76678879279fc4456b1cd11daeac4d2697401db3046",
-        "shelf-arm64e": "17ae9b04127f37029c5a8a5057562e5f25bc02cb652f54f7a52406d9cd1e209b",
-        "shelf-o": "f37ab16071569330a52e3b7d6af35072f415d6009af258ca8b955b1daa6a2132",
-        "shelf-onone": "fd506cb44e8360acaeee9bf87ddb934fdba90ac90e8d7b4f612e476ffa977741",
-        "shelf-osize": "2a83c2bff2aa60a50e908a58445113f67e8ba494891d9f0d2e750de98dd7c766",
-        "views-arm64e": "3ea8b9c371f70276612d0f574e568edecd6cc0d4706e19d2b5e8919d8573f8fe",
-        "views-o": "8dff368bbada0464a39e5d18a4a228455522fe2601e230540538474372615793",
-        "views-onone": "7e919dc9694919fc50b1a08d64f05503203d8c1f107dbe136adfa148476d6a60",
-        "views-osize": "9348e279848ddf48d5f22e0ab7f21291fa1272c5f6c875f477c0f881c26fb36b",
-        "words-arm64e": "d6bf130511f73d2da99528464fa1041d9fa0f84a87dc9e5e4ba70b1dc24e3ff8",
-        "words-o": "9de1bace83f064a578e5147163b1ccde7a05aab77f04ebbccd0315f88988f548",
-        "words-onone": "cfdc7cf457ffe572a7344e6ae4004a2bb67d14bf69241983f2443c86a266c77f",
-        "words-osize": "1ef55bccbe98a25829d76d5839621b8cc97bdd8ea6298273b231c2e7754722c6",
+        "forms-arm64e": "6662ebaec33658192aca98df82714625089d58455198fe0b21d1c931c9da5b7a",
+        "forms-o": "1e152e1af31ec7358072103d1d4dc9ddc39e34226010cb3b50386060f74dd79e",
+        "forms-onone": "072f70dba5d656078f09100f26cb16aab86a2dc20cb9e43b6dbb8f2d2849676f",
+        "forms-osize": "15ab792ddd458b353fe82fa134439f8b91a80e7bcf365ff1ac6c11cd84c72346",
+        "kept-arm64e": "e882dccb52bf051d57ea4060537398e9352eb7f14f19cc246bddb2e66e97237b",
+        "kept-o": "7c6dce0d69838d7ba92de5159e0035df09e1760674d913222ea7d0d77a3196ba",
+        "kept-onone": "5d93120c35a843284d56d103b7449b8efb207c113f75aaf3cf79a0fe3a13eadc",
+        "kept-osize": "4431a9e63685f4064b4fd2bb2a64d7b69519d5e7be1f93d08450af4c7f07af64",
+        "paths-arm64e": "592d499f55c8c060503ee2685f440b7f1195d37231f1bf1e0945512d690dd346",
+        "paths-o": "e057b602b71290f0114070e2451dad8a71df0065dd87a8946c46a5958266c4c7",
+        "paths-onone": "50995a41f5ed8ca435a25c02ec32df39b37f248d6d0728e5ba8e53fe21a32b74",
+        "paths-osize": "fc5dbe4295661da248b74b70437e838edf5e7e35915f80a107e1bb198e6c293d",
+        "shelf-arm64e": "51f11832e5b49164eff3d4a25864f1e94b0293172a0da2cd4cbb0e94854f73c3",
+        "shelf-o": "bf5b2b7a3fefb1219a99575be56d34e8847b99ce2eec1d51a8dcf867fb44244c",
+        "shelf-onone": "fac5b902f7e73b59eadedc332be461123d313a7378f052cb961be5d81451ca0b",
+        "shelf-osize": "af796f2f5a2bcab5cbaf6665e18745858e6fcb01e74de580a6941d5f48ff8c32",
+        "slots-arm64e": "515c95406da9629100f3fb9a47eeba00ffd3e6df4d32604e32ff364157d1c7f8",
+        "slots-o": "541ce7c56af0409c8e1116b9cea213b3e892a10d12e6432cab5b00f0ad4a88a1",
+        "slots-onone": "93c66b505cdf743b8034af62ef660b8ea824a21895601524cd4788edc0002ec7",
+        "slots-osize": "0e439be81439f533bc2f12b23473c30e7a092e753cd82ad77aacc4348af6d278",
+        "stored-arm64e": "d78533317a8d704f84cdb744d99a90242f48cea80501a93444df9582f34fa841",
+        "stored-o": "a428a630ee0e0ee81de107bb686baf844600cf4d1d9143083e4f9633f0c8e3bf",
+        "stored-onone": "ec305bb72198599455bc30f899159eac3fa152ce9fe476b5011398ef582442e5",
+        "stored-osize": "994b190b75c96ac15a6fd5781439d9ca0d56af4c029fafaff46221ca52cefae5",
+        "views-arm64e": "a00661e48f417862a98d7a8faffb36a1b3071bf8a7fea5e386a9e8b98db0bef1",
+        "views-o": "dbb3d5fdb38a0d64a9c4ef9796ffa8507c8e3fad81b0c1b12f2e019a1545f824",
+        "views-onone": "d0446975a47e560132ce1f798aae15dd40640141d319a3bedbb99910c74492dc",
+        "views-osize": "f689225b68eb4e2a79f7c0e358e0c525dfe0c2007802236a5b8a6039baffa623",
+        "words-arm64e": "495a68dac24e2438fdcff3a3722703ef65287738ec8d31d18a08bacefa7aa78b",
+        "words-o": "acedf9d6910bd6699006b53a2b66280e81f4cb2a88275e0fa8dc11b306a1e959",
+        "words-onone": "72de37ce543f6dade487bd85edabc47a266d4f252f4311bbb0c043b19f4c02a2",
+        "words-osize": "0355b00ad29fdd1d4e4633caf7b9f57ec2ca2998a54d7309646b81fb6e6fd6ff",
     ]
 
     private static let folder = SwiftMetadataFixtures.folder.deletingLastPathComponent()
@@ -62,8 +70,8 @@ final class SwiftViewTreesTests: XCTestCase {
             changed += 1
         }
         XCTAssertEqual(changed, 2)
-        for (bytes, digest) in [(apps, "206cde99b82d5ae6d36810fdbcbba35203b6dc5a8f44be5681857fa4e1106a4c"),
-                                (unlisted, "be9da950f46e26d7476d5f60fbb4602eecc1ccf098a18e89afda27e7e8230871")] {
+        for (bytes, digest) in [(apps, "63cc9dd384900989f434480f15f1ece904c6f68f01c8aa76af16a6e4f7e38812"),
+                                (unlisted, "4086b25fe5231f41f310030b040ef05521b86ce5fa71f7b39e259948b489fa39")] {
             let document = try Self.document(bytes)
             XCTAssertEqual(SHA256.hash(data: document).map { String(format: "%02x", $0) }.joined(), digest)
         }
@@ -78,8 +86,8 @@ final class SwiftViewTreesTests: XCTestCase {
         // Two types of `views-o` with one name: the descriptor of `Child` names the string of `Uses`.
         var shared = try Self.image("views-o")
         shared.replaceSubrange(0x4928..<0x492c, with: [0x30, 0xfa, 0xff, 0xff])
-        for (bytes, digest) in [(closure, "6613f15d58dd01327fe6fb454f5226357b446764a3913af5fc7aca23217de41d"),
-                                (shared, "1aaae67cd2b60faaeeeaf6e8eb09d1e6e798e3585fb559f7ea00d139369d3fa2")] {
+        for (bytes, digest) in [(closure, "6c56838190fd8fba39adbef686fcdaadfeb87e01cecc85eb2fe201eff12231fb"),
+                                (shared, "abaca4e7ff3d38d6aaaa25afd5e8513f11ea241ad215aebe1fdafa7a668f2578")] {
             let document = try Self.document(bytes)
             XCTAssertEqual(SHA256.hash(data: document).map { String(format: "%02x", $0) }.joined(), digest)
         }
@@ -92,39 +100,39 @@ final class SwiftViewTreesTests: XCTestCase {
         apps.replaceSubrange(0x50cc..<0x50d0, with: [0x90, 0xfa, 0xff, 0xff])
         let forms = try Self.image("forms-o")
         let cases: [(bytes: [UInt8], digests: [(Int, String)])] = [
-            (views, [(0, "8add76fe179eb462425be0c8b78f9734b7470033e739fe4123e968487bb3ccb9"),
-                      (1, "8add76fe179eb462425be0c8b78f9734b7470033e739fe4123e968487bb3ccb9"),
-                      (7, "06a6e534c8f00b6fff1f88ae14d094fbbddc3fad8af4f953a28f39e05ad9b140"),
-                      (74, "d7b2d9ece1d911c72cbcfb25313ecd5de8ea204bdee196a145eee86754ebf092"),
-                      (147, "c0509871a5faee4046d380a8f6d2f1eefdff1b5574bc3cd4155d2f8c60e7ade5"),
-                      (148, "9139f4f15c79ac210e28c09cbb173d173aaad17a617fb64fc1827e5dc05c3b8d"),
-                      (149, "9139f4f15c79ac210e28c09cbb173d173aaad17a617fb64fc1827e5dc05c3b8d"),
-                      (161, "9139f4f15c79ac210e28c09cbb173d173aaad17a617fb64fc1827e5dc05c3b8d"),
-                      (174, "9139f4f15c79ac210e28c09cbb173d173aaad17a617fb64fc1827e5dc05c3b8d"),
-                      (175, "8dff368bbada0464a39e5d18a4a228455522fe2601e230540538474372615793")]),
-            (apps, [(14, "10d030532eec894e2c32d7253df84ecfa44607088a040f0369690a5e6a7362dd"),
-                      (0, "1501745fc8c1506ee686282efaafd309a91fa502ebe4dc3fe9a5754e59d98d53"),
-                      (1, "1501745fc8c1506ee686282efaafd309a91fa502ebe4dc3fe9a5754e59d98d53"),
-                      (7, "4cb870802803bc3fc5e8b357d27b4bc6a2a5b8649b41e4d4d38e4100401e1294"),
-                      (75, "2adab1c43e6db00c150708b031f3a5a03cff843120f0cfa2e8712c934ae46234"),
-                      (147, "02c97baae0bdcc45f56e544b22c1a3479d9dc8a069fb826459d02c7138e350da"),
-                      (148, "7a285d92248068fe934a48be4089fddcbad95771fe5406863f9bb3fe5d72af9a"),
-                      (149, "7a285d92248068fe934a48be4089fddcbad95771fe5406863f9bb3fe5d72af9a"),
-                      (150, "0212cb51d9950dfb9a81a34776194dfd1b4e6e979a6b3f39a0ebb78ee887486b"),
-                      (151, "0212cb51d9950dfb9a81a34776194dfd1b4e6e979a6b3f39a0ebb78ee887486b"),
-                      (161, "0212cb51d9950dfb9a81a34776194dfd1b4e6e979a6b3f39a0ebb78ee887486b"),
-                      (172, "0212cb51d9950dfb9a81a34776194dfd1b4e6e979a6b3f39a0ebb78ee887486b"),
-                      (173, "206cde99b82d5ae6d36810fdbcbba35203b6dc5a8f44be5681857fa4e1106a4c")]),
-            (forms, [(0, "1005dc5d26eb44df7b956fd9c689576af59222d9a729fd5fd70cf288295e5a6e"),
-                      (1, "1005dc5d26eb44df7b956fd9c689576af59222d9a729fd5fd70cf288295e5a6e"),
-                      (7, "8092b03637c4b699a378a2d33c8e04cc20252ce4ea77d12b5db6953748292d2a"),
-                      (69, "138b8fbfe4e01f62cf319fbf0b3c608e1dfbbe57aa2ae1d4e65d61f181e624d5"),
-                      (138, "7b196810c8fdb8b683d80d407b7b54bfc67132030ac40c5e8fdf6c64762c0e09"),
-                      (139, "0eaadb6bb3f31801a8a33814a8d4da69c437cfaced5a72492e48a2f466660517"),
-                      (140, "0eaadb6bb3f31801a8a33814a8d4da69c437cfaced5a72492e48a2f466660517"),
-                      (161, "0eaadb6bb3f31801a8a33814a8d4da69c437cfaced5a72492e48a2f466660517"),
-                      (182, "0eaadb6bb3f31801a8a33814a8d4da69c437cfaced5a72492e48a2f466660517"),
-                      (183, "b098b42246c0adaa0367d0c6a2a479aac503bab486947a893921bc0d83506c9e")]),
+            (views, [(0, "efd08c7b872e15169d059f5469b56a9e409a04e8c692c6c8174faea17f5c2c69"),
+                      (1, "efd08c7b872e15169d059f5469b56a9e409a04e8c692c6c8174faea17f5c2c69"),
+                      (7, "9f7243d5324c953d24fac79a6e5bbe6ce3b77d0d526c0df42b807c838b78781d"),
+                      (74, "225d78d313e571db1552b54fb03f205df37aa459062c118854094c51c0b686af"),
+                      (147, "9b52b317f38a43b7c77aa6ff1622b43cfab956ffdff610a5041553146ad3ce0b"),
+                      (148, "e821e2532a21c301921672f78f44d7b4950c3f268ed2985a521ac23a15b22943"),
+                      (149, "e821e2532a21c301921672f78f44d7b4950c3f268ed2985a521ac23a15b22943"),
+                      (161, "e821e2532a21c301921672f78f44d7b4950c3f268ed2985a521ac23a15b22943"),
+                      (174, "e821e2532a21c301921672f78f44d7b4950c3f268ed2985a521ac23a15b22943"),
+                      (175, "dbb3d5fdb38a0d64a9c4ef9796ffa8507c8e3fad81b0c1b12f2e019a1545f824")]),
+            (apps, [(14, "a502494d17df5111b298a0c38e486126e899618caeb1e5eaaf2bf6e5a66cbf01"),
+                      (0, "c0056a6f6b52013d511cc5b48ed3b1af9a3084e1e9bfc333cd07b04dcc2ef54d"),
+                      (1, "c0056a6f6b52013d511cc5b48ed3b1af9a3084e1e9bfc333cd07b04dcc2ef54d"),
+                      (7, "7b987f15f61743c55c8a7578682f2fbd7548258f2593edf49bb3f7bdb72a9c80"),
+                      (75, "38da1818aeb513ab9232708ddb651b51b32e838f4ae41c55d0f5c789e8bfb9b9"),
+                      (147, "baa537f24d212f4b119e5f5fbbbb927f78a7381b90e9c7ddcbb290dd6a7d087a"),
+                      (148, "4ce1adf8f01a97992e23054bd2c8cf25e808d2afc80f6ad13dda69c7c9ff5d32"),
+                      (149, "4ce1adf8f01a97992e23054bd2c8cf25e808d2afc80f6ad13dda69c7c9ff5d32"),
+                      (150, "bbba75af2ceffd2109a841e5e60c32a8af8934dc219a569071dd4e1fe987c669"),
+                      (151, "bbba75af2ceffd2109a841e5e60c32a8af8934dc219a569071dd4e1fe987c669"),
+                      (161, "bbba75af2ceffd2109a841e5e60c32a8af8934dc219a569071dd4e1fe987c669"),
+                      (172, "bbba75af2ceffd2109a841e5e60c32a8af8934dc219a569071dd4e1fe987c669"),
+                      (173, "63cc9dd384900989f434480f15f1ece904c6f68f01c8aa76af16a6e4f7e38812")]),
+            (forms, [(0, "bc9cc56895f6729c7a0702b194e159d90de1e14adbe49fbd4139c6e7fe169613"),
+                      (1, "bc9cc56895f6729c7a0702b194e159d90de1e14adbe49fbd4139c6e7fe169613"),
+                      (7, "6165aa975efbd1f8c2454288d19a7df147598f3419b0237d023d406d1227acc3"),
+                      (69, "58739ec764dec3a5d777539321df96e7b55002e10e4cf64ccd9454c146abdb1d"),
+                      (138, "01d4d93f4586c028532123934efac2efda318908da5b3646e4f6d985d07551de"),
+                      (139, "6732edaad2a5f9d734566f22a0f6f028c8ab7785fcb2815271dba2acb723c077"),
+                      (140, "6732edaad2a5f9d734566f22a0f6f028c8ab7785fcb2815271dba2acb723c077"),
+                      (161, "6732edaad2a5f9d734566f22a0f6f028c8ab7785fcb2815271dba2acb723c077"),
+                      (182, "6732edaad2a5f9d734566f22a0f6f028c8ab7785fcb2815271dba2acb723c077"),
+                      (183, "1e152e1af31ec7358072103d1d4dc9ddc39e34226010cb3b50386060f74dd79e")]),
         ]
         for (bytes, digests) in cases {
             for (limit, digest) in digests {
