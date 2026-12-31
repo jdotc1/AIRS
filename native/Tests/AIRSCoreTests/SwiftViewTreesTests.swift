@@ -60,4 +60,20 @@ final class SwiftViewTreesTests: XCTestCase {
             XCTAssertEqual(SHA256.hash(data: document).map { String(format: "%02x", $0) }.joined(), digest)
         }
     }
+
+    /// The code of a scene's content is searched, and a root states the descriptor of its own record even
+    /// when another type has its name. Changed bytes again; the Python reader gives the same documents.
+    func testClosureCodeAndSharedRootNames() throws {
+        // The closure given to the first `WindowGroup` of `forms-o` is a function that has a literal.
+        var closure = try Self.image("forms-o")
+        closure.replaceSubrange(0x2070..<0x2078, with: [0xe6, 0xff, 0xff, 0xf0, 0xc6, 0x60, 0x3d, 0x91])
+        // Two types of `views-o` with one name: the descriptor of `Child` names the string of `Uses`.
+        var shared = try Self.image("views-o")
+        shared.replaceSubrange(0x4928..<0x492c, with: [0x30, 0xfa, 0xff, 0xff])
+        for (bytes, digest) in [(closure, "6613f15d58dd01327fe6fb454f5226357b446764a3913af5fc7aca23217de41d"),
+                                (shared, "b0cc97359505352b20f96e434e086852d92423f380f7bd0e8a10f9f79455bfee")] {
+            let document = try Self.document(bytes)
+            XCTAssertEqual(SHA256.hash(data: document).map { String(format: "%02x", $0) }.joined(), digest)
+        }
+    }
 }

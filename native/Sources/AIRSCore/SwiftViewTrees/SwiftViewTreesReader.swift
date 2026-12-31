@@ -120,7 +120,8 @@ private struct SwiftViewTreeWalk {
                 evidence = "bodyType:0x" + String(root.record, radix: 16)
                 var row = SwiftViewTrees.Row(kind: root.isApp ? "app" : "body")
                 row.type = name
-                row.descriptor = named[SMBytes(name)]?.count == 1 ? descriptor : nil
+                // A root is identified by the descriptor that its own record names, whoever shares the name.
+                row.descriptor = descriptor
                 row.evidence = [evidence]
                 if let address = witness(descriptor, root.protocolName) {
                     row.address = address

@@ -87,8 +87,11 @@ struct SwiftViewTreeCode {
             } else {
                 row.captures = .unknown
             }
-            for address in [row.function, row.forwarder, row.address, row.branchesTo] {
-                if let address { excluded.insert(address) }
+            // §8.1: only what an action row states is not searched; the code of a scene's content is.
+            if row.kind == "action" {
+                for address in [row.function, row.forwarder, row.address, row.branchesTo] {
+                    if let address { excluded.insert(address) }
+                }
             }
             stated.append(Stated(site: site, caller: call.function, symbol: symbol, kind: row.kind, row: row))
         }
