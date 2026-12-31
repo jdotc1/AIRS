@@ -660,7 +660,9 @@ class Reader:
                 found = 'type', int(known['address'], 16)
                 if self.accessors.setdefault(int(function, 16), found) != found:
                     self.accessors[int(function, 16)] = None
-                self.accessor_of.setdefault(int(known['address'], 16), []).append(int(function, 16))
+        for known in self.s.metadata['types']:
+            if 'accessor' in known:
+                self.accessor_of.setdefault(int(known['address'], 16), []).append(int(known['accessor'], 16))
 
     def witness_at(self, address):
         """The start of the proven protocol witness table that holds the address."""

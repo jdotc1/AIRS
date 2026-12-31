@@ -133,7 +133,7 @@ flow of its own function only. After any other call, `x0` holds the first of the
 | Callee | Term in `x0` |
 | --- | --- |
 | stub of `swift_allocObject`, with `metadata(T)` or `address` of class metadata of `T` in `x0` before, `T` a class | `object(T)` |
-| the metadata accessor that the descriptor of a type `T` names, when no other descriptor names it | `metadata(T)` |
+| the function (F §3, so no stub) that is the metadata accessor of the descriptor of a type `T`, when it is that of no other descriptor | `metadata(T)` |
 | stub of an imported symbol that begins with `$s` and ends in `Ma` | `metadata` of that symbol |
 | stub of `swift_getObjectType` or `swift_getAssociatedTypeWitness` | `metadata` of no type |
 | stub of `swift_getWitnessTable` or `swift_getAssociatedConformanceWitness` | `witness` |
@@ -223,7 +223,7 @@ method only the entry function has a receiver.
 
 **Export trie.** It is the data of the first load command that is `LC_DYLD_EXPORTS_TRIE` (`0x80000033`, file offset
 u32 at 8 and size u32 at 12) or `LC_DYLD_INFO` or `LC_DYLD_INFO_ONLY` (`0x22`, `0x80000022`, at 40 and 44). A size of
-0 is a trie without names. The root is at 0. A node is a ULEB128 size, that many bytes of an export when it is not 0, a
+0 at an offset inside the file is a trie without names. The root is at 0. A node is a ULEB128 size, that many bytes of an export when it is not 0, a
 u8 number of children, and for each child a label that ends with a zero byte and the ULEB128 offset of its node.
 An export is, within its size, ULEB128 flags and then: with the flag 8 a re-export, which has no address here; with the flag 16 the two
 offsets, ULEB128 from `imageBase`, of a stub and its resolver; else one such offset, which is no address of the image when the low two bits of

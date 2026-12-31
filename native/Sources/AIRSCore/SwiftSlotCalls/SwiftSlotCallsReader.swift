@@ -96,8 +96,8 @@ struct SCBuilding {
         try findReceivers(program, end: end, data: data, uses: code.uses.map(\.address), pointers: pointers)
 
         var accessors: [UInt64: SCType?] = [:]
-        for type in metadata.types {
-            guard let accessor = type.accessor else { continue }
+        for type in functions.types {
+            guard let accessor = type.accessor?.function else { continue }
             // Two descriptors with one accessor name no type.
             accessors[accessor] = accessors[accessor] == nil ? .some(.local(type.address)) : .some(nil)
         }

@@ -530,7 +530,6 @@ struct SCFlow {
                 // An address of class metadata is `metadata(T)` from the start.
                 if case .metadata(let type) = terms[x0], isClass(type) { return (true, terms.number(.object(type))) }
                 return (true, 0)
-            case _ where accessors[target] != nil: break
             case "swift_getObjectType", "swift_getAssociatedTypeWitness":
                 return (true, terms.number(.metadata(.unnamed)))
             case "swift_getWitnessTable", "swift_getAssociatedConformanceWitness":
