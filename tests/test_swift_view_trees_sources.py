@@ -15,7 +15,7 @@ import swift_view_trees_sources as S  # noqa: E402
 
 HERE = ROOT / "fixtures" / "swift-view-trees"
 BASE, RET, OUTSIDE = 0x1000, 0xD65F03C0, 0x94000400
-FIELD = {"a": 4, "run": 5, "maybe": 6}  # k / 4 of each field: the vector stands at word 2 of 8 bytes
+FIELD = {"a": 4, "run": 5, "maybe": 6, "held": 7, "bound": 8}  # k / 4 of each field: the vector stands at word 2 of 8 bytes
 LDP = 0xA9400000 | 5 << 10 | 8 << 5 | 4           # LDP x4, x5, [x8]
 ADD = 0x8B000000 | 8 << 16 | 20 << 5 | 8          # ADD x8, x20, x8
 
@@ -29,7 +29,10 @@ def entry(number, kind="struct"):
     return {"address": hex(0x9000 + number), "kind": kind, "name": f"M.T{number}", "fieldOffsetVector": 2,
             "fields": [{"name": "a", "type": {"mangled": "Si", "text": "Swift.Int"}},
                        {"name": "run", "type": function},
-                       {"name": "maybe", "type": {"mangled": "yycSg", "text": "(() -> ())?"}}]}
+                       {"name": "maybe", "type": {"mangled": "yycSg", "text": "(() -> ())?"}},
+                       {"name": "_held", "type": {"mangled": "7SwiftUI5StateVyyycG", "text": "SwiftUI.State<() -> ()>"}},
+                       {"name": "_bound", "type": {"mangled": "7SwiftUI7BindingVyyycG",
+                                                   "text": "SwiftUI.Binding<() -> ()>"}}]}
 
 
 def read(body, kinds=("struct", "struct"), at=None):
@@ -93,6 +96,19 @@ class WordTests(unittest.TestCase):
         # The context from another place than the eight bytes behind the function.
         self.assert_unknown(read([("a", 0), ldrsw(8, 0, FIELD["run"]), ADD,
                                   0xA9400000 | 1 << 15 | 5 << 10 | 8 << 5 | 4]), "notALoad")
+
+    def test_shapes_that_look_like_a_stored_closure(self):
+        rest = [ldrsw(8, 0, FIELD["run"]), ADD, LDP]
+        # The metadata of another instance of a generic type: a constant address, or a call that is
+        # not the accessor of a descriptor. Neither says which type the offset is of.
+        self.assert_unknown(read([0x90000000, *rest]), "metadataNotProven")
+        self.assert_unknown(read([OUTSIDE, *rest]), "metadataNotProven")
+        # A class: its field offset is a word of its own in the image, not in the metadata.
+        self.assert_unknown(read([0x90000008, 0xF9400108, ADD, LDP]), "offsetNotFromMetadata")
+        self.assert_unknown(read(plain("run"), kinds=("enum", "struct")), "notAFunctionField")
+        # A wrapper around a closure: its type names a function type and is none.
+        self.assert_unknown(read(plain("held")), "notAFunctionField")
+        self.assert_unknown(read(plain("bound")), "notAFunctionField")
 
     def test_metadata_in_a_frame_cell(self):
         store, load = 0xF90007E0, 0xF94007E0  # STR, LDR x0, [sp, #8]
