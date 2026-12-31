@@ -181,7 +181,7 @@ rows through no slot, the gaps and the jump table branches.
 | `callers-c-o` | `-O`, executable | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | all | | 222 | 189 | 292 | 225 | 4 | 20 | 167 | 87 | 24 |
 
-The images `*-o-macos11`, `callers-onone-macos11`, `*-o-opcodes`, `stacks-*`, `origins-*` and `kept-*` are not in this table; their records are in `truth/` as well.
+The images `*-o-macos11`, `callers-onone-macos11`, `*-o-opcodes`, `stacks-*`, `origins-*`, `kept-*` and `types-*` are not in this table; their records are in `truth/` as well.
 
 ## Scores
 
@@ -203,37 +203,37 @@ the form of a value witness call; they are scored by themselves, never as proven
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
 | onone | protocolWitness | 20 | 0 | 23 | 0 | 19 | 0 | 0 |
-| onone | valueWitness | 70 | 0 | 88 | 0 | 2 | 0 | 0 |
+| onone | valueWitness | 72 | 0 | 88 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
-| onone | indicated | 80 | 0 | 0 | 0 | 0 | 0 | 4 |
+| onone | indicated | 78 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 13 | 0 | 28 | 0 | 12 | 0 | 0 |
-| o | protocolWitness | 20 | 0 | 25 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 233 | 0 | 348 | 0 | 0 | 0 | 0 |
+| o | protocolWitness | 20 | 0 | 29 | 0 | 19 | 0 | 0 |
+| o | valueWitness | 250 | 0 | 359 | 0 | 0 | 0 | 0 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| o | indicated | 71 | 0 | 0 | 0 | 0 | 0 | 0 |
+| o | indicated | 81 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
-| osize | protocolWitness | 6 | 0 | 15 | 0 | 5 | 0 | 0 |
-| osize | valueWitness | 54 | 0 | 109 | 0 | 0 | 0 | 0 |
-| osize | jumpTable | 1 | 0 | 26 | 0 | 0 | 0 | 0 |
-| osize | indicated | 52 | 0 | 0 | 0 | 0 | 0 | 5 |
+| osize | protocolWitness | 6 | 0 | 16 | 0 | 5 | 0 | 0 |
+| osize | valueWitness | 62 | 0 | 113 | 0 | 0 | 0 | 2 |
+| osize | jumpTable | 1 | 0 | 29 | 0 | 0 | 0 | 0 |
+| osize | indicated | 59 | 0 | 0 | 0 | 0 | 0 | 6 |
 | arm64e | class | 33 | 0 | 7 | 0 | 12 | 0 | 3 |
-| arm64e | protocolWitness | 20 | 0 | 26 | 0 | 19 | 0 | 0 |
-| arm64e | valueWitness | 586 | 0 | 14 | 0 | 0 | 0 | 0 |
+| arm64e | protocolWitness | 20 | 0 | 30 | 0 | 19 | 0 | 0 |
+| arm64e | valueWitness | 623 | 0 | 15 | 0 | 0 | 0 | 0 |
 | arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 39 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 35 | 0 | 0 | 0 | 0 |
-| library | valueWitness | 175 | 0 | 124 | 0 | 0 | 0 | 0 |
-| library | indicated | 53 | 0 | 0 | 0 | 0 | 0 | 0 |
+| library | valueWitness | 175 | 0 | 128 | 0 | 0 | 0 | 0 |
+| library | indicated | 49 | 0 | 0 | 0 | 0 | 0 | 0 |
 | macos11 | class | 18 | 0 | 51 | 0 | 17 | 0 | 0 |
 | macos11 | protocolWitness | 38 | 0 | 29 | 0 | 37 | 0 | 0 |
-| macos11 | valueWitness | 240 | 0 | 277 | 0 | 0 | 0 | 1 |
+| macos11 | valueWitness | 244 | 0 | 281 | 0 | 0 | 0 | 1 |
 | macos11 | jumpTable | 4 | 0 | 1 | 0 | 0 | 0 | 0 |
-| macos11 | indicated | 74 | 0 | 0 | 0 | 0 | 0 | 30 |
+| macos11 | indicated | 66 | 0 | 0 | 0 | 0 | 0 | 30 |
 | opcodes | class | 9 | 0 | 24 | 0 | 9 | 0 | 0 |
 | opcodes | protocolWitness | 20 | 0 | 19 | 0 | 19 | 0 | 0 |
-| opcodes | valueWitness | 28 | 0 | 158 | 0 | 0 | 0 | 0 |
+| opcodes | valueWitness | 30 | 0 | 158 | 0 | 0 | 0 | 0 |
 | opcodes | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| opcodes | indicated | 16 | 0 | 0 | 0 | 0 | 0 | 0 |
+| opcodes | indicated | 14 | 0 | 0 | 0 | 0 | 0 | 0 |
 | nowmo | valueWitness | 3 | 0 | 1 | 0 | 0 | 0 | 0 |
 
 ## Hand-made cases
@@ -252,9 +252,11 @@ jumps, with `cases_v6.py` also `synthetic-functions` and `synthetic-functions-ar
 values, async returns and direct async calls, the check of the return address, values of an earlier run and
 landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contexts-arm64e`, for closed sets that
 state their context by what their targets read, with `cases_v8.py` also `synthetic-restored` and
-`synthetic-restored-arm64e`, for registers that a walked callee restores or does not, and `cases.json`. Each of the <!--cases-->614<!--/--> cases changes bytes of one of
+`synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
+`cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
+the context of a box destroyer, and `cases.json`. Each of the <!--cases-->653<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->74<!--/--> images and each case, and for <!--copies-->1656<!--/--> copies of the images with a few bytes
+for each of the <!--images-->79<!--/--> images and each case, and for <!--copies-->1776<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.
 
 ## Closures images
@@ -382,3 +384,17 @@ of a value witness call. The type is passed there, so a reader that says it is n
   image the flow takes its summary instead, and the calls behind it are the control.
 - `keepThree` saves two pairs and is 15 words with `PACIBSP`, so `behindThree` shows the shape on arm64e too.
 - `twoTypes` and `threeTypes` keep the types in further registers, and some of their tables.
+
+## Types images
+
+`sources/Types.swift`, images `types-{o,osize,arm64e}`, truth as for the origins images. In the value witness calls of
+these images the term is in hand, but nothing in the function that calls shows that it is type metadata. `build.py`
+builds the module `sources/Resil.swift` with library evolution beside each image and links against it; it is not
+published. Its types are those of another module. The parts of the source:
+
+- a type loaded from a symbol of another module: `String`, `Int`, a frozen struct and a resilient one;
+- a generic argument read from the class metadata of `self`, in final and open classes, a subclass, and subclasses of
+  resilient classes, where its place is known only at run time;
+- a generic argument read out of the context of a closure;
+- the argument of a generic struct, passed on to an internal function;
+- words at the same places that are no type: a witness table, an integer argument and a pack.
