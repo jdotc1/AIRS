@@ -78,7 +78,7 @@ struct SCBuilding {
     var receivers: [UInt64: SCReceiver] = [:]
     var valueWitnesses: [UInt64: SCWitness] = [:]
     var arguments: [UInt64: SCArguments] = [:]
-    private var tableJumps: [UInt64: SCTableJump] = [:]
+    var tableJumps: [UInt64: SCTableJump] = [:]
     /// The table branches of D and where D's records start, ascending.
     var branches: Set<SDCode.TableBranch> = []
     var records: [UInt64] = []
@@ -87,6 +87,17 @@ struct SCBuilding {
     /// The functions that are internal but for the other entries of their callers, with those callers.
     private var callers: [UInt64: Set<Int>] = [:]
     var passed: [SCArgument: SCPassed] = [:]
+    /// §5.4: what the functions give back in x0 and x1, the internal functions, and why others are not.
+    var returnedValues: [SCResult: SCPassed] = [:]
+    var internalStarts = Set<UInt64>()
+    var notInternal: [UInt64: Int] = [:]
+    /// The functions that D gives for each of its async function pointer records.
+    var staticRecords: [UInt64: Set<UInt64>] = [:]
+    /// The starts of functions that are no stub and no data word, and for each the leaf test of §5.4.
+    var functionAddresses = Set<UInt64>()
+    var leaves: [UInt64: Bool] = [:]
+    /// The calls of each internal function, for the detail of an open row.
+    var passingCalls: [UInt64: [(caller: UInt64, call: SCCall)]] = [:]
     /// Every address that a pointer slot, a use, an ADR or an ADRP and ADD states, ascending.
     private var stated: [UInt64] = []
     /// False when some pointer slots cannot be listed, so that no function is closed inside, and none has
@@ -127,6 +138,13 @@ struct SCBuilding {
         // A branch that two records name has no one table.
         for branch in twice { found[branch] = nil }
         tableJumps = found
+        // §3, direct async calls: the records that D proves.
+        let pointers = Set(data.records.filter { $0.state == "proven" && $0.kind == "asyncFunctionPointer" }
+            .map(\.address))
+        for reference in data.references where reference.role == "function" && pointers.contains(reference.record) {
+            try resolver.work.add(values: 1)
+            if let f = reference.address { staticRecords[reference.record, default: []].insert(f) }
+        }
     }
 
     /// §3: the possible cases of each plain `BR` that D's flow reads a table for and that no record makes a
@@ -231,7 +249,13 @@ struct SCBuilding {
                           possible: possible.mapValues { (key: $0.key, targets: $0.cases.sorted()) },
                           watched: Set(callers.keys), asynchronous: asynchronousFunctions(),
                           generics: genericAccessors(accessors),
-                          helpers: try mangledNameHelpers(program, stubs: reader.stubSymbols))
+                          helpers: try mangledNameHelpers(program, stubs: reader.stubSymbols),
+                          arm64e: metadata.image.architecture == "arm64e")
+        functionAddresses = Set(program.starts.indices.filter {
+            reader.stubSymbols[program.starts[$0]] == nil
+                && program.body($0).instructions.first?.isData != true
+        }.map { program.starts[$0] })
+        let asyncPointers = asynchronousRecords(program)
 
         let others = try otherEntries(program, end: end, data: data)
         var entered = others
@@ -243,6 +267,9 @@ struct SCBuilding {
             var tails = Set<UInt64>()
             var entered = false
             var spared: [UInt64] = []
+            var exits: [SCExit] = []
+            /// Whether the function can give no function value: it has a `BR` form or can run past its end.
+            var opaque = false
         }
         func read(_ index: Int, strict: Bool) throws -> Read {
             try Task.checkCancellation()
@@ -251,6 +278,11 @@ struct SCBuilding {
             result.uses = SCUses(used: flow.used, sized: flow.sized, graph: flow.graph)
             result.calls = flow.calls
             result.spared = flow.witnessSpared
+            result.exits = flow.exits
+            result.opaque = result.sites.contains { $0.isJump }
+                || !(program.body(index).instructions.last.map {
+                    !$0.isData && [.return, .branch, .trap].contains($0.effect?.kind)
+                } ?? false)
             let start = program.starts[index]
             let next = index + 1 < program.starts.count ? program.starts[index + 1] : end
             var own = Set<UInt64>()
@@ -260,8 +292,24 @@ struct SCBuilding {
                     own.formUnion(open.own)
                 }
             }
-            for site in result.sites where site.isJump {
+            for position in result.sites.indices where result.sites[position].isJump {
+                let site = result.sites[position]
                 if site.form == "br", tableJumps[site.address] != nil || flow.openSwitches.contains(site.address) {
+                    continue
+                }
+                // §3: an async return and a direct async call come before the rows of §4.
+                switch flow.terms[site.target.term] {
+                case .imported, .address: result.sites[position].asyncReturn = false
+                case .code(let term):
+                    result.sites[position].asyncReturn = site.asyncReturn
+                    if case .address(let record) = flow.terms[term], site.released,
+                       !metadata.image.architecture.hasPrefix("arm64e") || site.form == "br" {
+                        result.sites[position].direct = asyncPointers[record]
+                    }
+                default: break
+                }
+                if result.sites[position].asyncReturn || result.sites[position].direct != nil {
+                    result.tails.insert(site.address)
                     continue
                 }
                 var leaves = false, loaded = site.pointerJump
@@ -274,7 +322,7 @@ struct SCBuilding {
                 }
                 if !leaves && loaded { leaves = try isClosedInside(start, next, own) }
                 // What neither case makes a tail call can be a witness jump, which only its row proves.
-                if !leaves, try isWitnessJump(site, start, flow) {
+                if !leaves, isWitnessJump(site, flow) {
                     // The whole row, in which what callers pass proves nothing.
                     let held = passed
                     passed = [:]
@@ -294,10 +342,14 @@ struct SCBuilding {
         while true {
             entered = others.union(reads.indices.filter { reads[$0].entered })
             // §5.2: a function is internal when no call of it is in a function with another entry.
-            let hidden = Set(callers.filter { $0.value.isDisjoint(with: entered) }.keys)
+            internalStarts = Set(callers.filter { $0.value.isDisjoint(with: entered) }.keys)
             var calls: [(caller: UInt64, call: SCCall)] = []
             for index in reads.indices { calls += reads[index].calls.map { (program.starts[index], $0) } }
-            try solvePassed(calls, hidden, flow)
+            let exits = reads.indices.map {
+                (function: program.starts[$0], exits: reads[$0].exits,
+                 opaque: reads[$0].opaque || entered.contains($0))
+            }
+            try solvePassed(calls, exits, flow)
             var again: [Int] = []
             for index in reads.indices where !reads[index].spared.isEmpty && !strict.contains(index) {
                 let start = program.starts[index]
@@ -319,7 +371,13 @@ struct SCBuilding {
                 var items = 0
         for index in program.starts.indices {
             let start = program.starts[index]
-            for site in reads[index].sites {
+            var sites = reads[index].sites
+            // §5.4, after the fixed points: what a call through a witness leaves in x20 can hang on what is passed.
+            if !entered.contains(index) {
+                try findPairs(&sites, reads[index].tails, program.body(index), start, reads[index].uses, &flow,
+                              program: program, stubs: reader.stubSymbols)
+            }
+            for site in sites {
                 try resolver.work.add(values: 1)
                 if entered.contains(index) {
                     var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
@@ -352,6 +410,17 @@ struct SCBuilding {
         return result
     }
 
+    /// §3: the async function pointer records that F or D proves, each with its function in this image.
+    private func asynchronousRecords(_ program: SDProgram) -> [UInt64: UInt64] {
+        let starts = Set(program.starts)
+        var found = staticRecords
+        for function in functions.writtenFunctions {
+            if let record = function.asyncRecord, let f = function.function { found[record, default: []].insert(f) }
+        }
+        // A record that two proofs give two functions names none.
+        return found.compactMapValues { $0.count == 1 && starts.contains($0.first!) ? $0.first : nil }
+    }
+
     /// The functions that consist of the words of the mangled name helper.
     private mutating func mangledNameHelpers(_ program: SDProgram, stubs: [UInt64: String]) throws -> Set<UInt64> {
         var result = Set<UInt64>()
@@ -366,30 +435,10 @@ struct SCBuilding {
     }
 
     /// §3: whether a `BR` form has the target of a witness jump in a function that has released its frame.
-    private mutating func isWitnessJump(_ site: SCSite, _ start: UInt64, _ flow: SCFlow) throws -> Bool {
+    private func isWitnessJump(_ site: SCSite, _ flow: SCFlow) -> Bool {
         guard case .load(let table, let offset, _) = flow.terms[site.target.term],
-              case .load(_, -8, _) = flow.terms[table], SCTerms.witnesses.contains(offset),
-              let position = flow.graph.position(of: site.address), let body = flow.body(at: start) else { return false }
-        try resolver.work.add(body.instructions.count)
-        var stored = false
-        for instruction in body.instructions where !instruction.isData {
-            guard let effect = instruction.effect, effect.kind == .store || effect.kind == .update, !effect.vector
-            else { continue }
-            if effect.registers.contains(29) || effect.registers.contains(30) { stored = true }
-        }
-        if !stored { return true }
-        // Both loaded again in one word of the 16 in front, with no branch, call or return between.
-        for back in stride(from: position - 1, through: max(position - 16, 0), by: -1) {
-            let instruction = body.instructions[back]
-            guard !instruction.isData, let effect = instruction.effect else { return false }
-            switch effect.kind {
-            case .branch, .branchIf, .branchRegister, .call, .callRegister, .return, .trap: return false
-            case .load:
-                if !effect.vector, effect.registers.contains(29), effect.registers.contains(30) { return true }
-            default: break
-            }
-        }
-        return false
+              case .load(_, -8, _) = flow.terms[table], SCTerms.witnesses.contains(offset) else { return false }
+        return site.released
     }
 
     /// The functions that F gives an `asyncRecord` or lists as async parts.
@@ -724,6 +773,14 @@ struct SCBuilding {
         try resolver.work.add(values: named.count)
         stated = named.sorted()
 
+        // Without a trie no function passes condition 2.
+        if exports == nil { for f in program.starts { notInternal[f] = 2 } }
+        if exports == nil || !entriesReadable {
+            for f in program.starts where notInternal[f] == nil {
+                notInternal[f] = declared[f] != nil || other.contains(f) || witnessed.contains(f) || reached.contains(f)
+                    ? 1 : 4
+            }
+        }
         guard let exports, entriesReadable else { return }
         for (f, entry) in declared {
             guard entry.count == 1, let receiver = entry.receiver, !other.contains(f), !witnessed.contains(f),
@@ -735,6 +792,22 @@ struct SCBuilding {
                 && exports[$0] ?? 0 <= 1
         }
         try findValueWitnesses(free)
+
+        // §5.4: the first condition of §5.2 that a function fails, for those that fail one of the first four.
+        var open: [UInt64] = []
+        let entryAddresses = entryPoints()
+        for f in program.starts {
+            try resolver.work.add(values: 1)
+            if declared[f] != nil || other.contains(f) || witnessed.contains(f) || reached.contains(f) {
+                notInternal[f] = 1
+            } else if exports[f] != nil || entryAddresses?.contains(f) != false {
+                notInternal[f] = 2
+            } else {
+                open.append(f)
+            }
+        }
+        for f in try worded(Set(open), program, end, data) { notInternal[f] = 3 }
+        if !entriesReadable { for f in open where notInternal[f] == nil { notInternal[f] = 4 } }
 
         // §5.2: internal functions, but for the other entries of their callers.
         guard entriesReadable, let entries = entryPoints() else { return }
@@ -835,7 +908,7 @@ struct SCBuilding {
         // §8: in an image whose pointers were not read, no call was looked at with its tables.
         if result.image.pointers.declined != nil {
             for index in result.calls.indices
-            where !["proven", "convention", "indicated", "jumpTable"].contains(result.calls[index].state) {
+            where !["proven", "convention", "function", "indicated", "jumpTable"].contains(result.calls[index].state) {
                 result.calls[index].reason = "pointersNotRead"
             }
         }
@@ -843,7 +916,11 @@ struct SCBuilding {
             result.counts.state[call.state, default: 0] += 1
             if let reason = call.reason { result.counts.reason[reason, default: 0] += 1 }
             if call.state == "proven", let table = call.table { result.counts.table[table, default: 0] += 1 }
-            if let closed = call.closed {
+            if call.state == "function" {
+                if let kind = call.call { result.counts.function[kind, default: 0] += 1 }
+                if call.closed == true { result.counts.functionClosed += 1 }
+                if call.closed == false { result.counts.functionOpen += 1 }
+            } else if let closed = call.closed {
                 if closed { result.counts.closed += 1 } else { result.counts.open += 1 }
             }
         }

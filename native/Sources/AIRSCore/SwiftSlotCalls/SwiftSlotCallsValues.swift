@@ -1,4 +1,4 @@
-/// What the flow of `swift-slot-flow-v5` holds and what it says about each indirect branch.
+/// What the flow of `swift-slot-flow-v6` holds and what it says about each indirect branch.
 
 /// A register or stack slot: a term and what is carried beside it. Lane n of each of the three belongs to the
 /// term n steps into it; a term has at most 8 steps. None of them is part of a term.
@@ -100,12 +100,10 @@ struct SCReloads {
     }
 }
 
-/// Where a `metadata` or `witness` term came from: an address, or one call, by its place, of a function.
+/// Where a `metadata` or `witness` term came from: an address, or one call, by its place, of a function. The
+/// place of a call in a callee that is walked through is a number for the call word together with the `BL`s that
+/// lead to it, with the highest bit set.
 enum SCSource: Hashable {
-    /// The bit of a place that says that the call is one of a callee that is walked through: such a call has no
-    /// place in the function, so what it gave is never the same value as anything.
-    static let walked: UInt64 = 1 << 63
-
     case address(UInt64)
     case symbol(String, at: UInt64)
     case function(UInt64, at: UInt64)
@@ -139,6 +137,8 @@ struct SCTableJump {
 /// and x20 in front of it; 0 is nothing known, and so is a term with a mark.
 struct SCCall {
     static let registers = [0, 1, 2, 3, 4, 5, 6, 7, 20]
+    /// The address of the branch.
+    let at: UInt64
     let target: UInt64
     let terms: [Int32]
 }
@@ -152,11 +152,23 @@ struct SCSite {
     var modifier: Int32?
     /// x1 to x3, where the last argument of a value witness is (§4, `indicated`, and §5.3).
     var last: [SCValue] = []
+    var x0: Int32 = 0
     var x20: Int32 = 0
+    /// Whether x20 holds a term that has a mark or is built on one.
+    var x20Marked = false
     var x21: Int32 = 0
     var errorTested = false
     /// A jump whose target was loaded as a whole (§3).
     var pointerJump = false
+    /// A `BR` form in a function that has released its frame there.
+    var released = false
+    /// The words of an async return (§3) but for what the term of the target says.
+    var asyncReturn = false
+    /// The function of the record of a direct async call.
+    var direct: UInt64?
+    /// `v` and x20 are siblings and x20 is set for this call (§5.4).
+    var pair = false
+    var pairName: String?
 
     var isJump: Bool { form.hasPrefix("br") }
 

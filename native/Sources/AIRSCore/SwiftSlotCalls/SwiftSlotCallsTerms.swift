@@ -1,4 +1,4 @@
-/// The terms of `swift-slot-flow-v5` (contract §3), each known by its number so that a state holds numbers.
+/// The terms of `swift-slot-flow-v6` (contract §3), each known by its number so that a state holds numbers.
 /// Number 0 is nothing known.
 
 /// The type of a `metadata` or `object` term.
@@ -23,6 +23,10 @@ enum SCTerm: Hashable {
     case load(base: Int32, offset: Int64, at: UInt64)
     case plus(Int32, Int64)
     case blend(Int32, UInt64)
+    /// What the `BL` at `at` left in x`index`.
+    case returned(at: UInt64, index: Int)
+    /// The first term when `condition` holds for the flags of the word at `flags`, else the second.
+    case either(flags: UInt64, condition: UInt8, Int32, Int32)
     case imported(String)
     case mask
     case isa(Int32, at: UInt64)
@@ -79,12 +83,15 @@ struct SCTerms {
     /// Whether the term has a number.
     func has(_ term: SCTerm) -> Bool { positions[term] != nil }
 
-    /// Whether `term` is built on one of the words of the load at `at`.
-    func isBuilt(_ term: Int32, on at: UInt64) -> Bool {
+    /// Whether `test` holds for the term or for one that it is built on.
+    func contains(_ term: Int32, _ test: (SCTerm) -> Bool) -> Bool {
         var current = term
         while current != 0 {
             let value = values[Int(current)]
-            if case .word(at, _) = value { return true }
+            if test(value) { return true }
+            if case .either(_, _, let first, let second) = value {
+                return contains(first, test) || contains(second, test)
+            }
             current = value.child ?? 0
         }
         return false
@@ -92,13 +99,7 @@ struct SCTerms {
 
     /// Whether `term` is a word or is built on one.
     func hasWord(_ term: Int32) -> Bool {
-        var current = term
-        while current != 0 {
-            let value = values[Int(current)]
-            if case .word = value { return true }
-            current = value.child ?? 0
-        }
-        return false
+        contains(term) { if case .word = $0 { true } else { false } }
     }
 
     /// A term of more than 8 steps is nothing known, and so is one that holds nothing known.
@@ -106,7 +107,11 @@ struct SCTerms {
         if term == .unknown || term.child == 0 { return 0 }
         if let child = term.child, values[Int(child)].isLeafOnly { return 0 }
         if let known = positions[term] { return known }
-        let depth = 1 + (term.child.map { depths[Int($0)] } ?? 0)
+        var depth = 1 + (term.child.map { depths[Int($0)] } ?? 0)
+        if case .either(_, _, let first, let second) = term {
+            if first == 0 || second == 0 { return 0 }
+            depth = 1 + max(depths[Int(first)], depths[Int(second)])
+        }
         if depth > 8 { return 0 }
         let number = Int32(values.count)
         values.append(term)

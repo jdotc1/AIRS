@@ -365,7 +365,7 @@ def size_of(name):
 
 def padded(name, items):
     words = list(items)
-    assert len(words) < size_of(name) or name not in SIZES, (name, len(words))
+    assert len(words) < size_of(name) or name not in SIZES or getattr(items, "full", False), (name, len(words))
     return words + [RET] * (size_of(name) - len(words))
 
 
@@ -745,16 +745,20 @@ def base_rows(a):
 def document(rows, outside=1):
     calls = [rows[address] for address in sorted(rows)]
     counts = {"sites": len(calls), "outsideFunctions": outside, "state": {}, "reason": {}, "table": {},
-              "closed": 0, "open": 0}
+              "closed": 0, "open": 0, "function": {}, "functionClosed": 0, "functionOpen": 0}
     for call in calls:
         for key in ("state", "reason", "table"):
             # counts.table is of the proven rows only.
             if key in call and (key != "table" or call["state"] == "proven"):
                 counts[key][call[key]] = counts[key].get(call[key], 0) + 1
-        if "closed" in call:
+        if call["state"] == "function":
+            counts["function"][call["call"]] = counts["function"].get(call["call"], 0) + 1
+            if "closed" in call:
+                counts["functionClosed" if call["closed"] else "functionOpen"] += 1
+        elif "closed" in call and call["state"] == "proven":
             counts["closed" if call["closed"] else "open"] += 1
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v5",
-            "flowModel": "swift-slot-flow-v5", "slotModel": "swift-dispatch-slots-v3",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v6",
+            "flowModel": "swift-slot-flow-v6", "slotModel": "swift-dispatch-slots-v3",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
 
@@ -1547,6 +1551,7 @@ build_cases()
 load("swift_slot_calls_cases_v2", HERE / "cases_v2.py").build(globals())
 load("swift_slot_calls_cases_v3", HERE / "cases_v3.py").build(globals())
 load("swift_slot_calls_cases_v5", HERE / "cases_v5.py").build(globals())
+load("swift_slot_calls_cases_v6", HERE / "cases_v6.py").build(globals())
 
 
 def files():

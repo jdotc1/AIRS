@@ -45,6 +45,7 @@ def build(G):
         "getw": [ldr(0, 8)],  # one that loads a word: nothing is known of x8
         "boxes": [mov(0, 19), bl("stub.box")],
         "latesize": [bl("stub.ext"), *ENTER_BLOCK],  # a call, and then the block word
+        "maker": [bl("stub.dyn")],  # gives the metadata of x1's dynamic type
         "named": HELPER[:-1],
         "signed": [PACIBSP, *HELPER[:-1]],
     }
@@ -309,6 +310,12 @@ def build(G):
         uses(f"block-of-the-same-of-two-{name}", "the block is sized by the value that is destroyed",
              two_calls(stub, 22, 22, of_metadata(of_runtime(symbol), True, **keys)))
 
+    for name, sized_by, sized, why in (
+            ("two-walks-of-one-helper", 21, False, "two BLs walk to one call word: two places, two values"),
+            ("one-walk-of-a-helper", 22, True, "the block is sized by the result of the walk that is destroyed")):
+        uses(name, why, two_calls("maker", sized_by, 22,
+                                  of_metadata(of_runtime("swift_getDynamicType"), sized, **dynamic)))
+
     loaded = of_runtime("swift_getDynamicType", 16)
     at_16 = [("n", "load", 16), *TABLE_LOADS]
     uses("field-of-one-of-two-dynamic-types", "the word at 16 of another call's result is another value",
@@ -331,7 +338,8 @@ def build(G):
     uses("name-helper", "the result of the helper is metadata",
          [bl("named"), mov(19, 0), *destroy(19, stated), RET], rule="3 helper")
     uses("name-helper-with-pacibsp-in-arm64", "in an arm64 image PACIBSP makes it another function",
-         [bl("signed"), mov(19, 0), *destroy(19, UNTRACKED), RET], rule="3 helper")
+         [bl("signed"), mov(19, 0),
+          *destroy(19, unknown("untypedTable", [("v", "load", -8), ("s", "slot", 8)])), RET], rule="3 helper")
 
     # -------------------------------------------------------------- witness jumps
 

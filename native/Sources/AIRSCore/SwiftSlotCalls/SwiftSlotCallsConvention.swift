@@ -30,6 +30,11 @@ extension SCBuilding {
                              _ uses: SCUses, jump: Bool = false, _ flow: inout SCFlow) throws {
         guard case .load(let table, let offset, _) = flow.terms[site.target.term],
               case .load(let metadata, -8, _) = flow.terms[table] else { return }
+        // A result of a call or a select is nothing known here (§3), so a table loaded out of one has no `m`.
+        switch flow.terms[metadata] {
+        case .returned, .either: return
+        default: break
+        }
         try resolver.work.add(values: 1 + uses.used.count + uses.sized.count)
         let arm64e = self.metadata.image.architecture == "arm64e"
         guard let role = Self.roles[offset], !arm64e || signsSlot(site, table, offset, role.discriminator, &flow)
@@ -89,13 +94,7 @@ extension SCBuilding {
             case .arg(let register): result = "a\(register)"
             case .stackArg(let slot): result = "s\(slot)"
             // By the source: the address, or the one call by its place.
-            case .metadata, .witness:
-                guard of.source != 0 else { break }
-                switch flow.sources[Int(of.source) - 1] {
-                case .address: result = "m\(of.source)"
-                case .symbol(_, let place), .function(_, let place):
-                    if place & SCSource.walked == 0 { result = "m\(of.source)" }
-                }
+            case .metadata, .witness: if of.source != 0 { result = "m\(of.source)" }
             case .address(let address): result = "w\(address)"
             case .word(let at, let index): if uses.graph.isOnce(at) { result = "d\(at) \(index)" }
             case .load(let base, let offset, let at):
@@ -161,12 +160,18 @@ extension SCBuilding {
         guard let origin else { call.conventionReason = "typeNotProven"; return }
 
         // A register whose term has itself a mark holds no `m`.
-        guard site.last.count == 3, site.last[role.register - 1].term == metadata,
-              site.last[role.register - 1].marks[0] == 0 else {
+        guard site.last.count == 3, site.last[role.register - 1].marks[0] == 0 else {
             call.conventionReason = "typeNotPassed"
             return
         }
         let passing = site.last[role.register - 1]
+        // `m` itself, or the same value, such as a second load of one word out of metadata.
+        if passing.term != metadata {
+            guard let wanted, try value(placed(passing.term, passing.from, 0)) == wanted else {
+                call.conventionReason = "typeNotPassed"
+                return
+            }
+        }
 
         var root = metadata
         var offsets: [Int64] = []
