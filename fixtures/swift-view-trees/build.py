@@ -18,7 +18,8 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 JOBS = 3
-PROGRAMS = {"views": "Views", "shelf": "Shelf", "words": "Words", "forms": "Forms", "kept": "Kept", "paths": "Paths"}
+PROGRAMS = {"views": "Views", "shelf": "Shelf", "words": "Words", "forms": "Forms", "kept": "Kept", "paths": "Paths",
+            "slots": "Slots", "stored": "Stored"}
 LEVELS = {"onone": ("arm64", "-Onone"), "o": ("arm64", "-O"), "osize": ("arm64", "-Osize"),
           "arm64e": ("arm64e", "-O")}
 
@@ -58,19 +59,30 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--install", action="store_true")
+    parser.add_argument("--programs", nargs="+", choices=PROGRAMS, default=list(PROGRAMS),
+                        help="build only these; --install then keeps the other records of the manifest")
     arguments = parser.parse_args()
     output = arguments.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    for module in PROGRAMS.values():  # compiled from here, so that no local path is in an image
+    for module in (PROGRAMS[stem] for stem in arguments.programs):  # compiled from here, so that no local path is in an image
         shutil.copyfile(HERE / "sources" / f"{module}.swift", output / f"{module}.swift")
     with ThreadPoolExecutor(JOBS) as pool:
         records = list(pool.map(lambda one: build(*one, output),
-                                [(stem, level) for stem in PROGRAMS for level in LEVELS]))
+                                [(stem, level) for stem in arguments.programs for level in LEVELS]))
     version = run(compiler(), "--version", cwd=output).splitlines()[0]
     if arguments.install:
         for record in records:
             shutil.copyfile(output / f"{record['name']}.macho", HERE / "images" / f"{record['name']}.macho")
-        (HERE / "manifest.json").write_text(json.dumps({"toolchain": version, "images": records}, indent=2) + "\n")
+        manifest = HERE / "manifest.json"
+        made = {record["name"]: record for record in records}
+        if len(arguments.programs) < len(PROGRAMS):
+            before = json.loads(manifest.read_text())
+            if before["toolchain"] != version:
+                raise SystemExit("another compiler than the manifest's: build every program")
+            made = {**{record["name"]: record for record in before["images"]}, **made}
+        order = [f"{stem}-{level}" for stem in PROGRAMS for level in LEVELS]
+        manifest.write_text(json.dumps({"toolchain": version, "images": [made[name] for name in order]},
+                                       indent=2) + "\n")
     print(f"{len(records)} images")
 
 

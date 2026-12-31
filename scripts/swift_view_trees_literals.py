@@ -58,6 +58,8 @@ def restored_registers(flow, number) -> set:
     written, stored, loaded, framed = set(), set(), set(), False
     for index in range(flow.starts[number], flow.ends[number]):
         word, effect = flow.words[index], flow.ops[index][1]
+        if flow.ops[index][0] == D.REFUSED:  # it could write any of them, or the frame
+            return set()
         framed = framed or bool(effect and effect.writes_sp)
         pair = word & 0xFC000000 == 0xA8000000  # STP, LDP of two X registers
         single = word & 0xFFC00000 in (0xF9000000, 0xF9400000) or word & 0xFFA00000 == 0xF8000000
@@ -71,11 +73,26 @@ def restored_registers(flow, number) -> set:
     return stored & loaded & set(range(19, 29)) if framed else set()
 
 
+def refused_below(flow, target) -> bool:
+    """Whether the function at `target`, or one that it ends into by `B`, holds a word of unknown
+    effect."""
+    seen = set()
+    while (number := flow.function.get(target)) is not None and number not in seen:
+        seen.add(number)
+        ops = flow.ops[flow.starts[number]:flow.ends[number]]
+        if any(op[0] == D.REFUSED for op in ops):
+            return True
+        if not ops or ops[-1][0] != D.B:
+            break
+        target = ops[-1][3]
+    return False
+
+
 def lost_registers(flow, target) -> set:
     """Of x19 to x28, what a call of a function of the image does not keep. The compiler's outliner
     makes functions under no calling convention at -Osize: what one writes and does not save is lost,
     and so is what a function writes that such a straight one branches to."""
-    lost, seen = set(), set()
+    lost, seen = set(range(19, 29)) if refused_below(flow, target) else set(), set()
     while (number := flow.function.get(target)) is not None and number not in seen:
         seen.add(number)
         lost.update(flow.summary(number)[0])
@@ -151,8 +168,8 @@ class ConstantFlow(D.Flow):
             state.regs.pop(register, None)
             if value is not None:
                 state.set(register, value)
-        if target is not None and self.short(target) is None:  # a short one has been read through
-            for register in lost_registers(self, target):
+        if target is not None and (self.short(target) is None or refused_below(self, target)):
+            for register in lost_registers(self, target):  # a short one has been read through
                 state.regs.pop(register, None)
         if literal and all(value and value[0] == 'k' for value in literal[:2]):
             # The result is the String: its two words stand for (address, count, isASCII).

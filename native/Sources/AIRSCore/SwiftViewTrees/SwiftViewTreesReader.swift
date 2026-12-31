@@ -20,7 +20,8 @@ public struct SwiftViewTreesReader: Sendable {
             read.resolver.work = SMWork()
             try read.resolver.work.add((1 << 30) - codeWork)
         }
-        try SwiftViewTreeCode.append(to: &result, &read.resolver, rowLimit: rowLimit)
+        try SwiftViewTreeCode.append(to: &result, &read.resolver, rowLimit: rowLimit,
+                                     sources: read.metadata)
         return result
     }
 }

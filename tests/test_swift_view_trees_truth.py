@@ -44,7 +44,8 @@ class ViewTreeTruthTests(unittest.TestCase):
     def test_images_are_those_of_the_manifest(self):
         records = json.loads((HERE / "manifest.json").read_text())["images"]
         self.assertEqual(sorted(r["name"] for r in records),
-                         sorted(f"{stem}-{level}" for stem in ("views", "shelf", "words", "forms", "kept", "paths") for level in LEVELS))
+                         sorted(f"{stem}-{level}" for stem in ("views", "shelf", "words", "forms", "kept", "paths", "slots", "stored")
+                                for level in LEVELS))
         for record in records:
             data = (HERE / "images" / f"{record['name']}.macho").read_bytes()
             self.assertEqual(hashlib.sha256(data).hexdigest(), record["sha256"], record["name"])
@@ -97,6 +98,32 @@ class ViewTreeTruthTests(unittest.TestCase):
             held = views["Forms.Presented"][0]["modifiers"]
             self.assertEqual([(m["name"], [n["name"] for n in m.get("children", [])]) for m in held],
                              [("sheet", ["Image"]), ("toolbar", ["Button"]), ("navigationTitle", [])])
+
+    def test_places_among_neighbours(self):
+        for level in LEVELS:
+            document = truth(f"slots-{level}")
+            groups = {(v["type"].split(".", 1)[1], g["group"]): g for v in document["views"] for g in v["groups"]}
+            spaced = groups["Spaced", "body/0"]["elements"]
+            self.assertEqual([one["name"] for one in spaced], ["Button", "Text", "Spacer", "Button"], level)
+            self.assertEqual(groups["Alone", "body/0"]["count"], 1, level)
+            self.assertEqual([one["kind"] for one in groups["Branched", "body/0"]["elements"]],
+                             ["view", "if", "view"], level)
+            copied = groups["Overwritten", "body/0"]["elements"]
+            self.assertEqual([one["literals"] for one in copied], [["Copied before"], ["Written after"]], level)
+            either = groups["Swapped", "body/0"]["elements"][0]["of"]
+            self.assertEqual([one["literals"] for one in either], [["Left or right"], ["Right or left"]], level)
+            self.assertTrue(groups["Repeated", "body/0/0"]["repeated"], level)
+
+    def test_stored_actions(self):
+        for level in LEVELS:
+            views = {v["type"].split(".", 1)[1]: v for v in truth(f"stored-{level}")["views"]}
+            row = [one.get("action") for one in views["Row"]["groups"][1]["elements"]]
+            self.assertEqual([(a["type"], a["field"]) for a in row[:3]],
+                             [("Stored.Row", "second"), ("Stored.Row", "first"), ("Stored.Command", "perform")], level)
+            self.assertEqual(row[2]["through"], ["command"], level)
+            self.assertEqual(row[4]["form"], "closure", level)
+            maybe = views["Row"]["groups"][2]["elements"][0]["action"]
+            self.assertEqual((maybe["field"], maybe["optional"]), ("maybe", True), level)
 
 
 if __name__ == "__main__":

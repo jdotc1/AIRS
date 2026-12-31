@@ -1,0 +1,3886 @@
+{
+ "model": "swift-view-trees-v2",
+ "image": "slots-osize",
+ "module": "Slots",
+ "app": {
+  "type": "Slots.SlotsApp",
+  "witness": "0x1000040cc",
+  "body": "0x100003f68",
+  "scenes": [
+   {
+    "index": 0,
+    "kind": "WindowGroup",
+    "title": null,
+    "id": null,
+    "closure": "0x10000406c",
+    "modifiers": [],
+    "content": [
+     {
+      "kind": "view",
+      "name": "SlotsHome",
+      "literals": [],
+      "labels": {},
+      "captures": [],
+      "modifiers": [],
+      "type": "SlotsHome",
+      "passes": []
+     }
+    ],
+    "passes": []
+   }
+  ],
+  "dropped": []
+ },
+ "views": [
+  {
+   "type": "Slots.Neighbours",
+   "witness": "0x100001164",
+   "body": "0x100000f30",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100000f40",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "North"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "North"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x10000114c",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "South"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "South"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100001154",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "East"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "East"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x10000115c",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100000f30",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100000f40",
+     "count": 3,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "North"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "North"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x10000114c",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "South"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "South"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001154",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "East"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "East"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x10000115c",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.Spaced",
+   "witness": "0x100001458",
+   "body": "0x10000117c",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x10000118c",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Above"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Above"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100001448",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "Between the two"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "Between the two"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Spacer",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Spacer",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Below"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Below"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100001450",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x10000117c",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x10000118c",
+     "count": 4,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Above"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Above"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001448",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "Between the two"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "Between the two"
+        ]
+       ]
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Spacer",
+       "type": "Spacer"
+      },
+      {
+       "index": 3,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Below"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Below"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001450",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.Branched",
+   "witness": "0x100001870",
+   "body": "0x100001470",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100001480",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Before"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Before"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100001850",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "if",
+       "then": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Then first"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Then first"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x100001858",
+          "forwarder": null,
+          "captures": []
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Then second"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Then second"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x100001860",
+          "forwarder": null,
+          "captures": []
+         }
+        }
+       ],
+       "else": [
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [
+          "Otherwise"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Text",
+         "passes": [
+          [
+           "Text",
+           "",
+           "Otherwise"
+          ]
+         ]
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "After"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "After"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100001868",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100001470",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100001480",
+     "count": 3,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Before"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Before"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001850",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "if"
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "After"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "After"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001868",
+        "forwarder": null
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/1/then",
+     "function": "0x100001480",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Then first"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Then first"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001858",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Then second"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Then second"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001860",
+        "forwarder": null
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/1/else",
+     "function": "0x100001480",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "Otherwise"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "Otherwise"
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.TwoTuples",
+   "witness": "0x100001b48",
+   "body": "0x10000188c",
+   "literals": [
+    "Upper left",
+    "Upper right",
+    "Upper left",
+    "Upper right",
+    "Lower left",
+    "Lower right",
+    "Lower left",
+    "Lower right"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100001a48",
+     "children": [
+      {
+       "kind": "view",
+       "name": "TupleView",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "TupleView",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Upper left"
+        ],
+        [
+         "Button",
+         "",
+         "Upper right"
+        ]
+       ],
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Upper left"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Upper left"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x100001a28",
+          "forwarder": null,
+          "captures": []
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Upper right"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Upper right"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x100001a30",
+          "forwarder": null,
+          "captures": []
+         }
+        }
+       ],
+       "local": true
+      },
+      {
+       "kind": "view",
+       "name": "TupleView",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "TupleView",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Lower left"
+        ],
+        [
+         "Button",
+         "",
+         "Lower right"
+        ]
+       ],
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Lower left"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Lower left"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x100001a38",
+          "forwarder": null,
+          "captures": []
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Lower right"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Lower right"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x100001a40",
+          "forwarder": null,
+          "captures": []
+         }
+        }
+       ],
+       "local": true
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x10000188c",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100001a48",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "TupleView",
+       "type": "TupleView",
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "Upper left"
+        ],
+        [
+         "Button",
+         "",
+         "Upper right"
+        ]
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "TupleView",
+       "type": "TupleView",
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "Lower left"
+        ],
+        [
+         "Button",
+         "",
+         "Lower right"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": "0x10000188c",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Upper left"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Upper left"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001a28",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Upper right"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Upper right"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001a30",
+        "forwarder": null
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/1",
+     "function": "0x10000188c",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Lower left"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Lower left"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001a38",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Lower right"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Lower right"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001a40",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.UsedTwice",
+   "witness": "0x100001e7c",
+   "body": "0x100001b4c",
+   "literals": [
+    "Used twice",
+    "Used twice",
+    "Beside it",
+    "Beside it"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100001c34",
+     "children": [
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": "0x100001d8c",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Used twice"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Used twice"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x100001c24",
+          "forwarder": null,
+          "captures": []
+         },
+         "local": true
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Beside it"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Beside it"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x100001c2c",
+          "forwarder": null,
+          "captures": []
+         },
+         "local": true
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": null,
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Beside it"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Beside it"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x100001c2c",
+          "forwarder": null,
+          "captures": []
+         },
+         "local": true
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Used twice"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Used twice"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x100001c24",
+          "forwarder": null,
+          "captures": []
+         },
+         "local": true
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100001b4c",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100001c34",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": "0x100001d8c",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Used twice"
+       ],
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "Used twice"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001c24",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Beside it"
+       ],
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "Beside it"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001c2c",
+        "forwarder": null
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/1",
+     "function": null,
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Beside it"
+       ],
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "Beside it"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001c2c",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Used twice"
+       ],
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "Used twice"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100001c24",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.ThrownAway",
+   "witness": "0x100002078",
+   "body": "0x100001e80",
+   "literals": [
+    "Thrown away"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100001f18",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Shown first"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Shown first"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100002068",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Shown second"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Shown second"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100002070",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ],
+   "discarded": [
+    {
+     "kind": "view",
+     "name": "Button",
+     "literals": [
+      "Thrown away"
+     ],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Button",
+     "passes": [
+      [
+       "Button",
+       "",
+       "Thrown away"
+      ]
+     ],
+     "action": {
+      "captured": [],
+      "form": "closure",
+      "address": "0x100001f10",
+      "forwarder": null,
+      "captures": []
+     }
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100001e80",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100001f18",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Shown first"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Shown first"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002068",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Shown second"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Shown second"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002070",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.Swapped",
+   "witness": "0x1000022b8",
+   "body": "0x10000207c",
+   "literals": [
+    "Left or right",
+    "Left or right",
+    "Right or left",
+    "Right or left"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x1000021b4",
+     "children": [
+      {
+       "kind": "either",
+       "local": true,
+       "of": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Left or right"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Left or right"
+          ]
+         ],
+         "action": {
+          "form": "closure",
+          "address": "0x1000021a4",
+          "forwarder": null
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Right or left"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Right or left"
+          ]
+         ],
+         "action": {
+          "form": "closure",
+          "address": "0x1000021ac",
+          "forwarder": null
+         }
+        }
+       ]
+      },
+      {
+       "kind": "either",
+       "local": true,
+       "of": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Right or left"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Right or left"
+          ]
+         ],
+         "action": {
+          "form": "closure",
+          "address": "0x1000021ac",
+          "forwarder": null
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Left or right"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Left or right"
+          ]
+         ],
+         "action": {
+          "form": "closure",
+          "address": "0x1000021a4",
+          "forwarder": null
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x10000207c",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x1000021b4",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "either",
+       "local": true,
+       "of": [
+        {
+         "name": "Button",
+         "literals": [
+          "Left or right"
+         ],
+         "action": {
+          "form": "closure",
+          "address": "0x1000021a4",
+          "forwarder": null
+         }
+        },
+        {
+         "name": "Button",
+         "literals": [
+          "Right or left"
+         ],
+         "action": {
+          "form": "closure",
+          "address": "0x1000021ac",
+          "forwarder": null
+         }
+        }
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "either",
+       "local": true,
+       "of": [
+        {
+         "name": "Button",
+         "literals": [
+          "Right or left"
+         ],
+         "action": {
+          "form": "closure",
+          "address": "0x1000021ac",
+          "forwarder": null
+         }
+        },
+        {
+         "name": "Button",
+         "literals": [
+          "Left or right"
+         ],
+         "action": {
+          "form": "closure",
+          "address": "0x1000021a4",
+          "forwarder": null
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.Overwritten",
+   "witness": "0x1000023e8",
+   "body": "0x1000022c0",
+   "literals": [
+    "Copied before",
+    "Copied before",
+    "Written after"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x1000021b4",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Copied before"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Copied before"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x1000023d8",
+        "forwarder": null,
+        "captures": []
+       },
+       "local": true
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Written after"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Written after"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x1000023e0",
+        "forwarder": null,
+        "captures": []
+       },
+       "local": true
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x1000022c0",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x1000021b4",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Copied before"
+       ],
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "Copied before"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x1000023d8",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Written after"
+       ],
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "Written after"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x1000023e0",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.Repeated",
+   "witness": "0x1000029d8",
+   "body": "0x1000023ec",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100002434",
+     "children": [
+      {
+       "kind": "view",
+       "name": "ForEach",
+       "literals": [
+        "0"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "ForEach",
+       "passes": [],
+       "closure": "0x10000263c",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Each item"
+         ],
+         "labels": {},
+         "captures": [
+          "index"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Each item"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "index",
+            "type": "Int"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x1000053ac",
+          "captures": [
+           "index"
+          ]
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [
+          "Under each item"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Text",
+         "passes": [
+          [
+           "Text",
+           "",
+           "Under each item"
+          ]
+         ]
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Past the items"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Past the items"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x1000029d0",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x1000023ec",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100002434",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "ForEach",
+       "type": "ForEach",
+       "literals": [
+        "0"
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Past the items"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Past the items"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x1000029d0",
+        "forwarder": null
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": "0x10000263c",
+     "count": 2,
+     "repeated": true,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Each item"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Each item"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x1000053ac"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "Under each item"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "Under each item"
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.Twice",
+   "witness": "0x100002bc8",
+   "body": "0x1000029e0",
+   "parameters": [
+    "Content"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100002a6c",
+     "children": [
+      {
+       "kind": "call",
+       "name": "content",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Content"
+      },
+      {
+       "kind": "call",
+       "name": "content",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Content"
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x1000029e0",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100002a6c",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "call",
+       "name": "content",
+       "type": "Content"
+      },
+      {
+       "index": 1,
+       "kind": "call",
+       "name": "content",
+       "type": "Content"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.Doubled",
+   "witness": "0x100002d2c",
+   "body": "0x100002bd8",
+   "content": [
+    {
+     "kind": "view",
+     "name": "Twice",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Twice",
+     "generics": [
+      "TupleContent"
+     ],
+     "passes": [],
+     "closure": "0x100002be8",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Shown twice"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Shown twice"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100002d24",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "Twice as well"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "Twice as well"
+        ]
+       ]
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100002bd8",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Twice",
+       "type": "Twice"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100002be8",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Shown twice"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Shown twice"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002d24",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "Twice as well"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "Twice as well"
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.Alone",
+   "witness": "0x100002da0",
+   "body": "0x100002d30",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": null,
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "On its own"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "On its own"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100002d98",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100002d30",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "On its own"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "On its own"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002d98",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.Bare",
+   "witness": "0x100002dfc",
+   "body": "0x100002da4",
+   "content": [
+    {
+     "kind": "view",
+     "name": "Button",
+     "literals": [
+      "The whole body"
+     ],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Button",
+     "passes": [
+      [
+       "Button",
+       "",
+       "The whole body"
+      ]
+     ],
+     "action": {
+      "captured": [],
+      "form": "closure",
+      "address": "0x100002df4",
+      "forwarder": null,
+      "captures": []
+     }
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100002da4",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "The whole body"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "The whole body"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002df4",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.SamePlaceTwice",
+   "witness": "0x100002f8c",
+   "body": "0x100002e00",
+   "literals": [
+    "In two places",
+    "In two places"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "HStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "HStack",
+     "passes": [],
+     "closure": "0x100002ea0",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "In two places"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "In two places"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100002e98",
+        "forwarder": null,
+        "captures": []
+       },
+       "local": true
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "In two places"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "In two places"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100002e98",
+        "forwarder": null,
+        "captures": []
+       },
+       "local": true
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100002e00",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100002ea0",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "In two places"
+       ],
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "In two places"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002e98",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "In two places"
+       ],
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "In two places"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002e98",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.TwinRows",
+   "witness": "0x1000032ac",
+   "body": "0x100002f90",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100002fa8",
+     "children": [
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": "0x100003130",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Row one, left"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Row one, left"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x100003120",
+          "forwarder": null,
+          "captures": []
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Row one, right"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Row one, right"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x100003128",
+          "forwarder": null,
+          "captures": []
+         }
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": null,
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Row two, left"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Row two, left"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x10000329c",
+          "forwarder": null,
+          "captures": []
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Row two, right"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Row two, right"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x1000032a4",
+          "forwarder": null,
+          "captures": []
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100002f90",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100002fa8",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": "0x100003130",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Row one, left"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Row one, left"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100003120",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Row one, right"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Row one, right"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100003128",
+        "forwarder": null
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/1",
+     "function": null,
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Row two, left"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Row two, left"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x10000329c",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Row two, right"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Row two, right"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x1000032a4",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.Shortcuts",
+   "witness": "0x1000036ac",
+   "body": "0x1000032cc",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100003334",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "With a shortcut"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [
+        {
+         "name": "keyboardShortcut",
+         "literals": [
+          "a"
+         ]
+        }
+       ],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "With a shortcut"
+        ],
+        [
+         "keyboardShortcut",
+         "",
+         "a"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x10000369c",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "May be disabled"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [
+        {
+         "name": "disabled",
+         "literals": []
+        }
+       ],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "May be disabled"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x1000036a4",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x1000032cc",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100003334",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "With a shortcut"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "With a shortcut"
+        ],
+        [
+         "keyboardShortcut",
+         "",
+         "a"
+        ]
+       ],
+       "modifiers": [
+        "keyboardShortcut"
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x10000369c",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "May be disabled"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "May be disabled"
+        ]
+       ],
+       "modifiers": [
+        "disabled"
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x1000036a4",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.Handed",
+   "witness": "0x1000038f8",
+   "body": "0x100003718",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100003774",
+     "children": [
+      {
+       "kind": "call",
+       "name": "handed",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Handed on"
+        ]
+       ],
+       "handed": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Handed on"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Handed on"
+          ]
+         ],
+         "action": {
+          "captured": [],
+          "form": "closure",
+          "address": "0x1000038e8",
+          "forwarder": null,
+          "captures": []
+         }
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Not handed on"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Not handed on"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x1000038f0",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100003718",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100003774",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "call",
+       "name": "handed",
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Handed on"
+        ]
+       ],
+       "handed": [
+        {
+         "name": "Button",
+         "literals": [
+          "Handed on"
+         ],
+         "action": "0x1000038e8"
+        }
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Not handed on"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Not handed on"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x1000038f0",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.TextRow",
+   "witness": "0x100003a80",
+   "body": "0x100003910",
+   "content": [
+    {
+     "kind": "view",
+     "name": "HStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "HStack",
+     "passes": [],
+     "closure": null,
+     "children": [
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "Plain text"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "Plain text"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Spacer",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Spacer",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "Bold text"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [
+        {
+         "name": "bold",
+         "literals": []
+        }
+       ],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "Bold text"
+        ]
+       ]
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100003910",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": null,
+     "count": 3,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "Plain text"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "Plain text"
+        ]
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Spacer",
+       "type": "Spacer"
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "Bold text"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "Bold text"
+        ]
+       ],
+       "modifiers": [
+        "bold"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.DecoyLabel",
+   "witness": "0x100003b58",
+   "body": "0x100003a84",
+   "content": [
+    {
+     "kind": "view",
+     "name": "title",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [
+      {
+       "name": "accessibilityLabel",
+       "literals": [
+        "decoy label"
+       ]
+      }
+     ],
+     "type": "Text",
+     "passes": [
+      [
+       "Text",
+       "",
+       "decoy label"
+      ]
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100003a84",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "title",
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "decoy label"
+        ]
+       ],
+       "modifiers": [
+        "accessibilityLabel"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.DecoyBranch",
+   "witness": "0x100003ce8",
+   "body": "0x100003b68",
+   "content": [
+    {
+     "kind": "if",
+     "then": [
+      {
+       "kind": "view",
+       "name": "given",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text"
+      }
+     ],
+     "else": [
+      {
+       "kind": "view",
+       "name": "Divider",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [
+        {
+         "name": "accessibilityLabel",
+         "literals": [
+          "on the divider"
+         ]
+        }
+       ],
+       "type": "Divider",
+       "passes": [
+        [
+         "Text",
+         "",
+         "on the divider"
+        ]
+       ]
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100003b68",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "if"
+      }
+     ]
+    },
+    {
+     "group": "body/0/then",
+     "function": "0x100003b68",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "given",
+       "type": "Text"
+      }
+     ]
+    },
+    {
+     "group": "body/0/else",
+     "function": "0x100003b68",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Divider",
+       "type": "Divider",
+       "passes": [
+        [
+         "Text",
+         "",
+         "on the divider"
+        ]
+       ],
+       "modifiers": [
+        "accessibilityLabel"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.UnseenMaker",
+   "witness": "0x100003d60",
+   "body": "0x100003cec",
+   "literals": [
+    "made and dropped"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "opaque_value_expr",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [
+      {
+       "name": "make",
+       "literals": []
+      }
+     ],
+     "type": "Maker"
+    }
+   ],
+   "discarded": [
+    {
+     "kind": "view",
+     "name": "Text",
+     "literals": [
+      "made and dropped"
+     ],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Text",
+     "passes": [
+      [
+       "Text",
+       "",
+       "made and dropped"
+      ]
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100003cec",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "opaque_value_expr",
+       "type": "Maker",
+       "modifiers": [
+        "make"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Slots.SlotsHome",
+   "witness": "0x100003f64",
+   "body": "0x100003d7c",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": null,
+     "children": [
+      {
+       "kind": "view",
+       "name": "Neighbours",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Neighbours",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Spaced",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Spaced",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Branched",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Branched",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "TwoTuples",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "TwoTuples",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "UsedTwice",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "UsedTwice",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "ThrownAway",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "ThrownAway",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Swapped",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Swapped",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Overwritten",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Overwritten",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Repeated",
+       "literals": [
+        "3"
+       ],
+       "labels": {
+        "count": "3"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "Repeated",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Doubled",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Doubled",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Alone",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Alone",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Bare",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Bare",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "SamePlaceTwice",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "SamePlaceTwice",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "TwinRows",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "TwinRows",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Shortcuts",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Shortcuts",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Handed",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Handed",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "TextRow",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "TextRow",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "DecoyLabel",
+       "literals": [
+        "shown title"
+       ],
+       "labels": {
+        "title": "shown title"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "DecoyLabel",
+       "passes": [
+        [
+         "Text",
+         "verbatim",
+         "shown title"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "DecoyBranch",
+       "literals": [
+        "given text"
+       ],
+       "labels": {
+        "given": "given text"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "DecoyBranch",
+       "passes": [
+        [
+         "Text",
+         "verbatim",
+         "given text"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "UnseenMaker",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "UnseenMaker",
+       "passes": []
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100003d7c",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": null,
+     "count": 20,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Neighbours",
+       "type": "Neighbours"
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Spaced",
+       "type": "Spaced"
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Branched",
+       "type": "Branched"
+      },
+      {
+       "index": 3,
+       "kind": "view",
+       "name": "TwoTuples",
+       "type": "TwoTuples"
+      },
+      {
+       "index": 4,
+       "kind": "view",
+       "name": "UsedTwice",
+       "type": "UsedTwice"
+      },
+      {
+       "index": 5,
+       "kind": "view",
+       "name": "ThrownAway",
+       "type": "ThrownAway"
+      },
+      {
+       "index": 6,
+       "kind": "view",
+       "name": "Swapped",
+       "type": "Swapped"
+      },
+      {
+       "index": 7,
+       "kind": "view",
+       "name": "Overwritten",
+       "type": "Overwritten"
+      },
+      {
+       "index": 8,
+       "kind": "view",
+       "name": "Repeated",
+       "type": "Repeated",
+       "literals": [
+        "3"
+       ]
+      },
+      {
+       "index": 9,
+       "kind": "view",
+       "name": "Doubled",
+       "type": "Doubled"
+      },
+      {
+       "index": 10,
+       "kind": "view",
+       "name": "Alone",
+       "type": "Alone"
+      },
+      {
+       "index": 11,
+       "kind": "view",
+       "name": "Bare",
+       "type": "Bare"
+      },
+      {
+       "index": 12,
+       "kind": "view",
+       "name": "SamePlaceTwice",
+       "type": "SamePlaceTwice"
+      },
+      {
+       "index": 13,
+       "kind": "view",
+       "name": "TwinRows",
+       "type": "TwinRows"
+      },
+      {
+       "index": 14,
+       "kind": "view",
+       "name": "Shortcuts",
+       "type": "Shortcuts"
+      },
+      {
+       "index": 15,
+       "kind": "view",
+       "name": "Handed",
+       "type": "Handed"
+      },
+      {
+       "index": 16,
+       "kind": "view",
+       "name": "TextRow",
+       "type": "TextRow"
+      },
+      {
+       "index": 17,
+       "kind": "view",
+       "name": "DecoyLabel",
+       "type": "DecoyLabel",
+       "literals": [
+        "shown title"
+       ],
+       "passes": [
+        [
+         "Text",
+         "verbatim",
+         "shown title"
+        ]
+       ]
+      },
+      {
+       "index": 18,
+       "kind": "view",
+       "name": "DecoyBranch",
+       "type": "DecoyBranch",
+       "literals": [
+        "given text"
+       ],
+       "passes": [
+        [
+         "Text",
+         "verbatim",
+         "given text"
+        ]
+       ]
+      },
+      {
+       "index": 19,
+       "kind": "view",
+       "name": "UnseenMaker",
+       "type": "UnseenMaker"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "unplaced": [
+  [
+   "Text",
+   "verbatim",
+   "from the maker"
+  ]
+ ]
+}

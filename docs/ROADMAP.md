@@ -377,7 +377,8 @@ conformances. It gives no verdict, is not a profile, and changes no audit result
 
 7. Started: SwiftUI view trees. One `airs.swift-view-trees` document says which types stand
    where in the static type of each `body`, with the actions and scene closures that code
-   proves ([contract](swift/SWIFT_VIEW_TREES_CONTRACT.md), [command](ENTITLEMENT_CLI.md)).
+   proves ([contract](swift/SWIFT_VIEW_TREES_CONTRACT.md), [command](ENTITLEMENT_CLI.md)). Version 2
+   adds the places of shared tails, the stored property of an action and the slot of a result.
    It is the types' tree, not the screen.
 
 Items 3, 5, 6 and 7 are document kinds of their own, each with its own contract, owned fixtures

@@ -91,7 +91,8 @@ airs-entitlements swift-slot-calls --input Example.app --arch arm64e --lines --o
 `swift-view-trees` reads which types stand where in the static type of each SwiftUI `body` of one
 ARM64 slice: the scenes of the app, the views of each body, their modifiers, and the branches of a
 condition. From the code of those bodies it adds the actions of buttons and the content closures of
-scenes where it can prove them. It prints one canonical `airs.swift-view-trees` JSON document
+scenes where it can prove them. An action that has no function can state the stored property that it
+is read from, and an action or closure can state where its result stands in the tree. It prints one canonical `airs.swift-view-trees` JSON document
 ([reader contract](swift/SWIFT_VIEW_TREES_CONTRACT.md)). It reads the input the way `swift-metadata`
 does and refuses the same destinations; it has no `--lines`.
 

@@ -5,6 +5,7 @@ is missing, and is counted apart. Contract: docs/swift/SWIFT_VIEW_TREES_CONTRACT
 """
 from __future__ import annotations
 
+from collections import Counter
 import json
 from pathlib import Path
 import re
@@ -24,7 +25,10 @@ NAMES = [f"{stem}-{level}" for stem in ("views", "shelf", "words", "forms", "pat
 # The type that stands in a `Body` for a modifier of the sources.
 MODIFIERS = {"_PaddingLayout": {"padding"}, "_BackgroundStyleModifier": {"background"},
              "_BackgroundModifier": {"background"}, "_FrameLayout": {"frame"}, "_OpacityEffect": {"opacity"},
-             "_OverlayModifier": {"border", "overlay"}, "_AppearanceActionModifier": {"onAppear", "onDisappear"}}
+             "_OverlayModifier": {"border", "overlay"}, "_AppearanceActionModifier": {"onAppear", "onDisappear"},
+             "_EnvironmentKeyTransformModifier": {"disabled"}, "AccessibilityAttachmentModifier": {"accessibilityLabel"}}
+# A node that the truth names by the expression that reads or computes the value: its initializer is not here.
+VALUES = {"opaque_value_expr", "subscript"}
 # Children that an initializer of the sources makes without their being written.
 IMPLIED = {("Button", "label"), ("Toggle", "label"), ("Label", "label"), ("Label", "icon")}
 
@@ -32,7 +36,7 @@ IMPLIED = {("Button", "label"), ("Toggle", "label"), ("Label", "label"), ("Label
 # (right, not checked) of the `literal` rows of each build, at -Onone, -O, -Osize and arm64e.
 COUNTS = {"views": [(10, 1), (10, 1), (9, 2), (9, 2)], "shelf": [(7, 0), (10, 0), (10, 0), (6, 4)],
           "words": [(9, 0), (8, 0), (8, 0), (8, 0)], "forms": [(15, 2), (18, 2), (13, 1), (13, 7)],
-          "paths": [(6, 4), (7, 3), (4, 3), (5, 5)],
+          "paths": [(6, 4), (7, 3), (5, 2), (5, 5)],
           "kept": [(3, 0), (11, 0), (1, 0), (0, 11)]}
 
 
@@ -88,6 +92,13 @@ class Compared:
                    for child in self.children.get(row["id"], []))
 
     def sequence(self, rows: list[dict], nodes: list[dict], where: str) -> None:
+        i = 0
+        nodes = list(nodes)
+        while i < min(len(rows), len(nodes)):  # a tuple that the source writes: its elements stand in its place
+            if nodes[i].get("name") == "TupleView" and base(rows[i]["type"]) not in ("TupleView", "TupleContent"):
+                nodes[i:i + 1] = nodes[i].get("children", [])
+            else:
+                i += 1
         for i, row in enumerate(rows):
             if i < len(nodes):
                 self.node(row, nodes[i], f"{where}/{i}")
@@ -97,6 +108,16 @@ class Compared:
 
     def node(self, row: dict, node: dict, where: str) -> None:
         kind = node["kind"]
+        if kind == "either":  # one of two values that the body swaps or assigns
+            for one in node["of"]:
+                trial = Compared({"rows": []})
+                trial.children, trial.parameters = self.children, self.parameters
+                trial.node(row, one, where)
+                if not trial.wrong:
+                    self.missing.extend(trial.missing)
+                    return
+            self.wrong.append(f"{where}: {row['kind']} {row['type']} stands for neither value")
+            return
         if kind in ("if", "switch"):
             if row["kind"] != "choice":
                 self.wrong.append(f"{where}: {row['kind']} {row['type']} stands for a condition")
@@ -115,6 +136,8 @@ class Compared:
                     self.sequence([case], expected, f"{where}/case{i}")
             return
         name = node["name"]
+        if name in VALUES:
+            kind = "call"
         types = {name, node.get("type")}
         if node.get("type") in self.parameters:  # a generic parameter of the view
             types.add(self.parameters[node["type"]])
@@ -181,7 +204,13 @@ def root_of(rows: list[dict], row: dict) -> str:
 
 def contents(truth: dict) -> dict:
     """The part of the truth that each root owns, by the root's type."""
-    return {**{v["type"]: v["content"] for v in truth["views"]}, truth["app"]["type"]: truth["app"]}
+    every = {v["type"]: v["content"] for v in truth["views"]}
+    # A call that a body throws away or makes in a loop stands in no block, and its row is right (§8).
+    for view in truth["views"]:
+        apart = view.get("discarded", []) + view.get("looped", [])
+        if apart:
+            every[view["type"]] = [*view["content"], *apart]
+    return {**every, truth["app"]["type"]: truth["app"]}
 
 
 def merged_away(part) -> bool:
@@ -194,7 +223,7 @@ def symbols(name: str) -> dict:
     return json.loads((FIXTURES / "truth" / "symbols" / f"{name}.json").read_text())
 
 
-def compare_literals(name: str) -> dict:
+def compare_literals(name: str, document: dict | None = None) -> dict:
     """§8.5 and §8.6: `literal` rows as right, not checked or wrong.
 
     A title or an id is right when the call that makes its parent row has that text in the truth, and not
@@ -202,7 +231,7 @@ def compare_literals(name: str) -> dict:
     `judge` of the literal reader's tests: not checked for a function or a callee that the truth cannot name,
     and for a text that only a helper is given. Such a text must still stand in the sources of its root or in
     a helper's call."""
-    document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
+    document = document or V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
     truth = json.loads((FIXTURES / "truth" / f"{name}.json").read_text())
     helpers = {text for _, _, text in truth["unplaced"]}
     of = {v["type"]: strings(v) for v in truth["views"]}
@@ -235,18 +264,21 @@ def compare_literals(name: str) -> dict:
             if not given and merged_away(own) and titles(truth):  # its function is another button's
                 result["not checked"] += 1
                 continue
-        if given == [row["value"]]:
+        if set(given) == {row["value"]}:  # one value may stand in two places, with one function
             result["right"] += 1
         else:
             result["wrong"].append((parent["kind"], row["role"], row["value"], given))
     stated.sort(key=lambda pair: pair[0][:2])
-    roots = {row: root for row, root in stated}
-    for verdict, rows in LITERALS.judge([row for row, _ in stated], LITERALS.expected(truth)).items():
+    roots: dict = {}  # a call of a function that two roots reach is judged once and counted under each
+    for row, root in stated:
+        roots.setdefault(row, []).append(root)
+    for verdict, rows in LITERALS.judge(list(roots), LITERALS.expected(truth)).items():
         for row in rows:
-            if verdict == "wrong" or row[4] not in of.get(roots[row], set()) | helpers:
-                result["wrong"].append((roots[row], row[2], row[4]))
-            else:
-                result[verdict] += 1
+            for root in roots[row]:
+                if verdict == "wrong" or row[4] not in of.get(root, set()) | helpers:
+                    result["wrong"].append((root, row[2], row[4]))
+                else:
+                    result[verdict] += 1
     return result
 
 
@@ -264,9 +296,21 @@ def compare_code(name: str, document: dict | None = None) -> dict:
     scenes = [s["closure"] for s in built if s.get("closure")]
     forwarders = [s["forwarder"] for s in built if s.get("forwarder")]
     result = {"wrong": [], "actions": len(buttons(truth)), "found": 0, "address": 0, "forwarder": 0,
-              "captures": 0, "values": 0, "not checked": 0, "scenes": len(built), "closures": 0}
+              "captures": 0, "values": 0, "not checked": 0, "scenes": len(built), "closures": 0, "source": 0}
     metadata = None
     for row in document["rows"]:
+        if "source" in row:  # §8.9: a stored action that a button of this root reads, by its title if it has one
+            root = root_of(document["rows"], row)
+            titles = {one["value"] for one in document["rows"]
+                      if one.get("parent") == row["id"] and one["kind"] == "literal"}
+            read = [b["action"] for b in buttons(content.get(root, []))
+                    if not titles or titles & set(b.get("literals", [])[:1])]
+            said = row["source"]
+            if any(a.get("form") == "stored" and (a["type"], a["field"], bool(a.get("optional")))
+                   == (said["type"], said["field"], said["optional"]) for a in read):
+                result["source"] += 1
+            else:
+                result["wrong"].append(f"source {said['type']}.{said['field']} under {root}")
         if row["kind"] not in ("action", "closure") or "function" not in row:
             continue
         if row["function"] not in named:
@@ -363,6 +407,76 @@ def compare(name: str) -> Compared:
         compared.sequence(compared.under(row, "body"), view["content"], row["type"])
     compared.missing.extend(f"body {name}" for name in sorted(set(views) - seen))
     return compared
+
+
+# The images of version 2, at -Onone, -O, -Osize and arm64e: the actions of the source found and all of them, the rows
+# with a right `source`, the reasons for the others, and (right, not checked) of the `literal` rows.
+VERSION_2 = {
+    "slots-onone": (36, 81, 0, {"notProven": 2}, (37, 1)),
+    "slots-o": (32, 81, 0, {"notProven": 2}, (40, 1)),
+    "slots-osize": (32, 81, 0, {"notProven": 2}, (8, 2)),
+    "slots-arm64e": (0, 81, 0, {"notProven": 35}, (9, 32)),
+    "stored-onone": (10, 45, 0, {"notProven": 15}, (18, 3)),
+    "stored-o": (10, 45, 6, {"notProven": 7}, (12, 12)),
+    "stored-osize": (10, 45, 6, {"notProven": 7}, (12, 2)),
+    "stored-arm64e": (0, 45, 5, {"notProven": 18, "notAFunctionField": 1}, (3, 21)),
+}
+# Images in which two rows that a tail reaches differ in this key.
+PLACED_SOURCE, PLACED_FUNCTION = ("stored-osize", "source", True), ("stored-osize", "function", True)
+
+
+class VersionTwoTests(unittest.TestCase):
+    def test_no_row_of_the_new_images_is_wrong(self):
+        for name in VERSION_2:
+            document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
+            self.assertEqual(document["declined"], [], name)
+            self.assertEqual(compare(name).wrong, [], name)
+            code, literals = compare_code(name, document), compare_literals(name, document=document)
+            self.assertEqual((code["wrong"], literals["wrong"]), ([], []), name)
+            unknown = Counter(row["sourceUnknown"] for row in document["rows"] if "sourceUnknown" in row)
+            self.assertEqual((code["found"], code["actions"], code["source"], dict(unknown),
+                              (literals["right"], literals["not checked"])), VERSION_2[name], name)
+
+    def twisted(self, name: str, key: str, placed: bool):
+        """The document of an image, and two action rows with different `key`; if `placed`, of rows
+        that a tail reaches."""
+        data = (FIXTURES / "images" / f"{name}.macho").read_bytes()
+        document = V.read_image(data)
+        rows = [row for row in document["rows"] if row["kind"] == "action" and key in row
+                and (not placed or any(one.startswith("through:") for one in row["evidence"]))]
+        other = next(row for row in rows if row[key] != rows[0][key])
+        return document, rows[0], other
+
+    def test_a_source_of_another_property_is_wrong(self):
+        for twist in ({"field": "nothing"}, {"type": "Stored.Other"}, {"optional": True}):
+            with self.subTest(**twist):
+                document, row, _ = self.twisted("stored-o", "source", False)
+                row["source"] = {**row["source"], "optional": False, **twist}
+                self.assertNotEqual(compare_code("stored-o", document)["wrong"], [])
+
+    def test_the_values_of_two_places_exchanged_are_wrong(self):
+        for name, key, placed in (PLACED_SOURCE, PLACED_FUNCTION):
+            with self.subTest(name=name, key=key):
+                document, row, other = self.twisted(name, key, placed)
+                row[key], other[key] = other[key], row[key]
+                wrong = (compare_code(name, document)["wrong"]
+                         + compare_literals(name, document=document)["wrong"])
+                self.assertNotEqual(wrong, [])
+
+
+class UnknownWordTests(unittest.TestCase):
+    def test_no_key_is_followed_across_a_word_of_unknown_effect(self):
+        data = (FIXTURES / "images" / "stored-o.macho").read_bytes()
+
+        def tied(image):
+            return [row["value"] for row in V.read_image(bytes(image))["rows"]
+                    if row["kind"] == "literal" and "call:0x10000114c" in row["evidence"]]
+
+        self.assertEqual(tied(data), ["Uses first"])
+        for word in (0xF820058A, 0x69002D8A, 0xD50B742C):  # LDRAA, STGP, DC ZVA
+            made = bytearray(data)
+            made[0x1128:0x112C] = word.to_bytes(4, "little")  # over the retain between the two calls
+            self.assertEqual(tied(made), [], hex(word))
 
 
 class ViewTreeReaderTests(unittest.TestCase):
