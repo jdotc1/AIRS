@@ -44,7 +44,7 @@ A record has `address`, `branch` (the mnemonic), `function`, `start`,
   parameter or associated type and for metadata that is known only at run time.
 - `genericArgument` with `offset` is set on a `valueWitness` or
   `protocolWitness` record whose pointer is loaded from the metadata of the
-  enclosing type at that offset, 16 or more. No scorer reads it yet.
+  enclosing type at that offset, 16 or more. A row with that basis is wrong without it.
 - Without: `kind` is `functionValue`, `cFunctionPointer`, `coroutineResume`,
   `asyncReturn`, `asyncDirect` (the async record of a named function) or
   `stackProbe`.
@@ -126,19 +126,20 @@ class on itself, calls that arm64e signs, and tables that the code names.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 12 | 0 | 26 | 0 | 6 | 0 | 0 |
 | onone | protocolWitness | 2 | 0 | 19 | 0 | 1 | 0 | 0 |
-| onone | valueWitness | 0 | 0 | 89 | 0 | 0 | 0 | 0 |
+| onone | valueWitness | 47 | 0 | 42 | 0 | 0 | 0 | 0 |
 | o | class | 4 | 0 | 19 | 0 | 3 | 0 | 0 |
 | o | protocolWitness | 1 | 0 | 16 | 0 | 0 | 0 | 0 |
-| o | valueWitness | 1 | 0 | 69 | 0 | 0 | 0 | 0 |
+| o | valueWitness | 38 | 0 | 32 | 0 | 0 | 0 | 0 |
 | osize | class | 4 | 0 | 13 | 0 | 3 | 0 | 0 |
 | osize | protocolWitness | 1 | 0 | 11 | 0 | 0 | 0 | 0 |
-| osize | valueWitness | 1 | 0 | 25 | 0 | 0 | 0 | 0 |
+| osize | valueWitness | 4 | 0 | 22 | 0 | 0 | 0 | 0 |
+| osize | jumpTable | 1 | 0 | 15 | 0 | 0 | 0 | 0 |
 | arm64e | class | 15 | 0 | 7 | 0 | 3 | 0 | 1 |
 | arm64e | protocolWitness | 1 | 0 | 17 | 0 | 0 | 0 | 0 |
 | arm64e | valueWitness | 16 | 0 | 5 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 38 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 26 | 0 | 0 | 0 | 0 |
-| library | valueWitness | 1 | 0 | 21 | 0 | 0 | 0 | 0 |
+| library | valueWitness | 7 | 0 | 15 | 0 | 0 | 0 | 0 |
 
 ## Hand-made cases
 

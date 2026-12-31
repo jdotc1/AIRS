@@ -746,8 +746,8 @@ def document(rows, outside=1):
                 counts[key][call[key]] = counts[key].get(call[key], 0) + 1
         if "closed" in call:
             counts["closed" if call["closed"] else "open"] += 1
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v1",
-            "flowModel": "swift-slot-flow-v1", "slotModel": "swift-dispatch-slots-v2",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v2",
+            "flowModel": "swift-slot-flow-v2", "slotModel": "swift-dispatch-slots-v2",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
 
@@ -815,7 +815,7 @@ def build_cases():
     for number, (form, word, keys) in enumerate((
             ("br", br(19), {}), ("braa", braa(19, 23), {"discriminator": 0x1234}),
             ("brab", brab(19, 23), {"discriminator": 0x1234}), ("braaz", braaz(19), {}), ("brabz", brabz(19), {}))):
-        forms += [cbz(1, f"next{number}"), site(word, form, untyped("kept", **keys))]
+        forms += [cbz(1, f"next{number}"), site(word, form, untyped("kept", tailCall=True, **keys))]
         forms.append(At(f"next{number}", NOP))
     case("branch-forms", "2", "every branch form is a site with its name; a modifier that is a blend is stated",
          {"probe": forms + [RET]})
@@ -833,7 +833,7 @@ def build_cases():
          {"probe": [At("t", ldr(8, 0)), site(blraaz(8), "blraaz", untyped("t")),
                     site(blr(8), "blr", unknown("untracked")), RET]})
     case("authenticated-br-ends-its-block", "2", "nothing passes BRAA: the next word starts with nothing known",
-         {"probe": [At("t", ldr(8, 0)), site(braa(8, 9), "braa", untyped("t")),
+         {"probe": [At("t", ldr(8, 0)), site(braa(8, 9), "braa", untyped("t", tailCall=True)),
                     site(blr(8), "blr", unknown("untracked")), RET]})
     for name, word in (("retaa", RETAA), ("retab", RETAB)):
         case(f"{name}-is-a-return", "2", "no site, and nothing passes it",
@@ -966,10 +966,10 @@ def build_cases():
          {"probe": [site(blr(0), "blr", other_entry()), adr(9, "probe", 16), site(br(9), "br", other_entry()), RET, RET]})
     case("jumps-that-enter-nothing", "3 entries 4", "BR of an import, of an outside address, of a load, of code of a load",
          {"probe": [adrp(8, "slot.retain"), ldr_lo(19, 8, "slot.retain"), adr(23, "fn.r0"), At("t", ldr(24, 0)),
-                    ldrsw(25, 24), add(25, 24, 25), cbz(1, "n1"), site(br(19), "br", imported(RETAIN)),
-                    At("n1", cbz(2, "n2")), site(br(23), "br", constant("fn.r0")),
-                    At("n2", cbz(3, "n3")), site(br(24), "br", untyped("t")),
-                    At("n3", NOP), site(br(25), "br", untyped("t", record="async")), RET]})
+                    ldrsw(25, 24), add(25, 24, 25), cbz(1, "n1"), site(br(19), "br", imported(RETAIN, tailCall=True)),
+                    At("n1", cbz(2, "n2")), site(br(23), "br", constant("fn.r0", tailCall=True)),
+                    At("n2", cbz(3, "n3")), site(br(24), "br", untyped("t", tailCall=True)),
+                    At("n3", NOP), site(br(25), "br", untyped("t", record="async", tailCall=True)), RET]})
     case("branches-into-the-middle", "3 entries", "a B, a BL and a conditional branch of another function",
          {"jumper": [cbz(0, "trecv", 4), bl("lrecv", 4), b("recv", 4)]},
          rows={"recv": other_entry(), "lrecv": other_entry(), "trecv": other_entry()})
@@ -1082,7 +1082,7 @@ def build_cases():
                     site(blr(19), "blr", unknown("untracked")), RET]})
     case("async-witness", "4 7", "BR of code of the loaded word is an async call",
          {"probe": [adrp(8, "table.full"), lo(8, 8, "table.full"), At("slot", ldr(9, 8, 16)), ldrsw(10, 9), add(9, 9, 10),
-                    site(br(9), "br", full(["fn.wa"], 16, record="async")), RET]})
+                    site(br(9), "br", full(["fn.wa"], 16, record="async", tailCall=True)), RET]})
 
     # ---------------------------------------------------------- §4, order of the rows
     case("receiver-before-isa-mask", "4 order", "a masked isa of self is a receiver row",
@@ -1292,11 +1292,11 @@ def build_cases():
                     At("f", cbz(0, "g")), each(PLAIN_CALL), At("g", cbnz(21, "h")),
                     At("h", site(blraaz(19), "blraaz", TESTED)), cbnz(21, "i"), At("i", RET)]})
     case("error-of-a-jump", "7", "a BR form is never errorTested",
-         {"probe": [At("t", ldr(19, 0)), site(br(19), "br", unknown("untypedTable", [("t", "slot", 0)])),
+         {"probe": [At("t", ldr(19, 0)), site(br(19), "br", unknown("untypedTable", [("t", "slot", 0)], tailCall=True)),
                     cbnz(21, "next"), At("next", RET)]})
     case("async-method", "7", "a jump through the record of an async slot",
          {"recv": [At("isa", ldr(8, 20)), At("slot", ldr(9, 8, 112)), ldrsw(10, 9), add(9, 9, 10),
-                   site(br(9), "br", receiver_row("Root", 112, ["arecv"]) | {"record": "async"}), RET]})
+                   site(br(9), "br", receiver_row("Root", 112, ["arecv"]) | {"record": "async", "tailCall": True}), RET]})
 
     # ---------------------------------------------------------- readings at the edges
     def pair_signed(base, t1, t2, n):

@@ -53,7 +53,8 @@ class FixtureTests(unittest.TestCase):
                 self.assertEqual((counts['closed'], counts['open']), (closed.count(True), closed.count(False)))
                 for call in calls:
                     self.assertEqual('closed' in call, call['state'] == 'proven')
-                    self.assertEqual('targets' in call, call['state'] == 'proven')
+                    self.assertEqual('targets' in call, call['state'] in ('proven', 'jumpTable'))
+                    self.assertEqual('jumpTable' in call, call['state'] == 'jumpTable')
                     self.assertEqual('openReason' in call, call.get('closed') is False)
 
     def test_lines_hold_the_document(self):
