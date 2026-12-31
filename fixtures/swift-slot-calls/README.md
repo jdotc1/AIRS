@@ -255,7 +255,7 @@ state their context by what their targets read, with `cases_v8.py` also `synthet
 `synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
 the context of a box destroyer, with `cases_v10.py` also `synthetic-family`, for the generic arguments that a method
-reads from the class of its receiver and of the classes above it, and `cases.json`. Each of the <!--cases-->681<!--/--> cases changes bytes of one of
+reads from the class of its receiver and of the classes above it, and `cases.json`. Each of the <!--cases-->682<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
 for each of the <!--images-->80<!--/--> images and each case, and for <!--copies-->1920<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.

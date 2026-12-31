@@ -165,6 +165,10 @@ which stores registers that no field names) read every register. A word that is 
 nothing: no address and no use of D §4.5, and where it forms a table, the load names no table either. Every other
 statement of an address counts. An `ADR` of itself is what clang and swiftc write for arm64e (`adr x17, .`, then
 `add x16, x17, x16`): no label of the source stands at that word, and every other statement of that address still counts.
+Nor is a function closed inside when a word of its own gives its start as a value: an `ADR`, an `ADRP` with an `ADD`, or a
+use of D §4.5 of the start or of a pointer slot that resolves to it, a word that is left out as above excepted. A `B` or
+`BL` gives no value, and another function's words do not count here: every function pointer states a start. What is not seen is an
+address that another function computes inside this one, or one that is kept with a constant added.
 No function is closed inside, and none has a receiver (§5) or is a value witness (§5.1), when the `pointers` of the image in D's document (D §7) have `declined`, or any fixup chain of it has a format or a start that M §4.1 declines.
 Every rule reads pointers, and F, as S does: M and F with version 2 (M §4.2), so in an image without chained fixups those of its opcodes. Every declaration, method, override and async
 record of F in this contract is that of F read so, not that of F's own document or of the F that D reads (D §5.13). A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
