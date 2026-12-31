@@ -427,8 +427,9 @@ exactly as that flow keeps them, over calls too), proves on every path to c:
 5. field i's recorded type is a function type, or `Optional` of one.
 
 "On every path" means the same facts: the same two loads, the same metadata call, the same offset load
-and the same address P. Two call sites of one accessor, two loads of one field or another B are
-`unlikeOnPaths`: the row's evidence names one word of each kind.
+and the same last addition. Two call sites of one accessor, two loads of one field or two additions are
+`unlikeOnPaths`: the row's evidence names one word of each kind. Paths that bring different values of B
+into one addition are not told apart: the property is the same, and which value of T is not stated.
 
 Then `source: {type, descriptor, field, optional}`: `type` is T's name without generic arguments,
 `field` the record's name, `optional` a boolean. It states what the action is read from: not which
