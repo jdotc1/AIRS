@@ -520,7 +520,7 @@ class FunctionFlow:
         known afterwards. An address that stood in one is remembered, as one a callee can reach."""
         for cell in [c for c in state.cells if c[1] == at[1] and not (c[3] == at[3] and c[2] < at[2])]:
             held = state.cells.pop(cell)
-            if held[0] == 'a':
+            if held[0] == 'a' and cell[1] == 'frame':
                 state.ghosts[cell] = state.ghosts.get(cell, frozenset()) | {held}
 
     def held_in(self, state, at):

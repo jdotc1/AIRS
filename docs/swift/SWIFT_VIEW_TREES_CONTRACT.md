@@ -594,7 +594,7 @@ metadata, the tuple is consumed first.**
 region at or above a received address reads as nothing known (a cell whose loaded offsets differ from
 the address's counts as above it). So do the cells at or above `x8` after the place's own call and
 after a listed modifier (which also is given `x20`), and at or above `x0` after a copy, take or
-destroy. An address that stood in such a cell is remembered for one purpose: a later call that can
+destroy. An address that stood in such a cell **of the frame** is remembered for one purpose: a later call that can
 reach the cell (one of the 8 cells at `sp`, or a cell at or above a frame address it receives) receives
 it too. A store by F of 8 bytes over the cell ends that, as does making a dynamic region again.
 Remembered addresses are united at a meet.
