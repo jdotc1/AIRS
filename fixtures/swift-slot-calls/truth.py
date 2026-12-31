@@ -151,6 +151,7 @@ class IR:
         for _, line in body:
             if match := re.match(r"^store (?:volatile )?\S+ (%(?:\x22[^\x22]*\x22|[\w.$-]+)), ptr (%(?:\x22[^\x22]*\x22|[\w.$-]+))", line):
                 stores[self.address(match[2], values)].append(match[1])
+        sized = self.sized_blocks(body, values, stores) if self.origins else set()
         for number, line in body:
             instruction = re.match(r"^(?:%(?:\x22[^\x22]*\x22|[\w.$-]+) = )?((?:tail |musttail |notail )?)call (.*)$", line)
             if not instruction:
@@ -169,10 +170,34 @@ class IR:
                 origin = ("load", ("load", ("param",), -8), spilled)
             came = came_from(self, name, callee[1], values, stores, parameters, header) if self.origins else None
             self.count += 1
-            self.calls[name].append({"came": came, "text": number, "id": self.count, "where": where or (None, 0, 0), "origin": origin,
+            self.calls[name].append({"came": came, "sized": self.table_base(callee[1], values, stores) in sized,
+                                     "text": number, "id": self.count, "where": where or (None, 0, 0), "origin": origin,
                                      "source": self.source(name, callee[1], values, stores, parameters, header),
                                      "self": "swiftself" in arguments, "error": "swifterror" in arguments,
                                      "musttail": instruction[1].strip() == "musttail"})
+
+    def table_base(self, callee: str, values: dict, stores: dict) -> str | None:
+        """The metadata value in front of which the table stands that a value witness is loaded from."""
+        slot = self.loaded(callee, values, stores)
+        table = self.loaded(slot[0], values, stores) if slot else None
+        return self.behind(table[0], values, stores) if table and table[1] == -8 else None
+
+    def sized_blocks(self, body: list, values: dict, stores: dict) -> set:
+        """The metadata values from whose value witness tables a stack block of the function takes its size:
+        an `alloca` of the word at 64 of the table."""
+        found = set()
+        for _, line in body:
+            if not (block := re.search(r"= alloca i8, i64 (%[\w.$-]+)", line)):
+                continue
+            size = re.match(r"load (?:volatile )?i64, ptr (%[\w.$-]+)", values.get(block[1], ""))
+            table, offset = self.address(size[1], values) if size else (None, None)
+            if offset != 64:
+                continue
+            if base := re.match(r"load (?:volatile )?ptr, ptr (%[\w.$-]+)", values.get(self.strip(table, values), "")):
+                metadata, before = self.address(base[1], values)
+                if before == -8:
+                    found.add(self.behind(metadata, values, stores))
+        return found - {None}
 
     def loaded(self, value: str, values: dict, stores: dict) -> tuple | None:
         """(base, offset) when the value is loaded from memory; a local that is stored once is read through."""
@@ -1138,6 +1163,8 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
                 stated(record, {c["source"] for c in candidates})
                 if origins:
                     record["_came"] = sorted({c["came"] for c in candidates})
+                    if record.get("table") == "valueWitness":
+                        record["sizedBlock"] = any(c["sized"] for c in candidates)
                 if callers and (given := passed(record, candidates)):
                     record["passed"] = given
             records.append(record)

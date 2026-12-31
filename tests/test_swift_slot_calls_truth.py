@@ -46,6 +46,14 @@ class SlotCallTruthTests(unittest.TestCase):
                 self.assertTrue(T.score(changed, truth)['wrong'], (name, row))
             self.assertTrue(seen, name)
 
+    def test_a_size_that_is_not_there_is_wrong(self):
+        truth, original = T.load_truth('origins-o'), T.document_of('origins-o')
+        unsized = {record['address'] for record in truth['records'] if record.get('sizedBlock') is False}
+        changed = copy.deepcopy(original)
+        row = next(row for row in changed['calls'] if row['address'] in unsized and 'convention' in row)
+        row['convention']['stackSize'] = True
+        self.assertTrue(T.score(changed, truth)['wrong'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -137,6 +137,11 @@ comes from.
 | `returned` | the result of any other call: a metadata accessor, an associated type witness, an allocation |
 | `context` | reached from `self` of a class, a key path, or an async context or coroutine frame, also when the split kept the table or the function pointer there |
 
+A value witness record also has `sizedBlock`: whether the IR of the function takes the size of a stack block
+from the value witness table of the metadata value that this call's table stands in front of. A row that
+states `stackSize: true` where it is false is wrong. The records of the stacks images do not state it, so
+`stackSize` is not compared there.
+
 `several` stands for more than one of these. The stack probes of arm64e, which call through a signed import
 pointer, are stated as `stackProbe`.
 
@@ -242,7 +247,7 @@ the form of a value witness call; they are scored by themselves, never as proven
 indicated calls and addresses of the frame that move, with `cases_v5.py` also
 `synthetic-uses`, for loaded words, the uses that prove metadata on every path,
 uses in a callee that is walked through, the mangled name helper and witness
-jumps, and `cases.json`. Each of the 350 cases changes bytes of one of them and states the
+jumps, and `cases.json`. Each of the 367 cases changes bytes of one of them and states the
 rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each image and case, and for 1152 copies of the images with a few bytes
+for each image and case, and for 1296 copies of the images with a few bytes
 changed. A second reader must give the same.

@@ -57,8 +57,8 @@ final class SwiftSlotCallsTests: XCTestCase {
         let original = Array(try Data(contentsOf: Self.folder.deletingLastPathComponent()
             .appendingPathComponent("swift-static-data/images/strings-o.macho")))
         let changed = SwiftTables.changed(original, [.init(offset: 3512, hex: "69100010290141b2c0035fd6")])
-        for (bytes, digest) in [(original, "37876d53493dfaa730c173727772bd86d0be1ec9ebf32e7618586a0405aac744"),
-                                (changed, "8a65a81608dff023491bd6b172f83faacbcc097a0cb4182a62ba4c44b2bfcc52")] {
+        for (bytes, digest) in [(original, "6eada4c32b1673d05723476c565784c027fbb326632eb85c34c7b2c71deca3c7"),
+                                (changed, "d8f2ac208d0757e13d68f474690cc4fdfa4e6ef021335d9e66bca38874e83703")] {
             XCTAssertEqual(SHA256.hash(data: try Self.document(bytes)).map { String(format: "%02x", $0) }.joined(),
                            digest)
         }

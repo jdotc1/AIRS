@@ -61,7 +61,7 @@ in the flow, for the short functions and for the words of a callee (D §4.3), an
 ## 3. Flow (`swift-slot-flow-v5`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
-two differences. One is that a block word and the word that rewrites a base are no address that moves (*Addresses that move*). The other: a block that nothing reaches starts with nothing known and then passes its state on like any
+two differences. One is stated under *Addresses that move*. The other: a block that nothing reaches starts with nothing known and then passes its state on like any
 other, also to a block that had one. The lowest block without a state is taken when none is pending.
 The terms replace D's values. `page`, `address` and `stack` are D's. Two terms are equal when they are of the
 same kind with equal parts, the addresses of their loads included.
@@ -97,14 +97,6 @@ state at the `BR` passes to each of them, in ascending order, as to the target o
 Its possible cases begin blocks and take the state as those of a table jump do. The real cases are among them, since no other object starts inside the table. Its row is `unknown`, `tableExtent`.
 Each possible entry is one unit of work (M §3.1).
 
-**Addresses that move.** Code can go back in an array from an address that it made in the middle or at the end, so an address in the frame says nothing about the slots below it once it moves by an amount that the flow does not know. `low` is then *below every slot*,
-so that a call, and a store that cannot be placed, forget all of them. This happens at each of these:
-
-- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit word that computes with an immediate (bits 26 to 28 are 4), writes a general register or `SP` and has a source that holds a `stack(d)`. `MOV` of a register, `ADR`, `ADRP` and the moves of an immediate are none, nor is `ADD` or `SUB` of an immediate that sets no flags; `ADDS` and `SUBS` are;
-- a store whose offset is a register and whose base holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
-- a load or store changes a base that holds a `stack(d)` by a register;
-- where paths meet, a register other than `x29` and `SP`, or a slot, holds a `stack(d)` on one and not the same on the other.
-
 **Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in three cases:
 
 - its term is `import`, or `address(a)` with `a` outside the function;
@@ -118,7 +110,7 @@ neither `x29` nor the stack pointer, ends the search and makes it a pointer jump
 post-indexed form writes back. Everything else, and the start of the block, ends it without one.
 
 A witness jump is a `BR` form whose term is `load(load(m, -8), o)` with the `o` of a function witness (S §5), in a function that has *released its frame* there: the function stores `x29` and `x30` nowhere, or it loads both again in the 16 words before the `BR`, in one word, with no branch, call or return between.
-All of §5.3 (a) to (c) must hold for its own row, with an `origin` other than `passed`, which rests on what other functions do. In this check an argument that has the origin `passed` alone has none. The function has another entry (D §4) if one such `BR` of it fails this; otherwise these jumps give it none. A `BR` that is a tail call by one of the other two cases needs none of this and is no witness jump. A store of `x29` or of `x30` alone counts as one of both. The shape alone proves nothing: a computed jump in a function written by hand can look the same.
+All of §5.3 (a) to (c) must hold for its own row, with an `origin` other than `passed`, which rests on what other functions do. In this check, which is that of the whole row, the checks of §4 and the reasons of §3 included, an argument that has the origin `passed` alone has none. The function has another entry (D §4) if one such `BR` of it fails this; otherwise these jumps give it none. A `BR` that is a tail call by one of the other two cases needs none of this and is no witness jump. A store of `x29` or of `x30` alone counts as one of both. The shape alone proves nothing: a computed jump in a function written by hand can look the same.
 
 A function is closed inside when nothing in the image states an address in it other than its start: no pointer slot resolves to one, no use of D §4.5
 names one, no `ADR` gives one, and no function of the code has both an `ADRP` of a page and a 64-bit `ADD` of an unshifted immediate, in any order,
@@ -202,9 +194,9 @@ Any other `SUB` with a register from an address in the frame gives nothing known
 **Addresses that move.** Code can go back in an array from an address that it made in the middle or at the end, so an address in the frame says nothing about the slots below it once it moves by an amount that the flow does not know. `low` is then *below every slot*,
 so that a call, and a store that cannot be placed, forget all of them. This happens at each of these:
 
-- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit word that computes with an immediate (bits 26 to 28 are 4), writes a general register or `SP` and has a source that holds a `stack(d)`. `MOV` of a register, `ADR`, `ADRP` and the moves of an immediate are none, nor is `ADD` or `SUB` of an immediate that sets no flags, nor a block word, nor the word that rewrites a base of *Frame addresses that only serve as a base*; `ADDS` and `SUBS` are;
-- a store whose offset is a register and whose base holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
-- a load or store changes a base that holds a `stack(d)` by a register;
+- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit word that computes with an immediate (bits 26 to 28 are 4), writes a general register or `SP` and has a source that holds a `stack(d)`. The register that it writes is a source, too, when the word keeps a part of it: `BFM` with its aliases, and `MOVK` unless it writes the high 16 bits. `MOV` of a register, `ADR`, `ADRP` and the other moves of an immediate are none, nor is `ADD` or `SUB` of an immediate that sets no flags, nor a block word, nor the word that rewrites a base of *Frame addresses that only serve as a base*; `ADDS` and `SUBS` are;
+- a store whose offset is a register, when its base or that register holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
+- a load or store changes a base by a register, when either holds a `stack(d)`;
 - where paths meet, a register other than `x29` and `SP`, or a slot, holds a `stack(d)` on one and not the same on the other.
 
 A callee of the table below is never taken by the first case of D §4.3. That case passes the state through a
@@ -411,7 +403,7 @@ A row has the key `convention` when all of this holds at the site, in the state 
 | `stackSize` | the metadata in front of which a table stands whose size word the function uses as the size of a stack block (§3): the amount is `load(t, 64)`, plus 15 and with the low four bits cleared, and `t` is the table of (b). Only a value witness table has the size of a value there |
 | `signedTable` | in an arm64e image, a term in front of which a table stands that the function authenticated as the basis `pointerAuth` says. Only the pointer in metadata to its value witness table is signed so, with its own address, and the program ends when a word in front of anything else is authenticated |
 
-For the last three, terms are the same when they are the same value: the same argument, in a register or on the stack; the same `word(p, i)`, or the same `load(t, o, p)` with the same `p`, of a load that is once; or loads with the same offsets from the same value out of metadata or a witness table, whose words do not change. Two loads of one place that is neither are two values, since a store between them can change it. A `word`, or a `load` out of anything else than metadata or a witness table, of a load that is not once has none of these origins.
+For the last three, terms are the same when they are the same value: the same argument, in a register or on the stack; the same `word(p, i)`, or the same `load(t, o, p)` with the same `p`, of a load that is once; or loads with the same offsets from the same value out of metadata or a witness table, whose words do not change. What a call gave is the same value only when it is the result of the same one call, by its place: the call word itself, and for a call in a callee that is walked through also the `BL` in this function that begins the walk and each `BL` on the way, and an address only when it is the same address: two calls that give the term `metadata` can give two types, and so can two calls of one accessor. This holds for a word loaded from there as well. A term counts as metadata here only when the table above gives it an origin at this site other than `signedTable`, for `typeParameter` and `stackSize` with the uses below; that the function uses it as metadata on some path is not enough. Two loads of one place that is neither are two values, since a store between them can change it. A register whose term has itself a mark of a signature shows no use and holds no `m`; a mark of a term that it was loaded through does not matter. A `word`, or a `load` out of anything else than metadata or a witness table, of a load that is not once has none of these origins.
 
 **Uses.** The words that show `typeParameter` or `stackSize` are *uses* of `m`: the `BL` or `BLR` that takes the term as metadata, and the block word. A use on one path says nothing about a word that is something else on another. So one of these must hold in the graph of the function:
 
@@ -436,7 +428,7 @@ A runtime function takes metadata in the registers that this table names; `r` co
 | `swift_getAssociatedConformanceWitness` | 1, 2 |
 | `swift_dynamicCast` | 2, 3 |
 
-(c) **The type is passed.** The register in which the witness of the role at `o` takes the metadata (S §5, as for §5.1) holds `m`, the same term. `register` is its number. Two calls of the accessor of a generic type give one term and can give two types. So when `m` is `metadata`, or a load from it, the pointer of the call and that register must both have come from the same one source: one call that gave it, by its place, or one address. With another source on any path, or two, it is `typeNotPassed`.
+(c) **The type is passed.** The register in which the witness of the role at `o` takes the metadata (S §5, as for §5.1) holds `m`: the same term, or one that is the same value by the rules for the last three origins, such as a second load of one word out of metadata. `register` is its number. Two calls of the accessor of a generic type give one term and can give two types. So when `m` is `metadata`, or a load from it, the pointer of the call and that register must both have come from the same one source: one call that gave it, by its place, or one address. With another source on any path, or two, it is `typeNotPassed`.
 (d) **Kept values.** `kept` lists what of the pointer, the table and `m` went through the frame on the way to the site: `value` (`target`, `table`, `type`), `slot` (`d`), `stores` (the addresses of the stores that a path from which the reload can have it ends with) and `load`. `type` stands for `m` both in the register that the witness takes and on the way to the load of the table, and `table` for `t` on the way to the load of the pointer. The list is in the order of the numbers `load`, then `slot`, then of the names as listed here; an entry stands once, and `stores` ascend. A reload of an argument that was passed on the stack is an entry with empty `stores`. The flow gives a slot a term only while nothing can have written it: a store that it cannot place, a call after an address at or below the slot was made (`low`), and a word that the table of effects refuses end it.
 
 `convention` holds `role`, `origin`, `stackSize` true whenever the line `stackSize` of the table holds, whatever the `origin` is, `register`, `metadataFrom` and `kept`; `loads` of the row lists the loads as before. `metadataFrom` is the one source of `m`, which is the same on every path since the flow has one

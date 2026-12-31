@@ -275,9 +275,11 @@ struct SCBuilding {
                 if !leaves && loaded { leaves = try isClosedInside(start, next, own) }
                 // What neither case makes a tail call can be a witness jump, which only its row proves.
                 if !leaves, try isWitnessJump(site, start, flow) {
-                    var row = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
-                    try convention(&row, site, start, result.uses, jump: true, &flow)
-                    leaves = row.convention != nil
+                    // The whole row, in which what callers pass proves nothing.
+                    let held = passed
+                    passed = [:]
+                    defer { passed = held }
+                    leaves = try row(site, start, open: false, result.uses, jump: true, &flow).convention != nil
                 }
                 if leaves { result.tails.insert(site.address) } else { result.entered = true }
             }

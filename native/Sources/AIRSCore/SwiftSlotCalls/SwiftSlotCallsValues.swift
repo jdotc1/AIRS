@@ -100,7 +100,9 @@ struct SCReloads {
     }
 }
 
-/// Where a `metadata` or `witness` term came from: an address, or one call, by its place, of a function.
+/// Where a `metadata` or `witness` term came from: an address, or one call, by its place, of a function. The
+/// place of a call in a callee that is walked through is a number for the call word together with the `BL`s that
+/// lead to it, with the highest bit set.
 enum SCSource: Hashable {
     case address(UInt64)
     case symbol(String, at: UInt64)

@@ -198,15 +198,15 @@ struct SCCovered {
 /// What a function says about the metadata that it handles.
 final class SCUses {
     /// The BL and BLR words that take a term as metadata.
-    let used: [(position: Int, term: Int32, behind: Bool)]
+    let used: [(position: Int, value: SCValue, behind: Bool)]
     /// The block words, each with the table whose size word is the size of its block.
-    let sized: [(position: Int, table: Int32, behind: Bool)]
+    let sized: [(position: Int, table: SCValue, behind: Bool)]
     let graph: SCGraph
     /// By the positions of the uses; one function has few sets of them.
     private var covered: [[[Int]]: SCCovered] = [:]
 
-    init(used: [(position: Int, term: Int32, behind: Bool)] = [],
-         sized: [(position: Int, table: Int32, behind: Bool)] = [], graph: SCGraph = SCGraph()) {
+    init(used: [(position: Int, value: SCValue, behind: Bool)] = [],
+         sized: [(position: Int, table: SCValue, behind: Bool)] = [], graph: SCGraph = SCGraph()) {
         self.used = used
         self.sized = sized
         self.graph = graph

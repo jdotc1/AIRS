@@ -187,13 +187,15 @@ struct SCFlow {
     /// stack block (§5.3).
     /// A use in a callee that the flow walks through stands at the BL that begins the walk, and counts behind
     /// a site only when no other call stands before it in the walk.
-    private(set) var used: [(position: Int, term: Int32, behind: Bool)] = []
-    private(set) var sized: [(position: Int, table: Int32, behind: Bool)] = []
+    private(set) var used: [(position: Int, value: SCValue, behind: Bool)] = []
+    private(set) var sized: [(position: Int, table: SCValue, behind: Bool)] = []
     private(set) var graph = SCGraph()
     /// Whether the words that are followed are those of a callee, and the functions that are the mangled
     /// name helper.
     private var inCallee = false
     private var walkedCall = false
+    /// The numbers of the places of the calls inside walks, by the `BL`s that lead to each and its call word.
+    private var walkedPlaces: [[UInt64]: UInt64] = [:]
     private let helpers: Set<UInt64>
     private var isAsync = false
     private var quiet = Set<UInt64>()
@@ -555,7 +557,7 @@ struct SCFlow {
             guard let effect = instruction.effect else { continue }
             if effect.kind == .call || effect.kind == .callRegister {
                 callPlace = address
-                try call(effect.target, symbol: symbol, depth: 0, &state, &resolver)
+                try call(effect.target, symbol: symbol, depth: 0, word: address, linked: true, chain: [], &state, &resolver)
             }
         }
     }
@@ -602,8 +604,9 @@ struct SCFlow {
         var registers: [Int] = []
         if let symbol { registers = Self.metadataArguments[symbol] ?? [] }
         else if let target = effect.target, let count = generics[target], count > 0 { registers = Array(1...count) }
-        for register in registers where state.registers[register].term != 0 {
-            used.append((position, state.registers[register].term, !(inCallee && walkedCall)))
+        // A register whose term has itself a mark shows no use.
+        for register in registers where state.registers[register].term != 0 && state.registers[register].marks[0] == 0 {
+            used.append((position, state.registers[register], !(inCallee && walkedCall)))
         }
     }
 
@@ -732,7 +735,9 @@ struct SCFlow {
                 // As it is: LSL #0, or UXTX without a shift.
                 if records, case .aligned(let table) = terms[second],
                    extended ? word & 0xfc00 == 0x6000 : word & 0x00c0_fc00 == 0 {
-                    sized.append((position(of: inCallee ? callPlace : address), table, !(inCallee && walkedCall)))
+                    var of = SCValue(term: table)
+                    for lane in 0..<7 { of.from[lane] = state.registers[rm].from[lane + 1] }
+                    sized.append((position(of: inCallee ? callPlace : address), of, !(inCallee && walkedCall)))
                 }
             }
         }
@@ -759,7 +764,10 @@ struct SCFlow {
             // AND Xd, Xn, #~15 of the size word of a table with 15 added.
             if word & 0xffff_fc00 == 0x927c_ec00, case .plus(let inner, 15) = terms[general(rn)],
                case .load(let table, 64, _) = terms[inner] {
-                give(rd, terms.number(.aligned(table)))
+                // Keeps the sources of the table and of what is below it: each one lane further up.
+                var size = SCValue(term: terms.number(.aligned(table)))
+                for lane in 1..<7 { size.from[lane] = state.registers[rn].from[lane + 1] }
+                add(rd, size)
             }
             // ADD Xd, Xn, Wm, SXTW.
             if word & 0xffe0_fc00 == 0x8b20_c000, rm != 31 {
@@ -1009,7 +1017,7 @@ struct SCFlow {
     }
 
     /// Whether `target` is in the callee table, and the term that it leaves in x0 with x0 as it is.
-    private mutating func returned(_ target: UInt64, _ x0: Int32) -> (listed: Bool, value: SCValue) {
+    private mutating func returned(_ target: UInt64, _ x0: Int32, _ place: UInt64) -> (listed: Bool, value: SCValue) {
         func given(_ term: SCTerm, _ source: SCSource) -> (listed: Bool, value: SCValue) {
             var value = SCValue(term: terms.number(term))
             if value.term != 0 { value.from[0] = sourceNumber(source) }
@@ -1032,33 +1040,41 @@ struct SCFlow {
                  "swift_getDynamicType", "swift_getForeignTypeMetadata", "swift_getTypeByMangledNameInContext",
                  "swift_getTypeByMangledNameInContext2",
                  "swift_getTypeByMangledNameInContextInMetadataState2":
-                return given(.metadata(.unnamed), .symbol(symbol, at: callPlace))
+                return given(.metadata(.unnamed), .symbol(symbol, at: place))
             case "swift_getWitnessTable", "swift_getAssociatedConformanceWitness":
-                return given(.witness, .symbol(symbol, at: callPlace))
+                return given(.witness, .symbol(symbol, at: place))
             default:
                 if symbol.utf8.starts(with: "$s".utf8), symbol.utf8.suffix(2).elementsEqual("Ma".utf8) {
-                    return given(.metadata(.symbol(symbol)), .symbol(symbol, at: callPlace))
+                    return given(.metadata(.symbol(symbol)), .symbol(symbol, at: place))
                 }
                 return (false, SCValue())
             }
         }
-        if helpers.contains(target) { return given(.metadata(.unnamed), .function(target, at: callPlace)) }
+        if helpers.contains(target) { return given(.metadata(.unnamed), .function(target, at: place)) }
         if let type = accessors[target] {
-            if let type { return given(.metadata(type), .function(target, at: callPlace)) }
+            if let type { return given(.metadata(type), .function(target, at: place)) }
             return (true, SCValue())
         }
         return (false, SCValue())
     }
 
-    private mutating func call(_ target: UInt64?, symbol: String?, depth: Int, _ state: inout State,
-                               _ resolver: inout SMResolver) throws {
+    /// `word` is the call or the branch, `linked` when it is no `B`, and `chain` the `BL`s that lead to it.
+    private mutating func call(_ target: UInt64?, symbol: String?, depth: Int, word: UInt64, linked: Bool,
+                               chain: [UInt64],
+                               _ state: inout State, _ resolver: inout SMResolver) throws {
         // The stack probe keeps everything but these registers.
         if symbol == "__chkstk_darwin" {
             for register in [9, 16, 17, 30] { state.registers[register] = SCValue() }
             return
         }
         let index = target.flatMap { program.function(at: $0) }
-        let row = target.map { returned($0, state.registers[0].term) }
+        var place = word
+        if !chain.isEmpty {
+            let number = walkedPlaces[chain + [word]] ?? UInt64(walkedPlaces.count)
+            walkedPlaces[chain + [word]] = number
+            place = 1 << 63 | number
+        }
+        let row = target.map { returned($0, state.registers[0].term, place) }
         var known: Callee?
         if let index { known = try callee(index, &resolver) }
         if row?.listed != true, depth < 4, let body = known?.short {
@@ -1078,7 +1094,10 @@ struct SCFlow {
                 guard let effect = instruction.effect else { continue }
                 if effect.kind == .call || effect.kind == .callRegister { walkedCall = true }
                 if effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch {
-                    try call(effect.target, symbol: symbol, depth: depth + 1, &state, &resolver)
+                    // A `B` on the way is no `BL`.
+                    try call(effect.target, symbol: symbol, depth: depth + 1, word: body.address(position),
+                             linked: effect.kind != .branch, chain: linked ? chain + [word] : chain, &state,
+                             &resolver)
                 }
             }
         } else {

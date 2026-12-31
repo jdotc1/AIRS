@@ -209,8 +209,8 @@ extension SCBuilding {
         return site.last.count == 3 && site.last[register - 1].term == metadata
     }
 
-    mutating func row(_ site: SCSite, _ start: UInt64, open: Bool, _ uses: SCUses, _ flow: inout SCFlow) throws
-        -> SwiftSlotCalls.Call {
+    mutating func row(_ site: SCSite, _ start: UInt64, open: Bool, _ uses: SCUses, jump: Bool = false,
+                      _ flow: inout SCFlow) throws -> SwiftSlotCalls.Call {
         var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
         call.errorCleared = flow.terms[site.x21] == .zero
         call.errorTested = site.errorTested
@@ -317,7 +317,7 @@ extension SCBuilding {
         call.loads = loads.reversed()
 
         // §5.3, whatever proves the row; none for one that a check turned unknown.
-        if !failed, gave == v, gave != 0 { try convention(&call, site, start, uses, &flow) }
+        if !failed, gave == v, gave != 0 { try convention(&call, site, start, uses, jump: jump, &flow) }
         if call.convention != nil && proven == nil {
             call.state = "convention"
             call.reason = nil
