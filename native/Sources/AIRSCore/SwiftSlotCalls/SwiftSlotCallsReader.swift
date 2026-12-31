@@ -97,6 +97,8 @@ struct SCBuilding {
     var functionAddresses = Set<UInt64>()
     /// The functions that take no context (§5.4).
     var contextFree = Set<UInt64>()
+    /// The functions that take a context (§5.4).
+    var contextTaking = Set<UInt64>()
     /// The calls of each internal function, for the detail of an open row.
     var passingCalls: [UInt64: [(caller: UInt64, call: SCCall)]] = [:]
     /// Every address that a pointer slot, a use, an ADR or an ADRP and ADD states, ascending.
@@ -372,6 +374,19 @@ struct SCBuilding {
         }
 
                 var items = 0
+        // §5.4: which functions take a context. A start that is an async return or continuation can hold an error
+        // in x20.
+        var errors = Set<UInt64>()
+        for list in [functions.asyncReturns, functions.asyncContinuations] {
+            errors.formUnion(list.compactMap(\.function.function))
+        }
+        let followed = functionAddresses.subtracting(errors)
+        for index in program.starts.indices where followed.contains(program.starts[index]) {
+            if try usesContext(index, followed, { (program.body($0), reads[$0].uses.graph, reads[$0].sites) },
+                               program, flow, stubs: reader.stubSymbols) {
+                contextTaking.insert(program.starts[index])
+            }
+        }
         // §5.4: which functions take no context. A function that leads to one that takes one takes one itself.
         var direct = Set<UInt64>(), callers: [UInt64: [UInt64]] = [:]
         for index in program.starts.indices {
@@ -935,7 +950,10 @@ struct SCBuilding {
             if let reason = call.reason { result.counts.reason[reason, default: 0] += 1 }
             if call.state == "proven", let table = call.table { result.counts.table[table, default: 0] += 1 }
             if call.state == "function" {
-                if let kind = call.call { result.counts.function[kind, default: 0] += 1 }
+                if let kind = call.call {
+                    // A context row counts apart from the other `swift` rows.
+                    result.counts.function[call.contextBy == nil ? kind : "swiftContext", default: 0] += 1
+                }
                 if call.closed == true { result.counts.functionClosed += 1 }
                 if call.closed == false { result.counts.functionOpen += 1 }
             } else if let closed = call.closed {

@@ -103,7 +103,7 @@ extension SCBuilding {
             case (.stackArg(let d), .stackArg(let e)) where e == d + 8: return "stackArguments"
             case (.load(let t, let o, let p), .load(let u, let q, let r)) where t == u && q == o &+ 8 && p == r:
                 return "loaded"
-            case (.word(let p, 0), .word(let r, 1)) where p == r && !flow.framedPairs.contains(p): return "loaded"
+            case (.word(let p, 0), .word(let r, 1)) where p == r && !flow.framedLoads.contains(p): return "loaded"
             case (.returned(let p, 0), .returned(let r, 1)) where p == r: return "returned"
             default: return nil
             }
@@ -140,6 +140,19 @@ extension SCBuilding {
         return marks == SIMD8<Int32>()
     }
 
+    /// `contextFrom`: where the function had the word in x20 from, when that is known.
+    private func source(_ x: Int32, _ flow: SCFlow) -> String? {
+        switch flow.terms[x] {
+        case .arg(let register): register < 8 ? "argument" : register == 20 ? "ownContext" : nil
+        case .stackArg: "argument"
+        case .load: "loaded"
+        // A word reloaded from the frame is no loaded context.
+        case .word(let p, _): flow.framedLoads.contains(p) ? nil : "loaded"
+        case .object: "new"
+        default: nil
+        }
+    }
+
     // MARK: x20 is set for this call
 
     /// Notes the sites whose two words are siblings and for which x20 is set.
@@ -167,13 +180,14 @@ extension SCBuilding {
         }
     }
 
-    /// Whether the word reads x20 by its operands. A call or a jump does not count.
+    /// Whether the word reads x20 by its operands. A call or jump does not count, and a refused word or a data
+    /// word reads it.
     private func readsContext(_ instruction: SDBody.Instruction) -> Bool {
-        guard let effect = instruction.effect else { return true }
+        guard !instruction.isData, let effect = instruction.effect else { return true }
         switch effect.kind {
-        case .call, .callRegister, .branch, .branchRegister: return false
+        case .call, .callRegister, .branch, .branchRegister, .trap: return false
         case .return: return instruction.word >> 5 & 31 == 20
-        default: return SCStack.reads(instruction, 20)
+        default: return SCOperands.reads(instruction.word, 20)
         }
     }
 
@@ -270,7 +284,7 @@ extension SCBuilding {
         swift_getAssociatedConformanceWitness swift_checkMetadataState swift_getSingletonMetadata swift_getGenericMetadata
         swift_getForeignTypeMetadata swift_getTypeByMangledNameInContext swift_getTypeByMangledNameInContext2
         swift_getTypeByMangledNameInContextInMetadataState swift_getTypeByMangledNameInContextInMetadataState2
-        swift_arrayInitWithCopy swift_arrayDestroy objc_retain objc_release objc_opt_self memcpy memmove memset bzero
+        swift_arrayInitWithCopy swift_arrayDestroy swift_dynamicCast objc_retain objc_release objc_opt_self memcpy memmove memset bzero
         __chkstk_darwin __stack_chk_fail
         """.split(whereSeparator: \.isWhitespace).map(String.init))
 
@@ -289,6 +303,70 @@ extension SCBuilding {
             return true
         }
         return try row(call, start, open: false, uses, &flow).convention != nil
+    }
+
+    /// A word that reads x20 other than to store it in the frame.
+    private func isContextUse(_ instruction: SDBody.Instruction, _ effect: ARM64Effect) -> Bool {
+        guard readsContext(instruction) else { return false }
+        let word = instruction.word
+        guard effect.kind == .store, !effect.vector, let base = effect.rn, base == 29 || base == 31,
+              (0..<Int(effect.registerCount)).contains(where: { effect.register($0) == 20 }) else { return true }
+        // A register offset in x20 is another read than that of the stored register.
+        return word & 0x3b20_0c00 == 0x3820_0800 && word >> 16 & 31 == 20
+    }
+
+    /// §5.4, takes a context: whether some way from the start of the function at `index` reaches a context use.
+    mutating func usesContext(_ index: Int, _ followed: Set<UInt64>,
+                              _ read: (Int) -> (body: SDBody, graph: SCGraph, sites: [SCSite]), _ program: SDProgram,
+                              _ flow: SCFlow, stubs: [UInt64: String]) throws -> Bool {
+        var seen: [Int: Set<Int>] = [index: [0]]
+        var waiting = [(function: index, block: 0)]
+        while let (function, block) = waiting.popLast() {
+            let (body, graph, sites) = read(function)
+            if body.instructions.isEmpty { continue }
+            var ended = false
+            for position in graph.starts[block]..<graph.end(of: block) {
+                try resolver.work.add(1)
+                let instruction = body.instructions[position]
+                guard !instruction.isData, let effect = instruction.effect else { ended = true; break }
+                if isContextUse(instruction, effect) { return true }
+                let address = body.address(position)
+                switch effect.kind {
+                case .call:
+                    if let target = effect.target, let symbol = stubs[target], Self.takingNothing.contains(symbol) {
+                        break
+                    }
+                    ended = true
+                case .callRegister:
+                    if let site = sites.first(where: { $0.address == address }),
+                       case .imported(let symbol) = flow.terms[site.target.term], Self.takingNothing.contains(symbol) {
+                        break
+                    }
+                    ended = true
+                case .return, .trap:
+                    ended = true
+                case .branchRegister:
+                    if tableJumps[address] == nil && !flow.openSwitches.contains(address) { ended = true }
+                case .branch:
+                    // A `B` to the start of another function goes on there; its own start is seen already.
+                    if let target = effect.target, body.index(of: target) == nil {
+                        ended = true
+                        if followed.contains(target), let other = program.function(at: target),
+                           seen[other, default: []].insert(0).inserted {
+                            waiting.append((other, 0))
+                        }
+                    }
+                default:
+                    break
+                }
+                if ended || writesContext(effect) { ended = true; break }
+            }
+            if ended { continue }
+            for to in graph.successors[block] where seen[function, default: []].insert(to).inserted {
+                waiting.append((function, to))
+            }
+        }
+        return false
     }
 
     /// The positions of the saves of x20 in the function.
@@ -404,9 +482,17 @@ extension SCBuilding {
         } else if pair {
             call.call = "swift"; call.context = "x20"; call.pair = site.pairName
         } else {
-            call.call = "unstated"
-            // What x20 holds does not matter when no target takes a context.
-            if found?.allSatisfy(contextFree.contains) == true { call.context = "none" }
+            // What x20 holds does not matter when no target takes a context. Else it is an argument when one of
+            // them takes a context, but for a form that signs no context.
+            if found?.allSatisfy(contextFree.contains) == true {
+                call.call = "unstated"; call.context = "none"
+            } else if found?.contains(where: contextTaking.contains) == true,
+                      !["blraaz", "blrabz", "braaz", "brabz"].contains(site.form) {
+                call.call = "swift"; call.context = "x20"; call.contextBy = "targets"
+                if siblings(v, site.x20, flow) == nil { call.contextFrom = source(site.x20, flow) }
+            } else {
+                call.call = "unstated"
+            }
         }
         guard held else { return true }
         call.closed = closed
@@ -449,5 +535,80 @@ extension SCBuilding {
         default: break
         }
         return true
+    }
+}
+
+/// The general registers that a word of the table of effects reads, by its encoding group. An immediate and a
+/// vector register number stand in the same bits and are none.
+enum SCOperands {
+    static func reads(_ word: UInt32, _ register: Int) -> Bool {
+        let rd = Int(word & 31), rn = Int(word >> 5 & 31), third = Int(word >> 10 & 31), rm = Int(word >> 16 & 31)
+        let first = rn == register, second = rm == register, own = rd == register
+        switch word >> 25 & 15 {
+        case 8, 9:  // with an immediate
+            switch word >> 23 & 7 {
+            case 2, 4: return first
+            case 5: return word >> 29 & 3 == 3 && own  // MOVK keeps bits of Xd
+            case 6: return first || word >> 29 & 3 == 1 && own  // BFM keeps bits of Xd
+            case 7: return first || second
+            default: return false
+            }
+        case 5, 13:  // with registers
+            if word >> 28 & 1 == 0 { return first || second }
+            if word >> 24 & 1 != 0 { return first || second || third == register }
+            switch word >> 21 & 7 {
+            case 2: return first || word >> 11 & 1 == 0 && second  // CCMN, CCMP
+            case 6 where word >> 30 & 1 != 0: return first || word >> 16 == 0xdac1 && own  // one source
+            default: return first || second
+            }
+        case 7, 15:  // vector: only the words that take a general register
+            if word & 0x5e00_0000 == 0x1e00_0000 {
+                if word >> 24 & 1 != 0 { return false }
+                let opcode = word >> 16 & 7, mode = word >> 19 & 3
+                if word >> 21 & 1 == 0 { return mode == 0 && (opcode == 2 || opcode == 3) && first }
+                if word >> 10 & 63 != 0 { return false }
+                if word >> 22 & 3 == 2 { return opcode == 7 && first }
+                return mode == 0 && (opcode == 2 || opcode == 3 || opcode == 7) && first
+            }
+            return (word & 0xbfe0_fc00 == 0x0e00_0c00 || word & 0xffe0_fc00 == 0x4e00_1c00) && first  // DUP, INS
+        case 10, 11:  // branches and system
+            if word & 0x7c00_0000 == 0x3400_0000 { return own }  // CBZ, CBNZ, TBZ, TBNZ
+            return word >> 20 == 0xd51 && own  // MSR
+        default:
+            return memory(word, register)
+        }
+    }
+
+    private static func memory(_ word: UInt32, _ register: Int) -> Bool {
+        let rd = Int(word & 31), rn = Int(word >> 5 & 31), third = Int(word >> 10 & 31), rm = Int(word >> 16 & 31)
+        let base = rn == register, own = rd == register
+        let family = word >> 27 & 7, vector = word >> 26 & 1 != 0, opc = word >> 22 & 3
+        if family == 5 {  // pairs
+            return base || word >> 22 & 1 == 0 && !vector && (own || third == register)
+        }
+        if family == 7 {
+            var index = false
+            if word >> 24 & 1 == 0 && word >> 21 & 1 != 0 {
+                if word >> 10 & 3 == 2 { index = rm == register }
+                if word >> 10 & 3 == 0 && !vector {  // atomics; LDAPR reads the base only
+                    return base || !(word >> 12 & 15 == 12) && rm == register
+                }
+            }
+            return base || index || !vector && opc == 0 && own
+        }
+        if family == 3 {
+            if word >> 24 & 1 == 0 { return false }  // literal
+            return base || opc == 0 && own  // STLUR, LDAPUR
+        }
+        if vector {  // structures, with a register as the post-index
+            return base || word >> 23 & 1 != 0 && rm == register
+        }
+        let ordered = word >> 23 & 1 != 0, load = word >> 22 & 1 != 0, paired = word >> 21 & 1 != 0
+        if ordered && !paired { return base || !load && own }
+        if ordered { return base || rm == register || own }  // CAS
+        if paired && word >> 30 < 2 {  // CASP
+            return base || rm == register || rm + 1 == register || own || rd + 1 == register
+        }
+        return base || !load && (own || paired && third == register)  // STXR, STXP
     }
 }

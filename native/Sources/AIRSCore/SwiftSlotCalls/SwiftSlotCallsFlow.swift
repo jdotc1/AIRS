@@ -186,8 +186,8 @@ struct SCFlow {
     /// The function that each `BL` with `returned` terms leads to, and the `BL`s of `__Block_copy`.
     private(set) var returnedTargets: [UInt64: UInt64] = [:]
     private(set) var blockCopies = Set<UInt64>()
-    /// The loads of two registers whose base is SP or x29 or holds an address in the frame.
-    private(set) var framedPairs = Set<UInt64>()
+    /// The loads whose base is SP or x29 or holds an address in the frame or in a sized stack block.
+    private(set) var framedLoads = Set<UInt64>()
     /// Of the function: where it returns or branches to another function (§5.4).
     private(set) var exits: [SCExit] = []
     /// Whether the function is async (§3, async returns).
@@ -1049,9 +1049,10 @@ struct SCFlow {
                                      size: Int(effect.size), registers: (0..<count).map { effect.register($0) },
                                      offset: stack &+ Int64(displacement), framed: rn == 29 || rn == 31))
         }
-        if !writes && effect.registerCount == 2 && (stack != nil || rn == 29 || rn == 31) {
-            framedPairs.insert(address)
-        }
+        var framed = stack != nil || rn == 29 || rn == 31
+        if case .block = terms[base.term] { framed = true }
+        // It stays when a later meet loses the address.
+        if !writes && framed { framedLoads.insert(address) }
 
         // A store with a register offset, and a base changed by a register: the address can lie in the frame by
         // either of the two registers.
