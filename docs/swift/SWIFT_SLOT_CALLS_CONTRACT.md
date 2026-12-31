@@ -97,14 +97,6 @@ state at the `BR` passes to each of them, in ascending order, as to the target o
 Its possible cases begin blocks and take the state as those of a table jump do. The real cases are among them, since no other object starts inside the table. Its row is `unknown`, `tableExtent`.
 Each possible entry is one unit of work (M §3.1).
 
-**Addresses that move.** Code can go back in an array from an address that it made in the middle or at the end, so an address in the frame says nothing about the slots below it once it moves by an amount that the flow does not know. `low` is then *below every slot*,
-so that a call, and a store that cannot be placed, forget all of them. This happens at each of these:
-
-- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit word that computes with an immediate (bits 26 to 28 are 4), writes a general register or `SP` and has a source that holds a `stack(d)`. `MOV` of a register, `ADR`, `ADRP` and the moves of an immediate are none, nor is `ADD` or `SUB` of an immediate that sets no flags; `ADDS` and `SUBS` are;
-- a store whose offset is a register and whose base holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
-- a load or store changes a base that holds a `stack(d)` by a register;
-- where paths meet, a register other than `x29` and `SP`, or a slot, holds a `stack(d)` on one and not the same on the other.
-
 **Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in three cases:
 
 - its term is `import`, or `address(a)` with `a` outside the function;
@@ -202,9 +194,9 @@ Any other `SUB` with a register from an address in the frame gives nothing known
 **Addresses that move.** Code can go back in an array from an address that it made in the middle or at the end, so an address in the frame says nothing about the slots below it once it moves by an amount that the flow does not know. `low` is then *below every slot*,
 so that a call, and a store that cannot be placed, forget all of them. This happens at each of these:
 
-- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit word that computes with an immediate (bits 26 to 28 are 4), writes a general register or `SP` and has a source that holds a `stack(d)`. `MOV` of a register, `ADR`, `ADRP` and the moves of an immediate are none, nor is `ADD` or `SUB` of an immediate that sets no flags, nor a block word, nor the word that rewrites a base of *Frame addresses that only serve as a base*; `ADDS` and `SUBS` are;
-- a store whose offset is a register and whose base holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
-- a load or store changes a base that holds a `stack(d)` by a register;
+- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit word that computes with an immediate (bits 26 to 28 are 4), writes a general register or `SP` and has a source that holds a `stack(d)`. The register that it writes is a source, too, when the word keeps a part of it: `BFM` with its aliases, and `MOVK` unless it writes the high 16 bits. `MOV` of a register, `ADR`, `ADRP` and the other moves of an immediate are none, nor is `ADD` or `SUB` of an immediate that sets no flags, nor a block word, nor the word that rewrites a base of *Frame addresses that only serve as a base*; `ADDS` and `SUBS` are;
+- a store whose offset is a register, when its base or that register holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
+- a load or store changes a base by a register, when either holds a `stack(d)`;
 - where paths meet, a register other than `x29` and `SP`, or a slot, holds a `stack(d)` on one and not the same on the other.
 
 A callee of the table below is never taken by the first case of D §4.3. That case passes the state through a
