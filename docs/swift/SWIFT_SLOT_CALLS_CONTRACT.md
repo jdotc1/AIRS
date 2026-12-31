@@ -562,8 +562,8 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
   edges of the flow. On a way `x20` is *given*, as at the start of `h`, or *replaced*.
   - Behind a word that writes all of `X20` or `W20` and is no reload, `x20` is replaced. When `h` has no save, the way ends there.
   - Behind a *reload* `x20` is given, whatever it was before. A reload loads 8 bytes into `X20`, alone or in a pair, at
-    the `stack(d)` of a save of `h`, or, when `h` has a save, with the base `SP` or `x29` at an address that the flow does
-    not know.
+    the `stack(d)` of a save of `h`, or with the base `SP` or `x29` at an address that the flow does not know, also when
+    `h` has no save.
   - A way ends at a `RET` form and at a trap, and, while `x20` is replaced, at a branch that leaves `h` and at a `BR`
     form that is no table jump and no open switch.
 
@@ -585,8 +585,9 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
   no element of these two lists, from where they go on in that function. A way ends behind a word that writes all
   of `X20` or `W20`; at a `RET` form, a trap, a data word, a word that the table of effects refuses and the last
   word of a function when no edge leaves it; at a `BR` form that is no table jump and no open switch; at a `BL` or
-  `BLR` form, unless it is a `BL` to a stub of a C function or a `BLR` form whose term is the `import` of one; and
-  at any other branch that leaves the function. A *context use* is a word that the table of effects accepts and
+  `BLR` form, unless it is a `BL` to a stub of a C function or a `BLR` form whose term is the `import` of one, and
+  that C function is not `___stack_chk_fail`, which does not return: what stands behind such a call belongs to other
+  ways; and at any other branch that leaves the function. A *context use* is a word that the table of effects accepts and
   that reads `x20` or `w20` as defined above, except a word of the kind `store` in that table whose only reads of
   `x20` are as a stored register and whose base is `SP` or `x29`. `BLR X20` is none: the way ends there. A word that reads and writes `x20` is a use. This is plain reachability;
   nothing is assumed about any function. A function can take neither a context nor no context; then nothing is
@@ -834,6 +835,10 @@ Limits are those of M §3.1, an item being an element of any list.
 - A pair read by one instruction, passed in two adjacent argument registers or returned in `x0` and `x1`, and
   split at a call into target and `x20`, is a Swift function value.
 - A closed set through arguments or results can hold a function that no path passes; it never lacks one.
+- That a caller does not set `x20` for a function that takes no context, §5.4: a method that ignores its `self` and
+  is called between the write of `x20` and a C function pointer beside which the same object stands would make that
+  call look like one of a Swift function value. Optimized callers leave `x20` unset for such a method, and
+  unoptimized methods store it, which is a read.
 - That a function which reads what `x20` held at its entry, other than to store it in its frame, takes a context
   rests on the Swift calling convention. Hand-written code that reads `x20` for something else is not covered.
 - Where only a function that no path passes takes a context, a context row names `x20` for a call that passes
