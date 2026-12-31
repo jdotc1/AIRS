@@ -1,0 +1,42 @@
+import Foundation
+
+/// How an address is reached (contract §4.5 and §6.1). The raw value is what the document writes.
+enum SDUse: String, CaseIterable, Sendable {
+    case accessed, cell, formed, moved, pointer, record, reference, section
+}
+
+/// What the code of an image says about its addresses. A fact holds on at least one path.
+struct SDCode: Equatable, Sendable {
+    /// One use of `address`: by the instruction at `from`, in `register`.
+    struct Use: Hashable, Sendable {
+        let address: UInt64
+        let by: SDUse
+        let from: UInt64
+        /// nil for a literal load.
+        let register: UInt8?
+    }
+
+    /// The call at `site` looks up the type that the record at `reference` names and keeps it at `cell`.
+    struct Lookup: Hashable, Sendable {
+        let site: UInt64
+        let cell: UInt64
+        let reference: UInt64
+    }
+
+    /// Lookups are in here, too, as `cell` and `reference`.
+    var uses = Set<Use>()
+    var lookups = Set<Lookup>()
+    var functions = 0
+    var words = 0
+    var data = 0
+    var refused = 0
+    var lookupFunctions = 0
+    /// Why no instruction was read.
+    var declined: String?
+
+    /// Reads every function of the image. The resolver gives the image, its pointer slots and the work limit.
+    static func read(_ resolver: inout SMResolver) throws -> SDCode {
+        var reader = try SDCodeReader(&resolver)
+        return try reader.read(&resolver)
+    }
+}
