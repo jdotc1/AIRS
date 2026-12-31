@@ -625,9 +625,13 @@ reach the cell (one of the 8 cells at `sp`, or a cell at or above a frame addres
 it too. A store by F of 8 bytes over the cell ends that, as does making a dynamic region again.
 Remembered addresses are united at a meet.
 
+**A place whose callee is not in the initializer table (8.2) is given no value:** its row states
+`slotUnknown: notProven`, and its call is a callee on no list. For such a symbol nobody knows that the
+result goes to `x8`, which may hold a left-over address.
+
 The cases, the first that applies:
 
-1. **The place's own call.** Earlier values of the same place are forgotten. It receives as a callee on
+1. **The place's own call**, when the callee is in the initializer table. Earlier values of the same place are forgotten. It receives as a callee on
    no list, except that its own write of the result region does not make it dirty. The value then
    starts at the address in `x8` as it stood before the call, with an empty `path`; when that is no
    address, `resultNotFollowed`. This holds for every listed initializer.
