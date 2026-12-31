@@ -37,8 +37,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v9'
-FLOW_MODEL = 'swift-address-flow-v7'
+MODEL = 'swift-static-data-v10'
+FLOW_MODEL = 'swift-address-flow-v8'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
 CSTRING_LITERALS, SYMBOL_STUBS = 2, 8

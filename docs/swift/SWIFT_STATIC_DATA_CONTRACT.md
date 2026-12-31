@@ -6,8 +6,8 @@ capture, the metadata of the boxes that hold it, the shapes of existential types
 conformances, the objects that the compiler lays out itself, the layouts of types, the tables of jumps and the pointers to async functions. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v9`, flow model
-  `swift-address-flow-v7`.
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v10`, flow model
+  `swift-address-flow-v8`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
   refer to, and to the flow the calls that allocate (§4.5). Version 3 adds the shapes of existential
@@ -22,6 +22,8 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   code is made of. It also finds the lookups that the paths into one shared call make, each with its own cell and reference (§4.5).
   And it no longer drops what a block that nothing reaches passes on, which gave a cell a reference that another path contradicts
   (§4.4); version 8 did that.
+  Version 10 recognizes no further kind: in the flow a word of a callee that the flow walks through can give a `BR` its way back into
+  the function as a word of the function itself can (§4.4). Version 9 named the words of the function only.
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -270,8 +272,9 @@ those found since. Only the second reading gives facts.
 
 **A `BR` that can go anywhere.** In a function with a `BR`, signed or not, nothing is carried when an address strictly inside the
 function is held by a pointer slot, or is formed by a word of it (`formed` or `moved`, §4.5), or when a word of it gives the
-start of the function itself as a value: forms it, or loads a pointer slot that resolves to it. A `B` or `BL` to the start, and
-the words of other functions, do not count. Then every word is a block of its own,
+start of the function itself as a value: forms it, or loads a pointer slot that resolves to it. The words of a callee that the flow
+goes through (§4.3) count like the function's own, in both ways: such a callee can hand the address back. A `B` or `BL` to the
+start, and the words of functions that the flow does not go through, do not count. Then every word is a block of its own,
 which starts with nothing known and passes nothing on, no lookup is looked for by one path, and no table is read. A table that
 an earlier reading of the function saw stays a row without a count (`tableExtent`). Left out are, for the tables that the last reading of
 the function still reads:
@@ -283,7 +286,8 @@ the function still reads:
   counts when a slot holds it or another word forms it.
 
 A function without such an address is taken to have no other way into it than the entries of its tables, so its other `BR`s
-leave it. Not seen: an address inside the function that another function computes, and one that is kept with a constant added.
+leave it. Not seen: an address inside the function that a function computes through which the flow does not go, and one that is
+kept with a constant added.
 
 ### 4.5 Facts
 

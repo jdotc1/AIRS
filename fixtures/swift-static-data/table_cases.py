@@ -526,6 +526,9 @@ case("checked-64-move-of-x", "4.6 point 6: a move is 32 or 64 bits wide",
 case("register-written-between", "4.6 point 6: Ri is not written before the move", [word("sw.a", add_one(0))], extent())
 case("index-written-between", "4.6 point 6: the last write is no move",
      direct(LSL) + [word("sw.cmp", cmp_x(0, 3)), word("sw.a", add_one(0))], extent())
+case("entry-behind-the-check-from-a-walked-callee", "4.4: the callee gives the BR an address behind the check",
+     [word("sw.p", H.bl("reach")), adr_at("reach.a", 12, "sw.t"), word("sw.out", br(12))], extent(),
+     fact("sw.t", "formed", "reach.a", 12))
 case("call-between-check-and-move", "4.6: a BL writes every register", [call_leaf("sw.a")], extent())
 case("refused-word-between-check-and-move", "4.6: a refused word writes every register", [word("sw.a", REFUSED)],
      extent(), code_count("refused", 5))

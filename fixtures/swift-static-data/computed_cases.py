@@ -128,6 +128,32 @@ case("the-own-start-is-loaded-from-a-slot", "ldr x12, slot gives it as forming i
      [[H.OFFSET["slot.point"], struct.pack("<Q", old - H.AT["point"] + H.AT["main"]).hex()],
       H.put("p3", 0x58000000 | ((H.AT["slot.point"] - H.AT["p3"]) // 4 & 0x7FFFF) << 5 | 12)], start_from_a_slot)
 
+# Without the data entry the flow goes through `data`, whose words then count like those of `main`.
+CALL_DATA = [H.put("p3", H.bl("data")), [H.command(DATA, 0x29) + 12, struct.pack("<I", 0).hex()]]
+
+
+def in_the_callee(change):
+    def changed(model):
+        change(model)
+        model["code"] = {**model["code"], "data": 0}
+    return changed
+
+
+case("an-address-inside-is-formed-in-a-walked-callee", "the callee hands it back, and nothing is carried",
+     [*CALL_DATA, H.put("data.w", H.address(12, "main.L"))],
+     in_the_callee(carries_nothing("cellK", "main.d", ("main.L", "formed", "data.w", 12))))
+
+
+def start_from_a_slot_of_the_callee(model):
+    start_from_a_slot(model)
+    model["facts"][-1] = ("slot.point", "accessed", "data.w", None)
+
+
+case("the-own-start-is-loaded-in-a-walked-callee", "the callee hands it back, and nothing is carried",
+     [[H.OFFSET["slot.point"], struct.pack("<Q", old - H.AT["point"] + H.AT["main"]).hex()], *CALL_DATA,
+      H.put("data.w", 0x58000000 | ((H.AT["slot.point"] - H.AT["data.w"]) // 4 & 0x7FFFF) << 5 | 12)],
+     in_the_callee(start_from_a_slot_of_the_callee))
+
 
 def no_reference_at_all(model):
     """The entry leads to the block behind the BR, which starts with nothing known: neither

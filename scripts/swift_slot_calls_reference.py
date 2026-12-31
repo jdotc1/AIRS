@@ -521,6 +521,8 @@ class Flow(D.Flow):
         tag = term[0]
         if tag == 'block':
             return term
+        if tag == 'amount':
+            return term if not k else None
         if tag in ('p', 'a'):
             value = (term[1] + k) & MASK
             if facts is not None:
@@ -753,7 +755,7 @@ class Flow(D.Flow):
             if found is not None:
                 return bounded(('load', ('a', found), v - found + a, place))
             return None
-        if tag in ('s', 'block'):
+        if tag in ('s', 'block', 'amount'):
             return None
         if base == ('import', ISA_MASK) and a == 0:
             return ('mask',)
@@ -810,7 +812,7 @@ class Flow(D.Flow):
                             results.append((r, state.slots.get(base[1] + offset + 8 * i)))
                         else:
                             results.append((r, self.loaded(base, offset + 8 * i, place)))
-                elif effect.width == 4 and offset == 0 and not unsettled(base):
+                elif effect.width == 4 and offset == 0 and base[0] != 'amount' and not unsettled(base):
                     # LDRSW and LDURSW give offset(t). The other loads that extend a sign
                     # (LDPSW, LDTRSW, LDAPURSW) give nothing.
                     named = (word & 0xFF800000 in (0xB9800000, 0xB8800000)
@@ -851,7 +853,7 @@ class Flow(D.Flow):
             return False
         d, n, m = number
         first, second = state.regs.get(n), state.regs.get(m) if m != 31 else None
-        return ((n == 31 or first is not None and (first[0] == 'block' or first == state.regs.get(31)))
+        return (first is not None and (first[0] == 'block' or first[0] == 's' and first == state.regs.get(31))
                 and m != 31 and not (second is not None and second[0] in ('c', 'zero'))
                 and self.becomes_sp((place - self.base) // 4, d, effect))
 
@@ -3810,7 +3812,20 @@ class Reader:
         # arm64e: the table in front of `m` is authenticated, or the call would not be looked at.
         return 'signedTable' if signed and once else None, sized
 
-    def convention(self, v, regs, came, form, target_register, k, function, place):
+    @staticmethod
+    def signs_slot(v, form, modifier):
+        """§5.3 (a): whether the pointer `v` is authenticated with the key IA and, as the modifier, the address
+        of its slot with the discriminator of the witness, by the branch or by an AUTIA before it."""
+        t, offset = tuple(v[1]), v[2]
+        if form in ('blr', 'br'):
+            key, modifier = mark_of(v) or (None, None)
+            if key != 'IA':
+                return False
+        elif form not in ('blraa', 'braa'):
+            return False
+        return modifier == ('blend', ('plus', t, offset) if offset else t, ROLE_DISCRIMINATORS.get(offset))
+
+    def convention(self, v, regs, came, form, target_register, modifier, function, place):
         """(convention or None, conventionReason or None) of a call of `v`; None when `v` is no
         value witness call."""
         if v is None or v[0] != 'load' or v[1][0] != 'load':
@@ -3828,7 +3843,7 @@ class Reader:
         signed = struct.unpack_from('<I', self.image.data, 8)[0] & 0xFFFFFF == 2
         mark = mark_of(t)
         expected = ('DA', ('blend', ('plus', m, -8), VALUE_DIVERSITY)) if signed else None
-        if signed and (not form.startswith(('blraa', 'braa')) or k != ROLE_DISCRIMINATORS.get(offset)):
+        if signed and not self.signs_slot(v, form, modifier):
             return None, 'slotNotAFunction'
         if signed and m[0] == 'plus' and t[1][0] == 'import':  # the address of the slot is that of the symbol
             expected = ('DA', ('blend', t[1], VALUE_DIVERSITY))
@@ -4687,6 +4702,8 @@ class Reader:
             row['tailCall'] = True
         regs = flow.sites.get(place, {})
         v = None if target_register == 31 else regs.get(target_register)
+        if v is not None and v[0] == 'amount':  # §3: the rounded size is no term, and names no load
+            v = None
         raw = v
         if v is not None:  # §3: a `word`, or a table that is one, is nothing known to a call
             given = v[1] if v[0] == 'code' else v
@@ -4765,7 +4782,7 @@ class Reader:
             refused = row['state'] == 'unknown' and row.get('reason') in (
                 'otherEntry', 'tableExtent', 'noTable', 'noSlot', 'recordDisagrees', 'discriminatorDisagrees')
             found = None if refused else self.convention(
-                None if unsettled(v) else v, regs, flow.reached.get(place, {}), form, target_register, k, function, place)
+                None if unsettled(v) else v, regs, flow.reached.get(place, {}), form, target_register, held, function, place)
             if found:
                 convention, why = found
                 if convention is None:
