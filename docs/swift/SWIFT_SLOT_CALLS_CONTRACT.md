@@ -104,6 +104,7 @@ term of the modifier without its own mark, which is `zero` for the `Z` forms;
 a modifier that is nothing known leaves a mark that fits no rule. A mark is no part of a term. No rule looks at it
 except those that name it, and terms with different marks are equal. A term keeps the marks of the terms that it is built on. A later `AUT` replaces the mark; a `PAC` or
 `XPAC` word, and every other word that gives a term, drops it. A register move, a store to the frame and a load from it keep it.
+The result of `code(t)` keeps the marks of the operand that holds `t`, and that of `isa(t, p)` those inside the loaded word's term.
 A meet keeps a mark, at any step of a term, only when both sides have the same one. The loads of a modifier are not among the `loads` of a row.
 
 As in D §4.2 everything written becomes unknown and then the results are taken from the state before.
@@ -114,13 +115,13 @@ As in D §4.2 everything written becomes unknown and then the results are taken 
 | 64-bit `ADD`/`SUB` of an immediate | of `page`, `address`, `stack` as D; of `plus(t, a)`: `plus(t, a ± k)`; of any other term `t`: `plus(t, ± k)`, and `t` when `k` is 0 |
 | load of one or two 8-byte general registers with a constant offset | per register, at `b` = the base term and offset `a`, a `page(v)` counting as `address(v)`: of `address(v)` with `v` + `a` a pointer slot that binds the symbol `s`: `import(s)`; of `import(_swift_isaMask)` at 0: `mask`; of `address(v)` with `v` in a proven `protocolWitness` table of S that starts at `w`: `load(address(w), v − w + a, p)`; of `plus(t, c)`: `load(t, c + a, p)`; of any other term: `load(b, a, p)`. A literal load and every other load of an `address` give nothing |
 | pre- or post-indexed forms | the base register as for `ADD` |
-| `LDRSW` at offset 0 of `t` | `offset(t)` |
-| `LDR` or `LDP` of 32-bit registers at offset 0 of `t` | the first register gets `half(t)` |
+| `LDRSW` or `LDURSW` with a constant offset, at offset 0 of `t` | `offset(t)`; an `LDPSW` gives nothing |
+| any other load of 32-bit general registers with a constant offset, `LDUR`, `LDAR` and `LDP` included, at offset 0 of `t` | the first register gets `half(t)` |
 | `SXTW Xd, Wn` | `offset(t)` of `half(t)` |
-| `ADD Xd, Xn, Xm` without shift | `code(t)` of `offset(t)` and `t`, in either order |
+| `ADD Xd, Xn, Xm, LSL #0` | `code(t)` of `offset(t)` and `t`, in either order |
 | `ADD Xd, Xn, Wm, SXTW` without shift | `code(t)` when `Xn` holds `t` and `Xm` holds `half(t)` |
-| `AND Xd, Xn, Xm` without shift | `isa(t, p)` of `load(t, 0, p)` and `mask`, in either order |
-| `MOVZ Xd, #0`, move from `XZR` | `zero` |
+| `AND Xd, Xn, Xm, LSL #0` | `isa(t, p)` of `load(t, 0, p)` and `mask`, in either order |
+| `MOVZ Xd, #0` without a shift, 64-bit move from `XZR` | `zero` |
 | `MOVK Xd, #k, LSL #48` | `blend(t, k)` of `Xd`'s term `t` |
 | `PAC`, `AUT` and `XPAC` words | the term of `Xd` |
 
@@ -131,8 +132,8 @@ flow of its own function only. After any other call, `x0` holds the first of the
 
 | Callee | Term in `x0` |
 | --- | --- |
-| stub of `swift_allocObject`, with `metadata(T)` or `address` of class metadata of `T` in `x0` before | `object(T)` |
-| the metadata accessor that the descriptor of a type `T` names | `metadata(T)` |
+| stub of `swift_allocObject`, with `metadata(T)` or `address` of class metadata of `T` in `x0` before, `T` a class | `object(T)` |
+| the metadata accessor that the descriptor of a type `T` names, when no other descriptor names it | `metadata(T)` |
 | stub of an imported symbol that begins with `$s` and ends in `Ma` | `metadata` of that symbol |
 | stub of `swift_getObjectType` or `swift_getAssociatedTypeWitness` | `metadata` of no type |
 | stub of `swift_getWitnessTable` or `swift_getAssociatedConformanceWitness` | `witness` |
@@ -259,8 +260,8 @@ provisional; a conformance that another image declares is another table and cann
 - `self` is true when `table` is `class` and `x20` at the site holds the term that the table was taken from: `u`
   of an isa load, `t` itself for the basis `receiverType`. Otherwise it is left out. That does not say that the call has no self.
 - `errorCleared` is true when `x21` holds `zero` at the site.
-- `errorTested` is true for a `BLR` form when a `CBZ` or `CBNZ` of `x21` stands after it in its block, or ends it,
-  with no call and no word that writes `x21` between.
+- `errorTested` is true for a `BLR` form when a 64-bit `CBZ` or `CBNZ` of `x21` stands after it in its block, or ends it,
+  with no call, no data word, no refused word and no word that writes `x21` between.
 - `record` is `async` or `coroutine` when `v` is a `code` term. An async function is called by a jump, since its
   caller ends there, and a coroutine by a call: `async` for a `BR` form, `coroutine` for a `BLR` form. The key is left out for every
   other target: this model does not say that a call is synchronous.
