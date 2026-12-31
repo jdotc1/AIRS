@@ -1,4 +1,4 @@
-/// The terms of `swift-slot-flow-v7` (contract §3), each known by its number so that a state holds numbers.
+/// The terms of `swift-slot-flow-v8` (contract §3), each known by its number so that a state holds numbers.
 /// Number 0 is nothing known.
 
 /// The type of a `metadata` or `object` term.
