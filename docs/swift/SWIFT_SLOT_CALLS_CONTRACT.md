@@ -263,7 +263,9 @@ register `r`; a vector register of the same number is another one. `h` **restore
    `x29`. `ADD`, `SUB`, `ADDS` and `SUBS` with `SP` as a source, `CMP SP` included, make such a value, and so does a
    `PAC` or `AUT` word with `SP` as its modifier; `PACIASP`, `PACIBSP`, `AUTIASP` and `AUTIBSP`, which make only
    `x30`, are allowed. No word reads `x29`, but a store of the pair `x29`, `x30` with base `SP`; a `BLR` or `RET` form
-   that names `x29` reads it.
+   that names `x29` reads it. Nor does `x29` come out of the frame elsewhere: no load and no atomic word with base `SP`
+   overlaps the eight bytes where a word of `h` stored `x29`, but a 64-bit load, alone or in a pair, that gives them
+   to `x29`, and when `h` stores `x29`, no such word has an offset or a size that is not known from the word.
 4. `r` has a **save**: a store of the 64-bit general register `r`, alone or in a pair, with base `SP`, at the distance
    `e`, before any word of `h` writes `r` and before every `BL` and `BLR` of `h`. A store exclusive is no save.
 5. `r` has a **reload**: the last word of `h` that writes `r` is a 64-bit load of `r`, alone or in a pair, with base
@@ -273,8 +275,9 @@ register `r`; a vector register of the same number is another one. `h` **restore
    base `SP` has an offset or a size that is not known from the word.
 8. Each `BL` of `h` goes to a stub, or to a function of F that **leaves its caller's frame alone**. That function is
    followed from its first word, a `B` being followed, up to its first call, `RET` or branch other than a `B`. On
-   that way no word reads `x29`, but a store of the pair `x29`, `x30` with base `SP`: `x29` can hold an address in the
-   frame of `h`. It has no store with base `SP` that reaches the distance 0 or higher or whose
+   that way no word reads `x29`, but a store of the pair `x29`, `x30` with base `SP`, and none takes a stored `x29` out
+   of the frame, as in 3: `x29` can hold an address in the frame of `h`. At the call or branch that ends the way, `SP`
+   is not above the distance 0. It has no store with base `SP` that reaches the distance 0 or higher or whose
    offset or size is unknown, no word that writes `SP` other than those of 2, and no word that makes a value from `SP`
    other than those that 2 and 3 allow. At a `RET` that the way reaches, what its words added to `SP` sums to zero,
    and so it does at a `B` to a stub, which ends the way. The way fails at a word that the table refuses, a data word,
@@ -540,7 +543,7 @@ A runtime function takes metadata in the registers that this table names; `r` co
 | `swift_dynamicCast` | 2, 3 |
 
 (c) **The type is passed.** The register in which the witness of the role at `o` takes the metadata (S §5, as for §5.1) holds `m`: the same term, or one that is the same value by the rules for the last three origins, such as a second load of one word out of metadata. `register` is its number. Two calls of the accessor of a generic type give one term and can give two types. So when `m` is `metadata`, or a load from it, the pointer of the call and that register must both have come from the same one source: one call that gave it, by its place, or one address. With another source on any path, or two, it is `typeNotPassed`.
-(d) **Kept values.** `kept` lists what of the pointer, the table and `m` went through the frame on the way to the site: `value` (`target`, `table`, `type`), `slot` (`d`), `stores` (the addresses of the stores that a path from which the reload can have it ends with) and `load`. `type` stands for `m` both in the register that the witness takes and on the way to the load of the table, and `table` for `t` on the way to the load of the pointer. The list is in the order of the numbers `load`, then `slot`, then of the names as listed here; an entry stands once, and `stores` ascend. A reload of an argument that was passed on the stack is an entry with empty `stores`. The flow gives a slot a term only while nothing can have written it: a store that it cannot place, a call after an address at or below the slot was made (`low`), and a word that the table of effects refuses end it.
+(d) **Kept values.** `kept` lists what of the pointer, the table and `m` went through the frame on the way to the site, on any path: `value` (`target`, `table`, `type`), `slot` (`d`), `stores` (the addresses of the stores that a path from which the reload can have it ends with) and `load`. `type` stands for `m` both in the register that the witness takes and on the way to the load of the table, and `table` for `t` on the way to the load of the pointer. The list is in the order of the numbers `load`, then `slot`, then of the names as listed here; an entry stands once, and `stores` ascend. A reload of an argument that was passed on the stack is an entry with empty `stores`. The flow gives a slot a term only while nothing can have written it: a store that it cannot place, a call after an address at or below the slot was made (`low`), and a word that the table of effects refuses end it.
 
 `convention` holds `role`, `origin`, `stackSize` true whenever the line `stackSize` of the table holds, whatever the `origin` is, `register`, `metadataFrom` and `kept`; `loads` of the row lists the loads as before. `metadataFrom` is the one source of `m`, which is the same on every path since the flow has one
 term for it: `root` is `argument` with `register`, `stackArgument` with `slot`, the `d` of `stackArg(d)`, `result` with the `symbol` or `function` that was called, `address` with `address`, or `word` with the `address` `p` and the `index` `i`, and `loads` lists the offsets of the loads from there to `m`, in order. It says how the call is made and not which type `m` is.
