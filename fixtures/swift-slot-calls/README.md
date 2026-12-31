@@ -137,6 +137,11 @@ comes from.
 | `returned` | the result of any other call: a metadata accessor, an associated type witness, an allocation |
 | `context` | reached from `self` of a class, a key path, or an async context or coroutine frame, also when the split kept the table or the function pointer there |
 
+A value witness record also has `sizedBlock`: whether the IR of the function takes the size of a stack block
+from the value witness table of the metadata value that this call's table stands in front of. A row that
+states `stackSize: true` where it is false is wrong. The records of the stacks images do not state it, so
+`stackSize` is not compared there.
+
 `several` stands for more than one of these. The stack probes of arm64e, which call through a signed import
 pointer, are stated as `stackProbe`.
 

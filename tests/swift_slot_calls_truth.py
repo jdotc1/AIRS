@@ -185,6 +185,10 @@ def score(document: dict, truth: dict) -> dict:
             wrong.append((name, address, 'notSlot on a dispatch'))
         elif table != 'noSlot':
             counts[table]['unknown'] += 1
+    # §5.3: `stackSize` says that a block is sized by the metadata of the call; only the truth that states it is asked.
+    for address, record in records.items():
+        if rows.get(address, {}).get('convention', {}).get('stackSize') and record.get('sizedBlock') is False:
+            wrong.append((name, address, 'stackSize without a block that is sized from this metadata'))
     for address, row in rows.items():
         if address not in records and address not in jumps:
             if row['state'] == 'proven':
