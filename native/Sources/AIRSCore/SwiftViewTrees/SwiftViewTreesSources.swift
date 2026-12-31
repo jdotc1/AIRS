@@ -108,14 +108,23 @@ struct SwiftViewTreeSources {
 
     /// The outcome for the call at `site` of the function at `function`, with the registers that hold the
     /// function and its context.
-    mutating func source(function: UInt64, site: UInt64, registers: (function: Int, context: Int),
+    mutating func source(function: UInt64, site: UInt64, through: [SwiftViewTreeTails.Link] = [],
+                         registers: (function: Int, context: Int),
                          _ resolver: inout SMResolver) throws -> Outcome {
         guard let index = program.function(at: function) else { return .unknown("functionNotRead") }
         if read[index] == nil && refused[index] == nil { try flow(index, &resolver) }
         if let reason = refused[index] { return .unknown(reason) }
         let body = program.body(index)
-        guard let position = body.index(of: site), let state = read[index]?[position] else {
+        guard let position = body.index(of: site), let before = read[index]?[position] else {
             return .unknown("functionNotRead")
+        }
+        var state = before
+        // §8.8: the words of the tail up to the initializer's call.
+        for link in through {
+            for at in 0..<link.call {
+                try resolver.work.add(values: 1 + state.cells.count)
+                step(link.body.instructions[at], at: link.body.address(at), &state)
+            }
         }
         return outcome(state.registers[registers.function], state.registers[registers.context])
     }
@@ -515,17 +524,19 @@ struct SwiftViewTreeSources {
                 result = .metadata(site: site, descriptor: descriptor)
             }
         }
-        if let target, depth < 4, let body = short(target) {
+        // A call that the flow goes through leaves what its own words leave, each call inside at its own address.
+        if case .result = result, let target, depth < 4, let body = short(target) {
             for (position, instruction) in body.instructions.enumerated() {
                 try resolver.work.add(values: 1 + state.cells.count)
                 let kind = instruction.effect?.kind
                 if kind == .return { break }
                 if kind == .call || kind == .callRegister || kind == .branch {
-                    try call(instruction.effect?.target, at: site, &state, &resolver, depth: depth + 1)
+                    try call(instruction.effect?.target, at: body.address(position), &state, &resolver, depth: depth + 1)
                 } else {
                     step(instruction, at: body.address(position), &state)
                 }
             }
+            return
         } else {
             forgetAboveLow(&state)
             if let target, let index = program.function(at: target) {

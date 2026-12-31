@@ -66,7 +66,8 @@ struct SwiftViewTreeLiterals {
 
     /// The calls of imported symbols in the function that starts at `function`, each with the strings at
     /// the registers of `wanted`. Empty when no constant of the function is stated.
-    mutating func calls(_ function: UInt64, wanted: [String: [Int]], _ work: inout SMWork) throws -> [Call] {
+    mutating func calls(_ function: UInt64, wanted: [String: [Int]], tails: [UInt64: SwiftViewTreeTails.Tail] = [:],
+                        _ work: inout SMWork) throws -> [Call] {
         guard let index = program.function(at: function) else { return [] }
         let body = program.body(index)
         let count = body.instructions.count
@@ -136,22 +137,47 @@ struct SwiftViewTreeLiterals {
         for start in starts {
             guard var state = states[start] else { continue }
             for position in start..<ends[start]! {
+                if let tail = tails[body.address(position)] {
+                    found.append(reader.call(tail, body.address(position), state, wanted: wanted))
+                }
                 reader.step(body, position, &state, lost[position] ?? 0) { address, symbol, before in
                     var call = Call(address: address, symbol: symbol)
-                    for register in wanted[symbol] ?? [] {
-                        if let literal = reader.string(before.registers[register], before.registers[register + 1]) {
-                            call.strings[register] = literal
-                        }
-                    }
-                    if case .key(let site, 0) = before.registers[0],
-                       (1..<4).allSatisfy({ before.registers[$0] == .key(call: site, index: $0) }) {
-                        call.keyCall = site
-                    }
+                    reader.read(before, wanted: wanted[symbol] ?? [], into: &call)
                     found.append(call)
                 }
             }
         }
         return found
+    }
+
+    private func read(_ state: State, wanted: [Int], into call: inout Call) {
+        for register in wanted {
+            if let literal = string(state.registers[register], state.registers[register + 1]) {
+                call.strings[register] = literal
+            }
+        }
+        if case .key(let site, 0) = state.registers[0],
+           (1..<4).allSatisfy({ state.registers[$0] == .key(call: site, index: $0) }) {
+            call.keyCall = site
+        }
+    }
+
+    /// §8.8: what the initializer's call inside a tail is given, from what the call at `site` starts with. It
+    /// stands under `site`; a tail that changes one of x0 to x3 gives no key.
+    private func call(_ tail: SwiftViewTreeTails.Tail, _ site: UInt64, _ state: State,
+                      wanted: [String: [Int]]) -> Call {
+        var state = state
+        var writes: UInt32 = 0
+        for link in tail.links {
+            for at in 0..<link.call {
+                writes |= link.body.instructions[at].effect?.writes ?? .max
+                step(link.body, at, &state, 0, nil)
+            }
+        }
+        var call = Call(address: site, symbol: tail.symbol)
+        read(state, wanted: wanted[tail.symbol] ?? [], into: &call)
+        if writes & 0xf != 0 { call.keyCall = nil }
+        return call
     }
 
     /// §8.6: what the function writes and does not save, with what a straight one branches to at its end.

@@ -124,6 +124,8 @@ struct SDProgram {
     /// For the view trees: the stubs whose calls are kept in `SDCode.watched`, and those of `swift_allocObject`,
     /// whose result is then `box`. Both are empty for every other reader.
     var watched = Set<UInt64>()
+    /// Whether the watched calls inside the functions that the flow goes through are kept in `SDCode.placed`.
+    var watchesPlaces = false
     var boxAllocators = Set<UInt64>()
     /// The stubs that initialize the static object in x1.
     var initializers = Set<UInt64>()
@@ -1281,7 +1283,7 @@ struct SDAddressFlow {
 
     /// The call of `target` by the instruction at `site` (contract §4.3).
     private mutating func call(_ target: UInt64?, site: UInt64, depth: Int, _ state: inout State,
-                               _ work: inout SMWork) throws {
+                               _ work: inout SMWork, from: UInt64? = nil) throws {
         let index = target.flatMap { program.function(at: $0) }
         var known: Callee?
         if let index {
@@ -1310,7 +1312,7 @@ struct SDAddressFlow {
                 step(instruction, address, &state)
                 guard let effect = instruction.effect else { continue }
                 if effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch {
-                    try call(effect.target, site: address, depth: depth + 1, &state, &work)
+                    try call(effect.target, site: address, depth: depth + 1, &state, &work, from: from ?? site)
                 }
             }
             return
@@ -1341,6 +1343,10 @@ struct SDAddressFlow {
         if records, depth == 0, let target, program.watched.contains(target) {
             code.watched[site] = SDCode.Watched(target: target, function: program.starts[current],
                                                 registers: (0..<8).map { state.registers[$0] })
+        }
+        if records, program.watchesPlaces, let from, let target, program.watched.contains(target) {
+            code.placed[SDCode.Place(site: from, inner: site)] = SDCode.Watched(
+                target: target, function: program.starts[current], registers: (0..<8).map { state.registers[$0] })
         }
         if let target, program.boxAllocators.contains(target), state.registers[0].tag == .address {
             found = SDValue(tag: .box, bits: state.registers[0].bits)
