@@ -5,7 +5,8 @@ import pathlib
 import subprocess
 import sys
 
-REVISION = '3ffac7a51e8cf7a0d61a3cfc6289c927a535ce61'
+VERSION = '2.1.0'
+REVISION = 'c59fdcb828bcedac5e702dba4c08d67257e3696a'
 
 
 def check_checkout(checkout, revision):
@@ -22,8 +23,8 @@ def main(lock_path, checkout):
     lock = json.loads(pathlib.Path(lock_path).read_text())
     pins = [p for p in lock['pins'] if p.get('identity') == 'lumen']
     if (len(pins) != 1 or pins[0].get('location') != 'https://github.com/jdotc1/Lumen.git'
-            or pins[0].get('state') != {'version': '1.3.0', 'revision': REVISION}):
-        raise ValueError('Lumen pin is not the admitted public 1.3.0 revision')
+            or pins[0].get('state') != {'version': VERSION, 'revision': REVISION}):
+        raise ValueError(f'Lumen pin is not the admitted public {VERSION} revision')
     check_checkout(checkout, REVISION)
 
 

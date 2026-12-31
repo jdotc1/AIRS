@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "AIRS",
-    platforms: [.macOS("27.0")],
+    platforms: [.macOS("27.3.99")],
     products: [
         .executable(name: "AIRSApp", targets: ["AIRSApp"]),
         .executable(name: "airs-entitlements", targets: ["AIRSEntitlementCLI"]),
@@ -11,7 +11,7 @@ let package = Package(
         .library(name: "AIRSEntitlements", targets: ["AIRSEntitlements"])
     ],
     dependencies: [.package(path: "Vendor/EntitlementDiff"),
-                   .package(url: "https://github.com/jdotc1/Lumen.git", exact: "1.3.0")],
+                   .package(url: "https://github.com/jdotc1/Lumen.git", exact: "2.1.0")],
     targets: [
         .executableTarget(name: "AIRSEntitlementCLI", dependencies: [
             "AIRSEntitlements",

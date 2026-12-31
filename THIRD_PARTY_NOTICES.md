@@ -6,8 +6,8 @@ and license terms.
 
 ## Lumen
 
-AIRS uses LumenTokens and LumenUI from the public [Lumen 1.3.0 release](https://github.com/jdotc1/Lumen/tree/v1.3.0),
-licensed under its [MIT license](https://github.com/jdotc1/Lumen/blob/v1.3.0/LICENSE).
+AIRS uses LumenTokens and LumenUI from the public [Lumen 2.1.0 release](https://github.com/jdotc1/Lumen/tree/v2.1.0),
+licensed under its [MIT license](https://github.com/jdotc1/Lumen/blob/v2.1.0/LICENSE).
 SwiftPM pins the public release revision in `native/Package.resolved`. The older
 `native/Vendor/Lumen` snapshot is retained for historical provenance and is not linked.
 

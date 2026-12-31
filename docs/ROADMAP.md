@@ -122,7 +122,8 @@ a user of the released application sees first. It received no work after build 3
    maintainer decision of 2026-11-12). The declared target was macOS 14, which no test
    ever ran on. With one floor, the development host, the hosted runner and the
    declared minimum are the same major system, and the minimum-system gate can be
-   closed with evidence.
+   closed with evidence. The source now needs macOS 27.4, which Lumen 2 requires; the
+   hosted runner is on macOS 27.0.
 5. **A machine makes the check where a machine can.** Release acceptance on a freshly
    provisioned hosted runner replaces the wait for a spare Mac. The decode oracle runs
    in CI. Registries kept by hand in two languages are generated from one source.
@@ -299,10 +300,9 @@ change to the whole-function model needs an owned example with a stated conclusi
    data-race checking now covers it; the batch-history save race was the kind of defect
    CI had found only by chance. The other targets stay in Swift 5 mode (package tools
    version 6.0); the vendored packages keep their own manifests.
-2. Replace the vendored design-system snapshot, which dates from the macOS 14 floor
-   and carries 11 local workaround rows (`native/LUMEN-GAPS.md`), with a current
-   upstream release, and delete the workarounds it makes unnecessary. Record the
-   upstream commit and its licence.
+2. The app links the public Lumen release pinned in `native/Package.resolved`; the
+   vendored snapshot is no longer linked. Open: replace the local adapters that a
+   release makes unnecessary ([LUMEN_ADOPTION.md](LUMEN_ADOPTION.md)).
 3. Keep the engine at most one capability ahead of the application. The GOT profile
    is engine-only today; its successor in section 4.3 is admitted natively before
    another engine-only capability is added.

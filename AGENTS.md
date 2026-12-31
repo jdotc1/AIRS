@@ -115,7 +115,7 @@ swift test --package-path native --filter <TestClass>
   into a failure. build/ is untracked. A single module is selected with `-p`
   (docs/swift/BROAD_DECLARATIONS.md), and `-k` narrows to a class or test
   (docs/swift/BROAD_PACKAGING.md).
-- Native requirements: macOS 27 or newer on Apple silicon, Xcode 27 or newer, and
+- Native requirements: macOS 27.4 or newer on Apple silicon, Xcode 27.3 or newer, and
   Python 3.11 or newer for the engine (README.md). Set AIRS_PYTHON to the absolute path
   of a Python 3.11+ executable before `swift test`, as CI and scripts/verify-macos.sh
   do. A filtered run is described in docs/NATIVE_BROAD_RESULTS.md.
