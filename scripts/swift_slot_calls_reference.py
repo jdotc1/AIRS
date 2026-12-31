@@ -41,7 +41,7 @@ MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
 MODEL = 'swift-slot-calls-v12'
-FLOW_MODEL = 'swift-slot-flow-v7'
+FLOW_MODEL = 'swift-slot-flow-v8'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
