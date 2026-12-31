@@ -82,6 +82,13 @@ def parts_of(node) -> tuple[str | None, str | None, tuple]:
     return module, name, tuple(node.args or ())
 
 
+def all_arguments(node) -> tuple:
+    """The types given to the generic parameters of every level of a nominal type, the outer level first."""
+    links, root = M.chain_of(node)
+    return tuple(argument for level in (root, *reversed(links))
+                 for argument in getattr(level, 'args', None) or ())
+
+
 def branches(node) -> bool:
     module, name, args = parts_of(node)
     return (module in MODULES and name == '_ConditionalContent' and len(args) == 2) or (
@@ -165,8 +172,9 @@ class Walk:
         full = None if name is None else '%s.%s' % (module, name)
         own = full in self.own
         kind = 'scene' if ui and name in SCENES else 'view'
+        given = all_arguments(node) if own else ()
         row = self.add(kind, parent, role, type=shown(node), descriptor=self.descriptor(node),
-                       substitutions=[shown(a) for a in args] if own and args else None,
+                       substitutions=[shown(a) for a in given] or None,
                        evidence=evidence)
         self.unknown(row, 'arguments')
         self.unknown(row, 'modifiers')
@@ -177,7 +185,7 @@ class Walk:
                 self.unknown(row, 'content', 'noBody')
             elif len(self.own[full]) != 1:
                 self.unknown(row, 'content', 'sharedName')
-            for argument in args:
+            for argument in given:
                 self.content(argument, row, 'generic', depth + 1, evidence)
         elif module in MODULES and name in TUPLES:  # a tuple that a modifier is applied to
             self.content(node, row, 'content', depth + 1, evidence)

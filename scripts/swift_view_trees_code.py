@@ -39,17 +39,30 @@ KEY = '$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC'
 
 def calls_of(data: bytes):
     """The reader of the static data, its address flow and the state before every call."""
-    calls: dict[int, tuple] = {}
+    readings: dict[int, dict] = {}  # by function: the calls of its last reading
+    current: dict = {}
     found: list = []
     plain = D.Flow
 
     class Recording(plain):
+        def follow(self, number, *args, **options):
+            # A function can be read several times, and only the last reading is used.
+            nonlocal current
+            current = readings[number] = {}
+            return super().follow(number, *args, **options)
+
         def call(self, state, target, place, facts, depth=0):
             if not found:
                 found.append(self)
             if depth == 0:
+                # A call block is walked once for each path to it: a register has a value at the call
+                # only when every walk gives the same one.
                 symbol = self.symbol_of(target) if target else None
-                calls[place] = (symbol, {r: state.regs.get(r) for r in range(8)})
+                held = {r: state.regs.get(r) for r in range(8)}
+                before = current.get(place)
+                if before is not None:
+                    held = {r: v if before[1][r] == v else None for r, v in held.items()}
+                current[place] = (symbol, held)
             return super().call(state, target, place, facts, depth)
 
     D.Flow = Recording
@@ -58,6 +71,7 @@ def calls_of(data: bytes):
         reader.document()
     finally:
         D.Flow = plain
+    calls = {place: call for reading in readings.values() for place, call in reading.items()}
     return reader, (found[0] if found else None), calls
 
 

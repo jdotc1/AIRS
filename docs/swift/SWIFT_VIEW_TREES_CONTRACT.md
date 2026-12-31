@@ -45,7 +45,8 @@ A row is identified by its root's `descriptor` and the path of roles and orders 
 - `address` of a root is the function that the conformance's witness table holds for `body`, when
   exactly one conformance of that protocol has that descriptor and F reads the entry. It is normally
   the protocol witness, not the getter of the source (F §1.6).
-- `substitutions` are the types given to the generic parameters of an own view, in order.
+- `substitutions` are the types given to the generic parameters of an own view, those of every level
+  of a nested type, the outer level first; the `generic` rows follow the same list.
 - `evidence` is `bodyType:<address of the associated type record>` and, for a root with an `address`,
   `witness:<address>`.
 - Roles: `body` (under a root), `content`, `label`, `icon`, `case`, `modifier`, `generic`
@@ -171,7 +172,9 @@ of a scene's content is not stated.
 
 ### 8.3 The function
 
-The values are those of M's address flow (the static data contract's) at the call.
+The values are those of M's address flow (the static data contract's) at the call, the same on every
+path to the call: a register that one path leaves unknown or gives another value has none. This holds
+for actions, closures, captures, titles and ids.
 
 - `function`: the address given to the initializer, when it is one function start of the image. It is
   stated without saying what it is.
