@@ -226,6 +226,10 @@ jobs:
         env:
           PYTHON_PATH: ${{ steps.fallback_python.outputs.python-path }}
         run: echo "ORACLE_PYTHON=$PYTHON_PATH" >> "$GITHUB_ENV"
+      - name: Compare the unwind register rules with assembled records
+        run: '"$ORACLE_PYTHON" -B scripts/unwind-rule-vectors.py check'
+      - name: Compare the whole-function unwind check with its stated examples
+        run: '"$ORACLE_PYTHON" -B scripts/unwind-flow-cases.py check'
       - name: Generate instruction words
         run: |
           mkdir -p build/oracle

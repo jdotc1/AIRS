@@ -118,6 +118,11 @@ Stub attribution, imported declaration syntax and GOT-loaded call attribution ar
 described in `docs/PORTING_SWIFT_IMPORTS_TO_MACSCOPE.md`. It is attribution only and has
 its own model identities, limits and refusal reasons.
 
+## Shared unwind register rules
+
+`native/Sources/AIRSCore/UnwindRules.swift` needs only the standard library and can be
+copied as it is, with its vectors. See `docs/UNWIND_REGISTER_RULES.md`.
+
 ## Real-release qualification replay
 
 The independent corpus protocol, source manifests, owned mutations and host replay

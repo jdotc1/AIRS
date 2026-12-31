@@ -133,7 +133,7 @@ blocking count must be investigated; generation does not establish decoder corre
 ## Instruction effects
 
 `src/airs/arm64_effects.py` describes what a word changes, not what it computes.
-The audit does not use it yet. `scripts/arm64-effects-check.py` compares it with
+The whole-function audit uses it. `scripts/arm64-effects-check.py` compares it with
 the disassembler over a fixed list of 868,840 words: every value of bits 31 to 21
 and 15 to 10, and every value of bits 31 to 21 and 20 to 16 with eight values of
 bits 15 to 10, each with fixed register numbers, plus register numbers 29, 30 and
