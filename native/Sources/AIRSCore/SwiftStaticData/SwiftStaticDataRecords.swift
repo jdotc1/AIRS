@@ -19,6 +19,7 @@ struct SDPlaces {
     private(set) var names: SDPlace?
     private(set) var captures: SDPlace?
     private(set) var code: (address: UInt64, end: UInt64)?
+    private(set) var codeWritable = false
     /// The positions in `all`, by address, for the search.
     private var ordered: [Int32] = []
 
@@ -34,6 +35,7 @@ struct SDPlaces {
             let end = section.address.addingReportingOverflow(section.size)
             if first && section.name == Array("__text".utf8) {
                 code = (section.address, end.overflow ? .max : end.partialValue)
+                codeWritable = writable[section.segment]
             }
             guard (isText ? inText : elsewhere).contains(section.name), section.size > 0, !end.overflow else { continue }
             let segment = image.segments[section.segment]
@@ -141,6 +143,13 @@ struct SDCandidate {
     var element: String?
     var size: UInt64?
     var extraInhabitants: Int?
+    /// Of a jump table and an async function pointer.
+    var anchor: UInt64?
+    var shift: Int?
+    var signed = false
+    var clamped = false
+    var bounded = false
+    var contextSize: Int?
 }
 
 /// Recognition of the records that the bytes alone decide.

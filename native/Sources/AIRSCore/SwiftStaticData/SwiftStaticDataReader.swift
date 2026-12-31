@@ -13,9 +13,16 @@ public struct SwiftStaticDataReader: Sendable {
         var symbols: [UInt64: String] = [:]
         for slot in slots { if case .symbol(let name)? = slot.target { symbols[slot.address] = name } }
         let code = try SDCode.read(&reading.resolver, symbols: symbols)
+        // The function map is read by itself, with its own limits and its own pointers.
+        var functions: SwiftFunctionMap?
+        var refused: String?
+        do { functions = try SwiftFunctionMapReader().read(image) } catch let refusal as SwiftMetadataRefusal {
+            refused = refusal.code
+        }
         var building = try SDBuilding(resolver: reading.resolver, info: info, slots: slots, symbols: symbols)
-        return try building.document(code, placed: SDMetadata.placed(metadata),
-                                     conformances: metadata.conformances)
+        building.result.functionMapDeclined = refused
+        return try building.document(code, placed: SDMetadata.placed(metadata), conformances: metadata.conformances,
+                                     asyncRecords: functions.map(SDAsyncRecord.all) ?? [])
     }
 }
 
@@ -46,6 +53,8 @@ private struct SDBuilding {
     private var walkStart: UInt64 = 0
     /// The word of `__swift5_proto` that lists each conformance descriptor.
     private var listed: [UInt64: UInt64] = [:]
+    /// Why each address that is used as a table has no record.
+    private var tableReasons: [UInt64: String] = [:]
     /// The shapes and Objective-C protocol references that symbolic references lead to and are still to be
     /// tried, and the addresses tried for each control byte.
     private var symbolicTargets: [(address: UInt64, control: UInt8)] = []
@@ -78,13 +87,16 @@ private struct SDBuilding {
     }
 
     mutating func document(_ code: SDCode, placed: [SwiftStaticData.Start],
-                           conformances: [SwiftMetadataConformance]) throws -> SwiftStaticData {
+                           conformances: [SwiftMetadataConformance],
+                           asyncRecords: [SDAsyncRecord]) throws -> SwiftStaticData {
         result.code = .init(functions: code.functions, words: code.words, refused: code.refused, data: code.data,
                             lookupFunctions: code.lookupFunctions, declined: code.declined)
         for use in code.uses { try reach(use.address, use.by, from: use.from, register: use.register) }
         for slot in slots {
             if case .local(let target)? = slot.target { try reach(target, .pointer, from: slot.address) }
         }
+        for found in asyncRecords { try reach(found.record, .declaration, from: found.from) }
+        try asyncPointers(code, asyncRecords)
         try staticObjects(code)
         try typeLayouts(code)
         try walk()
@@ -116,6 +128,7 @@ private struct SDBuilding {
                 }
             }
         }
+        try jumpTables(code)
         try cells(code.lookups)
         try rows(code)
         // Both lists are ordered by address.
@@ -157,6 +170,150 @@ private struct SDBuilding {
             try resolver.work.add(values: 1)
             if let found = shapes.typeLayout(at: address, calls: sites) { try recognize(found) }
         }
+    }
+
+    /// The pointers at the addresses that code uses as async functions and that F gives (§5.13).
+    private mutating func asyncPointers(_ code: SDCode, _ records: [SDAsyncRecord]) throws {
+        var provenBy: [UInt64: Set<UInt64>] = [:]
+        for use in code.uses where use.by == .asyncFunction { provenBy[use.address, default: []].insert(use.from) }
+        for found in records { provenBy[found.record, default: []].insert(found.from) }
+        for (address, sites) in provenBy.sorted(by: { $0.key < $1.key }) {
+            try resolver.work.add(values: 1)
+            if let found = shapes.asyncFunctionPointer(at: address, starts: code.starts, provenBy: sites) {
+                try recognize(found)
+            }
+        }
+    }
+
+    /// The tables of jumps (§5.12). Called once no more addresses are reached: the end of a table depends on
+    /// them. What a table leads to is code, so recognizing it reaches no further data. A table that is not
+    /// proven reaches nothing; one in the code has no row then.
+    private mutating func jumpTables(_ code: SDCode) throws {
+        guard !code.tables.isEmpty else { return }
+        let branches = Dictionary(grouping: code.tables, by: \.table)
+        try resolver.work.add(reached.count)
+        // The cases of no table are in here yet.
+        let addresses = reached.keys.sorted()
+        /// Where the direct branches of the whole code lead, built when a table in the code first needs it.
+        var targets: [(target: UInt64, from: UInt64)]?
+        var candidates: [SDCandidate] = []
+        for (table, found) in branches.sorted(by: { $0.key < $1.key }) {
+            try resolver.work.add(16 + found.count)
+            let first = found[0]
+            let alike = found.allSatisfy {
+                $0.width == first.width && $0.signed == first.signed && $0.shift == first.shift
+                    && $0.anchor == first.anchor && $0.function == first.function
+            }
+            var candidate: SDCandidate?
+            if places.holding(table) == nil {
+                guard let text = places.code, table >= text.address, table < text.end, alike,
+                      var proven = try codeTable(table, found, code: code, next: Self.first(in: addresses, after: table))
+                else { continue }
+                if targets == nil { targets = try branchTargets(code) }
+                if try isEntered(table, proven.end, targets!) { continue }
+                proven.bounded = isListed(table, found, code)
+                candidate = proven
+            } else {
+                if found.contains(where: { $0.entries == nil }) {
+                    tableReasons[table] = "tableExtent"
+                    continue
+                }
+                let clamped = found.contains { $0.clamped }
+                let next = Self.first(in: addresses, after: table)
+                // No end is looked at when the uses disagree, or outside __TEXT. Else the extent comes first.
+                if alike, places.holding(table)!.inText, let count = first.entries, (0...4096).contains(count),
+                   found.allSatisfy({ $0.entries == count }) {
+                    let (end, overflow) = table.addingReportingOverflow(UInt64(count * first.width))
+                    if overflow || next.map({ $0 < end }) == true || !clamped
+                        && !shapes.isConfirmedEnd(table: table, end: end, width: UInt64(first.width), next: next) {
+                        tableReasons[table] = "tableExtent"
+                        continue
+                    }
+                    candidate = try shapes.jumpTable(first, count: count, inCode: false, code: code, &resolver.work)
+                }
+                if candidate == nil {
+                    tableReasons[table] = "tableUse"
+                    continue
+                }
+            }
+            candidate!.clamped = found.contains { $0.clamped }
+            candidate!.provenBy = found.map(\.branch).sorted()
+            candidates.append(candidate!)
+        }
+        for candidate in candidates { try recognize(candidate) }
+    }
+
+    /// Whether a table in the code starts where the function starts list a range that is not its function's.
+    private func isListed(_ table: UInt64, _ found: [SDCode.TableBranch], _ code: SDCode) -> Bool {
+        var low = 0, high = code.starts.count
+        while low < high {
+            let middle = (low + high) / 2
+            if code.starts[middle] < table { low = middle + 1 } else { high = middle }
+        }
+        return low < code.starts.count && code.starts[low] == table && found.allSatisfy { $0.function != table }
+    }
+
+    /// A table in the code, but for the branches that lead into it. A listed one ends where the next range
+    /// starts; another one is clamped and lies inside its function.
+    private mutating func codeTable(_ table: UInt64, _ found: [SDCode.TableBranch], code: SDCode,
+                                    next: UInt64?) throws -> SDCandidate? {
+        let first = found[0]
+        let count: Int
+        if isListed(table, found, code) {
+            let end = Self.first(in: code.starts, after: table) ?? code.codeEnd
+            guard first.width == 4, end >= table, (end - table) / 4 <= 4096 else { return nil }
+            count = Int((end - table) / 4)
+            // A clamp gives the same number; a check can be wider.
+            guard found.allSatisfy({ !$0.clamped || $0.entries == count }) else { return nil }
+        } else {
+            guard let clamp = first.entries, found.allSatisfy({ $0.clamped && $0.entries == clamp }),
+                  (1...4096).contains(clamp) else { return nil }
+            count = clamp
+        }
+        if let next, next - table < UInt64(count * first.width) { return nil }
+        return try shapes.jumpTable(first, count: count, inCode: !isListed(table, found, code), code: code,
+                                    &resolver.work)
+    }
+
+    /// Whether a direct branch in a word outside the table leads into it or to its start.
+    private mutating func isEntered(_ table: UInt64, _ end: UInt64,
+                                    _ targets: [(target: UInt64, from: UInt64)]) throws -> Bool {
+        var low = 0, high = targets.count
+        while low < high {
+            let middle = (low + high) / 2
+            if targets[middle].target < table { low = middle + 1 } else { high = middle }
+        }
+        while low < targets.count, targets[low].target < end {
+            try resolver.work.add(1)
+            if targets[low].from < table || targets[low].from >= end { return true }
+            low += 1
+        }
+        return false
+    }
+
+    /// The first of the ascending `addresses` above `address`.
+    private static func first(in addresses: [UInt64], after address: UInt64) -> UInt64? {
+        var low = 0, high = addresses.count
+        while low < high {
+            let middle = (low + high) / 2
+            if addresses[middle] <= address { low = middle + 1 } else { high = middle }
+        }
+        return low < addresses.count ? addresses[low] : nil
+    }
+
+    /// Where the `B`, `BL` and conditional branches of the code lead and from where, by target.
+    private mutating func branchTargets(_ code: SDCode) throws -> [(target: UInt64, from: UInt64)] {
+        let words = Int((code.codeEnd - code.codeAddress) / 4)
+        try resolver.work.add(words)
+        var found: [(target: UInt64, from: UInt64)] = []
+        for index in 0..<words where code.dataWords.isEmpty || !code.dataWords[index] {
+            let address = code.codeAddress + 4 * UInt64(index)
+            guard let effect = ARM64Effect.decode(image.u32(file: code.codeOffset + 4 * index), at: address),
+                  effect.kind == .branch || effect.kind == .call || effect.kind == .branchIf,
+                  let target = effect.target else { continue }
+            found.append((target, address))
+        }
+        return found.sorted { $0.target < $1.target }
     }
 
     /// Reaches and tries the descriptor of each word of `__swift5_proto` at which M reads one (§5.9). M reads
@@ -372,9 +529,11 @@ private struct SDBuilding {
         }
 
         for (index, candidate) in proven.enumerated() {
-            let place = places.holding(candidate.address)!
+            // Only a jump table can lie in the code.
+            let place = places.holding(candidate.address)
             var row = SwiftStaticData.Record(address: candidate.address, state: "proven", end: candidate.end,
-                                             kind: candidate.kind, section: place.name, writable: place.writable)
+                                             kind: candidate.kind, section: place?.name ?? "__TEXT,__text",
+                                             writable: place?.writable ?? places.codeWritable)
             row.uses = uses[index].sorted(by: SwiftStaticData.Use.precedes)
             switch candidate.kind {
             case "typeNameReference", "selfNamedTypeCell":
@@ -421,6 +580,16 @@ private struct SDBuilding {
                 row.provenBy = descriptor.map { [$0] } ?? (allocated[point] ?? []).sorted()
                 row.addressPoint = point
                 row.firstCapture = Int(try image.word(candidate.address + 24))
+            case "jumpTable", "asyncFunctionPointer":
+                row.provenBy = candidate.provenBy
+                row.count = candidate.count
+                row.stride = candidate.stride
+                row.anchor = candidate.anchor
+                row.shift = candidate.shift
+                row.signed = candidate.signed
+                row.clamped = candidate.clamped
+                row.bounded = candidate.bounded
+                row.contextSize = candidate.contextSize
             case "staticArray", "staticArrayHeader", "staticObjectHeader", "typeLayout":
                 row.provenBy = candidate.provenBy
                 row.addressPoint = candidate.addressPoint
@@ -506,9 +675,10 @@ private struct SDBuilding {
                         references: Set<UInt64>) -> String {
         if overlapped { return "overlap" }
         let rest = resolver.pointers.declined == nil ? "notRecognized" : "pointersNotRead"
-        guard let first = lookups.first else { return rest }
+        guard let first = lookups.first else { return tableReasons[address] ?? rest }
         if !shapes.isZeroCell(address) { return "cellNotZero" }
         if lookups.contains(where: { $0.reference != first.reference }) { return "lookupsDisagree" }
+        if let table = tableReasons[address] { return table }
         return references.contains(first.reference) ? rest : "lookupReference"
     }
 }

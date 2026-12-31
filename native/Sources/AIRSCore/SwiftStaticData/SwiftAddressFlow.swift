@@ -1,10 +1,11 @@
-/// Address flow `swift-address-flow-v3`: the values that registers and stack slots hold (contract §4).
+/// Address flow `swift-address-flow-v4`: the values that registers and stack slots hold (contract §4).
 
-/// A known value, or nothing known. `bits` is an address, a stack offset, a register number, a number, or
+/// A known value, or nothing known. `bits` is an address (for `size` the one the four bytes are read at), a
+/// stack offset, a register number, a number, or
 /// for `bound` and `result` the position in a table of distinct ones.
 struct SDValue: Equatable, Sendable {
     enum Tag: UInt8, Sendable {
-        case unknown, page, address, stack, entry, word, name, length, type, constant, bound, result
+        case unknown, page, address, stack, entry, word, name, length, type, constant, bound, result, size, signed
     }
     var tag: Tag
     var bits: UInt64
@@ -103,6 +104,10 @@ struct SDProgram {
     /// The stubs that initialize the static object in x1.
     var initializers = Set<UInt64>()
     var layouts: [UInt64: SDLayoutArguments] = [:]
+    /// The stubs that start a task with the async function pointer in x3, and those that allocate the
+    /// context of a task, of the size in x0.
+    var taskStarts = Set<UInt64>()
+    var taskAllocations = Set<UInt64>()
     /// The pointer slots that resolve to a symbol.
     var symbols: [UInt64: String] = [:]
 
@@ -226,6 +231,8 @@ struct SDAddressFlow {
     /// Bit r: the function allocates with the metadata in r.
     private var allocationRoles: [Int: UInt8] = [:]
     private var current = 0
+    /// Where the direct branches of the current function lead, built when a table branch first needs it.
+    private var targets: Set<Int>?
     /// Only the last walk over each block records facts.
     private var records = false
     private var code = SDCode()
@@ -247,6 +254,7 @@ struct SDAddressFlow {
     private mutating func function(_ index: Int, _ work: inout SMWork) throws {
         let body = program.body(index)
         current = index
+        targets = nil
         code.functions += 1
         code.words += body.instructions.count
         for instruction in body.instructions {
@@ -345,10 +353,15 @@ struct SDAddressFlow {
     private mutating func walk(_ body: SDBody, _ range: Range<Int>, _ state: inout State,
                                _ work: inout SMWork) throws {
         try work.add(range.count + state.slots.count)
+        var shapes = records ? try tableShapes(body, range, &work) : []
         for position in range {
             let instruction = body.instructions[position]
             if instruction.isData { continue }
             let address = body.address(position)
+            for index in shapes.indices {
+                if shapes[index].add == position { shapes[index].anchor = state.registers[shapes[index].anchorRegister] }
+                if shapes[index].load == position { shapes[index].table = state.registers[shapes[index].baseRegister] }
+            }
             step(instruction, address, &state)
             if state.slots.count > 16 { try work.add(state.slots.count) }
             guard let effect = instruction.effect else { continue }
@@ -369,6 +382,164 @@ struct SDAddressFlow {
             default: break
             }
         }
+        // The order of the operands that is given comes first.
+        if let found = shapes.first(where: { $0.anchor.tag == .address && $0.table.tag == .address }) {
+            let load = body.address(found.load)
+            use(found.table.bits, .table, load, found.baseRegister)
+            try work.add(32)
+            code.tables.insert(.init(
+                table: found.table.bits, branch: body.address(range.upperBound - 1), anchor: found.anchor.bits,
+                width: found.width, signed: found.signed, shift: found.shift, entries: found.entries,
+                clamped: found.clamped, function: body.start,
+                functionEnd: body.address(body.instructions.count)))
+        }
+    }
+
+    // MARK: Table branches
+
+    /// What the words of a block say about its `BR`, for one order of the operands of the `ADD`. The flow
+    /// fills in what the anchor and the base of the table hold.
+    private struct TableShape {
+        let add, load: Int
+        let anchorRegister, baseRegister: Int
+        let width, shift: Int
+        let signed: Bool
+        /// nil: neither clamped nor checked.
+        var entries: Int?
+        var clamped = false
+        var anchor = SDValue.unknown, table = SDValue.unknown
+    }
+
+    private static func writes(_ instruction: SDBody.Instruction, _ register: Int) -> Bool {
+        guard !instruction.isData, let effect = instruction.effect else { return true }
+        if effect.kind == .call || effect.kind == .callRegister { return true }
+        return effect.writes >> UInt32(register) & 1 != 0
+    }
+
+    /// The nearest word before `position`, from `start` on, that writes `register`.
+    private static func lastWrite(_ body: SDBody, _ register: Int, before position: Int, from start: Int) -> Int? {
+        var at = position - 1
+        while at >= start {
+            if writes(body.instructions[at], register) { return at }
+            at -= 1
+        }
+        return nil
+    }
+
+    /// The word of a data or a refused position is never one of the patterns that are looked for.
+    private static func word(_ body: SDBody, _ position: Int) -> UInt32? {
+        let instruction = body.instructions[position]
+        return instruction.isData || instruction.effect == nil ? nil : instruction.word
+    }
+
+    private mutating func tableShapes(_ body: SDBody, _ range: Range<Int>, _ work: inout SMWork) throws -> [TableShape] {
+        let branch = range.upperBound - 1
+        guard let effect = body.instructions[branch].effect, effect.kind == .branchRegister,
+              let target = effect.rn.map(Int.init), target != 31 else { return [] }
+        try work.add(8 * range.count)
+        guard let add = Self.lastWrite(body, target, before: branch, from: range.lowerBound),
+              let sum = Self.word(body, add), sum & 0xffe0_0000 == 0x8b00_0000, sum >> 10 & 63 <= 3 else { return [] }
+        let first = Int(sum >> 5 & 31), second = Int(sum >> 16 & 31), shift = Int(sum >> 10 & 63)
+        if first == 31 || second == 31 { return [] }
+        var result: [TableShape] = []
+        for (anchor, entry) in shift == 0 ? [(first, second), (second, first)] : [(first, second)] {
+            guard let load = Self.lastWrite(body, entry, before: add, from: range.lowerBound),
+                  let word = Self.word(body, load), word & 0x3f20_0c00 == 0x3820_0800 else { continue }
+            let size = Int(word >> 30), opc = word >> 22 & 3, option = word >> 13 & 7
+            let base = Int(word >> 5 & 31), index = Int(word >> 16 & 31)
+            // LDRB, LDRH, LDR of W, and LDRSB, LDRSH, LDRSW of X; extended by the size of an entry.
+            guard size <= 2, opc == 1 || opc == 2, option == 2 || option == 3 || option == 6,
+                  size == 0 || word >> 12 & 1 != 0, Int(word & 31) == entry, base != 31, index != 31 else { continue }
+            var shape = TableShape(add: add, load: load, anchorRegister: anchor, baseRegister: base,
+                                   width: 1 << size, shift: shift, signed: opc == 2)
+            if let count = Self.clampedCount(body, range, load: load, index: index, option: option) {
+                shape.entries = count
+                shape.clamped = true
+            } else {
+                shape.entries = try checkedCount(body, range, load: load, index: index, option: option, &work)
+            }
+            result.append(shape)
+        }
+        return result
+    }
+
+    /// `CMP Xm, #n` and `CSEL Xm, Xm, XZR, LS` before a load that takes all of Xm.
+    private static func clampedCount(_ body: SDBody, _ range: Range<Int>, load: Int, index: Int,
+                                     option: UInt32) -> Int? {
+        guard option == 3, let select = lastWrite(body, index, before: load, from: range.lowerBound),
+              select > range.lowerBound, let selected = word(body, select),
+              selected == 0x9a9f_9000 | UInt32(index) << 5 | UInt32(index),
+              let compare = word(body, select - 1), compare & 0xffc0_001f == 0xf100_001f,
+              Int(compare >> 5 & 31) == index else { return nil }
+        return Int(compare >> 10 & 0xfff) + 1
+    }
+
+    /// The count that a `CMP` and a `B.HI` or `B.HS` in front of the block state.
+    private mutating func checkedCount(_ body: SDBody, _ range: Range<Int>, load: Int, index: Int, option: UInt32,
+                                       _ work: inout SMWork) throws -> Int? {
+        let branch = range.lowerBound - 1, compareAt = range.lowerBound - 2
+        guard compareAt >= 0, let check = Self.word(body, branch),
+              check & 0xff00_001f == 0x5400_0008 || check & 0xff00_001f == 0x5400_0002,
+              let compare = Self.word(body, compareAt), compare & 0x7fc0_001f == 0x7100_001f else { return nil }
+        if targets == nil {
+            try work.add(body.instructions.count)
+            var found = Set<Int>()
+            for instruction in body.instructions {
+                guard let effect = instruction.effect, effect.kind == .branch || effect.kind == .branchIf,
+                      let target = effect.target, let at = body.index(of: target) else { continue }
+                found.insert(at)
+            }
+            targets = found
+        }
+        let targets = targets!
+        if targets.contains(range.lowerBound) || targets.contains(branch) { return nil }
+        let checked = Int(compare >> 5 & 31), limit = Int(compare >> 10 & 0xfff), wide = compare >> 31 != 0
+        if checked == 31 { return nil }
+        // The index is the checked register, or a move of it.
+        var moveIsNarrow = false
+        if index != checked || Self.lastWrite(body, checked, before: load, from: range.lowerBound) != nil {
+            guard let move = Self.lastWrite(body, index, before: load, from: range.lowerBound),
+                  let moved = Self.word(body, move), moved & 0x7fe0_ffe0 == 0x2a00_03e0,
+                  Int(moved & 31) == index, Int(moved >> 16 & 31) == checked,
+                  Self.lastWrite(body, checked, before: move, from: range.lowerBound) == nil else { return nil }
+            moveIsNarrow = moved >> 31 == 0
+        }
+        if !wide, option != 2, !moveIsNarrow {
+            // The last write of the register before the CMP, in the block of the CMP.
+            var at = compareAt
+            var cleared = false
+            while at > 0, !targets.contains(at) {
+                let previous = body.instructions[at - 1]
+                if previous.isData { break }
+                if let kind = previous.effect?.kind,
+                   [.branch, .branchIf, .branchRegister, .return, .trap].contains(kind) { break }
+                at -= 1
+                try work.add(1)
+                if Self.writes(previous, checked) {
+                    cleared = Self.clearsHighHalf(previous, checked)
+                    break
+                }
+            }
+            if !cleared { return nil }
+        }
+        return check & 15 == 8 ? limit + 1 : limit
+    }
+
+    /// `LDRB`, `LDRH` or `LDR` of a W register, or a data-processing word with bit 31 clear that is no `ADR`.
+    private static func clearsHighHalf(_ instruction: SDBody.Instruction, _ register: Int) -> Bool {
+        guard !instruction.isData, instruction.effect != nil else { return false }
+        let word = instruction.word
+        if word >> 26 & 7 == 4 || word >> 25 & 7 == 5 {
+            return word >> 31 == 0 && word & 0x1f00_0000 != 0x1000_0000 && Int(word & 31) == register
+        }
+        guard Int(word & 31) == register else { return false }
+        if word & 0xff00_0000 == 0x1800_0000 { return true } // LDR of a literal
+        // Sizes 0 to 2 with opc 01: unsigned offset, pre- or post-index, register offset.
+        let loads = word >> 30 <= 2
+        let unsigned = word & 0x3fc0_0000 == 0x3940_0000
+        let indexed = word & 0x3fe0_0400 == 0x3840_0400 && Int(word >> 5 & 31) != register
+        let offset = word & 0x3fe0_0c00 == 0x3860_0800
+        return loads && (unsigned || indexed || offset)
     }
 
     // MARK: One instruction
@@ -428,6 +599,11 @@ struct SDAddressFlow {
                 }
             }
         case .compute:
+            // PACDA signs the address that its register holds.
+            if word & 0xffff_fc00 == 0xdac1_0800, word & 31 != 31 {
+                let source = state.registers[Int(word & 31)]
+                if source.tag == .address { results.add(Int(word & 31), SDValue(tag: .signed, bits: source.bits)) }
+            }
             if let shift = ARM64Effect.arithmeticShiftRight(word), shift.shift == 32, shift.rd != 31 {
                 let source = general(Int(shift.rn))
                 if source.tag == .word { results.add(Int(shift.rd), SDValue(tag: .length, bits: source.bits)) }
@@ -508,6 +684,13 @@ struct SDAddressFlow {
                       effect.firstRegister != 31, program.symbols[at] != nil {
                 results.add(Int(effect.firstRegister), bind(at, 0))
             }
+        } else if base.tag == .page || base.tag == .address, let at, Self.isWordLoad(word),
+                  effect.firstRegister != 31 {
+            results.add(Int(effect.firstRegister), SDValue(tag: .size, bits: at))
+        } else if base.tag == .page || base.tag == .address, let at, Self.isWordPairLoad(word) {
+            for index in 0..<2 where effect.register(index) != 31 {
+                results.add(effect.register(index), SDValue(tag: .size, bits: at &+ UInt64(index * 4)))
+            }
         }
 
         guard Self.writesBase(word) else { return }
@@ -524,6 +707,17 @@ struct SDAddressFlow {
             }
         }
         results.add(rn, value)
+    }
+
+    /// `LDR` of a W register with an unsigned offset, pre-indexed or post-indexed.
+    private static func isWordLoad(_ word: UInt32) -> Bool {
+        word & 0xffc0_0000 == 0xb940_0000 || word & 0xffe0_0400 == 0xb840_0400
+    }
+
+    /// `LDP` of W registers with a signed offset, pre-indexed or post-indexed.
+    private static func isWordPairLoad(_ word: UInt32) -> Bool {
+        let form = word & 0xffc0_0000
+        return form == 0x2940_0000 || form == 0x28c0_0000 || form == 0x29c0_0000
     }
 
     /// A pre-index or post-index form: the base register is changed, if only by zero.
@@ -628,6 +822,14 @@ struct SDAddressFlow {
             let metadata = state.registers[0]
             if metadata.tag == .entry { allocationRoles[current, default: 0] |= 1 << UInt8(metadata.bits) }
             if metadata.tag == .address { use(metadata.bits, .allocated, site, 0) }
+        }
+        if records, let target, program.taskStarts.contains(target),
+           state.registers[3].tag == .address || state.registers[3].tag == .signed {
+            use(state.registers[3].bits, .asyncFunction, site, 3)
+        }
+        if records, let target, program.taskAllocations.contains(target), state.registers[0].tag == .size {
+            // The size is the second word of the pointer.
+            use(state.registers[0].bits &- 4, .asyncFunction, site, 0)
         }
         if records, let target, program.initializers.contains(target), state.registers[1].tag == .address {
             let object = state.registers[1].bits, looked = state.registers[0]

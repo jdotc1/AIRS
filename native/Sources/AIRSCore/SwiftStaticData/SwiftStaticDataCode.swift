@@ -2,7 +2,8 @@ import Foundation
 
 /// How an address is reached (contract §4.5 and §6.1). The raw value is what the document writes.
 enum SDUse: String, CaseIterable, Sendable {
-    case accessed, allocated, cell, formed, initialized, layout, metadata, moved, pointer, record, reference, section
+    case accessed, allocated, asyncFunction, cell, declaration, formed, initialized, layout, metadata, moved, pointer, record,
+        reference, section, table
 }
 
 /// What the code of an image says about its addresses. A fact holds on at least one path.
@@ -30,6 +31,27 @@ struct SDCode: Equatable, Sendable {
         let slot: UInt64
     }
 
+    /// One table branch (§4.6): the `BR` at `branch` reads how far to jump from the table at `table`.
+    struct TableBranch: Hashable, Sendable {
+        let table, branch, anchor: UInt64
+        let width: Int
+        let signed: Bool
+        let shift: Int
+        /// nil when the table is neither clamped nor checked.
+        let entries: Int?
+        let clamped: Bool
+        /// The function that holds the branch.
+        let function, functionEnd: UInt64
+    }
+
+    var tables = Set<TableBranch>()
+    /// The starts of the functions, ascending; and one for each word of the code from `codeAddress`, empty
+    /// without data-in-code entries.
+    var starts: [UInt64] = []
+    var codeAddress: UInt64 = 0
+    var codeOffset = 0
+    var codeEnd: UInt64 = 0
+    var dataWords: [Bool] = []
     /// Lookups are in here, too, as `cell` and `reference`.
     var uses = Set<Use>()
     var lookups = Set<Lookup>()
