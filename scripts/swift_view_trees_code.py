@@ -13,6 +13,7 @@ import struct
 import swift_static_data_reference as D
 import swift_view_trees_captures as K
 import swift_view_trees_literals as L
+import swift_view_trees_sources as S
 
 # §8.2 The initializers that are read: symbol → (kind, register of the function, of its context).
 # The table is written by scripts/gen-swift-view-trees-initializers.py.
@@ -243,8 +244,9 @@ def captured_values(captures, place: int, register: int, values: dict) -> list:
     return captures.values(box, types)
 
 
-def rows_from_code(data: bytes, walk, types) -> None:
-    """§8: add the `action` and `closure` rows under the roots that `walk` holds."""
+def rows_from_code(data: bytes, walk, types, described=None) -> None:
+    """§8: add the `action` and `closure` rows under the roots that `walk` holds. `described`, the
+    type entries of the metadata, asks for §8.9 on the rows that name no function."""
     code = Code(data)
     if code.flow is None:
         return
@@ -279,6 +281,10 @@ def rows_from_code(data: bytes, walk, types) -> None:
             work.extend(code.leads_to(function) - taken - (addresses - {start}))
         reached[root['id']] = seen
     captures = K.Captures.from_image(data) if any('box' in (value or {}) for *_, value in found) else None
+    sources = None
+    if described is not None:
+        sources = S.Sources.from_image(data)
+        sources.use(described)
     for root in roots:
         for place, name, kind, value in found:
             function = code.containing(place)
@@ -291,6 +297,10 @@ def rows_from_code(data: bytes, walk, types) -> None:
             values = dict(value) if value is not None else {'captures': 'unknown'}
             if 'box' in values:
                 values['captures'] = captured_values(captures, place, table[name]['context'], values)
+            if sources and value is not None and 'function' not in values:  # §8.9
+                stated = sources.of(place, table[name]['function'], table[name]['context'])
+                evidence += stated.pop('evidence', [])
+                values.update(stated)
             row = walk.add(kind, root['id'], kind, evidence=evidence, **values)
             walk.unknown(row, 'node' if kind == 'action' else 'scene', 'notProven')
             if value is None:

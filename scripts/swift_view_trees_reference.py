@@ -262,8 +262,9 @@ def witnesses(data: bytes) -> dict[str, dict[str, str]]:
     return found
 
 
-def read_image(data: bytes) -> dict:
-    """The document of one thin image, or Refusal."""
+def read_image(data: bytes, sources: bool = False) -> dict:
+    """The document of one thin image, or Refusal. `sources` adds the keys of §8.9 of version 2, which
+    stay out of version 1's document until all of version 2 is in."""
     data = bytes(data)
     reader = Bodies(data)
     metadata = reader.document()
@@ -330,7 +331,7 @@ def read_image(data: bytes) -> dict:
                 walk.unknown(app, 'entryPoint', 'severalApps')
     mark, orders = len(walk.rows), dict(walk.orders)
     try:
-        C.rows_from_code(data, walk, reader)
+        C.rows_from_code(data, walk, reader, metadata.get('types', []) if sources else None)
     except (TooLarge, C.D.Refusal, C.D.Declined) as error:
         del walk.rows[mark:]
         walk.orders = orders
