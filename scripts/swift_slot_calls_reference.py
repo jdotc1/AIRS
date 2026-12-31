@@ -1233,6 +1233,7 @@ class Reader:
         self.receivers: dict = {}
         self.witnesses: dict = {}  # value witness: (register of its own metadata, T or None)
         self.jumps: dict = {}  # word index of a table jump: (table, targets, anchor)
+        self.passed_counts = True
         self.case_names: dict = {}  # table: its targets as the rows state them
         # number of a function that is not closed inside: an address in it, or None for unread pointers
         self.open_functions: dict = {}
@@ -1615,6 +1616,7 @@ class Reader:
         """{function number: why it can be entered at any word}."""
         found: dict = {}
         self.witness_jumps = []  # (index, number): tail calls only if their own rows prove it
+        self.passed_counts = True  # §3: in the check of a witness jump the origin `passed` is none
         for index, number in sites:
             form, register, _ = branch_form(flow.words[index])
             if not form.startswith('br') or index in self.edges:
@@ -1822,7 +1824,7 @@ class Reader:
 
     def passed_term(self, term, function, internal):
         """§5.2: what one call gives for a register that holds `term`; ('from', node) hands on."""
-        if term is None or marked_within(term):
+        if term is None or marked_within(term) or any(True for _ in words_of(term)):
             return NOTHING
         tag = term[0]
         if tag == 'a' and term[1] in self.witness_tables:
@@ -2271,7 +2273,7 @@ class Reader:
             return 'ownMetadata', sized
         if self.generic_argument(m, function) == 'metadata':
             return 'genericArgument', sized
-        if self.passed_in(m, function)[0] == 'types':
+        if self.passed_counts and self.passed_in(m, function)[0] == 'types':
             return 'passed', sized
         if covered:
             return 'typeParameter' if used else 'stackSize', sized
@@ -2875,9 +2877,10 @@ class Reader:
             refused = []
             for index, number in self.witness_jumps:
                 if number not in self.other:
-                    found = self.row(flow, index, number, self.other).get('convention')
-                    if found is None or found['origin'] == 'passed':
+                    self.passed_counts = False
+                    if 'convention' not in self.row(flow, index, number, self.other):
                         refused.append((index, number))
+                    self.passed_counts = True
             if refused:
                 for index, number in refused:
                     self.tails.discard(index)
