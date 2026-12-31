@@ -6,9 +6,9 @@ and license terms.
 
 ## Lumen
 
-AIRS builds LumenTokens and LumenUI of Lumen 1.3.0 from the copy in `native/Vendor/Lumen-1.3.0`,
-licensed under its [MIT license](native/Vendor/Lumen-1.3.0/LICENSE). Its origin and local changes
-are recorded in [UPSTREAM.md](native/Vendor/Lumen-1.3.0/UPSTREAM.md). The older
+AIRS uses LumenTokens and LumenUI from the public [Lumen 2.1.1 release](https://github.com/jdotc1/Lumen/tree/v2.1.1),
+licensed under its [MIT license](https://github.com/jdotc1/Lumen/blob/v2.1.1/LICENSE).
+SwiftPM pins the public release revision in `native/Package.resolved`. The older
 `native/Vendor/Lumen` snapshot is retained for historical provenance and is not linked.
 
 ## EntitlementDiff

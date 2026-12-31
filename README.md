@@ -89,7 +89,7 @@ The application includes its own Python runtime. Nothing else needs to be instal
 
 ## Build from source
 
-Building requires macOS 27, Xcode 27 or later, and Python 3.11 or later.
+Building requires macOS 27, Xcode 27.3 or later, and Python 3.11 or later.
 
 ```
 swift build --package-path native --configuration release --product AIRSApp
@@ -136,7 +136,7 @@ Owned regression fixtures and public schemas are included. `SOURCE_FILES.txt`,
 source import and are kept as records of it.
 
 AIRS and Lumen are licensed under the [MIT License](LICENSE). AIRS uses the
-Lumen 1.3.0 sources in `native/Vendor/Lumen-1.3.0`; the older `native/Vendor/Lumen`
-snapshot remains for historical provenance and is not linked.
+public Lumen 2.1.1 release pinned in `native/Package.resolved`; the older
+vendored snapshot remains for historical provenance and is not linked.
 EntitlementDiff keeps its MIT license, and Python's licenses accompany the
 packaged runtime. See [third-party notices](THIRD_PARTY_NOTICES.md).

@@ -299,10 +299,9 @@ change to the whole-function model needs an owned example with a stated conclusi
    data-race checking now covers it; the batch-history save race was the kind of defect
    CI had found only by chance. The other targets stay in Swift 5 mode (package tools
    version 6.0); the vendored packages keep their own manifests.
-2. Replace the vendored design-system snapshot, which dates from the macOS 14 floor
-   and carries 11 local workaround rows (`native/LUMEN-GAPS.md`), with a current
-   upstream release, and delete the workarounds it makes unnecessary. Record the
-   upstream commit and its licence.
+2. The app links the public Lumen release pinned in `native/Package.resolved`; the
+   vendored snapshot is no longer linked. Open: replace the local adapters that a
+   release makes unnecessary ([LUMEN_ADOPTION.md](LUMEN_ADOPTION.md)).
 3. Keep the engine at most one capability ahead of the application. The GOT profile
    is engine-only today; its successor in section 4.3 is admitted natively before
    another engine-only capability is added.
