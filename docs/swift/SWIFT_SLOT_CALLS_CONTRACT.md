@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v10`, flow `swift-slot-flow-v7`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v11`, flow `swift-slot-flow-v7`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -99,13 +99,14 @@ state at the `BR` passes to each of them, in ascending order, as to the target o
 Its possible cases begin blocks and take the state as those of a table jump do. The real cases are among them, since no other object starts inside the table. Its row is `unknown`, `tableExtent`.
 Each possible entry is one unit of work (M §3.1).
 
-**Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in five cases:
+**Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in six cases:
 
 - its term is `import`, or `address(a)` with `a` outside the function;
 - its term is `load` or `code` of a `load`, or it is a *pointer jump*, and its function is *closed inside*;
 - it is a **witness jump** (below);
 - it is an **async return** (below);
-- it is a **direct async call** (below).
+- it is a **direct async call** (below);
+- none of these, and it is a **jump with a whole target** (below).
 
 A pointer jump takes a pointer that was loaded as a whole. It is looked for backwards from the `BR` in its block, with the last write of D §4.6,
 beginning with the target register: a 64-bit register move leads on to its source; a `PAC`, `AUT` or `XPAC` word leads on to the last write of
@@ -151,6 +152,34 @@ form is `br`.
 
 Row (before the lines of §4): `state` `notSlot`, `reason` `constantTarget`, `target` the function of the record,
 `record` `async`, `tailCall` true. No other entry from it.
+
+**Jumps with a whole target.** A `BR` form that no other case accepts is a tail call when (1), (2) and (3) hold. Its row is as
+that of any tail call, and the jump gives its function no other entry.
+
+(1) The target was taken whole. Either
+- its term is `arg(r)`, `stackArg(d)`, `returned(p, i)` or `load(...)`; or `word(p, i)` of a load whose base is neither
+  `x29` nor `SP`; or `code(t)` with `t` one of these (the record that a caller or a load gives, as `code(load)`); or
+- nothing is known of it, and on every path back from the `BR` over direct branches, fall-through and the cases of table
+  jumps and open switches the register is last set by an 8-byte load of a general register whose base is neither `x29` nor
+  `SP`, without writeback into it; by a `BL` or `BLR`, for `x0` and `x1`; or by nothing, for `x0`-`x8`, `x20` and `x22`
+  at the start of the function. 64-bit register moves and `PAC`, `AUT` and `XPAC` words are followed. Any other writer
+  fails it, a refused or data word too, and so does a path that ends in a word that nothing leads to.
+
+A word of the frame whose slot the flow does not know can be a sum that was spilled, so (1) takes none.
+
+(2) No address inside the function can be such a value: the function is closed inside (below), and no signed 32-bit word
+outside the code and the pointer slots leads into it behind its start, read as in condition 3 of §5.2 (the sum of the
+word and its address, or of the word and `imageBase`).
+
+(3) It leaves as a tail call does. The stack pointer holds what it held at the start. For `x29`, `x30` and each of
+`x19`-`x28` that a word of the function stores with `SP` or `x29` as base, on every path back from the `BR` the last word
+that writes the register is a load with such a base, or there is none. For `x30` a `BL` or `BLR` on such a path, with no
+load of `x30` behind it, fails. Passed over: `PACIASP`, `PACIBSP`, `AUTIASP`, `AUTIBSP` and `XPACLRI` for `x30`, an
+`AND x29, x29, #imm` for `x29`. In a function that is async (below) `x22` is the context and is not looked at.
+
+The paths of (1) and (3) take only the branches that are seen. That is sound because every such `BR` of the function
+must pass: on any run, the first way behind the start by one of them has a target that was judged on a path the run
+really took. A `BR` that fails gives the function another entry.
 
 A function is closed inside when nothing in the image states an address in it other than its start: no pointer slot resolves to one, no use of D §4.5
 names one, no `ADR` gives one, and no function of the code has both an `ADRP` of a page and a 64-bit `ADD` of an unshifted immediate, in any order,

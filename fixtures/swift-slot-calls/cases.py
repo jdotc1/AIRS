@@ -759,7 +759,7 @@ def document(rows, outside=1):
                 counts["functionClosed" if call["closed"] else "functionOpen"] += 1
         elif "closed" in call and call["state"] == "proven":
             counts["closed" if call["closed"] else "open"] += 1
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v10",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v11",
             "flowModel": "swift-slot-flow-v7", "slotModel": "swift-dispatch-slots-v3",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
@@ -1559,6 +1559,7 @@ load("swift_slot_calls_cases_v7", HERE / "cases_v7.py").build(globals())
 load("swift_slot_calls_cases_v8", HERE / "cases_v8.py").build(globals())
 load("swift_slot_calls_cases_v9", HERE / "cases_v9.py").build(globals())
 load("swift_slot_calls_cases_v10", HERE / "cases_v10.py").build(globals())
+load("swift_slot_calls_cases_v11", HERE / "cases_v11.py").build(globals())
 
 
 def files():

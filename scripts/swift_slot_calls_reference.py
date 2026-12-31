@@ -39,7 +39,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v10'
+MODEL = 'swift-slot-calls-v11'
 FLOW_MODEL = 'swift-slot-flow-v7'
 
 # What §3 adds to D's instruction kinds.
@@ -100,6 +100,8 @@ BLOCK_COPY = '_Block_copy'
 # arm64e, before a word that leaves a function: AUTIBSP, EOR X16, X30, X30, LSL #1, TBZ X16, #62 over
 # the next word, BRK #0xC471.
 RETURN_CHECK = (0xD50323FF, 0xCA1E07D0, 0xB6F00050, 0xD4388E20)
+# PACIASP, PACIBSP, AUTIASP, AUTIBSP, XPACLRI: they sign, check or strip x30 where it stands.
+LINK_SIGNS = frozenset((0xD503233F, 0xD503237F, 0xD50323BF, 0xD50323FF, 0xD50320FF))
 FRAME_MARK = 0xB24403BD  # ORR X29, X29, #0x1000000000000000: the word of an async function
 # §5.4: the C functions of a transparent call, which take nothing in x20. The list is closed:
 # swift_willThrow takes x20, and so does a retain or release that is named after that register.
@@ -1650,6 +1652,7 @@ class Reader:
         self.case_names: dict = {}  # table: its targets as the rows state them
         # number of a function that is not closed inside: an address in it, or None for unread pointers
         self.open_functions: dict = {}
+        self.words_inside = None
         self.tails: set = set()  # word indices of the tail calls
         self.data = data
         self.records = early  # address of an async function pointer record: its function
@@ -2277,6 +2280,8 @@ class Reader:
                     and self.frame_released(flow, index, number)):
                 self.tails.add(index)
                 self.witness_jumps.append((index, number))
+            elif self.whole_jump(flow, index, number, v):
+                self.tails.add(index)
             else:
                 found.setdefault(number, []).append(('br', index, None if v is None else v[0]))
         for number, start in enumerate(flow.starts):
@@ -2293,6 +2298,133 @@ class Reader:
         for number in self.handler_functions(flow):
             found.setdefault(number, []).append(('handler', None, None))
         return found
+
+    def whole_jump(self, flow, index, number, v):
+        """§3, jumps with a whole target: (1) the target was taken whole, (2) no address inside the
+        function can be such a value, and (3) the function leaves as a tail call does."""
+        if number in self.open_functions or number in self.led_inside(flow):
+            return False
+        if flow.sites.get(flow.base + 4 * index, {}).get(31) != ('s', 0):
+            return False
+        preds = self.ways_into(flow, number)
+        if v is None:
+            if not self.whole_on_every_path(flow, index, number, preds):
+                return False
+        else:
+            taken = v[1] if v[0] == 'code' else v
+            if taken[0] == 'word':
+                # A word of the frame can be a sum that was spilled.
+                if flow.ops[(taken[1] - flow.base) // 4][1].rn in (29, 31):
+                    return False
+            elif taken[0] not in ('arg', 'stackArg', 'returned', 'load'):
+                return False
+        return self.restored(flow, index, number, preds)
+
+    def led_inside(self, flow):
+        """§3: the functions that a signed 32-bit word outside the code leads into behind their start."""
+        found = self.words_inside
+        if found is None:
+            starts = [flow.base + 4 * start for start in flow.starts]
+            ends = [flow.base + 4 * end for end in flow.ends]
+            found = self.words_inside = set()
+
+            class Inside:
+                def __contains__(_, target):
+                    number = bisect_right(starts, target) - 1
+                    if number >= 0 and starts[number] < target < ends[number]:
+                        found.add(number)
+                    return False
+
+            self.word_led(Inside(), dict(self.entry_pointers()))
+        return found
+
+    def ways_into(self, flow, number):
+        """{word: the words of the function that lead to it}, over direct branches, fall-through and
+        the cases of table jumps and open switches."""
+        first, end = flow.starts[number], flow.ends[number]
+        self.m.work(end - first)
+        found: dict = {}
+        for i in range(first, end):
+            op = flow.ops[i]
+            if i + 1 < end and op[0] not in (D.B, D.BR, D.RET, D.TRAP, D.DATA):
+                found.setdefault(i + 1, []).append(i)
+            if op[0] in (D.B, D.COND):
+                target = (op[3] - flow.base) // 4
+                if first <= target < end:
+                    found.setdefault(target, []).append(i)
+            if i in self.edges:
+                for address in self.edges[i][1]:
+                    found.setdefault((address - flow.base) // 4, []).append(i)
+        return found
+
+    def whole_on_every_path(self, flow, index, number, preds):
+        """§3 (1): on every path the target register was last set by an 8-byte load, by a call, or
+        is an argument or a context register from the start of the function."""
+        first = flow.starts[number]
+        stack, seen = [(index, branch_form(flow.words[index])[1])], set()
+        while stack:
+            at, register = stack.pop()
+            if at == first:
+                if not (register <= 8 or register in (20, 22)):
+                    return False
+            elif not preds.get(at):
+                return False
+            for i in preds.get(at, ()):
+                if (i, register) in seen:
+                    continue
+                seen.add((i, register))
+                self.m.work(1)
+                what, effect, written, writeback = flow.ops[i]
+                word = flow.words[i]
+                if what in (D.BL, D.BLR):
+                    if register <= 17 or register == 30:
+                        if register > 1:
+                            return False
+                    else:
+                        stack.append((i, register))
+                elif what in (D.REFUSED, D.DATA):
+                    return False
+                elif register not in written or what == PAC:
+                    stack.append((i, register))
+                elif what == D.MOVE and word & 0xFFE0FFE0 == 0xAA0003E0 and (word >> 16) & 31 != 31:
+                    stack.append((i, (word >> 16) & 31))
+                elif not (what == D.MEMORY and effect.kind == 'load' and not effect.vector
+                          and effect.width == 8 and register in effect.registers
+                          and effect.rn not in (None, 29, 31)
+                          and not (writeback and register == effect.rn)):
+                    return False
+        return True
+
+    def restored(self, flow, index, number, preds):
+        """§3 (3): x29, x30 and each of x19-x28 that the function stores in its frame are, on every
+        path back from the BR, last written by a load from the frame, or not written."""
+        first, end = flow.starts[number], flow.ends[number]
+        saved = {29, 30}
+        for i in range(first, end):
+            what, effect, _, _ = flow.ops[i]
+            if what == D.MEMORY and effect.kind != 'load' and not effect.vector and effect.rn in (29, 31):
+                saved.update(r for r in effect.registers if 19 <= r <= 28)
+        if self.is_async(flow, number):
+            saved.discard(22)
+        for register in sorted(saved):
+            stack, seen = [index], set()
+            while stack:
+                at = stack.pop()
+                for i in preds.get(at, ()):
+                    if i in seen:
+                        continue
+                    seen.add(i)
+                    self.m.work(1)
+                    what, effect, written, _ = flow.ops[i]
+                    if register == 30 and what in (D.BL, D.BLR):
+                        return False
+                    if what in (D.BL, D.BLR, PAC) or register not in written \
+                            or register == 30 and flow.words[i] in LINK_SIGNS \
+                            or register == 29 and flow.words[i] & 0xFF8003FF == 0x920003BD:
+                        stack.append(i)
+                    elif not (what == D.MEMORY and effect.kind == 'load' and effect.rn in (29, 31)):
+                        return False
+        return True
 
     def entry_pointers(self):
         """§3, §5: (slot, what it resolves to) of the pointer slots by which a function is entered."""

@@ -232,7 +232,7 @@ def build(G):
     made("check-before-a-pointer-jump", "the load is in the block behind the four words", "3 the return address",
          image=SIGNED, probe=[ldr(1, 9), *checked, site(br(1), "br", loose)])
     made("no-pointer-jump-over-four-words-in-arm64", "the block starts behind the BRK", "3 the return address",
-         probe=[ldr(1, 9), *checked, site(br(1), "br", other_entry())])
+         probe=[G["subi"](31, 31, 16), ldr(1, 9), *checked, site(br(1), "br", other_entry())])
 
     witnessed = {
         "state": "proven", "table": "valueWitness", "basis": "metadata", "offset": 8, "targets": [],
@@ -431,7 +431,8 @@ def build(G):
          maker=full("maker", [cbz(0, "second"), adr(0, "g1"), b("done"), At("second", adr(0, "g2")),
                               At("done", RET)]))
     made("maker-with-a-br", "a BR form", probe=makes(unmade()),
-         maker=full("maker", [adr(0, "g1"), cbz(1, "out"), NOP, site(br(3), "br", other_entry()), At("out", RET)]))
+         maker=full("maker", [adr(0, "g1"), cbz(1, "out"), NOP,
+                              site(br(3), "br", {"state": "unknown", "reason": "noTable", "tailCall": True}), At("out", RET)]))
     made("maker-that-tail-calls-an-import", "one exit leaves for a stub", probe=makes(unmade()),
          maker=full("maker", [adr(0, "g1"), cbz(1, "out"), b("stub.ext"), At("out", RET)]))
     made("maker-that-returns-nil-on-one-path", "zero is no function", probe=makes(unmade()),

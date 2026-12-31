@@ -176,7 +176,8 @@ def build(G):
     member("v7-read-behind-willthrow", "swift_willThrow is not in the list", "unstated",
            [bl("stub.willThrow"), mov(0, 20), RET])
     member("v7-read-behind-a-refused-word", "the way ends at the word", "unstated", [REFUSED, mov(0, 20), RET])
-    member("v7-read-behind-a-br", "the way ends at a BR form", "unstated", [site(br(1), "br", other_entry()), mov(0, 20), RET])
+    member("v7-read-behind-a-br", "the way ends at a BR form", "unstated", [site(br(1), "br", {"state": "unknown", "reason": "noTable", "tailCall": True}), mov(0, 20),
+                                                                        RET])
     member("v7-read-behind-a-trap", "the way ends at a trap", "none", [BRK, mov(0, 20), RET])
     member("v7-read-behind-a-branch-to-a-stub", "a branch that leaves the function ends the way", "unstated",
            [b("stub.ext"), mov(0, 20), RET])
