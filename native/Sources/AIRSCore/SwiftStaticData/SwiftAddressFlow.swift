@@ -1,8 +1,11 @@
-/// Address flow `swift-address-flow-v2`: the values that registers and stack slots hold (contract §4).
+/// Address flow `swift-address-flow-v3`: the values that registers and stack slots hold (contract §4).
 
-/// A known value, or nothing known. `bits` is an address, a stack offset or a register number.
+/// A known value, or nothing known. `bits` is an address, a stack offset, a register number, a number, or
+/// for `bound` and `result` the position in a table of distinct ones.
 struct SDValue: Equatable, Sendable {
-    enum Tag: UInt8, Sendable { case unknown, page, address, stack, entry, word, name, length, type }
+    enum Tag: UInt8, Sendable {
+        case unknown, page, address, stack, entry, word, name, length, type, constant, bound, result
+    }
     var tag: Tag
     var bits: UInt64
 
@@ -11,6 +14,48 @@ struct SDValue: Equatable, Sendable {
 
 /// The registers that hold the name and the length of a lookup that a stub leads to.
 struct SDStubArguments: Equatable, Sendable { let name, length: Int }
+
+/// Where a stub that hands type layouts to the runtime has them (contract §4.5).
+enum SDLayoutArguments: Sendable {
+    case registers(ClosedRange<Int>)
+    /// The array at x3; x2 states how many, or with `low` its low 16 bits do.
+    case array(low: Bool)
+}
+
+/// What a pointer slot resolves to, a symbol, plus `offset`.
+private struct SDBound: Hashable { let slot, offset: UInt64 }
+
+/// What a call of a function left in x0: the function and the addresses that x0 to x7 held.
+private struct SDResult: Hashable {
+    let target: Int
+    var mask: UInt8 = 0
+    var addresses = InlineArray<8, UInt64>(repeating: 0)
+
+    func address(_ register: Int) -> UInt64? { mask >> UInt8(register) & 1 != 0 ? addresses[register] : nil }
+
+    static func == (a: SDResult, b: SDResult) -> Bool {
+        a.target == b.target && a.mask == b.mask && (0..<8).allSatisfy { a.addresses[$0] == b.addresses[$0] }
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(target)
+        hasher.combine(mask)
+        for register in 0..<8 { hasher.combine(addresses[register]) }
+    }
+}
+
+/// Distinct values, each known by its position, so that a state holds a number for one.
+private struct SDTable<Element: Hashable> {
+    private(set) var values: [Element] = []
+    private var positions: [Element: Int] = [:]
+
+    mutating func position(_ element: Element) -> UInt64 {
+        if let known = positions[element] { return UInt64(known) }
+        positions[element] = values.count
+        values.append(element)
+        return UInt64(values.count - 1)
+    }
+}
 
 /// One function, decoded.
 struct SDBody {
@@ -28,9 +73,15 @@ struct SDBody {
         self.start = start
         instructions = (0..<count).map { index in
             let value = word(index), data = isData(index)
-            let effect = data ? nil : ARM64Effect.decode(value, at: start &+ UInt64(index) &* 4)
+            let effect = data ? nil : Self.pointerSigning(value) ?? ARM64Effect.decode(value, at: start &+ UInt64(index) &* 4)
             return Instruction(word: value, effect: effect, isData: data)
         }
+    }
+
+    /// PACIA to AUTDZB, XPACI and XPACD: the effects table refuses them, the flow only loses the register.
+    private static func pointerSigning(_ word: UInt32) -> ARM64Effect? {
+        guard word >> 16 == 0xdac1, word >> 10 & 63 <= 17 else { return nil }
+        return ARM64Effect(kind: .compute, writes: (1 << (word & 31)) & 0x7fff_ffff)
     }
 
     func address(_ index: Int) -> UInt64 { start &+ UInt64(index) &* 4 }
@@ -49,6 +100,11 @@ struct SDProgram {
     let stubs: [UInt64: SDStubArguments]
     /// The stubs that allocate with the metadata in x0.
     var allocators = Set<UInt64>()
+    /// The stubs that initialize the static object in x1.
+    var initializers = Set<UInt64>()
+    var layouts: [UInt64: SDLayoutArguments] = [:]
+    /// The pointer slots that resolve to a symbol.
+    var symbols: [UInt64: String] = [:]
 
     func function(at address: UInt64) -> Int? {
         var low = 0, high = starts.count
@@ -156,7 +212,13 @@ struct SDAddressFlow {
         let short: SDBody?
     }
 
+    /// One walk that initializes the object at `object` with a result in x0.
+    private struct Initialization: Hashable { let object, result: UInt64 }
+
     private let program: SDProgram
+    private var bounds = SDTable<SDBound>()
+    private var results = SDTable<SDResult>()
+    private var initializations = Set<Initialization>()
     private var callees: [Int: Callee] = [:]
     private var calls: [Call] = []
     /// Bit c * 8 + r: the function has the role (c, r).
@@ -322,9 +384,20 @@ struct SDAddressFlow {
         // Register 31 as a source that is the zero register.
         func general(_ register: Int) -> SDValue { register == 31 ? .unknown : state.registers[register] }
 
+        // ORR of an immediate with the zero register; register 31 as Xd is the stack pointer.
+        if word & 0x7f80_0000 == 0x3200_0000, word >> 5 & 31 == 31,
+           let value = ARM64Effect.logicalMask(wide: word >> 31 != 0, n: word >> 22 & 1, immr: word >> 16 & 63,
+                                               imms: word >> 10 & 63) {
+            results.add(Int(word & 31), SDValue(tag: .constant, bits: value))
+        }
+
         switch effect.kind {
         case .constant:
-            // ADR and ADRP, not the MOV forms.
+            // MOVZ without a shift.
+            if word & 0x7fe0_0000 == 0x5280_0000, let value = effect.value, let rd = effect.rd, rd != 31 {
+                results.add(Int(rd), SDValue(tag: .constant, bits: value))
+            }
+            // ADR and ADRP.
             if word & 0x1f00_0000 == 0x1000_0000, let value = effect.value, let rd = effect.rd, rd != 31 {
                 let page = word >> 31 != 0
                 results.add(Int(rd), SDValue(tag: page ? .page : .address, bits: value))
@@ -341,6 +414,9 @@ struct SDAddressFlow {
                     results.add(Int(rd), SDValue(tag: .address, bits: sum))
                     use(sum, base.tag == .page ? .formed : .moved, address, Int(rd))
                 case .stack: results.add(Int(rd), SDValue(tag: .stack, bits: base.bits &+ immediate))
+                case .bound:
+                    let bound = bounds.values[Int(base.bits)]
+                    results.add(Int(rd), bind(bound.slot, bound.offset &+ immediate))
                 default: break
                 }
             }
@@ -385,6 +461,10 @@ struct SDAddressFlow {
         }
     }
 
+    private mutating func bind(_ slot: UInt64, _ offset: UInt64) -> SDValue {
+        SDValue(tag: .bound, bits: bounds.position(SDBound(slot: slot, offset: offset)))
+    }
+
     private mutating func memory(_ effect: ARM64Effect, _ word: UInt32, _ address: UInt64, _ state: inout State,
                                  _ results: inout Results) {
         let writes = effect.kind != .load
@@ -424,6 +504,9 @@ struct SDAddressFlow {
                 for index in 0..<Int(effect.registerCount) where effect.register(index) != 31 {
                     results.add(effect.register(index), state.slot(Int64(bitPattern: at) &+ Int64(index * 8)))
                 }
+            } else if base.tag == .page || base.tag == .address, let at, effect.registerCount == 1,
+                      effect.firstRegister != 31, program.symbols[at] != nil {
+                results.add(Int(effect.firstRegister), bind(at, 0))
             }
         }
 
@@ -526,6 +609,15 @@ struct SDAddressFlow {
             return
         }
         var found: SDValue?
+        // Only a function can have a role, and only with an address is there a lookup to repeat.
+        if let index {
+            var result = SDResult(target: index)
+            for register in 0..<8 where state.registers[register].tag == .address {
+                result.mask |= 1 << UInt8(register)
+                result.addresses[register] = state.registers[register].bits
+            }
+            if result.mask != 0 { found = SDValue(tag: .result, bits: results.position(result)) }
+        }
         if let target, let stub = program.stubs[target] {
             let name = state.registers[stub.name], length = state.registers[stub.length]
             if name.tag == .name, length.tag == .length, name.bits == length.bits {
@@ -536,6 +628,15 @@ struct SDAddressFlow {
             let metadata = state.registers[0]
             if metadata.tag == .entry { allocationRoles[current, default: 0] |= 1 << UInt8(metadata.bits) }
             if metadata.tag == .address { use(metadata.bits, .allocated, site, 0) }
+        }
+        if records, let target, program.initializers.contains(target), state.registers[1].tag == .address {
+            let object = state.registers[1].bits, looked = state.registers[0]
+            use(object, .initialized, site, 1)
+            if looked.tag == .result { initializations.insert(.init(object: object, result: looked.bits)) }
+        }
+        if records, let target, let arguments = program.layouts[target] {
+            try work.add(32 + state.slots.count)
+            layouts(arguments, site, state)
         }
         for register in 0...18 { state.registers[register] = .unknown }
         state.registers[30] = .unknown
@@ -549,6 +650,51 @@ struct SDAddressFlow {
             if known.losesSlots { state.slots.removeAll() }
         }
         if let found { state.registers[0] = found }
+    }
+
+    // MARK: Layouts and static objects
+
+    private mutating func layouts(_ arguments: SDLayoutArguments, _ site: UInt64, _ state: State) {
+        switch arguments {
+        case .registers(let range):
+            for register in range { layout(state.registers[register], register, site) }
+        case .array(let low):
+            let array = state.registers[3], count = state.registers[2]
+            guard array.tag == .stack, count.tag == .constant else { return }
+            let first = Int64(bitPattern: array.bits), elements = low ? count.bits & 0xffff : count.bits
+            for slot in state.slots where slot.offset >= first {
+                let delta = UInt64(bitPattern: slot.offset &- first)
+                if delta % 8 == 0, delta / 8 < elements { layout(slot.value, 3, site) }
+            }
+        }
+    }
+
+    private mutating func layout(_ value: SDValue, _ register: Int, _ site: UInt64) {
+        if value.tag == .address { use(value.bits, .layout, site, register) }
+        guard value.tag == .bound else { return }
+        let bound = bounds.values[Int(value.bits)]
+        if bound.offset == 64, program.symbols[bound.slot]?.hasSuffix("WV") == true {
+            code.imported.insert(.init(from: site, register: register, slot: bound.slot))
+        }
+    }
+
+    /// The reference of each static object, from the lookups whose results initialize it.
+    private mutating func objects(_ work: inout SMWork) throws {
+        var references: [UInt64: Set<UInt64>] = [:]
+        for initialization in initializations {
+            try work.add(64)
+            let result = results.values[Int(initialization.result)]
+            var named = Set<UInt64>()
+            var mask = roles[result.target] ?? 0
+            while mask != 0 {
+                let bit = mask.trailingZeroBitCount
+                mask &= mask - 1
+                if result.address(bit / 8) != nil, let reference = result.address(bit % 8) { named.insert(reference) }
+            }
+            // A walk with two references has none.
+            if named.count == 1 { references[initialization.object, default: []].formUnion(named) }
+        }
+        for (object, found) in references where found.count == 1 { code.references[object] = found.first }
     }
 
     // MARK: Allocations
@@ -615,6 +761,7 @@ struct SDAddressFlow {
         code.lookupFunctions = roles.count
         records = true
         try allocations(callers, &work)
+        try objects(&work)
         for call in calls {
             try work.add(8)
             var mask = roles[call.target] ?? 0

@@ -89,7 +89,6 @@ def adopt(H, image_name, data, at, offsets):
     def document(model):
         """With what rows() of cases.py does not know: dropped records as proof, and `metadata`."""
         made = plain(model)
-        made["model"] = "swift-static-data-v3"
         for row in made["records"]:
             extra = [at[source] for target, sources in model.get("dropped", {}).items()
                      if int(row["address"], 16) == at[target] for source in sources]

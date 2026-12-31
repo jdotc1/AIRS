@@ -5,7 +5,7 @@ The sources are compiled, linked and stripped, and are never executed or loaded.
 For each image the output folder receives the linked twin (NAME.full), the
 stripped copy (NAME.macho), the compiler IR (NAME.ll), the linker map
 (NAME.map), for an optimized image the module as it stands after the backend
-merges globals (NAME.merged.txt), for the shapes the assembly (NAME.s), and one manifest.json. With --install the
+merges globals (NAME.merged.txt), for the shapes the assembly (NAME.s), for the optimized images the SIL (NAME.sil), and one manifest.json. With --install the
 stripped copies and the manifest replace the committed ones beside this script.
 With --only as well, the other committed images and their records stay.
 
@@ -30,6 +30,8 @@ HERE = Path(__file__).resolve().parent
 METADATA = HERE.parent / "swift-runtime-metadata"
 TARGET = "arm64-apple-macos27.0"
 ARM64E = "arm64e-apple-macos27.0"
+# An older target states pointers as rebase and bind opcodes and not as chained fixups.
+OLDER = "arm64-apple-macos11.0"
 JOBS = 3
 
 sys.dont_write_bytecode = True  # loading the other script must leave no cache beside it
@@ -54,6 +56,7 @@ class Image:
     module: str
     options: tuple[str, ...]
     target: str = TARGET
+    main: str | None = None  # a second source with the entry point; the image is then an executable
 
 
 ONONE = ("-Onone",)
@@ -71,6 +74,36 @@ IMAGES = tuple(
     Image("shapes-library", "Shapes.swift", "Shapes", (*OPTIMIZED, "-enable-library-evolution")),
     Image("conformances-library", "Conformances.swift", "Conformances", (*OPTIMIZED, "-enable-library-evolution")),
     Image("conformances-arm64e", "Conformances.swift", "Conformances", OPTIMIZED, ARM64E),
+) + tuple(
+    image
+    for stem, module in (("arrays", "StaticArrays"), ("layouts", "TypeLayouts"))
+    for image in (
+        *(Image(f"{stem}-{suffix}", f"{module}.swift", module, options)
+          for suffix, options in (("onone", ONONE), ("o", OPTIMIZED), ("osize", SIZE))),
+        Image(f"{stem}-library", f"{module}.swift", module, (*OPTIMIZED, "-enable-library-evolution")),
+        Image(f"{stem}-arm64e", f"{module}.swift", module, OPTIMIZED, ARM64E),
+    )
+) + (
+    # Before macOS 15 an array of constants is initialized at run time.
+    Image("arrays-macos14", "StaticArrays.swift", "StaticArrays", OPTIMIZED, "arm64-apple-macos14.0"),
+)
+
+
+def older(stem: str, source: str, module: str, options: tuple[str, ...], main: str | None = None) -> Image:
+    """An image for the older target. Newer features are used without an availability check."""
+    return Image(stem, source, module, (*options, "-Xfrontend", "-disable-availability-checking"), OLDER, main)
+
+
+IMAGES += tuple(
+    older(f"{stem}-macos11", f"{module}.swift", module, OPTIMIZED)
+    for stem, module in (("typenames", "TypeNames"), ("closures", "Closures"), ("keypaths", "KeyPaths"),
+                         ("shapes", "Shapes"), ("conformances", "Conformances"), ("arrays", "StaticArrays"),
+                         ("layouts", "TypeLayouts"))
+) + (
+    older("closures-macos11-onone", "Closures.swift", "Closures", ONONE),
+    older("closures-macos11-osize", "Closures.swift", "Closures", SIZE),
+    older("conformances-macos11-onone", "Conformances.swift", "Conformances", ONONE),
+    older("closures-macos11-executable", "Closures.swift", "Closures", OPTIMIZED, "ClosuresMain.swift"),
 )
 BY_NAME = {image.name: image for image in IMAGES}
 
@@ -97,8 +130,16 @@ def compile_arguments(image: Image, output: Path) -> list[str]:
             "-file-prefix-map", f"{HERE}=."]
 
 
+def source_paths(image: Image) -> list[str]:
+    return [f"sources/{name}" for name in (image.source, image.main) if name]
+
+
+def output_kind(image: Image) -> str:
+    return "-emit-executable" if image.main else "-emit-library"
+
+
 def link_arguments(image: Image) -> list[str]:
-    linker = ["-reproducible", "-install_name", f"@rpath/{image.name}"]
+    linker = ["-reproducible"] if image.main else ["-reproducible", "-install_name", f"@rpath/{image.name}"]
     return [item for value in linker for item in ("-Xlinker", value)]
 
 
@@ -106,7 +147,7 @@ def published_flags(image: Image) -> list[str]:
     """The same command with placeholders where a local folder would appear."""
     flags = [value.replace(str(HERE), "@FIXTURES@")
              for value in compile_arguments(image, Path("@OUTPUT@"))[1:]]
-    return [*flags, "-emit-library", *link_arguments(image)]
+    return [*flags, output_kind(image), *link_arguments(image)]
 
 
 def first_function(ir: str) -> str:
@@ -133,32 +174,45 @@ def merged_module(text: str) -> str:
     return text[start:end if end >= 0 else len(text)]
 
 
-def build_one(image: Image, output: Path) -> None:
+def build_one(image: Image, output: Path, toolchain: str) -> None:
     work = output / "work" / image.name
     work.mkdir(parents=True, exist_ok=True)
     # The leaf name is the identifier of the linker's ad-hoc signature.
     linked = work / image.name
     common = compile_arguments(image, output)
+    # IR, the printed module and the assembly are those of the first source; the second holds only the entry point.
     source = f"sources/{image.source}"
-    run([*common, "-emit-library", source, *link_arguments(image),
+    run([*common, output_kind(image), *source_paths(image), *link_arguments(image),
          "-Xlinker", "-map", "-Xlinker", str(output / f"{image.name}.map"), "-o", str(linked)])
-    run([*common, "-emit-ir", source, "-o", str(output / f"{image.name}.ll")])
-    merged = ""
-    if "-Onone" not in image.options:
+    ir, printed, key = output / f"{image.name}.ll", output / f"{image.name}.merged.txt", work / "dump.key"
+    run([*common, "-emit-ir", source, "-o", str(ir)])
+    if "-Onone" in image.options:
+        printed.write_text("")
+    else:
         # The whole module is printed for each function that passes the filter, so one name prints it once.
-        name = first_function((output / f"{image.name}.ll").read_text())
-        dump = work / "dump.txt"
-        # The compiler skips code generation, and so the dump, when the object already holds the same module.
-        (work / "dump.o").unlink(missing_ok=True)
-        run([*common, "-c", source, "-o", str(work / "dump.o"), "-Xllvm", "-print-after=global-merge",
-             "-Xllvm", "-print-module-scope", "-Xllvm", f"-filter-print-funcs={name}"], log=dump)
-        merged = merged_module(dump.read_text(errors="replace"))
-        if not merged:
-            raise BuildError(f"{image.name}: the dump filtered to {name} holds no merged module; see {dump}")
-    (output / f"{image.name}.merged.txt").write_text(merged)
+        name = first_function(ir.read_text())
+        printing = [*common, "-c", source, "-o", str(work / "dump.o"), "-Xllvm", "-print-after=global-merge",
+                    "-Xllvm", "-print-module-scope", "-Xllvm", f"-filter-print-funcs={name}"]
+        made_of = hashlib.sha256("\0".join([toolchain, *printing]).encode() + ir.read_bytes()).hexdigest()
+        # The same compiler, options and IR print the same module, so an earlier dump of them is read again.
+        if not (printed.exists() and key.exists() and key.read_text() == made_of):
+            key.unlink(missing_ok=True)
+            dump = work / "dump.txt"
+            # The compiler skips code generation, and so the dump, when the object already holds the same module.
+            (work / "dump.o").unlink(missing_ok=True)
+            run(printing, log=dump)
+            merged = merged_module(dump.read_text(errors="replace"))
+            if not merged:
+                raise BuildError(f"{image.name}: the dump filtered to {name} holds no merged module; see {dump}")
+            printed.write_text(merged)
+            key.write_text(made_of)
     if image.source == "Shapes.swift":
         # The assembly alone says which symbol of the map an unnamed global of the IR became.
         run([*common, "-emit-assembly", source, "-o", str(output / f"{image.name}.s")])
+
+    if "-Onone" not in image.options:
+        # The SIL names the type of each object that the compiler lays out, also where the IR does not.
+        run([*common, "-emit-sil", source, "-o", str(output / f"{image.name}.sil")])
 
     full = output / f"{image.name}.full"
     stripped = output / f"{image.name}.macho"
@@ -173,7 +227,7 @@ def describe(image: Image, output: Path, toolchain: str, sdk: str) -> dict:
     data = (output / f"{image.name}.macho").read_bytes()
     return {
         "name": image.name,
-        "sources": [f"sources/{image.source}"],
+        "sources": source_paths(image),
         "flags": published_flags(image),
         "bytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
@@ -193,9 +247,9 @@ def main() -> int:
 
     wanted = [BY_NAME[name] for name in dict.fromkeys(options.only)] if options.only else list(IMAGES)
     try:
-        with ThreadPoolExecutor(max_workers=JOBS) as pool:
-            list(pool.map(lambda image: build_one(image, output), wanted))
         toolchain = shared.toolchain_line("swiftc")
+        with ThreadPoolExecutor(max_workers=JOBS) as pool:
+            list(pool.map(lambda image: build_one(image, output, toolchain), wanted))
         sdk = run(["xcrun", "--show-sdk-version"]).stdout.strip()
         records = [describe(image, output, toolchain, sdk) for image in wanted]
     except BuildError as error:

@@ -35,6 +35,8 @@ def stated(case):
             rows = {LISTS[key](row): row for row in document[key]}
             rows.update(value)
             document[key] = [rows[name] for name in sorted(rows, key=order) if rows[name] is not None]
+        elif key == 'importedLayouts' and value is None:
+            del document[key]
         else:
             document[key] = value
     return document

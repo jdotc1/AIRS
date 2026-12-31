@@ -35,8 +35,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v3'
-FLOW_MODEL = 'swift-address-flow-v2'
+MODEL = 'swift-static-data-v4'
+FLOW_MODEL = 'swift-address-flow-v3'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
 SYMBOL_STUBS = 8
@@ -50,6 +50,27 @@ TYPE_LOOKUPS = {'swift_getTypeByMangledNameInContext': (0, 1),
 # §4.5: the metadata is in x0.
 ALLOCATIONS = ('swift_allocObject', 'swift_initStackObject')
 SHORT_WORDS, SHORT_DEPTH = 16, 4
+# §4.5: initialization takes the object in x1; layout takes these registers, or
+# the array at x3 with the number of elements in x2.
+INITIALIZATION = 'swift_initStaticObject'
+LAYOUTS = {'swift_getTupleTypeLayout2': (1, 2), 'swift_getTupleTypeLayout3': (1, 2, 3),
+           **dict.fromkeys(('swift_initEnumMetadataSingleCase', 'swift_initEnumMetadataSinglePayload',
+                            'swift_initRawStructMetadata', 'swift_initRawStructMetadata2'), (2,))}
+LAYOUT_ARRAYS = dict.fromkeys(('swift_initStructMetadata', 'swift_initClassMetadata', 'swift_initClassMetadata2',
+                               'swift_updateClassMetadata', 'swift_updateClassMetadata2',
+                               'swift_initEnumMetadataMultiPayload'), MASK)  # the bits of x2 that count
+LAYOUT_ARRAYS['swift_getTupleTypeLayout'] = 0xFFFF
+WITNESS_TABLE_LAYOUT = 64  # §6.4
+# §5.10: the two imports of a complete array, the class of an initialized one, and
+# the stride of each element type that has one.
+STATIC_ARRAY = '$ss20__StaticArrayStorageCN'
+IMMORTAL = '_swiftImmortalRefCount'
+ARRAY_CLASS = b's23_ContiguousArrayStorageC'
+ARRAY_CLASS_SYMBOL = '$ss23_ContiguousArrayStorageCMn'
+STRIDES = {name: stride for stride, names in (
+    (8, (b'Si', b'Su', b'Sd', b's5Int64V', b's6UInt64V')), (4, (b'Sf', b's5Int32V', b's6UInt32V')),
+    (2, (b's5Int16V', b's6UInt16V')), (1, (b'Sb', b's4Int8V', b's5UInt8V')), (16, (b'SS',)),
+    (24, (b's12StaticStringV',))) for name in names}
 PAIR_WORK = 64  # of the work limit, for each resilient witness
 TARGET_KINDS = {'class': 'typeDescriptor', 'struct': 'typeDescriptor', 'enum': 'typeDescriptor',
                 'nominal': 'typeDescriptor', 'protocol': 'protocolDescriptor',
@@ -68,13 +89,14 @@ NAMED_TARGETS = (*SHAPES.values(), 'objcProtocolReference')
 
 # What one word does to the flow.
 (PAGE, ADDRESS, MOVE, ADD, NAME, LENGTH, TAG, MEMORY, OTHER,
- B, COND, BR, RET, TRAP, BL, BLR, REFUSED, DATA) = range(18)
+ B, COND, BR, RET, TRAP, BL, BLR, REFUSED, DATA, CONSTANT) = range(19)
 ENDS = frozenset((B, COND, BR, RET, TRAP, DATA))
 NO_PASS = frozenset((B, BR, RET, TRAP, DATA))
 BRANCHES = frozenset((B, COND, BR, RET, TRAP, BL, BLR))
 
 # A value is (tag, number): 'p' page, 'a' address, 's' stack, 'e' entry, 'w' word,
-# 'n' name, 'l' length, 't' type. None, or no entry, is nothing known.
+# 'n' name, 'l' length, 't' type, 'c' constant; bound(s, a) is ('b', s, a) and
+# result(f, a) is ('r', f, a). None, or no entry, is nothing known.
 ENTRY = tuple(('e', r) for r in range(8))
 
 
@@ -82,6 +104,9 @@ def classify(word: int, address: int):
     """(what, effect, registers written, number) of one word that is not data."""
     effect = A.decode_effect(word, address)
     if effect is None:
+        # §4.2: signing, authenticating and stripping write one register only.
+        if word >> 16 == 0xDAC1 and word >> 10 & 63 <= 17:
+            return OTHER, None, (word & 31,) if word & 31 != 31 else (), 0
         return REFUSED, None, (), 0
     kind = effect.kind
     writes = effect.writes + (31,) if effect.writes_sp else effect.writes
@@ -92,6 +117,8 @@ def classify(word: int, address: int):
             what = PAGE
         elif form == 0x10000000:
             what = ADDRESS
+        elif word & 0x7FE00000 == 0x52800000:  # MOVZ without a shift
+            what, number = CONSTANT, effect.value
     elif kind == 'move':
         what = MOVE
     elif kind == 'add':
@@ -100,11 +127,15 @@ def classify(word: int, address: int):
         if word & 0xFFE0FC00 == 0x8B20C000:
             what = NAME
     elif kind == 'logical':
-        if effect.operation == 'orr' and effect.value == 1:
+        if effect.operation == 'orr' and effect.rn == 31:
+            what, number = CONSTANT, effect.value
+        elif effect.operation == 'orr' and effect.value == 1:
             what = TAG
     elif kind == 'compute':
         if word & 0xFFFFFC00 == 0x9360FC00:
             what, number = LENGTH, (word >> 5) & 31
+        elif word & 0xFF8003E0 == 0x320003E0:  # 32-bit ORR with the zero register
+            what, number = CONSTANT, A.logical_mask(False, word >> 22 & 1, word >> 16 & 63, word >> 10 & 63)
     elif kind in ('load', 'store', 'update'):
         what = MEMORY
         if effect.rn is None and kind == 'load':  # literal
@@ -170,18 +201,27 @@ class State:
 
 
 class Facts:
-    """§4.5, of one block: uses (address, by, from, register), roles and calls."""
-    __slots__ = ('uses', 'roles', 'calls')
+    """§4.5, of one block: uses (address, by, from, register), roles, calls,
+    initializations (object, from, result in x0 or None), type layouts (address,
+    from, register) and imported layouts (from, register, slot, symbol)."""
+    __slots__ = ('uses', 'roles', 'calls', 'initializations', 'layouts', 'imported')
 
     def __init__(self):
         self.uses, self.roles, self.calls = [], [], []
+        self.initializations, self.layouts, self.imported = [], [], []
 
 
 class Flow:
-    """The flow over the words of the code. `symbol_of` names what a stub leads to."""
+    """The flow over the words of the code. `symbol_of` names what a stub leads to,
+    `bound_of` the symbol that a pointer slot resolves to."""
 
-    def __init__(self, base: int, words, starts, data=frozenset(), symbol_of=lambda target: None):
+    def __init__(self, base: int, words, starts, data=frozenset(), symbol_of=lambda target: None,
+                 bound_of=lambda slot: None):
         self.base, self.words, self.data, self.symbol_of = base, words, data, symbol_of
+        self.bound_of = bound_of
+        # Filled by facts(): {object: (calls, references)}, {address: calls
+        # that take a layout there}, {(from, register, slot, symbol)}.
+        self.initializations, self.layouts, self.imported = {}, {}, set()
         self.starts = [(start - base) // 4 for start in starts]
         self.ends = self.starts[1:] + [len(words)]
         self.function = {start: index for index, start in enumerate(starts)}
@@ -228,6 +268,8 @@ class Flow:
                     state.set(effect.rd, ('a', value))
                 elif source[0] == 's':
                     state.set(effect.rd, ('s', source[1] + effect.value))
+                elif source[0] == 'b':
+                    state.set(effect.rd, ('b', source[1], (source[2] + effect.value) & MASK))
         elif what == PAGE or what == ADDRESS:
             for r in writes:
                 regs.pop(r, None)
@@ -259,6 +301,11 @@ class Flow:
                 regs.pop(r, None)
             if source and source[0] == 't' and writes:
                 state.set(effect.rd, source)
+        elif what == CONSTANT:
+            for r in writes:
+                regs.pop(r, None)
+            if writes:
+                state.set(writes[0], ('c', number))
         elif what == REFUSED:
             regs.clear()
             state.slots.clear()
@@ -283,6 +330,11 @@ class Flow:
                 results = [(r, state.slots.get(at + 8 * i)) for i, r in enumerate(effect.registers)]
             elif tag == 'e' and offset == 0 and len(effect.registers) == 1:
                 results = [(effect.registers[0], ('w', base[1]))]
+            elif (tag == 'p' or tag == 'a') and offset is not None and len(effect.registers) == 1:
+                slot = (base[1] + offset) & MASK
+                symbol = self.bound_of(slot)
+                if symbol is not None:
+                    results = [(effect.registers[0], ('b', slot, 0))]
         stored = None
         if eights and kind == 'store':
             stored = [None if r == 31 else regs.get(r) for r in effect.registers]
@@ -380,6 +432,10 @@ class Flow:
         number = None if target is None else self.function.get(target)
         if target is not None:
             symbol = self.symbol_of(target)
+            if symbol == INITIALIZATION:
+                self.initialization(regs, place, facts)
+            elif symbol in LAYOUTS or symbol in LAYOUT_ARRAYS:
+                self.layout(state, symbol, place, facts)
             if symbol in TYPE_LOOKUPS:
                 first, second = TYPE_LOOKUPS[symbol]
                 name, length = regs.get(first), regs.get(second)
@@ -394,8 +450,41 @@ class Flow:
                 regs.pop(r, None)
             if every:
                 state.slots.clear()
+        if found is None and target is not None:
+            found = ('r', target, tuple(v[1] if v is not None and v[0] == 'a' else None for v in held))
         if found is not None:
             state.set(0, found)
+
+    def initialization(self, regs, place, facts):
+        """§4.5: a call of swift_initStaticObject, from the state before it."""
+        address, metadata = regs.get(1), regs.get(0)
+        if address and address[0] == 'a':
+            facts.uses.append((address[1], 'initialized', place, 1))
+            facts.initializations.append(
+                (address[1], place, metadata if metadata and metadata[0] == 'r' else None))
+
+    def layout(self, state, symbol, place, facts):
+        """§4.5: a call that hands type layouts to the runtime."""
+        regs = state.regs
+        if symbol in LAYOUTS:
+            held = [(register, regs.get(register)) for register in LAYOUTS[symbol]]
+        else:
+            array, count = regs.get(3), regs.get(2)
+            if not (array and array[0] == 's' and count and count[0] == 'c'):
+                return
+            # Over the slots that hold something: the count may be anything.
+            first, end = array[1], array[1] + 8 * (count[1] & LAYOUT_ARRAYS[symbol])
+            held = [(3, value) for d, value in state.slots.items() if first <= d < end and not (d - first) % 8]
+        for register, value in held:
+            if value is None:
+                continue
+            if value[0] == 'a':
+                facts.uses.append((value[1], 'layout', place, register))
+                facts.layouts.append((value[1], place, register))
+            elif value[0] == 'b' and value[2] == WITNESS_TABLE_LAYOUT:
+                name = self.bound_of(value[1])
+                if name.endswith('WV'):
+                    facts.imported.append((place, register, value[1], name))
 
     # §4.4 Order
     def run(self, number: int) -> list[Facts]:
@@ -476,10 +565,15 @@ class Flow:
         """(uses as a set, {function: roles}, {(cell, reference): calls}, {metadata: calls that
         allocate with it}) of the whole code."""
         uses, roles, sites = set(), {}, {}
+        initializations = []
         for number, start in enumerate(self.starts):
             address = self.base + 4 * start
             for found in self.run(number):
                 uses.update(found.uses)
+                initializations.extend(found.initializations)
+                for value, place, _ in found.layouts:
+                    self.layouts.setdefault(value, set()).add(place)
+                self.imported.update(found.imported)
                 if found.roles:
                     roles.setdefault(address, set()).update(found.roles)
                 for place, target, held in found.calls:
@@ -503,6 +597,15 @@ class Flow:
                         lookups.setdefault((first[1], second[1]), set()).add(place)
                         uses.add((first[1], 'cell', place, c))
                         uses.add((second[1], 'reference', place, r))
+        for value, place, result in initializations:
+            calls, references = self.initializations.setdefault(value, (set(), set()))
+            calls.add(place)
+            if result is not None:
+                held = result[2]
+                found = {held[r] for c, r in roles.get(result[1], ())
+                         if held[c] is not None and held[r] is not None}
+                if len(found) == 1:
+                    references.update(found)
         allocated: dict = {}
         for (place, value, register) in self.allocations(sites):
             allocated.setdefault(value, set()).add(place)
@@ -545,7 +648,7 @@ class Place:
 class Reader:
     def __init__(self, data: bytes):
         # M reads first: an image that it refuses is refused here with the same code.
-        self.m = M.Reader(data)
+        self.m = M.Reader(data, pointers=2)
         self.metadata = self.m.document()
         self.image, self.fixups = self.m.image, self.m.fixups
         self.commands()
@@ -555,8 +658,12 @@ class Reader:
         self.tried_environments: set[int] = set()  # tried as one
         self.tries: list = []  # (control byte, target, name) of the symbolic references to try
         self.shape_forms: dict = {}  # target: the control bytes of shapes that lead to it
-        self.linked = 0  # the rows of conformance descriptors: those of overlapping ones count each time
+        self.linked = 0  # the rows of conformance descriptors and arrays: those of overlapping ones count each time
         self.misfits: set = set()  # (address, kind) of a shape or reference that does not fit
+        self.pointer_slots = None  # every address with a fixup, ascending, once asked for
+        self.bound: dict = {}  # slot: the symbol it resolves to, or None
+        self.initializations: dict = {}  # object: (calls, references)
+        self.layouts: dict = {}  # address: the calls that take a layout there
 
     # §2 Places, and what §3 needs of the load commands.
     def commands(self):
@@ -613,8 +720,17 @@ class Reader:
             return self.ordered[index]
         return None
 
+    def every_slot(self) -> list:
+        """Every address with a fixup, ascending."""
+        if self.pointer_slots is None:
+            self.pointer_slots = sorted(self.fixups.all())
+        return self.pointer_slots
+
     def zero(self, address: int) -> bool:
-        """§2: eight bytes are zero."""
+        """§2: eight bytes are zero, and the loader writes to none of them."""
+        slots = self.every_slot()
+        if bisect_right(slots, address + 7) > bisect_right(slots, address - 8):
+            return False
         if self.image.mapped(address, 8):
             return self.image.read(address, 8) == bytes(8)
         if any(start <= address and address + 8 <= end for start, end in self.sections):
@@ -700,6 +816,10 @@ class Reader:
     @staticmethod
     def stub_slot(words, address):
         register = words[0] & 31
+        if words[0] == 0xD503201F and len(words) == 3 and words[1] & 0xFF00001F == 0x58000010 \
+                and words[2] == 0xD61F0200:
+            distance = words[1] >> 5 & 0x7FFFF
+            return (address + 4 + 4 * (distance - (distance >> 18 << 19))) & MASK
         if words[0] & 0x9F000000 != 0x90000000 or register == 31:
             return None
         page = A.decode_effect(words[0], address).value
@@ -721,32 +841,27 @@ class Reader:
         held.add((by, source, register))
 
     def slots(self):
-        """§5: every slot of every chain of the image."""
-        fixups, image = self.fixups, self.image
-        if fixups.failure or fixups.table is None:
-            return
-        blob = fixups.blob
-        for segment, at in zip(image.segments, fixups.table):
-            if not at or at + 22 > len(blob):
+        """§5: every pointer slot that the image states."""
+        for slot in self.every_slot():
+            try:
+                kind, target = self.fixups.resolve(slot)
+            except Declined:
                 continue
-            form, pages = struct.unpack_from('<H', blob, at + 6)[0], struct.unpack_from('<H', blob, at + 20)[0]
-            if at + 22 + 2 * pages > len(blob) or form not in (2, 6, 12):
-                continue
-            for page in range(min(pages, (segment.mapped + 0x3FFF) // 0x4000)):
-                start = struct.unpack_from('<H', blob, at + 22 + 2 * page)[0]
-                if start & 0x8000:
-                    continue
-                try:
-                    positions = fixups._chain(segment, page, start, form)
-                except Declined:
-                    continue
-                for position in sorted(positions):
-                    try:
-                        kind, target = fixups.resolve(segment.address + position)
-                    except Declined:
-                        continue
-                    if kind == 'local':
-                        self.reach(target, 'pointer', segment.address + position)
+            if kind == 'local':
+                self.reach(target, 'pointer', slot)
+            elif target == STATIC_ARRAY:  # §5.10: whether or not anything reaches it
+                self.complete_array(slot)
+
+    def bound_symbol(self, slot: int):
+        """§4.1: the symbol that the pointer slot at an address resolves to, or None."""
+        found = self.bound.get(slot, False)
+        if found is False:
+            try:
+                kind, target = self.fixups.resolve(slot)
+            except Declined:
+                kind = target = None
+            found = self.bound[slot] = target if kind == 'import' else None
+        return found
 
     def name_end(self, address: int):
         """The address after the zero byte of the name at `address`, or None when it is no name."""
@@ -806,6 +921,12 @@ class Reader:
         place = self.place(address, 8)
         return (place is not None and place.segment != b'__TEXT' and not address % 8
                 and self.zero(address))
+
+    def link(self, rows: int):
+        """Counts reference rows that are held until the overlaps are known, of records that are dropped, too."""
+        self.linked += rows
+        if self.linked > M.ITEM_LIMIT:
+            raise Refusal('workLimit')
 
     def candidate(self, address, kind, end, **more):
         found = self.candidates.get((address, kind))
@@ -1269,8 +1390,8 @@ class Reader:
         place = self.place(address, 40)
         if place is None or address % 8 or place.segment == b'__TEXT' or not self.image.mapped(address, 40):
             return
-        _, witnesses, kind, first, rest, _ = struct.unpack('<3Q2IQ', self.image.read(address, 40))
-        if witnesses or kind != 0x400 or rest or 0 < first < 16:
+        kind, first, rest = struct.unpack('<Q2I', self.image.read(address + 16, 16))
+        if not self.zero(address + 8) or kind != 0x400 or rest or 0 < first < 16:
             return
         destructor = self.resolved(address)
         if destructor is None or destructor.get('targetKind') != 'code':
@@ -1487,9 +1608,7 @@ class Reader:
         if read is None:
             return
         size, more, rows, names = read
-        self.linked += len(rows)
-        if self.linked > M.ITEM_LIMIT:
-            raise Refusal('workLimit')
+        self.link(len(rows))
         record, _ = self.candidate(address, kind, address + size, traits=entry.get('traits', []), **more)
         record['provenBy'].add(source)
         record['references'].extend(rows)
@@ -1645,6 +1764,107 @@ class Reader:
             more['packs'] = packs
         return size, more, rows, names
 
+    # §5.10 Static arrays and objects
+    def array_count(self, address: int):
+        """The count at an address, when the word after it agrees; or None."""
+        count, capacity = struct.unpack('<2Q', self.image.read(address, 16))
+        return count if count >= 1 and capacity in (2 * count, 2 * count + 1) else None
+
+    def writable_record(self, address: int, size: int) -> bool:
+        place = self.place(address, size)
+        return (place is not None and place.segment != b'__TEXT' and not address % 8
+                and self.image.mapped(address, size))
+
+    def complete_array(self, address: int):
+        if not self.writable_record(address, 32) or self.bound_symbol(address + 8) != IMMORTAL:
+            return
+        count = self.array_count(address + 16)
+        if count is None:
+            return
+        record, _ = self.candidate(address, 'staticArrayHeader', address + 32, count=count)
+        record['provenBy'].update((address, address + 8))
+        record['references'].extend(
+            self.pointer_row(address + 8 * i, 8 * i, role, {'symbol': symbol})
+            for i, (role, symbol) in enumerate((('metadata', STATIC_ARRAY), ('referenceCount', IMMORTAL))))
+
+    def element_type(self, reference: int):
+        """T when the name of a typeNameReference is _ContiguousArrayStorage<T>, or None. A T that is the
+        descriptor of a type of the standard library is written as that type is."""
+        found = self.length_record(reference, 1)
+        if found is None:
+            return None
+        name, end = found
+        text = self.image.read(name, end - 1 - name)
+        if text.startswith(ARRAY_CLASS):
+            rest = text[len(ARRAY_CLASS):]
+        elif len(text) >= 5 and text[0] == 2 and self.bound_symbol(name + 1 + self.image.i32(name + 1)) == \
+                ARRAY_CLASS_SYMBOL:
+            rest = text[5:]
+        else:
+            return None
+        if len(rest) < 3 or rest[:1] != b'y' or rest[-1:] != b'G':
+            return None
+        element = rest[1:-1]
+        if len(element) == 5 and element[0] == 2:
+            at = end - 1 - 5  # the offset of the reference, before `G` and the zero byte
+            symbol = self.bound_symbol(at + self.image.i32(at)) or ''
+            if symbol.startswith('$ss') and symbol.endswith('Mn'):
+                return symbol[2:-2].encode()
+        return element
+
+    def static_object(self, address: int, calls, references):
+        """The object at `address`, which `calls` initialize with the types of `references`."""
+        start = address - 8
+        if not self.writable_record(start, 24) or not all(self.zero(start + at) for at in (0, 8, 16)):
+            return
+        reference = next(iter(references)) if len(references) == 1 else None
+        element = None if reference is None else self.element_type(reference)
+        if element is None:
+            record, _ = self.candidate(start, 'staticObjectHeader', start + 24, addressPoint=address)
+            record['provenBy'].update(calls)
+            return
+        if not self.writable_record(start, 40):
+            return
+        count = self.array_count(address + 16)
+        if count is None:
+            return
+        stride = STRIDES.get(element)
+        if stride is None:
+            record, _ = self.candidate(start, 'staticArrayHeader', address + 32, addressPoint=address, count=count)
+        else:
+            end = address + 32 + count * stride
+            if not self.writable_record(start, end - start):
+                return
+            record, _ = self.candidate(start, 'staticArray', end, addressPoint=address, count=count,
+                                       stride=stride, element=element.decode('ascii'))
+            slots = self.every_slot()
+            slots = slots[bisect_left(slots, address + 32):bisect_left(slots, end)]
+            self.link(len(slots))
+            for slot in slots:
+                try:
+                    kind, target = self.fixups.resolve(slot)
+                except Declined as error:
+                    found = {'declined': error.reason}
+                else:
+                    found = self.resolved(slot) if kind == 'local' else {'symbol': target}
+                record['references'].append(self.pointer_row(slot, slot - start, 'element', found))
+            self.follow(record)
+        record['provenBy'].update(calls)
+        record['provenBy'].add(reference)
+
+    # §5.11
+    def type_layout(self, address: int, calls):
+        if address % 8 or not self.constant(address, 24):
+            return
+        size, stride, flags, inhabitants = struct.unpack('<2Q2I', self.image.read(address, 24))
+        mask = flags & 0xFF
+        if (size >> 63 or mask & (mask + 1) or stride != max(1, (size + mask) & ~mask)
+                or flags & ~0x03BB00FF or flags & 0x00120000 == 0x00100000 or inhabitants > 0x7FFFFFFF):
+            return
+        record, _ = self.candidate(address, 'typeLayout', address + 24, size=size, stride=stride,
+                                   flags=hexadecimal(flags), extraInhabitants=inhabitants)
+        record['provenBy'].update(calls)
+
     def recognize(self, lookups_of):
         """The records that are tried at each reached address."""
         while self.queue or self.tries:
@@ -1659,6 +1879,10 @@ class Reader:
             address = self.queue.pop()
             if self.place(address) is None:
                 continue
+            if address in self.initializations:
+                self.static_object(address, *self.initializations[address])
+            if address in self.layouts:
+                self.type_layout(address, self.layouts[address])
             self.key_path_pattern(address)
             self.box(address)
             self.box(address - 16)
@@ -1677,7 +1901,7 @@ class Reader:
                     record['provenBy'].add(reference)
 
     def proven(self):
-        """§5.10: (the proven records by address, addresses of those dropped)."""
+        """§5.12: (the proven records by address, addresses of those dropped)."""
         ordered = sorted(self.candidates.values(), key=lambda r: (r['address'], r['end']))
         kept, dropped = {}, set()
         cluster, limit = [], 0
@@ -1710,8 +1934,9 @@ class Reader:
     # §6, §7 Document
     def document(self) -> dict:
         declined, words, starts, data = self.functions()
-        flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol)
+        flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol, self.bound_symbol)
         used, roles, lookups, self.allocated = flow.facts()
+        self.initializations, self.layouts = flow.initializations, flow.layouts
         if declined:
             code = {'declined': declined}
         else:
@@ -1767,6 +1992,8 @@ class Reader:
                     reason = 'lookupsDisagree'
                 elif looked and kept.get(next(iter(looked)), {}).get('kind') != 'typeNameReference':
                     reason = 'lookupReference'
+                elif self.fixups.failure:
+                    reason = 'pointersNotRead'
                 else:
                     reason = 'notRecognized'
                 entry.update(state='unknown', reason=reason)
@@ -1781,7 +2008,8 @@ class Reader:
                     entry['addressPoint'] = hexadecimal(found['addressPoint'])
                 for key in ('captures', 'sources', 'bindings', 'firstCapture', 'components', 'flags',
                             'signatures', 'parameters', 'requirements', 'traits', 'packs', 'witnesses',
-                            'instantiation', 'name', 'text'):
+                            'instantiation', 'count', 'stride', 'element', 'size', 'extraInhabitants', 'name',
+                            'text'):
                     if key in found:
                         entry[key] = found[key]
                 counts['proven'][kind] = counts['proven'].get(kind, 0) + 1
@@ -1826,6 +2054,11 @@ class Reader:
                     'image': self.metadata['image'], 'code': code, 'captures': captures,
                     'elsewhere': elsewhere, 'counts': counts, 'records': records,
                     'references': references, 'unclaimed': ranges}
+        if flow.imported:  # §6.4
+            document['importedLayouts'] = [
+                {'from': hexadecimal(source), 'register': register, 'slot': hexadecimal(slot), 'symbol': symbol,
+                 'offset': WITNESS_TABLE_LAYOUT}
+                for source, register, slot, symbol in sorted(flow.imported)]
         limits(document)
         return document
 
@@ -1859,14 +2092,15 @@ def canonical(document: dict) -> bytes:
 
 def lines(document: dict) -> bytes:
     """§7: the document as JSON lines."""
-    tables = (('records', 'record'), ('references', 'reference'), ('unclaimed', 'range'))
+    tables = (('records', 'record'), ('references', 'reference'), ('unclaimed', 'range'),
+              ('importedLayouts', 'importedLayout'))
     listed = {key for key, _ in tables}
     head = {key: value for key, value in document.items() if key not in listed}
     uuid = document['image'].get('uuid')
     named = {} if uuid is None else {'image': uuid}
     out = [canonical(dict(head, table='image'))]
     for key, table in tables:
-        out += [canonical(dict(element, table=table, **named)) for element in document[key]]
+        out += [canonical(dict(element, table=table, **named)) for element in document.get(key, ())]
     return b''.join(out)
 
 

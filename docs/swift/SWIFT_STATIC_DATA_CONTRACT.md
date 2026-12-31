@@ -2,21 +2,23 @@
 
 A Swift image holds many small records that no section lists: the name and the cache of a type that
 code looks up, the strings that spell types, the patterns of key paths, the layouts of what closures
-capture, the metadata of the boxes that hold it, the shapes of existential types and the descriptors of
-conformances. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
+capture, the metadata of the boxes that hold it, the shapes of existential types, the descriptors of
+conformances, the objects that the compiler lays out itself and the layouts of types. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v3`, flow model
-  `swift-address-flow-v2`.
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v4`, flow model
+  `swift-address-flow-v3`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
   refer to, and to the flow the calls that allocate (§4.5). Version 3 adds the shapes of existential
   types, the Objective-C protocol references that names lead to and protocol conformance descriptors.
+  Version 4 adds static arrays and objects (§5.10) and type layouts (§5.11), and to the flow what they need.
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
   here. These parts of M hold as they stand there: the order of checks and the arithmetic (M §1), the
-  image and its refusals (M §2), limits (M §3.1), pointers (M §4), text (M §5), type references
+  image and its refusals (M §2), limits (M §3.1), pointers (M §4, with the pointer slots of M §4.2,
+  `swift-metadata-pointer-v2`, wherever this contract or a part of M that it uses speaks of one), text (M §5), type references
   (M §6, §8) and the form of a document (M §12.1). An image that M refuses is refused here with the
   same code.
 - Layout authority: the compiler and runtime sources at `swift-6.4.4-RELEASE`
@@ -56,7 +58,9 @@ it. The **names** are the first section `__swift5_typeref` of `__TEXT` and the *
 `__swift5_capture` of it, when they are data places.
 
 Eight bytes are **zero** when they are mapped (M §2) and all zero, or lie in one section, inside one
-segment's memory range and wholly past its file-backed part.
+segment's memory range and wholly past its file-backed part. They are not zero when the image states a
+fixup (M §4) less than 8 bytes from their start: the loader writes there, and the file can hold zeros for a
+slot that it binds.
 
 ## 3. Instructions
 
@@ -88,9 +92,10 @@ order that holds the address, at a multiple of the section's `reserved2` from it
 the size of the entry, 12 or 16, and its words are those of one of these:
 
 - 12: `ADRP Xa`; `LDR X16, [Xa, #i]`; `BR X16`
+- 12: `NOP`; `LDR X16`, a literal; `BR X16`
 - 16: `ADRP Xa`; `ADD Xa, Xa, #i`; `LDR X16, [Xa]`; `BRAA X16, Xa`
 
-The stub leads to the symbol in the pointer slot that they name (M §4.1). Any other entry, one that is
+The stub leads to the symbol in the pointer slot that they name (M §4.2). Any other entry, one that is
 not wholly mapped by the segment that maps the first byte of the section, and a slot that does not
 resolve to a symbol, lead to nothing.
 
@@ -110,6 +115,9 @@ A register or a stack slot holds nothing known, or one of these. `r` is one of `
 | `name(r)` | `entry(r)` plus the signed low half of `word(r)` |
 | `length(r)` | `word(r)` shifted right by 32, signed |
 | `type(r)` | the result of looking up `name(r)`, `length(r)`, with or without bit 0 set |
+| `constant(n)` | the number `n` |
+| `bound(s, a)` | what the pointer slot `s` resolves to, a symbol, plus `a` |
+| `result(f, a)` | what a call of the address `f` left in `x0`; `a` holds the addresses that `x0`–`x7` held before it, each with its register |
 
 A state is a value for each register and each 8-byte stack slot, slots named by `d`, and `low`, the
 lowest `d` of any `stack(d)` that a register other than `x29` and the stack pointer has received
@@ -130,15 +138,21 @@ base register that the same instruction loads and changes.
 | `ADRP` | `page(v)` |
 | `ADR` | `address(v)` |
 | 64-bit register move | the value moved |
-| 64-bit `ADD`/`SUB` of an immediate | of `page` or `address`: `address` of the sum; of `stack`: `stack` of the sum |
+| 64-bit `ADD`/`SUB` of an immediate | of `page` or `address`: `address` of the sum; of `stack`: `stack` of the sum; of `bound(s, a)`: `bound` of `s` and the sum |
 | `ADD Xd, Xn, Wm, SXTW` without a shift | `name(r)` when `Xn` holds `entry(r)` and `Xm` holds `word(r)` |
 | `ASR Xd, Xn, #32` | `length(r)` when `Xn` holds `word(r)` |
 | 64-bit `ORR` of the immediate 1 | `type(r)` of `type(r)` |
+| `MOVZ` without a shift, and `ORR` of an immediate with the zero register, both 32 and 64 bits wide | `constant(n)`, `n` the immediate |
 | load of one 8-byte general register at offset 0 of `entry(r)` | `word(r)` |
 | load of 8-byte general registers at `stack(d)` plus an offset | the values of those slots |
+| load of one 8-byte general register at `page` or `address` plus a constant offset, when that is a pointer slot `s` that resolves to a symbol (M §4) | `bound(s, 0)` |
 | base register changed by a constant, 0 included | of `page` or `address`: `address` of the sum; of `stack`: `stack` of the sum; otherwise, and for a change by a register, unknown |
 
 - Sums of addresses are modulo 2^64.
+- The words `0xDAC1` in bits 16–31 with bits 10–15 of at most 17 sign, authenticate or strip a pointer in the
+  register of bits 0–4 (`PACIA` … `AUTDZB`, `XPACI`, `XPACD`). They write that register, which becomes unknown,
+  and do nothing else. The effects table refuses them; here they count as accepted by it, everywhere in §4
+  and §7.
 - A store at `stack(d)` plus an offset first forgets every slot that its bytes overlap; a store of
   8-byte general registers then writes their values. A store to any other place forgets every slot
   when its base is `x29` or the stack pointer, and otherwise every slot that ends above `low`. An
@@ -163,7 +177,9 @@ conditional branch that leaves the function. Its target decides, the first that 
    `x19`–`x28` becomes unknown, too, when one of them writes it and none stores it, as an 8-byte general
    register, with `x29` or the stack pointer as the base; and every slot is forgotten when one of them
    stores with the stack pointer as the base and none writes the stack pointer. An update stores but
-   keeps no register, and a refused word says nothing. What is not named here is kept.
+   keeps no register, and a refused word says nothing. What is not named here is kept. `x0` then holds
+   `result(f, a)`, `f` the target of the call and `a` each `address(v)` of `x0`–`x7` before it; after a
+   call without a target it is unknown.
 
 A call that the flow goes through is still a call of that function, and so is each call inside it, at
 its own address (§4.5).
@@ -220,13 +236,35 @@ the flow went through a short function to reach it (§4.3).
 - **allocation function**: a function that calls a stub that leads to `swift_allocObject` or
   `swift_initStackObject`, or another allocation function with the register `r'`, while `x0`, or `r'`,
   holds `entry(r)`, allocates with the metadata in `r`. It can do so with several.
+- **initialization**: a call of a stub that leads to `swift_initStaticObject` while `x1` holds `address(v)`
+  is a use of `v` as `initialized` with the register `x1`. The walk of every function that reaches the call,
+  through short functions too, looks at it by itself. There it has the reference `q` when `x0` holds
+  `result(f, a)` and, for the roles `(c, r)` of `f` for which `a` has an address in both `c` and `r`, the one
+  in `r` is always `q`, and there is such a role; otherwise it has none there. `v` has the reference `q` when
+  at least one of all the walks that initialize it has a reference, and each that has one has `q`: one object
+  has one class.
+- **layout**: a call of a stub that leads to one of these symbols hands type layouts to the runtime:
+
+  | Symbol | Layouts |
+  | --- | --- |
+  | `swift_getTupleTypeLayout2` | `x1`, `x2` |
+  | `swift_getTupleTypeLayout3` | `x1`, `x2`, `x3` |
+  | `swift_initEnumMetadataSingleCase`, `swift_initEnumMetadataSinglePayload`, `swift_initRawStructMetadata`, `swift_initRawStructMetadata2` | `x2` |
+  | `swift_initStructMetadata`, `swift_initClassMetadata`, `swift_initClassMetadata2`, `swift_updateClassMetadata`, `swift_updateClassMetadata2`, `swift_initEnumMetadataMultiPayload` | the array at `x3`, of `x2` elements |
+  | `swift_getTupleTypeLayout` | the array at `x3`, of as many elements as bits 0–15 of `x2` say |
+
+  An array is read only when its register holds `stack(d)` and the other `constant(n)`: its elements are the
+  slots `d + 8i` for `i` below `n`. A layout that is `address(v)` is a use of `v` as `layout` with the named
+  register, for an array `x3`. One that is `bound(s, 64)` with a symbol that ends in `WV` is an imported
+  layout (§6.4). Any other says nothing. The functions whose names end in `WithLayoutString` take something
+  else and are not among these.
 - **allocation**: a call of such a stub while `x0` holds `address(v)`, or of an allocation function
   while its register holds it, is a use of `v` as `allocated` with that register.
 
 ## 5. Records
 
 A record is tried only at an address in a data place that is reached: used by code (§4.5), the target
-of a pointer slot of the image (M §4.1; every slot of every chain of the image is tried), given by the
+of a pointer slot of the image (M §4.2; every slot of every chain and every fixup of the opcodes is tried), given by the
 walk of §5.2, named by a metadata section (§5.3), or named by a reference of a recognized record. A
 `boxMetadata` is tried at 16 bytes before each such address, too. That alone does not make its start a
 reached address: nothing else is tried there, and it has no unknown row.
@@ -253,6 +291,10 @@ code address.
 | `existentialShapeCache` | 8 | not in `__TEXT` |
 | `objcProtocolReference` | 8 | `__TEXT,__const` |
 | `conformanceDescriptor` | §5.9 | `__TEXT,__const` |
+| `staticArray` | §5.10 | not in `__TEXT` |
+| `staticArrayHeader` | 32 or 40 | not in `__TEXT` |
+| `staticObjectHeader` | 24 | not in `__TEXT` |
+| `typeLayout` | 24 | `__TEXT,__const` |
 | `typeName` | the name and its zero byte | the names |
 | `metadataSource` | the string and its zero byte | the names |
 
@@ -340,9 +382,9 @@ its kind and bits 0–23 its payload.
   clear, an indirectable reference must lead into a segment; with bit 0 set, to a pointer slot that
   resolves.
 
-A **`keyPathOnceToken`** is eight zero bytes at a multiple of 8. A **`keyPathArgumentWitnesses`** is four
+A **`keyPathOnceToken`** is eight zero bytes (§2) at a multiple of 8. A **`keyPathArgumentWitnesses`** is four
 pointer slots at a multiple of 8, each of which resolves to a code address or a symbol; the first may be
-eight zero bytes. These two and a `genericEnvironment` are tried only where a pattern refers to them. A
+eight zero bytes (§2). These two and a `genericEnvironment` are tried only where a pattern refers to them. A
 pattern is recognized only when its token and its witnesses are, whether or not its environment is.
 
 ### 5.5 Generic environments
@@ -376,11 +418,11 @@ the `addressPoint`.
 | Offset | Content | Rule |
 | --- | --- | --- |
 | 0 | destructor | a pointer slot that resolves to a code address |
-| 8 | value witnesses, eight bytes | zero |
+| 8 | value witnesses, eight bytes | zero (§2) |
 | 16 | kind, eight bytes | `0x400` |
 | 24 | offset of the first capture, u32 | 0 or at least 16 |
 | 28 | u32 | zero |
-| 32 | capture descriptor | a pointer slot that resolves to a recognized `captureDescriptor`, or eight zero bytes |
+| 32 | capture descriptor | a pointer slot that resolves to a recognized `captureDescriptor`, or eight zero bytes (§2) |
 
 With zero at 32, the address point must be `allocated` (§4.5), too. The compiler shares one metadata
 between boxes of one layout, so the capture descriptor is that of one of them, not of every one.
@@ -453,9 +495,9 @@ environment (§5.5).
 **End.** Stated by the record: `b + 16`, plus 8 with `0x100`, plus 4 with `0x200`, plus the descriptor
 bytes, rounded up to a multiple of 4, plus `12 (r + s)`.
 
-A shape is recognized only when its cache is; a cache that §5.10 drops does not drop its shape. A target
+A shape is recognized only when its cache is; a cache that §5.12 drops does not drop its shape. A target
 is tried also when M declines the reference. An address that both `0x0a` and `0x0b` lead to is dropped as
-two kinds (§5.10), also when only one of the two forms fits.
+two kinds (§5.12), also when only one of the two forms fits.
 
 An **`existentialShapeCache`** is eight zero bytes (§2) at a multiple of 8, which may be zero-fill. It is
 tried only where a shape refers to it.
@@ -525,7 +567,80 @@ for it. `words` is how many words of the pattern it copies, `privateWords` how m
 table that it builds. The size of that table follows from the protocol and is not stated here. Without `instantiation` the table at offset 8 is the
 one that code uses.
 
-### 5.10 Overlap
+### 5.10 Static arrays and objects
+
+Heap objects that the compiler lays out in the image. Their address is that of the metadata word, and the
+elements of an array begin 32 bytes after it:
+
+| Offset | Content |
+| --- | --- |
+| 0 | metadata |
+| 8 | reference count |
+| 16 | of an array, the count, eight bytes |
+| 24 | of an array, twice the capacity, plus 1 or not |
+
+They come in two forms. An array literal of constants is **complete** in the image when the target is macOS 15
+or later. Any other object, and an array for an older target, is **initialized** at run time: its first two
+words are zero, a once token stands before it, and code hands the metadata and the object to
+`swift_initStaticObject`. `-Onone` lays out neither.
+
+**Count.** The count is at least 1, and the word after it is twice the count or that plus 1. This holds for
+every array here.
+
+**Complete.** At a multiple of 8, a pointer slot that resolves to the symbol `$ss20__StaticArrayStorageCN`,
+then one that resolves to `_swiftImmortalRefCount`, then a count. It is tried at every pointer slot of the
+image that resolves to the first symbol, whether or not anything reaches it. The record is a
+**`staticArrayHeader`** of 32 bytes: its metadata is one class for all element types, so nothing in the image
+states the size of an element, and the end of the last one is not known. The elements begin at `end`.
+
+**Initialized.** Tried at `v` for each `initialized` use of `v` (§4.5). `v` is a multiple of 8, and the 24 bytes
+from `v − 8` are mapped and zero (§2): the token, the metadata and the reference count. The record starts at `v − 8`, and
+`addressPoint` is `v`. It is
+
+- a **`staticObjectHeader`** of 24 bytes, unless `v` has a reference (§4.5), that is a recognized
+  `typeNameReference`, and its name is `_ContiguousArrayStorage<T>`: the bytes
+  `s23_ContiguousArrayStorageC`, or a symbolic reference `0x02` whose slot resolves to the symbol
+  `$ss23_ContiguousArrayStorageCMn`, then `y`, `T`, `G` and the end of the name;
+- with such a name a count must follow, or nothing is recognized. When `T` is in the table below, the record is
+  a **`staticArray`** that ends at `v + 32 + count · stride`;
+- with such a name and any other `T`, a **`staticArrayHeader`** of 40 bytes, which ends at `v + 32`.
+
+Nothing is recognized when the record so ended does not lie mapped in one data place.
+
+| `T` | `stride` |
+| --- | --- |
+| `Si`, `Su`, `Sd`, `s5Int64V`, `s6UInt64V` | 8 |
+| `Sf`, `s5Int32V`, `s6UInt32V` | 4 |
+| `s5Int16V`, `s6UInt16V` | 2 |
+| `Sb`, `s4Int8V`, `s5UInt8V` | 1 |
+| `SS` | 16 |
+| `s12StaticStringV` | 24 |
+
+`T` is one of these texts or, for one that begins with `s`, a symbolic reference `0x02` whose slot resolves to
+the symbol `$s`, the text, `Mn`: the compiler names these types by their descriptors. `count` is that of the
+array, `stride` the size of an element with its padding, and `element` the text in the table.
+An initializer can state an address only through a fixup, so in a `staticArray` every pointer slot that
+starts from `v + 32` on and before the end is a reference (`element`), and there is no other. The text of a longer `String` is held
+as its address less 32 with bit 63 set. M §4 declines such a slot (`taggedPointer`), and the row has that
+`declined` and no address.
+
+### 5.11 Type layouts
+
+The size, stride, flags and number of extra inhabitants of a type, which code hands to the runtime when it
+builds the metadata of a type that holds one. The compiler writes a constant for each distinct layout that no
+runtime table states. A `typeLayout` is tried only at an address used as `layout` (§4.5), at a multiple of 8:
+
+| Offset | Content | Rule |
+| --- | --- | --- |
+| 0 | `size`, eight bytes | below 2^63 |
+| 8 | `stride`, eight bytes | `size` rounded up to a multiple of the alignment, and at least 1 |
+| 16 | `flags`, u32 | bits 0–7 are the alignment less 1, a power of two less 1; of the others only those of `0x03BB0000`; `0x00100000` only with `0x00020000` |
+| 20 | `extraInhabitants`, u32 | at most `0x7FFFFFFF` |
+
+It has no references. The call proves it, not the bytes: the same four words stand in every value witness
+table, at the offset 64, and many constants look like them.
+
+### 5.12 Overlap
 
 Records are recognized without regard to each other, then compared once. Where two of them overlap, or
 two kinds fit one address, none of them is proven. What their references reached stays reached.
@@ -542,7 +657,7 @@ address in a data place that no proven record covers. Ordered by address.
 
 | `by` | `from` | `register` |
 | --- | --- | --- |
-| `accessed`, `allocated`, `cell`, `formed`, `moved`, `reference` | the instruction | as §4.5 says |
+| `accessed`, `allocated`, `cell`, `formed`, `initialized`, `layout`, `moved`, `reference` | the instruction | as §4.5 says |
 | `metadata` | the word of the metadata section that refers to it (§5.3, §5.9) | |
 | `pointer` | the pointer slot | |
 | `record` | the record that refers to it | |
@@ -551,21 +666,24 @@ address in a data place that no proven record covers. Ordered by address.
 `offset` is the distance of the address used from the start of the record; 0 is left out. The zero byte
 that ends a name is part of its record.
 
-`provenBy` lists addresses, ascending and each once, of recognized records also when §5.10 drops them: of a
+`provenBy` lists addresses, ascending and each once, of recognized records also when §5.12 drops them: of a
 `typeNameReference` and a `selfNamedTypeCell`, the name; of a `typeNameCell`, the calls that look it up
 and the `typeNameReference`; of a `captureDescriptor`, the start of the walk; of a `keyPathPattern`,
 the names of the root and value types; of a `boxMetadata`, the capture descriptor, or the calls that
-allocate with it when it has none; of a `conformanceDescriptor`, the word of `__swift5_proto`; of any
-other, the records and the words of metadata sections that refer to it.
+allocate with it when it has none; of a `conformanceDescriptor`, the word of `__swift5_proto`; of a
+complete `staticArrayHeader`, its two pointer slots; of the other objects of §5.10, the calls that initialize
+them and, but for a `staticObjectHeader`, the `typeNameReference`; of a `typeLayout`, the calls that use it;
+of any other, the records and the words of metadata sections that refer to it.
 
 `reason` of an unknown record is the first that applies:
 
 | Reason | When |
 | --- | --- |
-| `overlap` | a record that starts at this address was recognized and dropped by §5.10 |
+| `overlap` | a record that starts at this address was recognized and dropped by §5.12 |
 | `cellNotZero` | a lookup has it as the cell, but it is not eight zero bytes at a multiple of 8 in one data place outside `__TEXT` |
 | `lookupsDisagree` | its lookups have different references |
 | `lookupReference` | its lookups have one reference that is not a proven `typeNameReference` |
+| `pointersNotRead` | any other, in an image whose `pointers` have `declined`: no slot resolves, so nothing that holds a pointer can be recognized, and no call of an imported function |
 | `notRecognized` | any other |
 
 ### 6.2 References
@@ -597,9 +715,11 @@ that is allowed has no row.
 | `witnessRequirement`, `witness` | `conformanceDescriptor` | the descriptor of a requirement, and what satisfies it |
 | `instantiator`, `privateData` | `conformanceDescriptor` | code, and the bytes that the runtime keeps for it |
 | `globalActor`, `globalActorConformance` | `conformanceDescriptor` | a `typeName`, and a conformance descriptor |
+| `metadata`, `referenceCount` | `staticArrayHeader` | a symbol |
+| `element` | `staticArray` | what the slot resolves to |
 
-References of a `boxMetadata` and a `keyPathArgumentWitnesses` are pointer slots: 8 bytes wide, with the
-form `absolute` when the slot resolves to an address and `bind` when it resolves to a symbol. Every other
+References of a `boxMetadata`, a `keyPathArgumentWitnesses` and the objects of §5.10 are pointer slots: 8 bytes
+wide, with the form `bind` when the slot resolves to a symbol and `absolute` otherwise. Every other
 one is 4 bytes wide and relative to its own address, with the form `relative`.
 
 - `tag` is bit 0 of a tagged name or a `witness`, 1, and `address` is then the target without it. Of a
@@ -651,31 +771,41 @@ each `witnessTable` of a conformance (`witnessTable`), each address and kind onc
 and then by kind. M states where these start and not where they end, so the range is not split at them. A
 range without any has no `metadata`. A conformance descriptor that is proven here is in no range.
 
+### 6.4 Imported layouts
+
+Code takes the layout of many types from a value witness table of the runtime, 64 bytes after its start.
+Nothing of it lies in the image, so it is no record. `importedLayouts` has one row for each imported layout of
+§4.5, each once, ordered by `from`, `register` and `slot`: the call (`from`), the `register`, the pointer slot
+that binds the table (`slot`), its `symbol` and the `offset`, 64. Without any there is no `importedLayouts`.
+
 ## 7. Document
 
 ```
 document   kind! schemaVersion! model! flowModel! metadataModel! pointerModel! image! code! captures! elsewhere! counts! records!
-           references! unclaimed!
+           references! unclaimed! importedLayouts
 code       functions words refused data lookupFunctions declined
 captures   records! proven! stopped
 elsewhere  code! other!
 counts     proven! unknown! references! unclaimed! unclaimedBytes!
 record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings
            addressPoint firstCapture components flags signatures parameters requirements traits packs witnesses
-           instantiation name text
+           instantiation count stride element size extraInhabitants name text
 use        by! from! register offset
 component  offset! kind! header!
 signature  parameters! requirements! keyArguments!
 instantiation  words! privateWords!
 reference  record! offset! width! form! role! indirect tag control slot address symbol targetKind declined
 range      address! end! section! writable metadata
+imported layout  from! register! slot! symbol! offset!
 start      address! kind!
 ```
 
 | Key | Value |
 | --- | --- |
-| `metadataModel`, `pointerModel`, `image` | as M writes `model`, `pointerModel` and `image` |
-| `functions`, `words`, `data`, `refused` | functions read, all their words, those that are data, and those that are not data and that the table refuses. When the code is declined, `code` holds only `declined`; otherwise it holds the five numbers |
+| `metadataModel`, `image` | as M writes `model` and `image`, but for `pointers` |
+| `pointerModel` | `swift-metadata-pointer-v2` |
+| `pointers` of `image` | as M writes them. The `encoding` is also `opcodes`, when there is no command for chained fixups and at least one with opcodes; `none` means neither. `declined` is there when one reason declines every slot: `fixupHeader`, or `fixupSegment` for the table of the segments, with chained fixups (M §4.1), and `noFixups` or `fixupOpcodes` without them (M §4.2) |
+| `functions`, `words`, `data`, `refused` | functions read, all their words, those that are data, and those that are not data and that the flow refuses (§4.2). When the code is declined, `code` holds only `declined`; otherwise it holds the five numbers |
 | `lookupFunctions` | functions with at least one role |
 | `captures` of the document | §5.2; `proven` counts proven records. Both are 0 without captures |
 | `elsewhere.code`, `elsewhere.other` | distinct reached addresses inside the code, and outside it and every data place |
@@ -686,7 +816,10 @@ start      address! kind!
 | `writable` | true when the initial protection of the segment has the write bit and its flags do not have `0x10` (read-only once the image is loaded) |
 | `register` | a number, 0 to 31; 31 is the stack pointer |
 | `captures`, `sources`, `bindings` of a record | the three counts of a capture descriptor |
-| `addressPoint`, `firstCapture` | of a `boxMetadata`: its start plus 16, and the word at 24 |
+| `addressPoint` | of a `boxMetadata`: its start plus 16; of an initialized object of §5.10: its start plus 8 |
+| `firstCapture` | of a `boxMetadata`: the word at 24 |
+| `count`, `stride`, `element` | of the arrays of §5.10; `stride` and `element` only of a `staticArray` |
+| `size`, `stride`, `flags`, `extraInhabitants` | of a `typeLayout`: numbers, `flags` in hexadecimal |
 | `components` | of a `keyPathPattern` that has any, in order: `offset` in the record, `kind` as in §5.4, `header` in hexadecimal |
 | `flags`, `signatures` | of a shape: its flags in hexadecimal; the counts of the requirement signature and, with `0x100`, of the generalization signature, in this order |
 | `parameters`, `requirements` of a record | the two counts of a `genericEnvironment`; `requirements` also of a `conformanceDescriptor`, §5.9 |
@@ -698,14 +831,15 @@ start      address! kind!
 Limits are those of M §3.1, where an item is an element of any list in the document.
 
 **Lines.** The command can also write the document as JSON lines. Each line is one object in the form
-of M §12.1: first one with `table` `image` that holds every key of the document but the three lists,
-then one for each element of `records`, `references` and `unclaimed`, in this order, with `table`
-`record`, `reference` or `range` and with `image`, the UUID, when there is one. The lines hold nothing
+of M §12.1: first one with `table` `image` that holds every key of the document but the four lists,
+then one for each element of `records`, `references`, `unclaimed` and `importedLayouts`, in this order, with
+`table` `record`, `reference`, `range` or `importedLayout` and with `image`, the UUID, when there is one. The lines hold nothing
 that the document does not.
 
 ## 8. Checks
 
-1. **Toolchain truth.** Five owned sources are each compiled at `-Onone`, `-O` and `-Osize`. The
+1. **Toolchain truth.** Seven owned sources are each compiled at `-Onone`, `-O` and `-Osize`, and again for
+   macOS 11, for which the linker writes rebase and bind opcodes instead of chained fixups. The
    linker map and the compiler's IR of the unstripped twin say what stands at every address, its size
    and its references, without a reader. Every proven record and every reference must agree. For every
    setting the fixtures' README states, for the kinds of this model, the right, wrong and unknown

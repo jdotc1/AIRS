@@ -103,11 +103,12 @@ class FixtureTests(unittest.TestCase):
                 head, *rest = [json.loads(line) for line in R.lines(document).splitlines()]
                 self.assertEqual(head.pop('table'), 'image')
                 rebuilt = dict(head, records=[], references=[], unclaimed=[])
-                key = {'record': 'records', 'reference': 'references', 'range': 'unclaimed'}
+                key = {'record': 'records', 'reference': 'references', 'range': 'unclaimed',
+                       'importedLayout': 'importedLayouts'}
                 for row in rest:
                     table = row.pop('table')
                     self.assertEqual(row.pop('image', None), document['image'].get('uuid'))
-                    rebuilt[key[table]].append(row)
+                    rebuilt.setdefault(key[table], []).append(row)
                 self.assertEqual(rebuilt, document)
 
     def test_command_line(self):

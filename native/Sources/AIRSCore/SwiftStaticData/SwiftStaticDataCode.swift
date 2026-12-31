@@ -2,7 +2,7 @@ import Foundation
 
 /// How an address is reached (contract §4.5 and §6.1). The raw value is what the document writes.
 enum SDUse: String, CaseIterable, Sendable {
-    case accessed, allocated, cell, formed, metadata, moved, pointer, record, reference, section
+    case accessed, allocated, cell, formed, initialized, layout, metadata, moved, pointer, record, reference, section
 }
 
 /// What the code of an image says about its addresses. A fact holds on at least one path.
@@ -23,9 +23,19 @@ struct SDCode: Equatable, Sendable {
         let reference: UInt64
     }
 
+    /// The call at `from` hands the runtime, in `register`, the layout of the table that `slot` binds.
+    struct ImportedLayout: Hashable, Sendable {
+        let from: UInt64
+        let register: Int
+        let slot: UInt64
+    }
+
     /// Lookups are in here, too, as `cell` and `reference`.
     var uses = Set<Use>()
     var lookups = Set<Lookup>()
+    var imported = Set<ImportedLayout>()
+    /// The reference of each initialized static object that has one.
+    var references: [UInt64: UInt64] = [:]
     var functions = 0
     var words = 0
     var data = 0
@@ -35,8 +45,9 @@ struct SDCode: Equatable, Sendable {
     var declined: String?
 
     /// Reads every function of the image. The resolver gives the image, its pointer slots and the work limit.
-    static func read(_ resolver: inout SMResolver) throws -> SDCode {
+    static func read(_ resolver: inout SMResolver, symbols: [UInt64: String]) throws -> SDCode {
         var reader = try SDCodeReader(&resolver)
+        reader.symbols = symbols
         return try reader.read(&resolver)
     }
 }
