@@ -8,6 +8,13 @@ enum SDUse: String, CaseIterable, Sendable {
 
 /// What the code of an image says about its addresses. A fact holds on at least one path.
 struct SDCode: Equatable, Sendable {
+    /// A call of one of `SDProgram.watched`: the stub, the function that holds the call and x0 to x7 there.
+    struct Watched: Equatable, Sendable {
+        let target, function: UInt64
+        let registers: [SDValue]
+    }
+    /// By the address of the call.
+    var watched: [UInt64: Watched] = [:]
     /// One use of `address`: by the instruction at `from`, in `register`.
     struct Use: Hashable, Sendable {
         let address: UInt64

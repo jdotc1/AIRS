@@ -6,10 +6,12 @@ public struct SwiftViewTreesReader: Sendable {
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
     public func read(_ image: [UInt8]) throws -> SwiftViewTrees {
-        let read = try SwiftFunctionMapReader().readWithMetadata(image)
+        var read = try SwiftFunctionMapReader().readResolving(image)
         var walk = SwiftViewTreeWalk(read.metadata, read.functions)
         try walk.readBodies()
-        return walk.result
+        var result = walk.result
+        try SwiftViewTreeCode.append(to: &result, &read.resolver)
+        return result
     }
 }
 
@@ -105,6 +107,7 @@ private struct SwiftViewTreeWalk {
             }
         }
         let apps = Set(roots.filter(\.isApp).compactMap(\.descriptor)).count
+        var entries: [Int] = []
         for root in roots {
             try Task.checkCancellation()
             guard let descriptor = root.descriptor, let body = root.body, let name = names[descriptor] else {
@@ -124,7 +127,7 @@ private struct SwiftViewTreeWalk {
                     row.evidence.append("witness:0x" + String(address, radix: 16))
                 }
                 let id = try append(row)
-                if root.isApp, apps > 1 { try unknown(id, "entryPoint", "severalApps") }
+                if root.isApp, apps > 1 { entries.append(id) }
                 if let edge = root.edge {
                     try unknown(id, "content", edge)
                 } else {
@@ -135,6 +138,10 @@ private struct SwiftViewTreeWalk {
                 result.rows.removeSubrange(before...)
                 result.declined.append(.init(record: root.record, descriptor: descriptor, reason: refusal.reason))
             }
+        }
+        // §3: after all the rows of the trees, each of several apps gets its edge.
+        for id in entries where result.rows.count < Self.rowLimit {
+            try unknown(id, "entryPoint", "severalApps")
         }
     }
 

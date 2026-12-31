@@ -6,7 +6,9 @@
 struct SDValue: Equatable, Sendable {
     enum Tag: UInt8, Sendable {
         case unknown, page, address, stack, entry, word, name, length, type, constant, bound, result, size, signed,
-            large, either
+            large, either,
+            /// What `swift_allocObject` gave for the metadata at `bits`; only where `boxAllocators` are named.
+            box
     }
     var tag: Tag
     var bits: UInt64
@@ -119,6 +121,10 @@ struct SDProgram {
     let stubs: [UInt64: SDStubArguments]
     /// The stubs that allocate with the metadata in x0.
     var allocators = Set<UInt64>()
+    /// For the view trees: the stubs whose calls are kept in `SDCode.watched`, and those of `swift_allocObject`,
+    /// whose result is then `box`. Both are empty for every other reader.
+    var watched = Set<UInt64>()
+    var boxAllocators = Set<UInt64>()
     /// The stubs that initialize the static object in x1.
     var initializers = Set<UInt64>()
     var layouts: [UInt64: SDLayoutArguments] = [:]
@@ -1281,6 +1287,13 @@ struct SDAddressFlow {
             code.literals.insert(.init(
                 address: text, count: count.tag == .constant ? count.bits : nil,
                 ascii: ascii.tag == .constant && ascii.bits <= 1 ? ascii.bits == 1 : nil))
+        }
+        if records, depth == 0, let target, program.watched.contains(target) {
+            code.watched[site] = SDCode.Watched(target: target, function: program.starts[current],
+                                                registers: (0..<8).map { state.registers[$0] })
+        }
+        if let target, program.boxAllocators.contains(target), state.registers[0].tag == .address {
+            found = SDValue(tag: .box, bits: state.registers[0].bits)
         }
         if records, let target, program.allocators.contains(target) {
             let metadata = state.registers[0]

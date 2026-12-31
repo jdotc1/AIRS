@@ -6,22 +6,22 @@ import XCTest
 /// `fixtures/swift-view-trees`, which the Python reader writes byte for byte the same.
 final class SwiftViewTreesTests: XCTestCase {
     private static let digests: [String: String] = [
-        "forms-arm64e": "c2a4e25f6cee7ba31a89af202b99a943159de73849bfe661d20b782f968f7a6e",
-        "forms-o": "54228bcfe58ca78e93d6d514733e58b05768bac0bd4120a9cfd0e6d5b2f356bc",
-        "forms-onone": "90e8159f178f06ca5a13676495742d58bcb149b27910799db7091f5b04062c69",
-        "forms-osize": "13cf73a8b352c9d662c6ed3a59f8a3e9736dd8be6d309e954becedff59b41911",
-        "shelf-arm64e": "a155a33b1157302eb8d654e3c375e3209476ee5bd3332169d284c05c8ec758c2",
-        "shelf-o": "0ca0f6022d01358a4d83aed28f690698f3c717e8146e37f0793983f8b178b1f1",
-        "shelf-onone": "da3ffc5bb530ce3a9840565d4f755f18d92e5761647a9b0929abdc2ff0b33171",
-        "shelf-osize": "a37fbacfde992f23a86bb2b302421bfb201595140c3809856686fd159435cd55",
-        "views-arm64e": "5cbc6456e9a13cd4fd53d7e33016f19ad34fce82a5ee9c334bf2148bac5b45fd",
-        "views-o": "90ee255d3b2f21e378a22c8ece11cee2b0525195bd7575be8eed0a4be6691bd8",
-        "views-onone": "a2bddbbe33b7579827136dbb803f1bd4401690d63ae9ad8ab5d2734f034fa238",
-        "views-osize": "3ed70e3c30d425345cd5e62ef6a353627241db2597b39d9f97d7021f639bcbce",
-        "words-arm64e": "5a3534c91bfb477ab3fd850db6acfc4c05fe59de3841267310f8980875a021e4",
-        "words-o": "2303286f6f9be90a238ea3584dc240abcd55024e2f7f4f6cdfc735286d5e6a81",
-        "words-onone": "93e7c482ad2536ec08227579e6a6b54c4f5fb17585f8b81bad115607634f8f9f",
-        "words-osize": "13b128bbad3e8ffa55ac988a313e9d296c39203bf8941e836aa84f7e2317cf69",
+        "forms-arm64e": "cf465baaa4c358aa61d98e6134ea01207a87cee3084902a3b5186a87b77016fb",
+        "forms-o": "1a837ad3a9130e86331910687dde607375f71572603c8ce083f509d4df1ecb62",
+        "forms-onone": "5007a1cd24b34f58d745505975da8e2020d09d180fe3cc0634ee476a492726fa",
+        "forms-osize": "86f33eca2d000202297a1d08f4cbfee4659d17658edbad39918b720d72355b1f",
+        "shelf-arm64e": "4fd4d7d9b2581ce32f24f19459e68235be8a429691d73ccc98349d14975f5b86",
+        "shelf-o": "1c692f1e876f35fc6c3ae0c947a0c97948aab86a54f315f85466c9607e9606b6",
+        "shelf-onone": "688ae51a9879e87d756424c1ec55d6815556757480413f617da86f366459fe80",
+        "shelf-osize": "54719f4255b56f54705cd65d487c6c8e4536afadce836b94b9430d7ca80bbf06",
+        "views-arm64e": "154056441e199eaa0bbd07d64c2fe6f85972cb70fdafed0924c998fbbfd21ba0",
+        "views-o": "d2ae778d49e5dd2d8d4285695d41aada3ad11613b07793da70ac2b7816f649cf",
+        "views-onone": "7eb5b75091b5042560318446bd97569731667cd8f759f44b0d8adbe5305f38c3",
+        "views-osize": "e647e4875124c6ef4a0b616d74a0f6579d58fccff6234c7b65aae6f1a584d327",
+        "words-arm64e": "5a329fce3e4c5fabc218bdbdae1d8df13a85efb633d4ad95b29d8da7e1009ece",
+        "words-o": "c9f4b872e858c26a6963bd66b592d7dcb1212ba692fd5ed8aac8d7969e6f3972",
+        "words-onone": "50b9e90593935fc1e84ea37c6c5a1b6c6d482216d8fe26f17944f92a6628c059",
+        "words-osize": "0f01e4432b548ecfb2f345a09b413b9eb5a78bae36d1c334dbdab28f6b76a125",
     ]
 
     private static let folder = SwiftMetadataFixtures.folder.deletingLastPathComponent()

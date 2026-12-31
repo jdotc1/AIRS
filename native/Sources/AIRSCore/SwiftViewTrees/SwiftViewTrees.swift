@@ -19,6 +19,27 @@ public struct SwiftViewTrees: Sendable {
         public var evidence: [String] = []
         public var reason: String?
         public var mayBeEmpty = false
+        // The keys of the rows from code (§8).
+        public var function: UInt64?
+        public var forwarder: UInt64?
+        public var branchesTo: UInt64?
+        public var box: UInt64?
+        /// `"none"`, `"unknown"`, or the types of a box.
+        public var captures: Captures?
+    }
+
+    public enum Captures: Sendable {
+        case none, unknown
+        case types([String])
+
+        var json: SMJSON {
+            switch self {
+            case .none: return .string("none")
+            case .unknown: return .string("unknown")
+            case .types(let types):
+                return .array(types.map { .object(["type": .string($0), "value": .string("unknown")]) })
+            }
+        }
     }
 
     /// A body that is declined as a whole (§7).
@@ -45,6 +66,9 @@ public struct SwiftViewTrees: Sendable {
             b.number("order", row.order); b.text("type", row.type); b.address("descriptor", row.descriptor)
             b.strings("substitutions", row.substitutions); b.address("address", row.address)
             b.strings("evidence", row.evidence); b.text("reason", row.reason); b.flag("mayBeEmpty", row.mayBeEmpty)
+            b.address("function", row.function); b.address("forwarder", row.forwarder)
+            b.address("branchesTo", row.branchesTo); b.address("box", row.box)
+            if let captures = row.captures { b.put("captures", captures.json) }
             rowValues.append(b.json)
         }
         var declinedValues: [SMJSON] = []
