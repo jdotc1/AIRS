@@ -109,6 +109,10 @@ struct SDLink {
     var indirect = false
     var tag: Int?
     var slot: UInt64?
+    /// Set where the role alone states the kind of the target.
+    var targetKind: String?
+    /// Why the pointer slot does not resolve.
+    var declined: String?
 }
 
 /// A record that §5 recognizes, before the records are compared.
@@ -118,20 +122,41 @@ struct SDCandidate {
     let kind: String
     var links: [SDLink] = []
     var components: [SwiftStaticData.Component] = []
+    /// The flags of an existential type shape and the counts of its signatures.
+    var flags: UInt32?
+    var signatures: [SwiftStaticData.Signature] = []
     /// The two counts of a generic environment.
     var parameters: Int?
     var requirements: Int?
+    /// What the flags and the trailing parts of a conformance descriptor say.
+    var traits: [String] = []
+    var packs: Int?
+    var witnesses: Int?
+    var instantiation: SwiftStaticData.Instantiation?
+    /// For a static object or a type layout, which its recognition states in full.
+    var provenBy: [UInt64] = []
+    var addressPoint: UInt64?
+    var count: Int?
+    var stride: UInt64?
+    var element: String?
+    var size: UInt64?
+    var extraInhabitants: Int?
 }
 
 /// Recognition of the records that the bytes alone decide.
 struct SDShapes {
     let image: SMImage
     let places: SDPlaces
+    /// Every address with a fixup, in order.
+    private let fixed: [UInt64]
     private var nameLengths: [UInt64: Int?] = [:]
+    /// Whether a name without symbolic references starts at an address.
+    var plainNames: [UInt64: Bool] = [:]
 
-    init(image: SMImage, places: SDPlaces) {
+    init(image: SMImage, places: SDPlaces, slots: [UInt64]) {
         self.image = image
         self.places = places
+        fixed = slots.sorted()
     }
 
     /// The bytes of the name at `address`, without its zero byte; nil when no name starts there.
@@ -190,8 +215,23 @@ struct SDShapes {
     func isZeroCell(_ address: UInt64) -> Bool {
         guard address % 8 == 0, let place = places.holding(address), !place.inText, place.end - address >= 8
         else { return false }
-        if image.isMapped(address, 8) { return (try? image.quad(address)) == 0 }
+        if image.isMapped(address, 8) { return isZero(address) }
         return address >= place.fileEnd && place.segmentEnd >= address && place.segmentEnd - address >= 8
+            && !isFixed(address)
+    }
+
+    /// Whether eight mapped bytes are zero and the loader writes to none of them. The file can hold zeros for
+    /// a slot that the loader binds.
+    func isZero(_ address: UInt64) -> Bool { (try? image.quad(address)) == 0 && !isFixed(address) }
+
+    /// Whether a fixup starts less than 8 bytes from `address`.
+    private func isFixed(_ address: UInt64) -> Bool {
+        var low = 0, high = fixed.count
+        while low < high {
+            let middle = (low + high) / 2
+            if fixed[middle] < address, address - fixed[middle] >= 8 { low = middle + 1 } else { high = middle }
+        }
+        return low < fixed.count && (fixed[low] <= address || fixed[low] - address < 8)
     }
 
     /// The capture descriptor that starts at `address` and takes `size` bytes; nil when a reference is not as stated.

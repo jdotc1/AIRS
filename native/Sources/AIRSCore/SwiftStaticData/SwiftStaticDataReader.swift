@@ -6,12 +6,16 @@ public struct SwiftStaticDataReader: Sendable {
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
     public func read(_ image: [UInt8]) throws -> SwiftStaticData {
-        var reading = SMReading(try SMImage(image))
+        var reading = SMReading(try SMImage(image), pointerVersion: 2)
         let metadata = try reading.document()
         let info = metadata.image
-        let code = try SDCode.read(&reading.resolver)
-        var building = try SDBuilding(resolver: reading.resolver, info: info)
-        return try building.document(code, placed: SDMetadata.placed(metadata))
+        let slots = try SDSlot.all(&reading.resolver)
+        var symbols: [UInt64: String] = [:]
+        for slot in slots { if case .symbol(let name)? = slot.target { symbols[slot.address] = name } }
+        let code = try SDCode.read(&reading.resolver, symbols: symbols)
+        var building = try SDBuilding(resolver: reading.resolver, info: info, slots: slots, symbols: symbols)
+        return try building.document(code, placed: SDMetadata.placed(metadata),
+                                     conformances: metadata.conformances)
     }
 }
 
@@ -24,12 +28,14 @@ private struct SDBuilding {
     private var reached: [UInt64: Set<SwiftStaticData.Use>] = [:]
     private var pending: [UInt64] = []
     private var candidates: [SDCandidate] = []
+    private var linked = 0
     /// The records and the words of metadata sections that refer to each name and metadata source.
     private var names: [UInt64: Set<UInt64>] = [:]
     private var sources: [UInt64: Set<UInt64>] = [:]
     /// The symbolic references of each type name.
     private var symbolics: [UInt64: (name: SwiftMetadataTypeRef, rows: [SwiftStaticData.Reference])] = [:]
-    /// The records that refer to each once token, argument witnesses and generic environment.
+    /// The records that refer to each once token, argument witnesses, generic environment, shape, shape
+    /// cache and Objective-C protocol reference.
     private var referrers: [UInt64: Set<UInt64>] = [:]
     /// What a pattern referred to and was tried, by role: each address once.
     private var tried: [String: Set<UInt64>] = [:]
@@ -38,12 +44,24 @@ private struct SDBuilding {
     private var allocated: [UInt64: Set<UInt64>] = [:]
     private var boxes = Set<UInt64>()
     private var walkStart: UInt64 = 0
+    /// The word of `__swift5_proto` that lists each conformance descriptor.
+    private var listed: [UInt64: UInt64] = [:]
+    /// The shapes and Objective-C protocol references that symbolic references lead to and are still to be
+    /// tried, and the addresses tried for each control byte.
+    private var symbolicTargets: [(address: UInt64, control: UInt8)] = []
+    private var triedSymbolic: [UInt8: Set<UInt64>] = [:]
 
-    init(resolver: SMResolver, info: SwiftMetadataImageInfo) throws {
+    /// Every pointer slot of the image, by address, and those that resolve to a symbol.
+    private let slots: [SDSlot]
+    private let symbols: [UInt64: String]
+
+    init(resolver: SMResolver, info: SwiftMetadataImageInfo, slots: [SDSlot], symbols: [UInt64: String]) throws {
         self.resolver = resolver
+        self.slots = slots
+        self.symbols = symbols
         result = SwiftStaticData(image: info)
         places = try SDPlaces(resolver.image, &self.resolver.work)
-        shapes = SDShapes(image: resolver.image, places: places)
+        shapes = SDShapes(image: resolver.image, places: places, slots: slots.map(\.address))
     }
 
     var image: SMImage { resolver.image }
@@ -59,24 +77,34 @@ private struct SDBuilding {
         if reached[address]!.insert(use).inserted { try resolver.work.add(values: 1) }
     }
 
-    mutating func document(_ code: SDCode, placed: [SwiftStaticData.Start]) throws -> SwiftStaticData {
+    mutating func document(_ code: SDCode, placed: [SwiftStaticData.Start],
+                           conformances: [SwiftMetadataConformance]) throws -> SwiftStaticData {
         result.code = .init(functions: code.functions, words: code.words, refused: code.refused, data: code.data,
                             lookupFunctions: code.lookupFunctions, declined: code.declined)
         for use in code.uses { try reach(use.address, use.by, from: use.from, register: use.register) }
-        for slot in try resolver.pointers.chained(&resolver.work) {
-            do {
-                if case .local(let target) = try resolver.resolve(slot) { try reach(target, .pointer, from: slot) }
-            } catch is SMDeclined {}
+        for slot in slots {
+            if case .local(let target)? = slot.target { try reach(target, .pointer, from: slot.address) }
         }
+        try staticObjects(code)
+        try typeLayouts(code)
         try walk()
         for word in try SDMetadata.nameWords(image, &resolver.work) {
             guard let target = shapes.direct(word), try shapes.nameLength(target, &resolver) != nil else { continue }
             try reach(target, .metadata, from: word)
             try refer(toName: target, from: word)
         }
+        try conformanceRecords(conformances)
         descriptors = Set(candidates.filter { $0.kind == "captureDescriptor" }.map(\.address))
         for use in code.uses where use.by == .allocated { allocated[use.address, default: []].insert(use.from) }
-        while let address = pending.popLast() {
+        while !pending.isEmpty || !symbolicTargets.isEmpty {
+            // Queued rather than tried where the name is read: the names of a shape lead to further shapes.
+            if let (target, control) = symbolicTargets.popLast() {
+                let found = control == 0x0c ? try shapes.objcProtocolReference(at: target, &resolver)
+                    : try shapes.existentialShape(at: target, unique: control == 0x0a, &resolver)
+                if let found { try recognize(found) }
+                continue
+            }
+            let address = pending.removeLast()
             if let candidate = try shapes.pair(at: address, &resolver) { try recognize(candidate) }
             guard places.holding(address) != nil else { continue }
             if let candidate = try shapes.keyPathPattern(at: address, &resolver) { try recognize(candidate) }
@@ -89,7 +117,7 @@ private struct SDBuilding {
             }
         }
         try cells(code.lookups)
-        try rows(code.lookups)
+        try rows(code)
         // Both lists are ordered by address.
         var next = 0
         for index in result.unclaimed.indices {
@@ -103,6 +131,47 @@ private struct SDBuilding {
         result.json.measure(items: &items, strings: &strings)
         try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
         return result
+    }
+
+    /// The complete arrays at the slots of their metadata, and the objects that code initializes (§5.10).
+    private mutating func staticObjects(_ code: SDCode) throws {
+        for slot in slots where slot.target == .symbol("$ss20__StaticArrayStorageCN") {
+            try resolver.work.add(values: 1)
+            if let found = shapes.completeArray(at: slot.address, symbols: symbols) { try recognize(found) }
+        }
+        var calls: [UInt64: Set<UInt64>] = [:]
+        for use in code.uses where use.by == .initialized { calls[use.address, default: []].insert(use.from) }
+        for (object, sites) in calls.sorted(by: { $0.key < $1.key }) {
+            try resolver.work.add(values: 1)
+            if let found = try shapes.initializedObject(at: object, reference: code.references[object],
+                                                        calls: sites, slots: slots, symbols: symbols, &resolver) {
+                try recognize(found)
+            }
+        }
+    }
+
+    private mutating func typeLayouts(_ code: SDCode) throws {
+        var calls: [UInt64: Set<UInt64>] = [:]
+        for use in code.uses where use.by == .layout { calls[use.address, default: []].insert(use.from) }
+        for (address, sites) in calls.sorted(by: { $0.key < $1.key }) {
+            try resolver.work.add(values: 1)
+            if let found = shapes.typeLayout(at: address, calls: sites) { try recognize(found) }
+        }
+    }
+
+    /// Reaches and tries the descriptor of each word of `__swift5_proto` at which M reads one (§5.9). M reads
+    /// a descriptor once, at the first word that leads to it.
+    private mutating func conformanceRecords(_ read: [SwiftMetadataConformance]) throws {
+        guard let section = image.textSection("__swift5_proto"), section.address % 4 == 0 else { return }
+        var left = Dictionary(read.map { ($0.address, $0.traits) }, uniquingKeysWith: { first, _ in first })
+        for index in 0..<(section.size / 4) {
+            try resolver.work.add(values: 1)
+            let word = section.address + 4 * index
+            guard let target = shapes.direct(word), let traits = left.removeValue(forKey: target) else { continue }
+            listed[target] = word
+            try reach(target, .metadata, from: word)
+            if let found = try shapes.conformance(at: target, traits: traits, &resolver) { try recognize(found) }
+        }
     }
 
     /// The capture descriptors, walked from the start of their section (§5.2).
@@ -141,6 +210,9 @@ private struct SDBuilding {
 
     /// Keeps a record and reaches what it refers to. Names and sources are records because it refers to them.
     private mutating func recognize(_ candidate: SDCandidate) throws {
+        // Dropped records count too: they are held until the overlaps are known.
+        linked += candidate.links.count
+        guard linked <= 2_000_000 else { throw SwiftMetadataRefusal(code: "workLimit") }
         candidates.append(candidate)
         try resolver.work.add(values: 1)
         for link in candidate.links {
@@ -148,14 +220,22 @@ private struct SDBuilding {
             try reach(target, .record, from: candidate.address)
             switch link.role {
             case "name", "captureType", "sourceType", "rootType", "valueType", "componentType", "externalArgument",
-                 "requirementSubject", "requirementType":
+                 "requirementSubject", "requirementType", "existentialType", "typeExpression", "protocolName",
+                 "globalActor":
                 try refer(toName: target, from: candidate.address)
+            case "witness":
+                // A tagged witness is an encoded name, when one starts there.
+                if link.tag == 1 { try refer(toName: target, from: candidate.address) }
             case "metadataSource":
                 if sources[target] == nil, let length = try shapes.sourceLength(target, &resolver) {
                     candidates.append(.init(address: target, end: target + UInt64(length) + 1,
                                             kind: "metadataSource"))
                 }
                 sources[target, default: []].insert(candidate.address)
+            case "uniqueCache":
+                referrers[target, default: []].insert(candidate.address)
+                guard tried[link.role, default: []].insert(target).inserted else { continue }
+                if let found = shapes.existentialShapeCache(at: target) { try recognize(found) }
             case "onceToken", "argumentWitnesses", "genericEnvironment":
                 referrers[target, default: []].insert(candidate.address)
                 guard tried[link.role, default: []].insert(target).inserted else { continue }
@@ -194,7 +274,30 @@ private struct SDBuilding {
                 let word = Int32(bitPattern: try image.word(reference.address))
                 row.slot = try? SMImage.add(reference.address, Int(word))
             }
+            // M declines a unique shape; here it leads to the target of its word.
+            if reference.control == 0x0a, let target = shapes.direct(reference.address), image.isMapped(target, 1) {
+                row.address = target
+                row.targetKind = "data"
+                row.declined = nil
+            }
+            // So it does the function that gives the witness table of an associated conformance.
+            if reference.control == 0x07, let target = shapes.direct(reference.address), shapes.isCode(target) {
+                row.address = target
+                row.targetKind = "code"
+                row.declined = nil
+            }
             if let target = row.address { try reach(target, .record, from: address) }
+            let target: UInt64? = switch reference.control {
+            case 0x0a, 0x0b: shapes.direct(reference.address)
+            case 0x0c: row.declined == nil ? row.address : nil
+            default: nil
+            }
+            if let target {
+                referrers[target, default: []].insert(address)
+                if triedSymbolic[reference.control, default: []].insert(target).inserted {
+                    symbolicTargets.append((target, reference.control))
+                }
+            }
             rows.append(row)
         }
         symbolics[address] = (name, rows)
@@ -220,9 +323,16 @@ private struct SDBuilding {
         }
     }
 
-    private mutating func rows(_ lookups: Set<SDCode.Lookup>) throws {
+    private mutating func rows(_ code: SDCode) throws {
+        let lookups = code.lookups
         candidates.sort { ($0.address, $0.kind) < ($1.address, $1.kind) }
-        let dropped = SDOverlap.overlapping(candidates)
+        var dropped = SDOverlap.overlapping(candidates)
+        // An address that both control bytes of a shape lead to is two kinds, whichever of them fits.
+        let both = (triedSymbolic[0x0a] ?? []).intersection(triedSymbolic[0x0b] ?? [])
+        for (index, candidate) in candidates.enumerated()
+        where candidate.kind.hasSuffix("xistentialShape") && both.contains(candidate.address) {
+            dropped[index] = true
+        }
         var proven = zip(candidates, dropped).filter { !$0.1 }.map(\.0)
         let overlapped = Set(zip(candidates, dropped).filter { $0.1 }.map(\.0.address))
         let byCell = Dictionary(grouping: lookups, by: \.cell)
@@ -244,10 +354,20 @@ private struct SDBuilding {
                 uses[low - 1] += found.map { var use = $0; use.offset = offset; return use }
             } else if places.holding(address) != nil {
                 unknown.append(address)
-            } else if let code = places.code, address >= code.address, address < code.end {
+            } else if let text = places.code, address >= text.address, address < text.end {
                 result.elsewhere.code += 1
             } else {
                 result.elsewhere.other += 1
+            }
+        }
+
+        // The kinds that a symbolic reference takes from the record it leads to.
+        var symbolicKinds: [UInt64: String] = [:]
+        for candidate in proven {
+            switch candidate.kind {
+            case "existentialShape", "nonUniqueExistentialShape", "objcProtocolReference":
+                symbolicKinds[candidate.address] = candidate.kind
+            default: break
             }
         }
 
@@ -272,21 +392,44 @@ private struct SDBuilding {
             case "typeName":
                 row.provenBy = names[candidate.address]!.sorted()
                 row.name = symbolics[candidate.address]?.name
-                result.references += symbolics[candidate.address]?.rows ?? []
+                result.references += (symbolics[candidate.address]?.rows ?? []).map { found in
+                    var row = found
+                    if let kind = row.address.flatMap({ symbolicKinds[$0] }) { row.targetKind = kind }
+                    return row
+                }
             case "keyPathPattern":
                 row.provenBy = Set(candidate.links.filter { $0.role == "rootType" || $0.role == "valueType" }
                     .compactMap(\.target)).sorted()
                 row.components = candidate.components
-            case "keyPathOnceToken", "keyPathArgumentWitnesses", "genericEnvironment":
+            case "keyPathOnceToken", "keyPathArgumentWitnesses", "genericEnvironment", "existentialShape",
+                 "nonUniqueExistentialShape", "existentialShapeCache", "objcProtocolReference":
                 row.provenBy = referrers[candidate.address]!.sorted()
+                row.flags = candidate.flags
+                row.signatures = candidate.signatures
                 row.parameters = candidate.parameters
                 row.requirements = candidate.requirements
+            case "conformanceDescriptor":
+                row.provenBy = [listed[candidate.address]!]
+                row.requirements = candidate.requirements
+                row.traits = candidate.traits
+                row.packs = candidate.packs
+                row.witnesses = candidate.witnesses
+                row.instantiation = candidate.instantiation
             case "boxMetadata":
                 let point = candidate.address + 16
                 let descriptor = candidate.links.first { $0.role == "captureDescriptor" }?.target
                 row.provenBy = descriptor.map { [$0] } ?? (allocated[point] ?? []).sorted()
                 row.addressPoint = point
                 row.firstCapture = Int(try image.word(candidate.address + 24))
+            case "staticArray", "staticArrayHeader", "staticObjectHeader", "typeLayout":
+                row.provenBy = candidate.provenBy
+                row.addressPoint = candidate.addressPoint
+                row.count = candidate.count
+                row.stride = candidate.stride
+                row.element = candidate.element
+                row.size = candidate.size
+                row.flags = candidate.flags
+                row.extraInhabitants = candidate.extraInhabitants
             default:
                 row.provenBy = sources[candidate.address]!.sorted()
                 let start = try image.offset(candidate.address, Int(candidate.end - candidate.address))
@@ -303,14 +446,16 @@ private struct SDBuilding {
                 reference.slot = link.slot
                 reference.address = link.target
                 reference.symbol = link.symbol
+                reference.declined = link.declined
                 if candidate.kind == "keyPathArgumentWitnesses" {
                     reference.targetKind = "code"
                 } else if let target = link.target {
-                    reference.targetKind = switch link.role {
+                    let byRole: String = switch link.role {
                     case "propertyDescriptor": link.role
-                    case "requirementProtocol": "protocolDescriptor"
+                    case "requirementProtocol": link.tag == 2 ? "data" : "protocolDescriptor"
                     default: shapes.isCode(target) ? "code" : "data"
                     }
+                    reference.targetKind = link.targetKind ?? byRole
                 }
                 result.references.append(reference)
             }
@@ -350,6 +495,8 @@ private struct SDBuilding {
             }
             gap(to: place.end)
         }
+        result.importedLayouts = code.imported.sorted { ($0.from, $0.register, $0.slot) < ($1.from, $1.register, $1.slot) }
+            .map { .init(from: $0.from, register: $0.register, slot: $0.slot, symbol: symbols[$0.slot]!) }
         result.counts.references = result.references.count
         result.counts.unclaimed = result.unclaimed.count
     }
@@ -358,9 +505,10 @@ private struct SDBuilding {
     private func reason(_ address: UInt64, overlapped: Bool, lookups: [SDCode.Lookup],
                         references: Set<UInt64>) -> String {
         if overlapped { return "overlap" }
-        guard let first = lookups.first else { return "notRecognized" }
+        let rest = resolver.pointers.declined == nil ? "notRecognized" : "pointersNotRead"
+        guard let first = lookups.first else { return rest }
         if !shapes.isZeroCell(address) { return "cellNotZero" }
         if lookups.contains(where: { $0.reference != first.reference }) { return "lookupsDisagree" }
-        return references.contains(first.reference) ? "notRecognized" : "lookupReference"
+        return references.contains(first.reference) ? rest : "lookupReference"
     }
 }

@@ -58,7 +58,7 @@ class BroadCorpusTests(unittest.TestCase):
                                    root / 'command.log', time.monotonic() + 5, root, limit=32)
             self.assertGreater((root / 'command.log').stat().st_size, 32)
             self.assertTrue((root / 'compiler-tmp').is_dir())
-            self.assertTrue((root / 'module-cache').is_dir())
+            self.assertFalse((root / 'module-cache').exists())
 
     def test_run_name_resolves_inside_existing_root_and_rejects_escape(self):
         with tempfile.TemporaryDirectory() as directory:

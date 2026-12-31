@@ -1,6 +1,9 @@
 {
  "gaps": [],
  "image": "keypaths-onone",
+ "importedLayouts": [
+  {"address": "0x7ce0", "function": "$s8KeyPaths9ResilientVMr", "symbols": ["$sBi64_WV"]}
+ ],
  "records": [
   {"address": "0x84c0", "kind": "typeName", "length": 6, "references": [], "size": 7},
   {"address": "0x84c8", "kind": "typeName", "length": 5, "references": [[1, "0x90f0"]], "size": 6},
@@ -137,6 +140,9 @@
   {"address": "0x8f10", "kind": "keyPathPattern", "references": [[4, "0x8760"], [8, "0x8781"], [12, "0x84cf"], [28, "0x375c"], [32, "0x5a98"], [36, "0x5ae8"], [40, "0x5b3c"], [48, "0x5b60"]], "size": 52},
   {"address": "0x8f48", "kind": "keyPathPattern", "references": [[4, "0x8790"], [8, "0x87a5"], [12, "0x861f"], [28, "0xc421"], [32, "0x8735"], [36, "0x84cf"], [40, "0x87ad"], [48, "0xc508"], [52, "0x5dc4"], [56, "0x5e48"], [60, "0x5f18"], [64, "0xc0c0"], [68, "0x6004"]], "size": 72},
   {"address": "0x8f90", "kind": "typeNameReference", "references": [[0, "0x861e"]], "size": 8},
+  {"address": "0x8f98", "kind": "conformanceDescriptor", "references": [[0, "0xc459"], [4, "0x90f0"], [20, "0xc461"], [24, "0x87b5"], [28, "0xc469"], [32, "0xf7c"], [36, "0xc471"], [40, "0xfa0"], [44, "0xc479"], [48, "0xfc4"], [60, "0x10680"]], "size": 64},
+  {"address": "0x8fd8", "kind": "conformanceDescriptor", "references": [[0, "0xc481"], [4, "0x90f0"], [20, "0xc489"], [24, "0xfd8"], [36, "0x10700"]], "size": 40},
+  {"address": "0x9048", "extraInhabitants": 12, "flags": "0x2210007", "kind": "typeLayout", "layoutSize": 16, "references": [], "size": 24, "stride": 16},
   {"address": "0x90d0", "kind": "typeNameReference", "references": [[0, "0x8682"]], "size": 8},
   {"address": "0x90d8", "kind": "typeNameReference", "references": [[0, "0x8614"]], "size": 8},
   {"address": "0xc000", "kind": "keyPathArgumentWitnesses", "references": [[8, "_swift_copyKeyPathTrivialIndices"], [16, "0x42c4"], [24, "0x4330"]], "size": 32},
@@ -617,8 +623,8 @@
   {"address": "0x8f10", "kind": "keyPathPattern", "section": "__TEXT,__const", "symbol": "l_keypath.85"},
   {"address": "0x8f48", "kind": "keyPathPattern", "section": "__TEXT,__const", "symbol": "l_keypath.92"},
   {"address": "0x8f90", "kind": "typeNameReference", "section": "__TEXT,__const", "symbol": "_$sSiSgMR"},
-  {"address": "0x8f98", "kind": "protocol conformance descriptor", "section": "__TEXT,__const", "symbol": "_$s8KeyPaths5PointVSHAAMc"},
-  {"address": "0x8fd8", "kind": "protocol conformance descriptor", "section": "__TEXT,__const", "symbol": "_$s8KeyPaths5PointVSQAAMc"},
+  {"address": "0x8f98", "kind": "conformanceDescriptor", "section": "__TEXT,__const", "symbol": "_$s8KeyPaths5PointVSHAAMc"},
+  {"address": "0x8fd8", "kind": "conformanceDescriptor", "section": "__TEXT,__const", "symbol": "_$s8KeyPaths5PointVSQAAMc"},
   {"address": "0x9000", "kind": "property descriptor", "section": "__TEXT,__const", "symbol": "_$s8KeyPaths4PairV5firstxvpMV"},
   {"address": "0x9000", "kind": "property descriptor", "section": "__TEXT,__const", "symbol": "_$s8KeyPaths4PairV6secondq_vpMV"},
   {"address": "0x9000", "kind": "property descriptor", "section": "__TEXT,__const", "symbol": "_$s8KeyPaths5PointV1xSivpMV"},
@@ -633,7 +639,7 @@
   {"address": "0x902d", "kind": "other", "section": "__TEXT,__const", "symbol": "l_.str.5.Inner"},
   {"address": "0x9033", "kind": "other", "section": "__TEXT,__const", "symbol": "l_.str.5.Outer"},
   {"address": "0x9039", "kind": "other", "section": "__TEXT,__const", "symbol": "l_.str.9.Resilient"},
-  {"address": "0x9048", "kind": "other", "section": "__TEXT,__const", "symbol": "l_type_layout_16_8_c_bt_afd"},
+  {"address": "0x9048", "kind": "typeLayout", "section": "__TEXT,__const", "symbol": "l_type_layout_16_8_c_bt_afd"},
   {"address": "0x9060", "kind": "field offset", "section": "__TEXT,__const", "symbol": "_$s8KeyPaths4BaseC1sSivpWvd"},
   {"address": "0x9068", "kind": "field offset", "section": "__TEXT,__const", "symbol": "_$s8KeyPaths4BaseC1fSivpWvd"},
   {"address": "0x9070", "kind": "field offset", "section": "__TEXT,__const", "symbol": "_$s8KeyPaths4BaseC1oSSSgvpWvd"},

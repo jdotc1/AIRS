@@ -35,6 +35,8 @@ def stated(case):
             rows = {LISTS[key](row): row for row in document[key]}
             rows.update(value)
             document[key] = [rows[name] for name in sorted(rows, key=order) if rows[name] is not None]
+        elif key == 'importedLayouts' and value is None:
+            del document[key]
         else:
             document[key] = value
     return document
@@ -79,14 +81,14 @@ class TableTests(unittest.TestCase):
 
 class CaseTests(unittest.TestCase):
     def test_the_case_generator_gives_the_committed_files(self):
-        """cases.py and pattern_cases.py need no tool: it runs in a folder that holds only what it reads."""
+        """cases.py needs no tool: it runs in a folder that holds only what it reads."""
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary) / 'swift-static-data'
             metadata = Path(temporary) / 'swift-runtime-metadata'
             folder.mkdir()
             metadata.mkdir()
-            shutil.copy(FIXTURES / 'cases.py', folder)
-            shutil.copy(FIXTURES / 'pattern_cases.py', folder)
+            for path in FIXTURES.glob('*cases.py'):
+                shutil.copy(path, folder)
             shutil.copy(ROOT / 'fixtures/swift-runtime-metadata/image_builder.py', metadata)
             subprocess.run([sys.executable, '-B', 'cases.py'], cwd=folder, check=True, capture_output=True)
             images = sorted(path.name for path in (folder / 'images').iterdir())

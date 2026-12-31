@@ -33,6 +33,7 @@ LC_UUID = 0x1B
 LC_ENCRYPTION_INFO_64 = 0x2C
 LC_BUILD_VERSION = 0x32
 LC_DYLD_CHAINED_FIXUPS = 0x80000034
+LC_DYLD_INFO = (0x22, 0x80000022)  # and LC_DYLD_INFO_ONLY
 FIXED_PARTS = {LC_SEGMENT_64: 72, LC_UUID: 24, LC_ENCRYPTION_INFO_64: 24,
                LC_BUILD_VERSION: 24, LC_DYLD_CHAINED_FIXUPS: 16}
 FILE_TYPES = {2: 'execute', 6: 'dylib', 8: 'bundle'}
@@ -106,6 +107,7 @@ class Image:
         self.file_type = FILE_TYPES[filetype]
         self.segments: list[Segment] = []
         self.fixup_commands: list[tuple[int, int]] = []
+        self.opcode_commands: list[tuple[int, int]] = []
         self.uuid = self.build = None
         encrypted = False
         for command, position, size in self._commands(count, area):
@@ -120,6 +122,8 @@ class Image:
                 self.build = struct.unpack_from('<3I', data, position + 8)
             elif command == LC_DYLD_CHAINED_FIXUPS:
                 self.fixup_commands.append(struct.unpack_from('<2I', data, position + 8))
+            elif command in LC_DYLD_INFO:
+                self.opcode_commands.append((position, size))
         self._check_segments()
         if encrypted:
             raise Refusal('encryptedImage')
@@ -385,6 +389,191 @@ class Fixups:
         if (addend + extra) % U64_END:
             raise Declined('boundAddend')
         return name
+
+    def all(self):
+        """The slots of every chain that can be followed."""
+        image = self.image
+        if self.failure or self.table is None:
+            return
+        blob = self.blob
+        for segment, at in zip(image.segments, self.table):
+            if not at or at + 22 > len(blob):
+                continue
+            form, pages = struct.unpack_from('<H', blob, at + 6)[0], struct.unpack_from('<H', blob, at + 20)[0]
+            if at + 22 + 2 * pages > len(blob) or form not in (2, 6, 12):
+                continue
+            for page in range(min(pages, (segment.mapped + 0x3FFF) // 0x4000)):
+                start = struct.unpack_from('<H', blob, at + 22 + 2 * page)[0]
+                if start & 0x8000:
+                    continue
+                try:
+                    positions = self._chain(segment, page, start, form)
+                except Declined:
+                    continue
+                for position in sorted(positions):
+                    yield segment.address + position
+
+
+class OpcodeFixups:
+    """§4.2: the same for an image that states its pointers as rebase and bind opcodes."""
+    table = None
+
+    def __init__(self, image: Image):
+        self.image = image
+        self.failure = None
+        self.found: dict = {}  # address: None for a rebase, or (name, addend)
+        self.crowded: set[int] = set()  # fixups with another one less than 8 bytes away
+        try:
+            self._load()
+        except Declined as error:
+            self.failure = error.reason
+            self.found = {}
+
+    def _load(self):
+        image = self.image
+        if not image.opcode_commands:
+            raise Declined('noFixups')
+        if len(image.opcode_commands) != 1 or image.opcode_commands[0][1] < 48:
+            raise Declined('fixupOpcodes')
+        fields = struct.unpack_from('<8I', image.data, image.opcode_commands[0][0] + 8)
+        self.left = min(len(image.data) // 4, 1 << 24)
+        # In the order in which the loader applies them: a later one replaces an earlier one.
+        for index, kind in ((0, 'rebase'), (1, 'bind'), (3, 'lazy'), (2, 'weak')):
+            offset, size = fields[2 * index:2 * index + 2]
+            if size and offset + size > len(image.data):
+                raise Declined('fixupOpcodes')
+            if size:
+                self._stream(image.data[offset:offset + size], kind)
+        before = None
+        for address in sorted(self.found):
+            if before is not None and address - before < 8:
+                self.crowded.update((before, address))
+            before = address
+
+    def _stream(self, code: bytes, kind: str):
+        segments, found = self.image.segments, self.found
+        at, end = 0, len(code)
+        type_, segment, name, addend, address = int(kind == 'lazy'), None, None, 0, 0
+
+        def number(signed=False):
+            nonlocal at
+            value = shift = 0
+            while True:
+                if at >= end or shift == 70:
+                    raise Declined('fixupOpcodes')
+                byte = code[at]
+                at += 1
+                value |= (byte & 0x7F) << shift
+                shift += 7
+                if byte < 0x80:
+                    break
+            if signed and byte & 0x40 and shift < 64:
+                value -= 1 << shift
+            return value % U64_END
+
+        def fix(count, step):
+            nonlocal address
+            if count > self.left:
+                raise Declined('fixupOpcodes')
+            self.left -= count
+            if count and (type_ != 1 or segment is None or kind != 'rebase' and name is None):
+                raise Declined('fixupOpcodes')
+            entry = None if kind == 'rebase' else (name, addend)
+            for _ in range(count):
+                if not segment.address <= address <= segment.address + segment.size - 8:
+                    raise Declined('fixupOpcodes')
+                found[address] = entry
+                address = (address + step) % U64_END
+
+        def place(index):
+            nonlocal segment, address
+            if index >= len(segments):
+                raise Declined('fixupOpcodes')
+            segment = segments[index]
+            address = (segment.address + number()) % U64_END
+
+        while at < end:
+            opcode, immediate = code[at] & 0xF0, code[at] & 0x0F
+            at += 1
+            if not opcode:
+                if kind == 'lazy':
+                    continue
+                return
+            if kind != 'rebase':
+                # The binds have five opcodes before the one that sets the address.
+                if opcode in (0x10, 0x30):
+                    continue
+                if opcode == 0x20:
+                    number()
+                    continue
+                if opcode == 0x40:
+                    stop = code.find(b'\0', at)
+                    if stop < 0:
+                        raise Declined('fixupOpcodes')
+                    name, at = code[at:stop], stop + 1
+                    continue
+                if opcode == 0x60:
+                    addend = number(signed=True)
+                    continue
+                opcode = {0x50: 0x10, 0x70: 0x20, 0x80: 0x30, 0x90: 0x90, 0xA0: 0x70, 0xB0: 0xB0,
+                          0xC0: 0x80}.get(opcode)
+            if opcode == 0x10:
+                type_ = immediate
+            elif opcode == 0x20:
+                place(immediate)
+            elif opcode == 0x30:
+                address = (address + number()) % U64_END
+            elif opcode == 0x40:
+                address = (address + 8 * immediate) % U64_END
+            elif opcode == 0x50:
+                fix(immediate, 8)
+            elif opcode == 0x60:
+                fix(number(), 8)
+            elif opcode == 0x70:
+                fix(1, 8)
+                address = (address + number()) % U64_END
+            elif opcode == 0x80:
+                count = number()
+                fix(count, 8 + number())
+            elif opcode == 0x90 and kind != 'rebase':
+                fix(1, 8)
+            elif opcode == 0xB0 and kind != 'rebase':
+                fix(1, 8 + 8 * immediate)
+            else:
+                raise Declined('fixupOpcodes')
+
+    def resolve(self, slot: int):
+        """('local', address) or ('import', symbol)."""
+        image = self.image
+        image.record(slot, 8)
+        if self.failure:
+            raise Declined(self.failure)
+        if slot not in self.found or slot in self.crowded:
+            raise Declined('slotNotAFixup')
+        entry = self.found[slot]
+        if entry is None:
+            target = int.from_bytes(image.read(slot, 8), 'little')
+            if target >> 56:
+                raise Declined('taggedPointer')
+            image.require(target, 1)
+            return ('local', target)
+        name, addend = entry
+        if len(name) > C_STRING_LIMIT:
+            raise Declined('importName')
+        try:
+            name = name.decode('utf-8')
+        except UnicodeDecodeError:
+            raise Declined('importName') from None
+        name = name[1:] if name.startswith('_') else name
+        if not name:
+            raise Declined('importName')
+        if addend:
+            raise Declined('boundAddend')
+        return ('import', name)
+
+    def all(self):
+        """Every address with a fixup."""
+        return sorted(self.found)
 
 
 # §8 Items ---------------------------------------------------------------------
@@ -1121,7 +1310,8 @@ class Machine:
             self.emit(Node('type', (*shown, '.Protocol' if value.proto else '.Type')))
         elif op == 'Xp':
             value = self.pop_type()
-            data = 'constrained' if value.data == 'constrained' else None
+            # A shape takes one metatype of a constrained existential, and no metatype of that.
+            data = 'constrainedMetatype' if value.data == 'constrained' else None
             self.emit(Node('type', (value, '.Type'), proto=True, data=data))
         elif op in ('Rs', 'Rt', 'RT'):
             self.requirement_on_parameter(op)
@@ -1269,9 +1459,11 @@ class Generic:
 
 
 class Reader:
-    def __init__(self, data: bytes):
+    def __init__(self, data: bytes, pointers=1):
         self.image = Image(data)
-        self.fixups = Fixups(self.image)
+        self.pointers = pointers  # the version of the pointer model
+        opcodes = pointers == 2 and not self.image.fixup_commands
+        self.fixups = (OpcodeFixups if opcodes else Fixups)(self.image)
         self.worked = 0
         self.items = self.strings = self.refs_read = 0
         self.refs_declined: dict[str, int] = {}
@@ -1769,7 +1961,7 @@ class Reader:
                 if references:
                     raise Declined('existentialShape')
                 node = Machine(code, work=self.work, shape=(count, None)).run()
-                if node.data != 'constrained':
+                if node.data not in ('constrained', 'constrainedMetatype'):
                     raise Declined('existentialShape')
             except Declined as error:
                 raise Declined('existentialShape') from error
@@ -2467,6 +2659,10 @@ class Reader:
         if fixups.table is not None:
             pointers.update(formats=fixups.formats, importsFormat=fixups.imports_format,
                             importCount=fixups.import_count)
+        if self.pointers == 2:
+            if not image.fixup_commands and image.opcode_commands:
+                pointers['encoding'] = 'opcodes'
+            pointers['declined'] = fixups.failure
         entry['pointers'] = compact(pointers, ('encoding',))
         return compact(entry, ('architecture', 'fileType', 'bytes', 'sha256', 'imageBase', 'pointers'))
 
@@ -2474,7 +2670,7 @@ class Reader:
         lists: dict[str, list] = {name: [] for name in (
             'types', 'protocols', 'conformances', 'associatedTypes', 'builtinLayouts', 'unattachedFields')}
         document = {'kind': 'airs.swift-metadata', 'schemaVersion': 1, 'model': 'swift-runtime-metadata-v1',
-                    'pointerModel': 'swift-metadata-pointer-v1', 'image': self.image_entry(),
+                    'pointerModel': 'swift-metadata-pointer-v%d' % self.pointers, 'image': self.image_entry(),
                     'uninterpretedSections': self.uninterpreted()}
         self.account(document)
         document['sections'] = self.sections(lists)

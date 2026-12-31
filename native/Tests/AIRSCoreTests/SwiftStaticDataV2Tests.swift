@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import AIRSCore
 
-/// The records of `swift-static-data-v2` on the fixture images, without expected documents.
+/// The records of `swift-static-data-v3` on the fixture images, without expected documents.
 final class SwiftStaticDataV2Tests: XCTestCase {
     private static let folder = SwiftMetadataFixtures.folder.deletingLastPathComponent()
         .appendingPathComponent("swift-static-data/images")

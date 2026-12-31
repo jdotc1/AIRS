@@ -36,6 +36,9 @@ class StaticDataTruthTests(unittest.TestCase):
                 # Pointer slots and the runtime's zero-filled caches are named after what they stand for.
                 truth = {(symbol['address'], symbol['kind']) for symbol in T.load_truth(name)['symbols']
                          if symbol['kind'] in kinds.values() and symbol['section'] not in ('__DATA_CONST,__got', '__DATA,__bss')}
+                # A proven descriptor is a record, and in no range.
+                truth -= {(record['address'], kinds['conformanceDescriptor']) for record in document(name)['records']
+                          if record.get('kind') == 'conformanceDescriptor'}
                 self.assertEqual(found, truth)
 
     def test_the_readme_states_what_is_unknown(self):

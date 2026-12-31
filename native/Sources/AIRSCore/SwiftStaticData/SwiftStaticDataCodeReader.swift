@@ -7,7 +7,26 @@ struct SDCodeReader {
         "swift_getTypeByMangledNameInContextInMetadataState2": .init(name: 1, length: 2),
     ]
 
+    private static let layoutCalls: [String: SDLayoutArguments] = [
+        "swift_getTupleTypeLayout2": .registers(1...2),
+        "swift_getTupleTypeLayout3": .registers(1...3),
+        "swift_initEnumMetadataSingleCase": .registers(2...2),
+        "swift_initEnumMetadataSinglePayload": .registers(2...2),
+        "swift_initRawStructMetadata": .registers(2...2),
+        "swift_initRawStructMetadata2": .registers(2...2),
+        "swift_initStructMetadata": .array(low: false),
+        "swift_initClassMetadata": .array(low: false),
+        "swift_initClassMetadata2": .array(low: false),
+        "swift_updateClassMetadata": .array(low: false),
+        "swift_updateClassMetadata2": .array(low: false),
+        "swift_initEnumMetadataMultiPayload": .array(low: false),
+        "swift_getTupleTypeLayout": .array(low: true),
+    ]
+
     private let image: SMImage
+    var symbols: [UInt64: String] = [:]
+    private var initializers = Set<UInt64>()
+    private var layouts: [UInt64: SDLayoutArguments] = [:]
     private var declined: String?
     private var starts: [UInt64] = []
     private var codeAddress: UInt64 = 0
@@ -44,7 +63,7 @@ struct SDCodeReader {
             return SDBody(start: start, count: Int((end - start) / 4),
                           word: { image.u32(file: codeOffset + first + $0 * 4) },
                           isData: { !dataWords.isEmpty && dataWords[first / 4 + $0] })
-        }, stubs: stubs, allocators: allocators)
+        }, stubs: stubs, allocators: allocators, initializers: initializers, layouts: layouts, symbols: symbols)
         return try SDAddressFlow.read(program, &resolver.work)
     }
 
@@ -171,6 +190,8 @@ struct SDCodeReader {
                 if case .symbol(let name) = try resolver.resolve(slot) {
                     if let arguments = Self.lookups[name] { stubs[address] = arguments }
                     if Self.allocations.contains(name) { allocators.insert(address) }
+                    if name == "swift_initStaticObject" { initializers.insert(address) }
+                    if let arguments = Self.layoutCalls[name] { layouts[address] = arguments }
                 }
             } catch is SMDeclined {
                 continue
@@ -182,6 +203,11 @@ struct SDCodeReader {
     private func stubSlot(_ at: Int, _ address: UInt64, _ stride: Int) -> UInt64? {
         let first = image.u32(file: at), second = image.u32(file: at + 4), third = image.u32(file: at + 8)
         let a = first & 31
+        // `NOP`, `LDR X16` of a literal, `BR X16`.
+        if stride == 12, first == 0xd503_201f {
+            guard second & 0xff00_001f == 0x5800_0010, third == 0xd61f_0200 else { return nil }
+            return address &+ 4 &+ UInt64(bitPattern: Int64(Int32(bitPattern: second << 8) >> 13) * 4)
+        }
         guard first & 0x9f00_0000 == 0x9000_0000, a != 31,
               let page = ARM64Effect.decode(first, at: address)?.value else { return nil }
         if stride == 12 {

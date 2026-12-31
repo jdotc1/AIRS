@@ -186,6 +186,62 @@ without one leading underscore, if it has one: Mach-O adds it.
 A pointer format other than these declines only the slots that need it; the rest of the document
 stands.
 
+### 4.2 Pointer slots with opcodes (`swift-metadata-pointer-v2`)
+
+The metadata document of this contract has version 1. A document that builds on it can name version 2.
+For an image with an `LC_DYLD_CHAINED_FIXUPS` command that is version 1. An image without one, as a
+linker writes for older systems, can state its pointers as opcodes, in an `LC_DYLD_INFO` or
+`LC_DYLD_INFO_ONLY` command. The rules are tried in this order:
+
+| Rule | Otherwise |
+| --- | --- |
+| The slot's address is a multiple of 4. | `misalignedAddress` |
+| Its eight bytes are mapped. | `unmappedAddress` |
+| There is at least one such command. | `noFixups` |
+| There is exactly one, of at least 48 bytes, and its rebase, bind, weak bind and lazy bind streams can be read as below. | `fixupOpcodes` |
+| Some stream states a fixup at the slot, and no stream states one at another address less than 8 bytes away. | `slotNotAFixup` |
+| For a rebase, bits 56–63 of the slot are zero. | `taggedPointer` |
+| For a rebase, the target, the value of the slot, is mapped for one byte. | `unmappedAddress` |
+| For a bind, the name follows the rule of §4.1. | `importName` |
+| For a bind, the addend is zero. | `boundAddend` |
+
+When more than one stream states a fixup at the slot, the one that the loader applies last holds: weak
+bind, then lazy bind, then bind, then rebase. In one stream it is the last one. A lazy bind so gives the
+symbol, and not the code that finds it.
+
+The four streams are the pairs of a file offset and a size, both u32, at 8, 16, 24 and 32 of the command.
+A stream of size 0 is empty; any other lies inside the file. It is a list of opcodes, bits 4–7 of a byte,
+with an immediate in bits 0–3, some followed by numbers: ULEB128, or SLEB128 for an addend, each of at
+most 10 bytes; bits above the 64th are dropped. Sums are modulo 2^64. A stream starts with no type, but type 1 for lazy
+binds, no segment, no symbol and addend 0, and ends with its last byte or with opcode `0x00`. In the lazy
+binds `0x00` does nothing: the entries that follow keep the state. The rest of the immediate and the library ordinals are not looked at.
+
+| Rebase opcode | Effect |
+| --- | --- |
+| `0x10` | the type is the immediate |
+| `0x20` | the address is a ULEB128 after the start of the segment with the index of the immediate |
+| `0x30`, `0x40` | the address grows by a ULEB128, by 8 times the immediate |
+| `0x50`, `0x60` | as many fixups as the immediate, as a ULEB128 says, 8 bytes apart |
+| `0x70` | one fixup, then the address grows by a ULEB128 |
+| `0x80` | as many fixups as a first ULEB128 says, a second one and 8 bytes apart |
+
+| Bind opcode | Effect |
+| --- | --- |
+| `0x10`, `0x20`, `0x30` | the library ordinal; `0x20` has a ULEB128 |
+| `0x40` | the symbol is the string up to the next zero byte, which lies in the stream |
+| `0x50` | the type is the immediate |
+| `0x60` | the addend is an SLEB128 |
+| `0x70`, `0x80` | as `0x20` and `0x30` of a rebase |
+| `0x90` | one fixup |
+| `0xA0`, `0xB0` | one fixup, then the address grows by a ULEB128, by 8 times the immediate |
+| `0xC0` | as `0x80` of a rebase |
+
+The index of a segment is its place in the order of the segment commands and is below their number, whether
+or not a fixup follows. Each fixup moves the address by 8 bytes. It needs type 1, a segment and for a bind a
+symbol; its eight bytes lie in the memory of that segment. All streams together state at most one fixup for
+every 4 bytes of the image, and at most 2^24, where each statement counts, also of an address that has one.
+Any other opcode, and anything that these rules exclude, declines every slot.
+
 ## 5. Text
 
 A C string starts at a mapped address, else `unmappedAddress`. It is UTF-8 of at most 65,536 bytes,
