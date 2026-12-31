@@ -63,6 +63,8 @@ struct SCTerms {
 
     /// The arguments on the stack, d = 0, 8, … 504; their numbers follow each other from 1.
     static let stackArguments = 64
+    /// The offsets of the function witnesses in a value witness table (S §5).
+    static let witnesses: Set<Int64> = [0x00, 0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x58, 0x60, 0x68]
 
     init() {
         for index in 0..<Self.stackArguments { _ = number(.stackArg(Int64(index * 8))) }

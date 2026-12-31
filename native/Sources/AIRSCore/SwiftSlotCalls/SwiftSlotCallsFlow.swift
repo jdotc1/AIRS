@@ -171,6 +171,14 @@ struct SCFlow {
     private(set) var sized: [Int32] = []
     private var isAsync = false
     private var quiet = Set<UInt64>()
+    private var spared: [UInt64: SCStack.Spared] = [:]
+    /// The words of `spared` whose address did serve, and the calls that read the register after all.
+    private var served = Set<UInt64>()
+    private var reading = Set<UInt64>()
+    private var everyCallReadsX8 = false
+    private var leaving: [Int: Bool] = [:]
+    /// Of the function: the witness calls by which an address did not lower `low`.
+    private(set) var witnessSpared: [UInt64] = []
 
     init(program: SDProgram, accessors: [UInt64: SCType?], stubs: [UInt64: String], metadata: [UInt64: SCType],
          classes: Set<UInt64>, witnesses: [(start: UInt64, end: UInt64)],
@@ -199,12 +207,55 @@ struct SCFlow {
 
     // MARK: One function and the order of its blocks
 
-    mutating func function(_ index: Int, _ resolver: inout SMResolver) throws -> [SCSite] {
+    /// The sites of one function. With `strict` every call reads x8.
+    mutating func function(_ index: Int, strict: Bool, _ resolver: inout SMResolver) throws -> [SCSite] {
+        everyCallReadsX8 = strict
+        reading = []
+        while true {
+            let found = try run(index, &resolver)
+            var calls: [UInt64: Int] = [:]
+            for address in served { calls[spared[address]!.call] = spared[address]!.register }
+            var more = false
+            witnessSpared = []
+            for (call, register) in calls.sorted(by: { $0.key < $1.key }) {
+                let target = found.first { $0.address == call }?.target.term ?? 0
+                if register == 8 {
+                    if isWitness(target) { witnessSpared.append(call); continue }
+                } else if terms[target] != .imported("__chkstk_darwin") {
+                    continue
+                }
+                more = reading.insert(call).inserted || more
+            }
+            if !more { return found }
+        }
+    }
+
+    /// `SCStack.leavesX8` of a function, found once.
+    private mutating func keepsX8(_ index: Int, _ resolver: inout SMResolver) throws -> Bool {
+        if let known = leaving[index] { return known }
+        let body = program.body(index)
+        try resolver.work.add(body.instructions.count)
+        let result = !body.instructions.isEmpty && SCStack.leavesX8(body)
+        leaving[index] = result
+        return result
+    }
+
+    /// Whether `target` is `load(load(m, -8), o)` with the offset of a function witness.
+    private func isWitness(_ target: Int32) -> Bool {
+        guard case .load(let table, let offset, _) = terms[target], case .load(_, -8, _) = terms[table] else {
+            return false
+        }
+        return SCTerms.witnesses.contains(offset)
+    }
+
+    private mutating func run(_ index: Int, _ resolver: inout SMResolver) throws -> [SCSite] {
         let body = program.body(index)
         sites = []
         calls = []
         used = []
         sized = []
+        served = []
+        spared = [:]
         try resolver.work.add(body.instructions.count)
         let count = body.instructions.count
         if count == 0 { return sites }
@@ -274,6 +325,19 @@ struct SCFlow {
         isAsync = asynchronous.contains(body.address(0))
         try resolver.work.add(count)
         quiet = SCStack.quiet(body, plain)
+        var direct = Set<UInt64>()
+        if !everyCallReadsX8 {
+            for instruction in body.instructions where !instruction.isData {
+                guard let effect = instruction.effect, effect.kind == .call, let target = effect.target,
+                      stubs[target] == nil, let callee = program.function(at: target),
+                      program.starts[callee] == target else { continue }
+                if try keepsX8(callee, &resolver) { direct.insert(target) }
+            }
+        }
+        let bases = SCStack.bases(body, plain, { stubs[$0] == "__chkstk_darwin" }, { direct.contains($0) })
+        quiet.formUnion(bases.quiet)
+        spared = bases.spared.filter { !reading.contains($0.value.call)
+            && !(everyCallReadsX8 && $0.value.register == 8) }
         let blocks = starts.count
         if blocks > 1 << 20 { try resolver.work.add(1 << 31) }
         starts.append(count)
@@ -652,11 +716,12 @@ struct SCFlow {
             written &= written - 1
         }
         if effect.writesSP { state.registers[31] = SCValue() }
-        let silent = quiet.contains(address)
+        let silent = quiet.contains(address) || spared[address] != nil
         for result in results.values {
             let once = results.values.filter { $0.register == result.register }.count == 1
             let value = once ? result.value : SCValue()
             state.registers[result.register] = value
+            if records, spared[address] != nil, case .stack = terms[value.term] { served.insert(address) }
             if case .stack(let offset) = terms[value.term], result.register < 31, result.register != 29, !silent {
                 state.low = min(state.low, offset)
             }
@@ -744,7 +809,9 @@ struct SCFlow {
                     let offset = stack &+ Int64(displacement) &+ Int64(index * 8)
                     guard let slot = state.slot(offset) else { continue }
                     var value = slot.value
-                    value.kept[0] = reloads.number(SCReload(slot: offset, load: address, stores: slot.stores))
+                    let before = reloads.without(value.kept[0], slot: offset, load: address)
+                    value.kept[0] = reloads.number(SCReload(slot: offset, load: address, stores: slot.stores,
+                                                            before: before))
                     results.add(effect.register(index), value)
                 }
             } else if single, effect.registerCount <= 2, base.term != 0 {

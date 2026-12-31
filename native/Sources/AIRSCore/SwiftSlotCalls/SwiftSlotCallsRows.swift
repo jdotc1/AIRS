@@ -173,7 +173,7 @@ extension SCBuilding {
         return [nil]
     }
 
-    private static let operations: Set<Int64> = [0x00, 0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x58, 0x60, 0x68]
+    private static var operations: Set<Int64> { SCTerms.witnesses }
 
     private func dispatches(_ slot: SwiftDispatchSlots.Slot) -> Bool {
         guard slot.role != nil, let offset = slot.offset else { return false }
@@ -267,6 +267,7 @@ extension SCBuilding {
         }
 
         // The checks that can still turn the row unknown, with the stated table of each element.
+        var failed = false
         if let proof = proven {
             var noSlot = offset % 8 != 0 || (proof.table == "valueWitness" && !Self.operations.contains(offset))
             var recordDisagrees = false, discriminatorDisagrees = false
@@ -287,6 +288,7 @@ extension SCBuilding {
             if let reason {
                 call.reason = reason
                 proven = nil
+                failed = true
             }
         }
 
@@ -309,8 +311,8 @@ extension SCBuilding {
         }
         call.loads = loads.reversed()
 
-        // §5.3, whatever proves the row.
-        if gave == v, gave != 0 { try convention(&call, site, start, uses, &flow) }
+        // §5.3, whatever proves the row; none for one that a check turned unknown.
+        if !failed, gave == v, gave != 0 { try convention(&call, site, start, uses, &flow) }
         if call.convention != nil && proven == nil {
             call.state = "convention"
             call.reason = nil

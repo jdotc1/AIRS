@@ -1,5 +1,120 @@
-/// §3, stack blocks: the words that copy the stack pointer to a register and so do not lower `low`.
+/// §3, stack blocks and frame addresses that only serve as a base: the words whose frame address does not
+/// lower `low`.
 enum SCStack {
+    /// A frame address that does not lower `low` unless the call that ends its use turns out to read the
+    /// register: x8, which only a witness call does not read, or x9, which only the stack probe reads.
+    struct Spared {
+        let call: UInt64
+        let register: Int
+    }
+
+    /// Whether the function leaves x8 alone: on every way from its first word a word that writes all of x8
+    /// without reading it comes before one that may read it and before any way out other than a return.
+    static func leavesX8(_ body: SDBody) -> Bool {
+        let count = body.instructions.count
+        var seen = [Bool](repeating: false, count: count)
+        var waiting = [0]
+        while let position = waiting.popLast() {
+            guard position < count else { return false }
+            if seen[position] { continue }
+            seen[position] = true
+            let instruction = body.instructions[position]
+            guard !instruction.isData, let effect = instruction.effect else { return false }
+            switch effect.kind {
+            case .call, .callRegister, .branchRegister: return false
+            case .return, .trap: continue
+            case .branch, .branchIf:
+                if effect.kind == .branchIf && instruction.word & 0x7c00_0000 == 0x3400_0000
+                    && instruction.word & 31 == 8 { return false }
+                // A branch to the start is a call, and so is one that leaves the function.
+                guard let at = effect.target.flatMap({ body.index(of: $0) }),
+                      at != 0 || effect.kind == .branchIf else { return false }
+                waiting.append(at)
+                if effect.kind == .branchIf { waiting.append(position + 1) }
+            default:
+                if reads(instruction, 8) { return false }
+                if effect.writes & (1 << 8) == 0 { waiting.append(position + 1) }
+            }
+        }
+        return true
+    }
+
+    /// The words whose `ADD` or `SUB` with a constant writes an address that only serves as a base: those for
+    /// which that holds, and those for which it holds with what a `BLR` behind them does.
+    static func bases(_ body: SDBody, _ leader: [Bool], _ probes: (UInt64) -> Bool, _ keeps: (UInt64) -> Bool)
+        -> (quiet: Set<UInt64>, spared: [UInt64: Spared]) {
+        let count = body.instructions.count
+        var quiet = Set<UInt64>(), spared: [UInt64: Spared] = [:]
+        for position in 0..<count where !body.instructions[position].isData {
+            let word = body.instructions[position].word
+            // ADD and SUB with a constant, 64 bits wide.
+            guard word & 0x9f00_0000 == 0x9100_0000, word & 31 != 31 else { continue }
+            let register = Int(word & 31), address = body.address(position)
+            var next = position + 1
+            scan: while next < count, !leader[next] {
+                let instruction = body.instructions[next]
+                guard !instruction.isData, let effect = instruction.effect else { break }
+                let word = instruction.word
+                switch effect.kind {
+                case .call, .callRegister, .branchRegister:
+                    let indirect = effect.kind != .call
+                    // The target of the call and the modifier that authenticates it.
+                    if indirect && (Int(word >> 5 & 31) == register
+                                    || word >> 24 & 1 != 0 && Int(word & 31) == register) { break scan }
+                    if register == 8 && effect.kind == .callRegister {
+                        spared[address] = Spared(call: body.address(next), register: 8)
+                    }
+                    if register == 8, effect.kind == .call, effect.target.map(keeps) ?? false {
+                        quiet.insert(address)
+                        break scan
+                    }
+                    if register <= 8 || register == 15 || register == 20 { break scan }
+                    if register == 9, effect.target.map(probes) ?? false { break scan }
+                    if register == 9, effect.kind == .callRegister {
+                        spared[address] = Spared(call: body.address(next), register: 9)
+                    } else if (9...14).contains(register) || register == 16 || register == 17 {
+                        quiet.insert(address)
+                    } else {
+                        next += 1
+                        continue
+                    }
+                    break scan
+                default:
+                    if reads(instruction, register) {
+                        switch effect.kind {
+                        case .load, .store, .update:
+                            guard effect.rn.map(Int.init) == register, !writesBase(word),
+                                  effect.offset != nil || Int(word >> 16 & 31) != register,
+                                  effect.kind == .load || effect.vector || !effect.registers.contains(register)
+                            else { break scan }
+                        default:
+                            // A SUB that makes a block, with the address as its first source.
+                            guard word & 0xdf20_0000 == 0xcb00_0000 || word & 0xdfe0_0000 == 0xcb20_0000,
+                                  Int(word >> 5 & 31) == register, Int(word >> 16 & 31) != register
+                            else { break scan }
+                        }
+                    }
+                    if effect.writes & (1 << UInt32(register)) != 0 {
+                        quiet.insert(address)
+                        break scan
+                    }
+                    next += 1
+                }
+            }
+        }
+        return (quiet, spared)
+    }
+
+    /// A pre-index or post-index form.
+    private static func writesBase(_ word: UInt32) -> Bool {
+        switch word >> 27 & 7 {
+        case 5: word >> 23 & 1 != 0
+        case 7: word >> 24 & 1 == 0 && word >> 21 & 1 == 0 && word >> 10 & 1 != 0
+        case 1: word >> 26 & 1 != 0 && word >> 23 & 1 != 0
+        default: false
+        }
+    }
+
     /// The addresses of the `MOV Xa, SP` words that are for a block, or that write a base register.
     static func quiet(_ body: SDBody, _ leader: [Bool]) -> Set<UInt64> {
         let count = body.instructions.count
@@ -74,12 +189,16 @@ enum SCStack {
         let first = Int(word >> 5 & 31), second = Int(word >> 16 & 31), third = Int(word >> 10 & 31)
         let own = Int(word & 31)
         let argument = register <= 8 || register == 15 || register == 20
+        // MOVN, MOVZ and MOVK, whose other fields are the number. Only MOVK reads its register.
+        if word & 0x1f80_0000 == 0x1280_0000 { return word & 0x7f80_0000 == 0x7280_0000 && own == register }
+        // ADR and ADRP read none.
+        if word & 0x1f00_0000 == 0x1000_0000 { return false }
         switch effect.kind {
         case .call, .branch: return effect.kind == .call && argument
         case .callRegister, .branchRegister, .return:
             return argument || first == register || (word >> 24 & 1 != 0 && own == register)
         case .branchIf: return word & 0x7c00_0000 == 0x3400_0000 && own == register
-        case .constant: return word & 0x7f80_0000 == 0x7280_0000 && own == register
+        case .constant: return false
         case .move: return effect.rm.map(Int.init) == register
         case .add: return effect.rn.map(Int.init) == register
         case .load, .store, .update:

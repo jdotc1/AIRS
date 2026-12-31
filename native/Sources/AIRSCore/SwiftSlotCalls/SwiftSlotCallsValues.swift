@@ -55,6 +55,8 @@ struct SCReload: Hashable {
     let load: UInt64
     /// Ascending, each once.
     var stores: [UInt64]
+    /// The reload that the value went through before this one, 0 for none.
+    var before: Int32
 }
 
 /// The reloads, each known by its number from 1 so that a value holds numbers.
@@ -79,7 +81,22 @@ struct SCReloads {
         let other = self[second]
         guard result.slot == other.slot, result.load == other.load else { return 0 }
         result.stores = Set(result.stores).union(other.stores).sorted()
+        if result.before != other.before {
+            result.before = result.before == 0 ? 0 : joined(result.before, other.before)
+        }
         return number(result)
+    }
+
+    /// The chain from `number` without the reload of this slot by this word, so that a loop makes no chain
+    /// without end.
+    mutating func without(_ number: Int32, slot: Int64, load: UInt64) -> Int32 {
+        guard number != 0 else { return 0 }
+        var reload = self[number]
+        if reload.slot == slot && reload.load == load { return reload.before }
+        let before = without(reload.before, slot: slot, load: load)
+        if before == reload.before { return number }
+        reload.before = before
+        return self.number(reload)
     }
 }
 

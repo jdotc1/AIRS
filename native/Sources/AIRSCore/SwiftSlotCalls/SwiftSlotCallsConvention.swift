@@ -8,6 +8,13 @@ struct SCUses {
     var sized: [Int32] = []
 }
 
+/// One entry of `kept`: a value, by its place among `target`, `table` and `type`, and a load of it.
+private struct SCKept: Hashable {
+    let load: UInt64
+    let slot: Int64
+    let name: Int
+}
+
 extension SCBuilding {
     private static let roles: [Int64: (role: String, register: Int, discriminator: UInt64)] = [
         0x00: ("initializeBufferWithCopyOfBuffer", 2, 0xda4a), 0x08: ("destroy", 1, 0x04f8),
@@ -84,8 +91,7 @@ extension SCBuilding {
             }
             if origin == nil, uses.used.contains(where: { value($0) == wanted }) { origin = "typeParameter" }
         }
-        var beside = sized
-        if origin == nil && sized { origin = "stackSize"; beside = false }
+        if origin == nil && sized { origin = "stackSize" }
         guard let origin else { call.conventionReason = "typeNotProven"; return }
 
         guard site.last.count == 3, site.last[role.register - 1].term == metadata else {
@@ -120,13 +126,27 @@ extension SCBuilding {
             return
         }
 
-        var kept: [SwiftSlotCalls.Convention.Kept] = []
-        for (name, number) in [("target", site.target.kept[0]), ("table", site.target.kept[1]),
-                               ("type", passing.kept[0])] where number != 0 {
-            let reload = flow.reloads[number]
-            kept.append(.init(value: name, slot: reload.slot, stores: reload.stores, load: reload.load))
+        // Each reload of the pointer (lane 0 of the target), of the table (lane 1) and of the metadata, on the
+        // way to the load of the table (lane 2) and in the register that the witness takes.
+        var found: [SCKept: Set<UInt64>] = [:]
+        for (name, first) in [(0, site.target.kept[0]), (1, site.target.kept[1]), (2, site.target.kept[2]),
+                              (2, passing.kept[0])] {
+            var number = first
+            while number != 0 {
+                try resolver.work.add(values: 1)
+                let reload = flow.reloads[number]
+                found[SCKept(load: reload.load, slot: reload.slot, name: name), default: []].formUnion(reload.stores)
+                number = reload.before
+            }
         }
-        call.convention = .init(role: role.role, origin: origin, stackSize: beside, register: role.register,
+        let names = ["target", "table", "type"]
+        let kept = found.sorted {
+            ($0.key.load, $0.key.slot, $0.key.name) < ($1.key.load, $1.key.slot, $1.key.name)
+        }.map {
+            SwiftSlotCalls.Convention.Kept(value: names[$0.key.name], slot: $0.key.slot, stores: $0.value.sorted(),
+                                           load: $0.key.load)
+        }
+        call.convention = .init(role: role.role, origin: origin, stackSize: sized, register: role.register,
                                 metadataFrom: source, kept: kept)
     }
 
