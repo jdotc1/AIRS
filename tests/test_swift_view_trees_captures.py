@@ -1,8 +1,10 @@
 """What is stored into a capture box: hand-made words for each condition, and the fixture's `Kept` images."""
 from __future__ import annotations
 
+from collections import Counter
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -35,24 +37,33 @@ def store(source, base, offset, width=8):
 class Code:
     """Words at BASE: an allocation of `size` bytes into x19, `body`, then a call with the box in x5."""
 
-    def __init__(self, size, body, before=(), after=()):
-        self.words = list(before) + [movz(1, size)]
-        self.branch(ALLOCATE)
+    HELPER = BASE + 0x200  # a function of the image, after the one that is read
+
+    def __init__(self, size, body, helper=(), allocate=ALLOCATE, constant=b""):
+        self.words = [movz(1, size)]
+        self.branch(allocate)
         self.words += [mov(19, 0)]
         for one in body:
             self.branch(one[1]) if isinstance(one, tuple) else self.words.append(one)
-        self.words += [mov(5, 19), *after]
+        self.words += [mov(5, 19)]
         self.call = BASE + 4 * len(self.words)
         self.branch(OTHER)
         self.words.append(RET)
+        self.starts, self.constant = [BASE], constant
+        if helper:
+            self.words += [0xD503201F] * ((self.HELPER - BASE) // 4 - len(self.words))
+            self.starts.append(self.HELPER)
+            for one in helper:
+                self.branch(one[1], tail=True) if isinstance(one, tuple) else self.words.append(one)
 
-    def branch(self, target):
+    def branch(self, target, tail=False):
         place = BASE + 4 * len(self.words)
-        self.words.append(0x94000000 | (target - place) // 4 & 0x3FFFFFF)
+        self.words.append((0x14000000 if tail else 0x94000000) | (target - place) // 4 & 0x3FFFFFF)
 
     def values(self, *types):
-        literals = L.Literals(BASE, self.words, [BASE], symbol_of=SYMBOLS.get)
-        captures = P.Captures(literals)
+        literals = L.Literals(BASE, self.words, self.starts, symbol_of=SYMBOLS.get)
+        captures = P.Captures(literals, lambda address, length: self.constant[:length]
+                              if address == 0x8000 and self.constant else None)
         box = captures.box(self.call, 5)
         if box["state"] != "box":
             return box["reason"]
@@ -95,73 +106,145 @@ class ConditionTests(unittest.TestCase):
     def test_an_instruction_that_is_not_modelled(self):
         self.assertEqual(Code(24, SEVEN + [0x9AC10800]).values("Swift.Int"), "instructionNotModelled")
 
+    def test_an_outlined_allocation_is_read_through(self):
+        helper = [movz(2, 7), ("b", ALLOCATE)]
+        self.assertEqual(Code(24, SEVEN, helper, allocate=Code.HELPER).values("Swift.Int"),
+                         ["0700000000000000"])
+
+    def test_an_outlined_store_and_one_that_cannot_be_read(self):
+        stores = [movz(8, 9), store(8, 0, 16), RET]
+        body = [mov(0, 19), ("bl", Code.HELPER)]
+        self.assertEqual(Code(24, body, stores).values("Swift.Int"), ["0900000000000000"])
+        self.assertEqual(Code(24, body, [0x9AC10800, RET]).values("Swift.Int"), "calleeNotRead")
+
+    def test_a_store_of_two_words_is_split(self):
+        wide = [0xF0000028, 0x3DC00100, 0x3D800660]  # ADRP, LDR q0, STR q0 to the box
+        constant = (42).to_bytes(8, "little") + (7).to_bytes(8, "little")
+        self.assertEqual(Code(32, wide, constant=constant).values("Swift.Int", "Swift.Int"),
+                         ["2a00000000000000", "0700000000000000"])
+        self.assertEqual(Code(32, wide).values("Swift.Int", "Swift.Int"), ["valueNotKnown"] * 2)
+
 
 class FixtureTests(unittest.TestCase):
-    # (right, wrong, not checked) of the values that are stated at the calls of each build.
-    COUNTS = {"onone": (1, 0, 0), "o": (3, 0, 1), "osize": (0, 0, 0), "arm64e": (3, 0, 0)}
+    # Of the captures that the truth holds: (all, right, wrong, not checked), and the others by reason.
+    COUNTS = {
+        "onone": ((15, 1, 0, 0), {'valueNotKnown': 7, 'notABoxAllocatedInThisBlock': 3, 'sizeNotKnown': 3, 'typeOfUnknownSizeAtOrBefore': 1}),
+        "o": ((15, 6, 0, 0), {'noContext': 2, 'storedElsewhere': 1, 'notABoxAllocatedInThisBlock': 2, 'typeOfUnknownSizeAtOrBefore': 1, 'valueNotKnown': 3}),
+        "osize": ((15, 7, 0, 0), {'callNotMatched': 3, 'valueNotKnown': 4, 'typeOfUnknownSizeAtOrBefore': 1}),
+        "arm64e": ((15, 5, 0, 0), {'noContext': 2, 'storedElsewhere': 1, 'notABoxAllocatedInThisBlock': 2, 'valueNotKnown': 4, 'typeOfUnknownSizeAtOrBefore': 1}),
+    }
 
-    def test_each_stated_value(self):
-        for level, counts in self.COUNTS.items():
-            self.assertEqual(judge(f"kept-{level}")[:3], counts, level)
+    def test_each_capture_of_each_action(self):
+        for level, (counts, reasons) in self.COUNTS.items():
+            found = judge(f"kept-{level}")
+            self.assertEqual(found["failures"], [], level)
+            self.assertEqual((found["all"], found["right"], found["wrong"], found["notChecked"]), counts, level)
+            self.assertEqual(dict(found["reasons"]), reasons, level)
 
 
-def judge(name: str):
-    """(right, wrong, not checked, the wrong ones): every value stated at a call whose function is an
-    action of the truth, matched by position with what the source gives each capture."""
+def field_places(metadata: dict, view: str) -> dict:
+    """{field: (offset, size)} of a struct from its field records, up to the first of unknown size."""
+    record = next(t for t in metadata["types"] if t.get("name") == view)
+    offset, places = 0, {}
+    for field in record["fields"]:
+        kind = field["type"]
+        references = kind.get("references", [])
+        known = (8, 8) if [r.get("kind") for r in references] == ["class"] else P.FIXED.get(kind.get("text"))
+        if known is None:
+            break
+        offset = (offset + known[1] - 1) // known[1] * known[1]
+        places[field["name"]] = offset, known[0]
+        offset += known[0]
+    return places
+
+
+def judge(name: str) -> dict:
+    """Every capture of every action of the truth: the box at the `Button` call with the action's title,
+    matched by position. A stated value is right or wrong when the source (a literal, or a property
+    whose offset the field records give) settles it."""
     data = (HERE / "images" / f"{name}.macho").read_bytes()
     truth = json.loads((HERE / "truth" / f"{name}.json").read_text())
-    actions: dict = {}
+    actions: list = []
 
-    def walk(node):
+    def walk(node, view):
         if isinstance(node, dict):
-            action = node.get("action")
-            if isinstance(action, dict):
-                for address in (action.get("forwarder"), action.get("address")):
-                    if address:
-                        actions[int(address, 16)] = action["captured"]
+            if isinstance(node.get("action"), dict):
+                actions.append((view, node["literals"][0], node["action"]["captured"]))
             node = list(node.values())
         if isinstance(node, list):
             for one in node:
-                walk(one)
+                walk(one, view)
 
-    walk(truth["views"])
+    for view in truth["views"]:
+        walk(view["content"], view["type"])
     types = R.Bodies(data)
-    types.document()
+    metadata = types.document()
     reader, captures = C.Code(data), P.Captures.from_image(data)
-    right = wrong = unchecked = 0
-    failures = []
-    layout = lambda name: (8, 8) if name == "Kept.Tally" else None  # a class: one reference
-    for start in captures.literals.starts:
-        for call in captures.literals.calls(start):
+    literals, initializers = captures.literals, C.initializers()
+    symbols = json.loads((HERE / "truth" / "symbols" / f"{name}.json").read_text())
+    calls: dict = {}  # number of the closure in its body: the box at the `Button` call that is given it
+    for start in literals.starts:
+        unnamed = None  # -Osize: a forwarder that the twin names twice; the call just before is its number
+        for call in literals.calls(start):
+            target = literals.flow.ops[(call - literals.base) // 4][3]
+            symbol = C.symbol_name(literals.flow.symbol_of(target)) if target else ""
+            if initializers.get(symbol, {}).get("kind") != "action":
+                continue
             box = captures.box(call, 5)
-            if box["state"] != "box" or box["metadata"] is None:
-                continue
+            function = box["addresses"].get(4)  # the action, by the twin's name of it
+            found = re.search(r"closure #(\d+) in closure #1 in ", symbols.get(hex(function or 0), ""))
+            if found:
+                number = int(found.group(1))
+                calls[number] = box
+                if unnamed is not None:
+                    calls.setdefault(number - 1, unnamed)
+                unnamed = None
+            else:
+                unnamed = box
+    out = {"all": 0, "right": 0, "wrong": 0, "notChecked": 0, "reasons": Counter(), "failures": []}
+    for number, (view, title, expected) in enumerate(actions, 1):
+        out["all"] += len(expected)
+        box = calls.get(number, {"state": "unknown", "reason": "callNotMatched"})
+        names = None
+        if box["state"] == "box" and box["metadata"] is not None:
             names = reader.captured(box["metadata"], types)
-            if names is None:
+        if names is None or len(names) != len(expected):
+            out["reasons"][box.get("reason", "typesNotRead")] += len(expected)
+            continue
+        fields = field_places(metadata, view)
+        layout = lambda type_name: (8, 8) if type_name == "Kept.Tally" else None  # a class
+        for found, source in zip(captures.values(box, names, layout), expected):
+            value = found["value"]
+            if value["kind"] == "unknown":
+                out["reasons"][value["reason"]] += 1
                 continue
-            expected = actions.get(box["addresses"].get(3) or box["addresses"].get(4))
-            for index, found in enumerate(captures.values(box, names, layout)):
-                value = found["value"]
-                if value["kind"] == "unknown":
-                    continue
-                source = expected[index] if expected and len(expected) == len(names) else {}
-                if source.get("type") != found["type"].rsplit(".", 1)[-1] or value["kind"] not in ("constant", "string"):
-                    unchecked += 1
-                elif "literal" in source:
-                    literal = source["literal"]
-                    same = value.get("text") == literal if value["kind"] == "string" else \
-                        int.from_bytes(bytes.fromhex(value["bytes"]), "little") == \
-                        (literal == "true" if literal in ("true", "false") else int(literal))
-                    right += same
-                    wrong += not same
-                    if not same:
-                        failures.append((hex(call), index, value, source))
-                elif "field" in source:
-                    wrong += 1
-                    failures.append((hex(call), index, value, source))
-                else:
-                    unchecked += 1
-    return right, wrong, unchecked, failures
+            verdict = None
+            if source["type"] == found["type"].rsplit(".", 1)[-1]:
+                verdict = settled(value, source, fields)
+            out["notChecked" if verdict is None else "right" if verdict else "wrong"] += 1
+            if verdict is False:
+                out["failures"].append((title, value, source))
+    return out
+
+
+def settled(value: dict, source: dict, fields: dict):
+    """Whether a stated value is what the source gives, or None when the source does not settle it."""
+    if value["kind"] in ("constant", "string"):
+        if "literal" not in source:
+            return False if "field" in source else None
+        literal = source["literal"]
+        if value["kind"] == "string":
+            return value["text"] == literal
+        number = literal == "true" if literal in ("true", "false") else int(literal)
+        return int.from_bytes(bytes.fromhex(value["bytes"]), "little") == number
+    if value["kind"] == "argument" and source.get("field") in fields:
+        parts = value["parts"]
+        if any(part["register"] != 20 or "offset" not in part for part in parts):
+            return None  # not loaded through `self`
+        offset, size = fields[source["field"]]
+        return [part["offset"] - part["at"] for part in parts] == [offset] * len(parts) \
+            and sum(part["width"] for part in parts) == size
+    return None
 
 
 if __name__ == "__main__":

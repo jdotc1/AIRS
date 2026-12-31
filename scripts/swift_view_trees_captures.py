@@ -17,6 +17,12 @@ stored into it. A value is stated only when all of this holds, and is otherwise 
 - Offsets follow from types of proven size and alignment, and end at the first other type; with all
   sizes known, they must add up to the size that the code allocates.
 
+A call to a function of the image that is one straight block, which is what the compiler's outliner
+makes at -Osize (a shared allocation, a shared run of moves or stores, under no calling convention),
+is read through with the same registers. Such a function that cannot be read ends the reading.
+A function with branches is taken to keep the registers that the calling convention says it keeps.
+A constant of 16 bytes that is loaded from the text segment is split into its words.
+
 A value says what the code stores. It does not say that the closure runs, or what a capture holds
 later. A closure whose context is a single reference has no box and is not stated here.
 Nothing is loaded or run.
@@ -24,6 +30,7 @@ Nothing is loaded or run.
 from __future__ import annotations
 
 from pathlib import Path
+import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -49,6 +56,21 @@ COMPUTES = ((0x1F000000, 0x0B000000), (0x1F000000, 0x0A000000), (0x1F800000, 0x1
             (0x1F800000, 0x13000000), (0x1FE00000, 0x1A800000), (0x1F800000, 0x11000000))
 
 
+def text_segment(image: bytes) -> tuple:
+    """(start, end) of `__TEXT` of a thin 64-bit image; (0, 0) when it is not found."""
+    try:
+        at = 32
+        for _ in range(struct.unpack_from('<I', image, 16)[0]):
+            command, size = struct.unpack_from('<2I', image, at)
+            if command == 0x19 and image[at + 8:at + 24].rstrip(b'\0') == b'__TEXT':
+                start, length = struct.unpack_from('<2Q', image, at + 24)
+                return start, start + length
+            at += size
+    except struct.error:
+        pass
+    return 0, 0
+
+
 def signed(value, bits):
     return value - ((value >> bits - 1 & 1) << bits)
 
@@ -60,7 +82,9 @@ class Lost(Exception):
 class Run:
     """Registers, frame and new objects along one straight run of instructions."""
 
-    def __init__(self, entry: bool):
+    def __init__(self, entry: bool, constant=lambda address, length: None):
+        self.constant = constant  # the bytes at an address of a section that nothing writes
+        self.vector: dict = {}    # SIMD registers whose bytes are known
         self.regs = {r: ('arg', r) for r in ARGUMENTS} if entry else {}
         self.regs[31] = ('sp', 0)
         self.frame: dict = {}     # offset: (width, value)
@@ -115,6 +139,17 @@ class Run:
         if load:
             if not simd:
                 self.set(register, self.load(base, offset, width))
+                return
+            self.vector.pop(register, None)
+            if base and base[0] in ('a', 'k'):
+                held = self.constant(base[1] + offset, width)
+                if held is not None:
+                    self.vector[register] = held
+        elif simd and register in self.vector:
+            raw = self.vector[register][:width].ljust(width, b'\0')
+            for at in range(0, width, 8):
+                part = raw[at:at + 8]
+                self.store(base, offset + at, len(part), ('k', int.from_bytes(part, 'little')), place)
         else:
             value = None if simd else self.get(register)
             if value and value[0] in ('box', 'sp') and width != 8:
@@ -202,8 +237,10 @@ class Run:
                 self.memory(load, base, at + i * width, width, register, simd, place)
             if mode in (1, 3):
                 self.set(rn, (base[0], base[1] + offset) if base and base[0] == 'sp' else None, sp=True)
-        elif word & 0x9F80FC00 == 0x0F00E400 or word & 0xBFF8FC00 == 0x0F00E400:  # MOVI
-            return
+        elif word & 0x9FF80400 == 0x0F000400:  # MOVI, MVNI and their like: only zero is followed
+            self.vector.pop(rd, None)
+            if word & 0x000703E0 == 0 and word >> 12 & 15 == 14:
+                self.vector[rd] = bytes(16)
         elif any(word & mask == bits for mask, bits in COMPUTES):
             # Arithmetic, a mask, a shift, a select: the result is not followed.
             for register in (rn, rm) if word & 0x0E000000 == 0x0A000000 else (rn,):
@@ -217,7 +254,7 @@ class Run:
         else:
             raise Lost
 
-    def call(self, name, target, place, literal):
+    def call(self, name, target, place, literal, site=None):
         bare = name.lstrip('_') if name else None
         given = [self.regs.get(r) for r in ARGUMENTS]
         if bare in RETAINS:
@@ -230,14 +267,18 @@ class Run:
                     for _, kept in self.frame.values():
                         self.held(kept, 'givenToACall')
             returned = ('result', place, bare, target)
+        self.vector.clear()
         frame_given = self.frame_address_out or any(v and v[0] == 'sp' for v in given)
         for register in (*range(19), 30):  # x19 to x29 are the callee's to keep
             self.regs.pop(register, None)
         if frame_given:
             self.frame.clear()
         if bare == ALLOCATION:
-            self.boxes[place] = {'writes': [], 'metadata': given[0], 'size': given[1]}
-            returned = ('box', place, 0)
+            site = place if site is None else site
+            if site in self.boxes:
+                raise Lost  # one call that allocates twice
+            self.boxes[site] = {'writes': [], 'metadata': given[0], 'size': given[1]}
+            returned = ('box', site, 0)
         if name == D.STRING_LITERAL and all(v and v[0] in ('k', 'a') for v in literal):
             flag = literal[2][1] if len(literal) > 2 else None
             for half in (0, 1):
@@ -246,18 +287,34 @@ class Run:
             self.set(0, returned)
 
 
+class Unread(Exception):
+    """A function of the image that is one block, and that cannot be followed."""
+
+
 class Captures:
-    def __init__(self, literals: L.Literals):
+    def __init__(self, literals: L.Literals, constant=lambda address, length: None):
         self.literals, self.flow, self.base = literals, literals.flow, literals.base
+        self.constant = constant
+        self.numbers = {start: number for number, start in enumerate(self.flow.starts)}
 
     @classmethod
     def from_image(cls, image: bytes):
-        return cls(L.Literals.from_image(image))
+        literals = L.Literals.from_image(image)
+        text = text_segment(image)
+
+        def constant(address, length):  # the text segment holds no pointer that the loader changes
+            if not text[0] <= address <= text[1] - length:
+                return None
+            return literals.section(address, length)
+
+        return cls(literals, constant)
 
     def box(self, call: int, register: int) -> dict:
-        """The box in `register` at the call at `call`, with the stores into it."""
-        def unknown(reason):
-            return {'state': 'unknown', 'reason': reason}
+        """The box in `register` at the call at `call`, with the stores into it. `addresses` are the
+        registers that hold an address at the call, stated also when the box is not."""
+        def unknown(reason, run=None):
+            held = {r: v[1] for r, v in run.regs.items() if v[0] == 'a'} if run else {}
+            return {'state': 'unknown', 'reason': reason, 'addresses': held}
 
         flow, index = self.flow, (call - self.base) // 4
         number = self.literals._number(call)
@@ -278,33 +335,71 @@ class Captures:
                 if op[0] in (D.B, D.COND) and self.base + 4 * first <= op[3] < self.base + 4 * end:
                     leaders.add((op[3] - self.base) // 4)
         leader = max(i for i in leaders if i <= index)
-        run = Run(leader == first)
+        run, lost = Run(leader == first, self.constant), None
         for i in range(leader, index):
-            place, op = self.base + 4 * i, flow.ops[i]
-            if op[0] in (D.BL, D.BLR):
-                target = op[3] if op[0] == D.BL else None
-                name = flow.symbol_of(target) if target else None
-                run.call(name, target, place, [run.regs.get(r) for r in range(3)])
-                continue
             if i in traps:
                 continue
             try:
-                run.step(flow.words[i], place)
-            except Lost:
+                self._instruction(run, i, None, 0)
+            except (Lost, Unread) as error:
+                reason = 'calleeNotRead' if isinstance(error, Unread) else 'instructionNotModelled'
                 if run.boxes:
-                    return unknown('instructionNotModelled')
-                run = Run(False)  # nothing before it is followed
+                    lost = reason
+                    break
+                run = Run(False, self.constant)  # nothing before it is followed
+        if lost:
+            return unknown(lost)
         found = run.regs.get(register)
         if not found or found[0] != 'box' or found[2]:
-            return unknown('notABoxAllocatedInThisBlock')
+            kind = found[0] if found else None
+            return unknown('noContext' if found == ('k', 0) else
+                           {'result': 'resultOfACall', 'arg': 'referenceNotABox',
+                            'field': 'referenceNotABox'}.get(kind, 'notABoxAllocatedInThisBlock'), run)
         record = run.boxes[found[1]]
         if 'escaped' in record:
-            return unknown(record['escaped'])
+            return unknown(record['escaped'], run)
         metadata, size = record['metadata'], record['size']
         return {'state': 'box', 'allocation': found[1], 'writes': record['writes'],
                 'addresses': {r: v[1] for r, v in run.regs.items() if v[0] == 'a'},
                 'metadata': metadata[1] if metadata and metadata[0] in ('a', 'k') else None,
                 'size': size[1] if size and size[0] == 'k' else None}
+
+    def _instruction(self, run, index, site, depth):
+        """One instruction; `site` is the call that led into a function that is read through."""
+        flow = self.flow
+        place, op = self.base + 4 * index, flow.ops[index]
+        if op[0] in (D.BL, D.BLR):
+            self._call(run, op[3] if op[0] == D.BL else None, place, site, depth)
+        elif op[0] in (D.B, D.COND, D.BR, D.RET, D.TRAP, D.DATA):
+            raise Lost
+        else:
+            run.step(flow.words[index], place)
+
+    def _call(self, run, target, place, site, depth):
+        flow = self.flow
+        name = flow.symbol_of(target) if target else None
+        number = self.numbers.get((target - self.base) // 4) if target and not name else None
+        if number is not None:
+            first, end = flow.starts[number], flow.ends[number]
+            inside = range(self.base + 4 * first, self.base + 4 * end)
+            ordinary = any(flow.ops[i][0] == D.COND or flow.ops[i][0] == D.B and flow.ops[i][3] in inside
+                           for i in range(first, end))
+            if not ordinary:
+                try:
+                    if depth > 2:
+                        raise Lost
+                    for i in range(first, end):
+                        op = flow.ops[i]
+                        if op[0] == D.RET:
+                            return
+                        if op[0] == D.B:  # a tail call
+                            self._call(run, op[3], self.base + 4 * i, site or place, depth + 1)
+                            return
+                        self._instruction(run, i, site or place, depth + 1)
+                    raise Lost  # it runs off its end
+                except Lost:
+                    raise Unread from None
+        run.call(name, target, place, [run.regs.get(r) for r in range(3)], site)
 
     def values(self, box: dict, types: list, layout=lambda name: None) -> list:
         """One record for each capture type of a box. `layout(name)` gives (size, alignment) of a type
@@ -356,10 +451,10 @@ class Captures:
                         whole[at + i - offset] = byte
             if name != 'Swift.String':
                 return stated('constant', bytes=whole.hex(), width=size)
-        if not inside:
-            return unknown('storeSpansFields')
         if any(v is None for v in values):
             return unknown('valueNotKnown')
+        if not inside:
+            return unknown('storeSpansFields')
         if name == 'Swift.String':
             return self._string(stored, offset, stated, unknown)
         if all(v[0] in ('arg', 'field') for v in values):
