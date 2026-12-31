@@ -10,7 +10,7 @@ public struct SwiftStaticDataReader: Sendable {
         let metadata = try reading.document()
         let info = metadata.image
         let code = try SDCode.read(&reading.resolver)
-        var building = SDBuilding(resolver: reading.resolver, info: info)
+        var building = try SDBuilding(resolver: reading.resolver, info: info)
         return try building.document(code, placed: SDMetadata.placed(metadata))
     }
 }
@@ -44,10 +44,10 @@ private struct SDBuilding {
     private var symbolicTargets: [(address: UInt64, control: UInt8)] = []
     private var triedSymbolic: [UInt8: Set<UInt64>] = [:]
 
-    init(resolver: SMResolver, info: SwiftMetadataImageInfo) {
+    init(resolver: SMResolver, info: SwiftMetadataImageInfo) throws {
         self.resolver = resolver
         result = SwiftStaticData(image: info)
-        places = SDPlaces(resolver.image)
+        places = try SDPlaces(resolver.image, &self.resolver.work)
         shapes = SDShapes(image: resolver.image, places: places)
     }
 
@@ -393,7 +393,7 @@ private struct SDBuilding {
             func gap(to end: UInt64) {
                 guard end > at else { return }
                 result.unclaimed.append(.init(address: at, end: end, section: place.name, writable: place.writable))
-                result.counts.unclaimedBytes += Int(clamping: end - at)
+                result.counts.unclaimedBytes += end - at
             }
             var low = 0, high = proven.count
             while low < high {

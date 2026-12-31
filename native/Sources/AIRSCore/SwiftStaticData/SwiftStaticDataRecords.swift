@@ -19,10 +19,10 @@ struct SDPlaces {
     private(set) var names: SDPlace?
     private(set) var captures: SDPlace?
     private(set) var code: (address: UInt64, end: UInt64)?
-    /// By address, for the search.
-    private var ordered: [SDPlace] = []
+    /// The positions in `all`, by address, for the search.
+    private var ordered: [Int32] = []
 
-    init(_ image: SMImage) {
+    init(_ image: SMImage, _ work: inout SMWork) throws {
         let text = Array("__TEXT".utf8)
         let inText = Set(["__const", "__constg_swiftt", "__swift5_typeref", "__swift5_capture"].map { Array($0.utf8) })
         let elsewhere = Set(["__const", "__data", "__bss", "__common"].map { Array($0.utf8) })
@@ -38,8 +38,11 @@ struct SDPlaces {
             guard (isText ? inText : elsewhere).contains(section.name), section.size > 0, !end.overflow else { continue }
             let segment = image.segments[section.segment]
             guard section.address >= segment.address, section.address - segment.address <= segment.size,
-                  section.size <= segment.size - (section.address - segment.address),
-                  !all.contains(where: { section.address < $0.end && $0.address < end.partialValue }) else { continue }
+                  section.size <= segment.size - (section.address - segment.address) else { continue }
+            let index = following(section.address)
+            guard index == 0 || all[Int(ordered[index - 1])].end <= section.address,
+                  index == ordered.count || end.partialValue <= all[Int(ordered[index])].address else { continue }
+            try work.add(64 + ordered.count / 16)
             let segmentEnd = segment.address.addingReportingOverflow(segment.size)
             let fileEnd = segment.address.addingReportingOverflow(segment.fileSize)
             let place = SDPlace(
@@ -47,22 +50,29 @@ struct SDPlaces {
                 name: Self.escaped(section.segmentName) + "," + Self.escaped(section.name), inText: isText,
                 writable: writable[section.segment], segmentEnd: segmentEnd.overflow ? .max : segmentEnd.partialValue,
                 fileEnd: fileEnd.overflow ? .max : fileEnd.partialValue)
+            ordered.insert(Int32(all.count), at: index)
             all.append(place)
             if first && section.name == Array("__swift5_typeref".utf8) { names = place }
             if first && section.name == Array("__swift5_capture".utf8) { captures = place }
         }
-        ordered = all.sorted { $0.address < $1.address }
+    }
+
+    /// The position in `ordered` of the first data place that starts after `address`.
+    private func following(_ address: UInt64) -> Int {
+        var low = 0, high = ordered.count
+        while low < high {
+            let middle = (low + high) / 2
+            if all[Int(ordered[middle])].address <= address { low = middle + 1 } else { high = middle }
+        }
+        return low
     }
 
     /// The data place that holds `address`.
     func holding(_ address: UInt64) -> SDPlace? {
-        var low = 0, high = ordered.count
-        while low < high {
-            let middle = (low + high) / 2
-            if ordered[middle].address <= address { low = middle + 1 } else { high = middle }
-        }
-        guard low > 0, address < ordered[low - 1].end else { return nil }
-        return ordered[low - 1]
+        let index = following(address)
+        guard index > 0 else { return nil }
+        let place = all[Int(ordered[index - 1])]
+        return address < place.end ? place : nil
     }
 
     /// Writable at first and not made read-only once the image is loaded, for each segment command.

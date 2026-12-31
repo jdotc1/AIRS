@@ -885,7 +885,81 @@ def stub_breaks(model):
 
 case("stub-of-another-form-leads-nowhere", "3.2 any other entry", [put("stub.get", NOP, 8)], stub_breaks)
 
+
+
+def stub_is_a_function():
+    """One more function: the entry of `__stubs` that leads to the lookup is the end of the code."""
+    text = header_of(DATA, "__TEXT", "__text")
+    names, previous = bytearray(), B.BASE
+    for name in [*FUNCTIONS, "stub.get"]:
+        names += uleb(AT[name] - previous)
+        previous = AT[name]
+    names += b"\0"
+    room = 0x4000 - len(names)
+    assert not any(DATA[room - 8:0x4000]) and AT["stub.get"] == AT["code.end"]
+    return [[text + 40, struct.pack("<Q", AT["stub.get"] + 12 - AT["main"]).hex()], [room, bytes(names).hex()],
+            [command(DATA, 0x26) + 8, struct.pack("<II", room, len(names)).hex()]]
+
+
+def one_more_function(model):
+    model["code"].update(functions=model["code"]["functions"] + 1, words=model["code"]["words"] + 3)
+    model["facts"].append(("slot.get", "accessed", "stub.get.load", 16))
+
+
+AT["stub.get.load"] = AT["stub.get"] + 4
+case("stub-that-is-a-function", "4.3 also when a function starts at the stub", stub_is_a_function(), one_more_function)
+case("stub-section-that-starts-unmapped", "3.2 mapped by the segment of the first byte",
+     [header("__TEXT", "__stubs", "address", AT["stub.get"] - 12000), header("__TEXT", "__stubs", "size", 12024)],
+     stub_breaks)
+
+# §4.5 literals
+
+
+def literal(form):
+    return [put("loop.n", lambda pc, at: form | (at["slot.empty"] - pc >> 2 & 0x7FFFF) << 5 | 9)]
+
+
+case("literal-of-LDR", "4.5 accessed", literal(0x58000000),
+     lambda m: m["facts"].append(("slot.empty", "accessed", "loop.n", None)))
+case("literal-of-LDRSW", "4.5 no use", literal(0x98000000))
+
 # §2 and §6 places
+
+
+def no_empty_chain():
+    """`__LINKEDIT` as a segment without bytes in front of `__DATA_CONST`, at its address and with its chains."""
+    first, last = segment(DATA, "__DATA_CONST"), segment(DATA, "__LINKEDIT")
+    moved = bytearray(DATA[last:last + 72])
+    struct.pack_into("<4Q", moved, 24, struct.unpack_from("<Q", DATA, first + 24)[0], 0, 0, 0)
+    fixups = struct.unpack_from("<I", DATA, command(DATA, 0x80000034) + 8)[0]
+    table = fixups + struct.unpack_from("<I", DATA, fixups + 4)[0]
+    count, text, constant, data, linkedit = struct.unpack_from("<5I", DATA, table)
+    assert count == 4 and constant and not linkedit
+    return [[first, (bytes(moved) + DATA[first:last]).hex()],
+            [table, struct.pack("<5I", count, text, constant, constant, data).hex()]]
+
+
+case("empty-segment-with-the-chains-of-the-next", "5 pointer slots", no_empty_chain())
+
+
+def cut(model):
+    drop(model, "self")
+    model["reasons"]["cellZ"] = "cellNotZero"
+    model["places"] = [*PLACES[:4], (*PLACES[4][:2], AT["cellZ"] + 4, True), PLACES[5]]
+
+
+case("cell-that-its-section-cuts", "6.1 eight bytes in one data place",
+     [header("__DATA", "__data", "size", AT["cellZ"] + 4 - PLACES[4][1])], cut)
+
+
+def vast(model):
+    model["places"] = [*PLACES[:5], (*PLACES[5][:2], PLACES[5][1] + (0xE << 60), True)]
+
+
+case("section-of-more-than-2^63-bytes", "7 unclaimedBytes",
+     [[segment(DATA, "__LINKEDIT") + 24, struct.pack("<Q", 0x1000).hex()],
+      [segment(DATA, "__DATA") + 32, struct.pack("<Q", 0xF << 60).hex()],
+      header("__DATA", "__bss", "size", 0xE << 60)], vast)
 
 
 def constant_is_writable(model):
