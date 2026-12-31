@@ -30,9 +30,9 @@ struct SMResolver {
     /// Parameters of each depth that a generic extension starts; nil when all are one depth.
     var extensionGroups: [UInt64: [Int]?] = [:]
 
-    init(image: SMImage) {
+    init(image: SMImage, pointerVersion: Int = 1) {
         self.image = image
-        pointers = SMPointers(image)
+        pointers = SMPointers(image, version: pointerVersion)
     }
 
     /// The target of an indirectable pointer field. `bits` is what the caller has taken out of the offset.

@@ -39,8 +39,8 @@ struct SMReading {
     var seenProtocols = Set<UInt64>()
     var seenConformances = Set<UInt64>()
 
-    init(_ image: SMImage) {
-        resolver = SMResolver(image: image)
+    init(_ image: SMImage, pointerVersion: Int = 1) {
+        resolver = SMResolver(image: image, pointerVersion: pointerVersion)
         let digest = SHA256.hash(data: image.bytes).map { String(format: "%02x", $0) }.joined()
         let pointers = resolver.pointers
         result = .init(image: .init(
@@ -49,7 +49,8 @@ struct SMReading {
             platform: image.platform, minimumOS: image.minimumOS, sdk: image.sdk, swiftABI: image.swiftABI,
             swiftLanguage: image.swiftLanguage,
             pointers: .init(encoding: pointers.encoding, formats: pointers.formats,
-                            importsFormat: pointers.importsFormat, importCount: pointers.importCount)))
+                            importsFormat: pointers.importsFormat, importCount: pointers.importCount,
+                            declined: pointers.declined)))
     }
 
     var image: SMImage { resolver.image }

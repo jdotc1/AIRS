@@ -107,6 +107,19 @@ final class SwiftStaticDataTests: XCTestCase {
         }
     }
 
+    /// The case format does not state `image`: its `pointers` for opcodes, for neither command and for
+    /// opcodes that are refused.
+    func testImagePointers() throws {
+        func pointers(_ edits: String) throws -> NSDictionary {
+            let list = try JSONDecoder().decode([SwiftTables.Edit].self, from: Data(edits.utf8))
+            let found = try Self.object(Self.document(SwiftTables.changed(Self.image("synthetic-opcodes"), list)))
+            return try XCTUnwrap((found["image"] as? [String: Any])?["pointers"] as? NSDictionary)
+        }
+        XCTAssertEqual(try pointers("[]"), ["encoding": "opcodes"])
+        XCTAssertEqual(try pointers(#"[[1072, "7f000000"]]"#), ["encoding": "none", "declined": "noFixups"])
+        XCTAssertEqual(try pointers(#"[[1120, "22000000"]]"#), ["encoding": "opcodes", "declined": "fixupOpcodes"])
+    }
+
     private static func object(_ data: Data) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }

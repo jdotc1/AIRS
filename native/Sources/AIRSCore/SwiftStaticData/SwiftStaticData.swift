@@ -7,6 +7,7 @@ public struct SwiftStaticData: Equatable, Sendable {
     public static let schemaVersion = 1
     public static let model = "swift-static-data-v3"
     public static let flowModel = "swift-address-flow-v2"
+    public static let pointerModel = "swift-metadata-pointer-v2"
 
     /// What was read of the code; only `declined` when it was not read.
     public struct Code: Equatable, Sendable {
@@ -250,7 +251,7 @@ public struct SwiftStaticData: Equatable, Sendable {
         [("kind", .string(Self.kind)), ("schemaVersion", .integer(UInt64(Self.schemaVersion))),
          ("model", .string(Self.model)), ("flowModel", .string(Self.flowModel)),
          ("metadataModel", .string(SwiftMetadataDocument.model)),
-         ("pointerModel", .string(SwiftMetadataDocument.pointerModel)), ("image", image.json),
+         ("pointerModel", .string(Self.pointerModel)), ("image", image.json),
          ("code", code.json), ("captures", captures.json), ("elsewhere", elsewhere.json), ("counts", counts.json)]
     }
 

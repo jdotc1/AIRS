@@ -6,7 +6,7 @@ public struct SwiftStaticDataReader: Sendable {
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
     public func read(_ image: [UInt8]) throws -> SwiftStaticData {
-        var reading = SMReading(try SMImage(image))
+        var reading = SMReading(try SMImage(image), pointerVersion: 2)
         let metadata = try reading.document()
         let info = metadata.image
         let code = try SDCode.read(&reading.resolver)
@@ -72,7 +72,7 @@ private struct SDBuilding {
         result.code = .init(functions: code.functions, words: code.words, refused: code.refused, data: code.data,
                             lookupFunctions: code.lookupFunctions, declined: code.declined)
         for use in code.uses { try reach(use.address, use.by, from: use.from, register: use.register) }
-        for slot in try resolver.pointers.chained(&resolver.work) {
+        for slot in try resolver.pointers.slots(&resolver.work) {
             do {
                 if case .local(let target) = try resolver.resolve(slot) { try reach(target, .pointer, from: slot) }
             } catch is SMDeclined {}
@@ -453,9 +453,10 @@ private struct SDBuilding {
     private func reason(_ address: UInt64, overlapped: Bool, lookups: [SDCode.Lookup],
                         references: Set<UInt64>) -> String {
         if overlapped { return "overlap" }
-        guard let first = lookups.first else { return "notRecognized" }
+        let rest = resolver.pointers.declined == nil ? "notRecognized" : "pointersNotRead"
+        guard let first = lookups.first else { return rest }
         if !shapes.isZeroCell(address) { return "cellNotZero" }
         if lookups.contains(where: { $0.reference != first.reference }) { return "lookupsDisagree" }
-        return references.contains(first.reference) ? "notRecognized" : "lookupReference"
+        return references.contains(first.reference) ? rest : "lookupReference"
     }
 }

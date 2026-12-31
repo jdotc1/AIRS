@@ -5,10 +5,12 @@ public struct SwiftMetadataPointerInfo: Equatable, Sendable {
     public var formats: [Int]
     public var importsFormat: Int?
     public var importCount: Int?
+    /// Why no slot resolves; only pointer model version 2 states it.
+    public var declined: String?
 
-    init(encoding: String, formats: [Int], importsFormat: Int?, importCount: Int?) {
+    init(encoding: String, formats: [Int], importsFormat: Int?, importCount: Int?, declined: String? = nil) {
         self.encoding = encoding; self.formats = formats
-        self.importsFormat = importsFormat; self.importCount = importCount
+        self.importsFormat = importsFormat; self.importCount = importCount; self.declined = declined
     }
     init(_ o: SMObject) throws {
         encoding = try o.requiredTerm("encoding")
@@ -23,6 +25,7 @@ public struct SwiftMetadataPointerInfo: Equatable, Sendable {
         b.put("encoding", .string(encoding))
         b.list("formats", formats) { .integer(UInt64(max(0, $0))) }
         b.number("importsFormat", importsFormat); b.number("importCount", importCount)
+        b.text("declined", declined)
         return b.json
     }
 }

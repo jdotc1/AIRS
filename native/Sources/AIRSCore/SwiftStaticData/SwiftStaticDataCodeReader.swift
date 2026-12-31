@@ -182,6 +182,11 @@ struct SDCodeReader {
     private func stubSlot(_ at: Int, _ address: UInt64, _ stride: Int) -> UInt64? {
         let first = image.u32(file: at), second = image.u32(file: at + 4), third = image.u32(file: at + 8)
         let a = first & 31
+        // `NOP`, `LDR X16` of a literal, `BR X16`.
+        if stride == 12, first == 0xd503_201f {
+            guard second & 0xff00_001f == 0x5800_0010, third == 0xd61f_0200 else { return nil }
+            return address &+ 4 &+ UInt64(bitPattern: Int64(Int32(bitPattern: second << 8) >> 13) * 4)
+        }
         guard first & 0x9f00_0000 == 0x9000_0000, a != 31,
               let page = ARM64Effect.decode(first, at: address)?.value else { return nil }
         if stride == 12 {
