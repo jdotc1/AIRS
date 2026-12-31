@@ -902,8 +902,17 @@ struct SCFlow {
         var stack: Int64?
         if case .stack(let value) = terms[base.term] { stack = value }
 
-        if stack != nil, writes && effect.offset == nil || effect.step == nil && Self.writesBase(word) {
-            state.low = State.below
+        // A store with a register offset, and a base changed by a register: the address can lie in the frame by
+        // either of the two registers.
+        let byRegister = writes && effect.offset == nil, changes = effect.step == nil && Self.writesBase(word)
+        if byRegister || changes {
+            var moved = stack != nil
+            let index = Int(word >> 16 & 31)
+            if index != 31, changes || word & 0x3b20_0c00 == 0x3820_0800,
+               case .stack = terms[state.registers[index].term] {
+                moved = true
+            }
+            if moved { state.low = State.below }
         }
 
         if case .block = terms[base.term] {
@@ -979,7 +988,9 @@ struct SCFlow {
             case 2: return word >> 29 & 1 != 0 && !noResult ? bit(5, true) : 0  // ADDS, SUBS
             case 3: return bit(5, true)  // ADDG, SUBG: a result of 31 is SP
             case 4: return noResult && word >> 29 & 3 == 3 ? 0 : bit(5)  // logical, 31 is SP but for ANDS
-            case 6: return noResult ? 0 : bit(5)
+            case 5:  // MOVK keeps the other parts of Xd, and all below them unless it writes the high 16 bits.
+                return !noResult && word >> 29 & 3 == 3 && word >> 21 & 3 != 3 ? bit(0) : 0
+            case 6: return noResult ? 0 : bit(5) | (word >> 29 & 3 == 1 ? bit(0) : 0)  // BFM keeps a part of Xd
             case 7: return noResult ? 0 : bit(5) | bit(16)
             default: return 0
             }
