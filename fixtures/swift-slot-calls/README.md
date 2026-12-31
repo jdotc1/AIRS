@@ -239,7 +239,7 @@ the form of a value witness call; they are scored by themselves, never as proven
 ## Hand-made cases
 
     python3 -B cases.py
-    python3 -B cases.py --digests
+    python3 -B expected.py --only cases
 
 `cases.py` writes the synthetic images `synthetic-calls` and
 `synthetic-calls-arm64e`, with `cases_v2.py` also `synthetic-flow`,
@@ -251,10 +251,10 @@ uses in a callee that is walked through, the mangled name helper and witness
 jumps, with `cases_v6.py` also `synthetic-functions` and `synthetic-functions-arm64e`, for calls of function
 values, async returns and direct async calls, the check of the return address, values of an earlier run and
 landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contexts-arm64e`, for closed sets that
-state their context by what their targets read, and `cases.json`. Each of the 541 cases changes bytes of one of
+state their context by what their targets read, and `cases.json`. Each of the <!--cases-->580<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each image and case, and for 1296 copies of the images with a few bytes
-changed. A second reader must give the same.
+for each of the <!--images-->69<!--/--> images and each case, and for <!--copies-->1560<!--/--> copies of the images with a few bytes
+changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.
 
 ## Closures images
 
