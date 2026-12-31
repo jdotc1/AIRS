@@ -298,6 +298,7 @@ A function `f` is **internal** when the image shows every way into it, so that a
 1. No declaration of F has `function` `f`, no pointer slot resolves to `f` or to a record of `f`, and no code gives the address of `f` or of a record of it (condition 3 of a receiver, without its first part).
 2. There is an export trie that is not declined, with no name at `f`. `f` is not at `imageBase` plus the entry offset of an `LC_MAIN` (`0x80000028`, u64 at 8), and there is no `LC_UNIXTHREAD` (`0x5`) and no `LC_ROUTINES_64` (`0x1A`).
 3. No signed 32-bit word outside the code words leads to `f`, from its own address or from `imageBase`: each word at a multiple of 4 in each section that holds no code, and each at any address in a section named `__swift5_typeref`, as far as it is mapped.
+   The sections `__unwind_info` and `__eh_frame` of `__TEXT` are left out: they say where functions start and end for the unwinder, which calls none of these starts, and the linker gives them to every image.
 4. D's `pointers` are not declined, and no fixup chain has a format or a start that M §4.1 declines; the pointer slots of this section are those that D reads, as in §3.
 5. At least one `B`, `BL` or conditional branch in a code word leads to `f`, and each of them is in a function without another entry (§3). These are its **calls**.
 
@@ -456,7 +457,7 @@ Limits are those of M §3.1, an item being an element of any list.
   pointers at run time, or code injected into the process.
 - A jump through a table that is neither proven by D nor an open switch leaves its function without a `proven` row. Of an open switch the possible cases can be more than the real ones; a compiler that gives
   a table by an address before it, or puts another object that the image refers to inside it, is not covered.
-- What callers pass covers the ways into a function that §5.2 lists. A function that is entered by an address that the program computes in another way, or that
+- What callers pass covers the ways into a function that §5.2 lists. A program that takes the start of a function from its own unwind sections and calls it is not covered. A function that is entered by an address that the program computes in another way, or that
   hand-written code runs into from the function before it, is not covered.
 - That no computed jump looks like a pointer jump rests on what compilers write: code that stores a sum of an address and a number and loads it again is not found.
 - An own metadata rests on the ABI of the value witness table and the checks of §5.1, not on a proof of every caller.
