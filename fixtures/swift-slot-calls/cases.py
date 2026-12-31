@@ -803,13 +803,20 @@ OWN_METADATA_HELD_BACK = (0x100000808, 0x100000830, 0x100000844, 0x100000858, 0x
 ARGUMENT_SITES = (0x100000960, 0x100000970, 0x10000097c, 0x10000098c, 0x10000099c, 0x1000009ac)
 
 
-# §5.4: `refusal` in the rows of the cases that are older than it: {case: {address: keys}}. The cases of version 12
-# state it beside the row.
+# §5.4: `refusal` in the rows of the cases that are older than it: {case: {address: keys}}, and in those of
+# the image before a case changes it: {image: {address: keys}}. The cases of version 12 state it beside the row.
 REFUSALS = json.loads((HERE / "case_refusals.json").read_text())
 
 
 def said(image, rows):
-    """The rows with what §5.3 says at those sites and at the value witness sites of `synthetic-passed`."""
+    """The rows with what §5.3 says at those sites and at the value witness sites of `synthetic-passed`, and with the
+    `refusal` that a row of the image has."""
+    rows = dict(rows)
+    for address, keys in REFUSALS.get(image, {}).items():
+        row = rows.get(int(address, 16))
+        if row and "refusal" not in row and (row.get("reason") in ("untracked", "noTable")
+                                             or row["state"] == "function" and row.get("closed") is False):
+            rows[int(address, 16)] = {**row, "refusal": dict(keys)}
     if image != "synthetic-values":
         rows = dict(rows)
         for address in (0x100000d84, 0x100000d8c, 0x100000d90, 0x100000eb4, 0x100000ec0):

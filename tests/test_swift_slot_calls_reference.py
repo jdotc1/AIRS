@@ -72,6 +72,29 @@ class FixtureTests(unittest.TestCase):
                     self.assertEqual('jumpTable' in call, call['state'] == 'jumpTable')
                     self.assertEqual('openReason' in call, call.get('closed') is False)
 
+    def test_every_refusal_agrees_with_its_row(self):
+        """§5.4: which rows have `refusal`, and that it says nothing else than `openReason`."""
+        keys = {'targetUnknown': set(), 'noRule': set(), 'noSibling': {'at'}, 'contextNotSet': {'at'},
+                'notInternal': {'condition', 'at'}}
+        for name in IMAGES:
+            for call in read(name)['calls']:
+                with self.subTest(name, address=call['address']):
+                    said = call.get('refusal')
+                    refused = call.get('reason') in ('untracked', 'noTable')
+                    unclosed = call['state'] == 'function' and call.get('closed') is False
+                    self.assertEqual(said is not None, refused or unclosed)
+                    if said is None:
+                        continue
+                    by = said['by']
+                    self.assertLessEqual(set(said) - {'by'}, keys.get(by, {'at'}))
+                    self.assertEqual('condition' in said, by == 'notInternal')
+                    self.assertTrue(by != 'noSibling' or 'at' in said)
+                    self.assertFalse('at' in said and said.get('condition') in (2, 4))
+                    if unclosed and by != 'contextNotSet':
+                        self.assertEqual(by, call['openReason'])
+                        place = said.get('condition') if by == 'notInternal' else said.get('at')
+                        self.assertEqual(place, call.get('openDetail'))
+
     def test_lines_hold_the_document(self):
         for name in COMPILED:
             with self.subTest(name):

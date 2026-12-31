@@ -1,4 +1,10 @@
 {
+"synthetic-contexts-arm64e": {"0x1000005c4": {"by": "notInternal", "condition": 5}},
+"synthetic-contexts": {"0x1000005c4": {"by": "notInternal", "condition": 5}},
+"synthetic-flow": {"0x1000003d8": {"at": "0x1000003d4", "by": "noSibling"}},
+"synthetic-functions-arm64e": {"0x100000544": {"by": "notInternal", "condition": 5}},
+"synthetic-functions": {"0x100000544": {"by": "notInternal", "condition": 5}},
+"synthetic-opcode-calls": {"0x100000400": {"at": "0x1000003fc", "by": "noSibling"}},
 "authenticated-blr-is-a-call": {"0x1000009c4": {"by": "targetUnknown"}},
 "authenticated-br-ends-its-block": {"0x1000009c4": {"by": "targetUnknown"}},
 "retaa-is-a-return": {"0x1000009c4": {"by": "targetUnknown"}},
