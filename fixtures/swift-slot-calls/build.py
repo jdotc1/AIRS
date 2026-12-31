@@ -149,6 +149,11 @@ IMAGES += tuple(
 )
 # Function values that are received and called. No pass is turned off: each closure comes from a function that
 # makes it, which leaves closure specialization nothing to specialize.
+# Value witness calls behind a short function that the flow goes through and that saves registers.
+IMAGES += tuple(
+    Image(f"kept-{suffix}", "Kept.swift", "Kept", options, target)
+    for suffix, options, target in (("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET), ("arm64e", OPTIMIZED, ARM64E))
+)
 IMAGES += tuple(
     Image(f"passing-{suffix}", "Passing.swift", "Passing", options, target)
     for suffix, options, target in (("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET), ("arm64e", OPTIMIZED, ARM64E))

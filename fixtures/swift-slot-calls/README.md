@@ -367,3 +367,15 @@ context register, call a method of an object that they captured, and give the re
 follows. `Journal.post` puts another object in the register for a call, gives the register back and jumps to a
 method that reads it. A function calls a method of a class and then a C function pointer twice, with that object still in the
 register: those two calls are `unstated`.
+
+## Kept images
+
+`sources/Kept.swift`, images `kept-{o,osize,arm64e}`, truth as for the origins images. A generic function moves SP by
+a run-time amount and keeps a type in a callee-saved register. It then calls a short function that the flow goes
+through (at most 16 words, no branch, one `BL`), which saves that register itself, and uses the register as the type
+of a value witness call. The type is passed there, so a reader that says it is not has lost the saved value.
+
+- `keepOne` and `keepTwo` save one pair, `keepFour` two. `keepFour` is 16 words, 17 with `PACIBSP`: in the arm64e
+  image the flow takes its summary instead, and the calls behind it are the control.
+- `keepThree` saves two pairs and is 15 words with `PACIBSP`, so `behindThree` shows the shape on arm64e too.
+- `twoTypes` and `threeTypes` keep the types in further registers, and some of their tables.
