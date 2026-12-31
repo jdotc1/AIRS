@@ -357,11 +357,14 @@ def writes_flags(word):
 
 
 def computes(word):
-    """§3, addresses that move: the sources of a 64-bit word that computes another value, else nothing."""
+    """§3, addresses that move: the sources of a 64-bit word that computes another value, else nothing.
+    The register that it writes is one of them when the word keeps a part of it."""
     if not word >> 31:
         return ()
     if word >> 26 & 7 == 4:  # with an immediate
         form, flags = word >> 23 & 7, word >> 29 & 3
+        if form == 5 and flags == 3 and word >> 21 & 3 != 3 and word & 31 != 31:  # MOVK below bit 48
+            return (word & 31,)
         if form in (0, 1, 5) or form == 2 and not flags & 1:  # ADR, MOVZ and their like, ADD, SUB
             return ()
         zero = form in (6, 7) or form == 2 or form == 4 and flags == 3  # 31 is not SP as the result
@@ -370,6 +373,8 @@ def computes(word):
         sources = [word >> 5 & 31] if form in (2, 3) or word >> 5 & 31 != 31 else []
         if form == 7 and word >> 16 & 31 != 31:  # EXTR
             sources.append(word >> 16 & 31)
+        if form == 6 and flags == 1:  # BFM and its aliases
+            sources.append(word & 31)
         return sources
     if word & 31 == 31 and word >> 21 & 0xFF != 0x59:
         return ()
@@ -582,8 +587,15 @@ class Flow(D.Flow):
 
         if what == D.MEMORY:
             base = regs.get(effect.rn) if effect.rn is not None else None
-            if base is not None and base[0] == 's' and (
-                    effect.offset is None and effect.kind != 'load' or number and effect.step is None):
+            word = self.words[(place - self.base) // 4]
+            index = take(word >> 16 & 31)
+
+            def framed(term):
+                return term is not None and term[0] == 's'
+
+            registered = word & 0x3B200C00 == 0x38200800  # the offset is a register
+            if (effect.kind != 'load' and effect.offset is None and (framed(base) or registered and framed(index))
+                    or number and effect.step is None and (framed(base) or framed(index))):
                 state.low = BELOW
             self.memory(state, effect, writes, number, place, facts)
         elif what == BLOCK:
