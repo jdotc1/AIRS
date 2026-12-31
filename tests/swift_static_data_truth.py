@@ -88,7 +88,7 @@ def wanted(truth: dict) -> dict[int, dict]:
         # The symbols are those of the data: what lies before them is a table in the code.
         # A string literal has no symbol of the data, so the truth says its section.
         section = entry.get("section") or (symbols[index][1] if index >= 0 else "__TEXT,__text")
-        found[address] = {"kind": kind, "end": address + entry["size"], "section": section,
+        found[address] = {"kind": kind, "end": address + entry["size"] + (kind == "stringLiteral"), "section": section,
                           "references": {offset: target for offset, target, *_ in entry["references"]},
                           "details": {offset: more[0] for offset, _, *more in entry["references"] if more},
                           # `size` of a truth record is its length; a type layout states a size of its own.
