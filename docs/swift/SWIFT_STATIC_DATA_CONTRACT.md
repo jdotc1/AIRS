@@ -150,8 +150,8 @@ base register that the same instruction loads and changes.
 | load of one 8-byte general register at offset 0 of `entry(r)` | `word(r)` |
 | load of 8-byte general registers at `stack(d)` plus an offset | the values of those slots |
 | load of one 8-byte general register at `page` or `address` plus a constant offset, when that is a pointer slot `s` that resolves to a symbol (M §4) | `bound(s, 0)` |
-| `LDR` of a `W` register with an unsigned, pre- or post-indexed offset, `page` or `address` base | `size` of the sum |
-| `LDP` of `W` registers, the same bases | `size` of the sum, and of the sum plus 4 for the second register |
+| `LDR` of a `W` register with an unsigned, pre- or post-indexed offset, `page` or `address` base | `size` of the address loaded from: the base itself when post-indexed |
+| `LDP` of `W` registers, the same bases and forms | `size` of the address loaded from, and of that plus 4 for the second register |
 | `PACDA Xd, Xn` with `address(v)` in `Xd` | `signed(v)` |
 | base register changed by a constant, 0 included | of `page` or `address`: `address` of the sum; of `stack`: `stack` of the sum; otherwise, and for a change by a register, unknown |
 
@@ -304,7 +304,9 @@ the `CSEL` is in the same block and is a 64-bit `CMP Xm, #n`, unshifted. The com
    is not written in the block before that move;
 7. the whole index is checked: the `CMP` is a 64-bit one; or it is a 32-bit one, and the load takes `Wm` with `UXTW`, or the move of
    point 6 is one of `W` registers, or the last write of `Ri` before the `CMP` in its block is an `LDRB`, `LDRH` or `LDR` of a `W` register or a
-   data-processing word with bit 31 clear that is no `ADR`: all of these clear the high half.
+   data-processing word (bits 28 to 25 are 1000, 1001, 0101 or 1101) with bit 31 clear that is no `ADR`: all of these clear the high half. The
+   loads are those with an unsigned, register, pre- or post-indexed offset, and the literal `LDR`. Other words that do so, such as `LDUR` or
+   `LDRSB` of a `W` register, are not looked for.
 
 It then has `n` + 1 entries after a `B.HI` and `n` after a `B.HS`, if its end is confirmed (§5.12). A `BR` whose place is reached by two walks
 (§4.3) is looked at in its own function only.
@@ -713,7 +715,7 @@ starts and where the next thing starts. A table in the code is tried only when `
 uses it, or when every use of it is clamped. Its number of entries is then
 
 - when `t` is a start: the bytes from `t` to the end of that range (§3.1), divided by 4. The `width` must be 4, and when a use is clamped,
-  the clamp must give the same number. A check need not: it can be wider. The table has `bounded`;
+  the clamp must give the same number. A check need not: it can be wider. A use with neither is allowed here. The table has `bounded`;
 - otherwise that of the clamp, and the table must lie inside the function that uses it.
 
 It is proven when, too, all its uses have the same `width`, `signed`, `shift` and `anchor` and belong to one function, the second and third rule and the rule about addresses inside
@@ -722,7 +724,8 @@ row, and its start counts in `elsewhere.code`, as any use of an address in the c
 instructions, in a block or a function that no path enters.
 
 When a table is not proven, the reason is `tableExtent` if a use is neither clamped nor checked, or an address inside it is
-reached, or its end is not confirmed, and `tableUse` otherwise. A table that is not proven has no references and reaches nothing.
+reached, or its end is not confirmed, and `tableUse` otherwise. A table without entries has no last entry, so its end is not confirmed. When
+uses with a clamp or a check disagree, no end is looked at, and the reason is `tableUse`; so it is for a table outside `__TEXT`. A table that is not proven has no references and reaches nothing.
 
 A table in a data place with neither a clamp nor a check has a start and no end that the image states: a switch over all cases of an enumeration has none.
 Each entry, also one that is 0, is a reference `case`. The code addresses that it leads to are reached. Each entry looked at is a unit of
