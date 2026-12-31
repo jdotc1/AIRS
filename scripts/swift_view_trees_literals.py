@@ -58,6 +58,8 @@ def restored_registers(flow, number) -> set:
     written, stored, loaded, framed = set(), set(), set(), False
     for index in range(flow.starts[number], flow.ends[number]):
         word, effect = flow.words[index], flow.ops[index][1]
+        if flow.ops[index][0] == D.REFUSED:  # it could write any of them, or the frame
+            return set()
         framed = framed or bool(effect and effect.writes_sp)
         pair = word & 0xFC000000 == 0xA8000000  # STP, LDP of two X registers
         single = word & 0xFFC00000 in (0xF9000000, 0xF9400000) or word & 0xFFA00000 == 0xF8000000
@@ -80,6 +82,8 @@ def lost_registers(flow, target) -> set:
         seen.add(number)
         lost.update(flow.summary(number)[0])
         ops = flow.ops[flow.starts[number]:flow.ends[number]]
+        if any(op[0] == D.REFUSED for op in ops):
+            lost.update(range(19, 29))
         if not ops or ops[-1][0] != D.B or any(op[0] in (D.B, D.COND, D.BR, D.RET, D.TRAP) for op in ops[:-1]):
             break
         target = ops[-1][3]

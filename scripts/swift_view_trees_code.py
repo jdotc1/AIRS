@@ -133,7 +133,9 @@ class Code:
                     break
                 op = flow.ops[(at - flow.base) // 4]
                 rd, rm = word & 31, word >> 16 & 31
-                if word & 0xFFE0FFE0 == 0xAA0003E0:  # MOV between registers
+                if op[0] == D.REFUSED:  # its effect is not known: no register is as it was
+                    held = dict.fromkeys(range(32))
+                elif word & 0xFFE0FFE0 == 0xAA0003E0:  # MOV between registers
                     held[rd] = held.get(rm, rm) if rm != 31 else None
                 else:
                     for register in op[2]:
@@ -143,9 +145,9 @@ class Code:
     def stores(self, chain: list) -> bool:
         """§8.8: whether a word of the chain writes memory: then what a box holds is not known."""
         flow = self.flow
-        effects = (flow.ops[(at - flow.base) // 4][1] for start, call in chain
-                   for at, _ in self.words(start) if at < call)
-        return any(effect and effect.kind in ('store', 'update') for effect in effects)
+        ops = (flow.ops[(at - flow.base) // 4] for start, call in chain
+               for at, _ in self.words(start) if at < call)
+        return any(op[0] == D.REFUSED or op[1] and op[1].kind in ('store', 'update') for op in ops)
 
     def only_tails(self) -> set:
         """§8.8: the initializer calls of tail blocks that nothing names but recorded places."""
@@ -209,7 +211,7 @@ class Code:
         index = (place - start) // 4
         for first in range(index - 1, -1, -1):
             at, op = ops[first]
-            if at + 4 in targets or op[0] in D.BRANCHES and op[0] not in (D.BL, D.BLR):
+            if at + 4 in targets or op[0] == D.REFUSED or op[0] in D.BRANCHES and op[0] not in (D.BL, D.BLR):
                 return None
             if op[0] == D.BL and symbol_name(flow.symbol_of(op[3])) == KEY:
                 break

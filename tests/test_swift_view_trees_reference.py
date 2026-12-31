@@ -464,6 +464,21 @@ class VersionTwoTests(unittest.TestCase):
                 self.assertNotEqual(wrong, [])
 
 
+class UnknownWordTests(unittest.TestCase):
+    def test_no_key_is_followed_across_a_word_of_unknown_effect(self):
+        data = (FIXTURES / "images" / "stored-o.macho").read_bytes()
+
+        def tied(image):
+            return [row["value"] for row in V.read_image(bytes(image))["rows"]
+                    if row["kind"] == "literal" and "call:0x10000114c" in row["evidence"]]
+
+        self.assertEqual(tied(data), ["Uses first"])
+        for word in (0xF820058A, 0x69002D8A, 0xD50B742C):  # LDRAA, STGP, DC ZVA
+            made = bytearray(data)
+            made[0x1128:0x112C] = word.to_bytes(4, "little")  # over the retain between the two calls
+            self.assertEqual(tied(made), [], hex(word))
+
+
 class ViewTreeReaderTests(unittest.TestCase):
     def test_the_model_is_the_registered_one(self):
         registry = json.loads((ROOT / "registry" / "models.json").read_text())
