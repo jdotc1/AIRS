@@ -23,6 +23,8 @@ struct SwiftViewTreeSources {
         case frame(Int64)
         case constant(UInt64)
         case sum(Int, Int)
+        /// What the word at `site` adds: a loaded offset to a base, which is no part of the value.
+        case indexed(site: UInt64, offset: Int)
         case offset(Int, Int64)
         case load(site: UInt64, address: Int, at: Int64, width: Int, ldrsw: Bool)
         /// x0 of the call at `site`: the metadata of the type of `descriptor`.
@@ -43,7 +45,7 @@ struct SwiftViewTreeSources {
             var children: [Int] = []
             switch kind {
             case .sum(let a, let b): children = [a, b]
-            case .offset(let base, _), .load(_, let base, _, _, _): children = [base]
+            case .offset(let base, _), .load(_, let base, _, _, _), .indexed(_, let base): children = [base]
             default: break
             }
             for child in children {
@@ -63,6 +65,7 @@ struct SwiftViewTreeSources {
             switch kinds[value] {
             case .sum(let a, let b): stems(a, from: site) || stems(b, from: site)
             case .offset(let base, _): stems(base, from: site)
+            case .indexed(_, let offset): stems(offset, from: site)
             case .load(let at, let base, _, _, _): at == site || stems(base, from: site)
             case .metadata(let at, _), .result(let at), .opaque(let at, _): at == site
             default: false
@@ -135,14 +138,11 @@ struct SwiftViewTreeSources {
               case .load(_, let second, let next, 8, _) = values.kinds[context],
               second == address, next == at &+ 8 else { return .unknown("notALoad") }
         // P = B + o: the offset that is added last.
-        guard at == 0, case .sum(let a, let b) = values.kinds[address] else {
+        guard at == 0, case .indexed(_, let added) = values.kinds[address],
+              case .load(let offsetSite, let metadata, let k, 4, true) = values.kinds[added] else {
             return .unknown("offsetNotFromMetadata")
         }
-        // With two loaded words, neither is known to be the offset.
-        let loaded: [(site: UInt64, base: Int, k: Int64)] = [a, b].compactMap {
-            if case .load(let site, let base, let k, 4, true) = values.kinds[$0] { (site, base, k) } else { nil }
-        }
-        guard loaded.count == 1, let offset = loaded.first else { return .unknown("offsetNotFromMetadata") }
+        let offset = (site: offsetSite, base: metadata, k: k)
         guard case .metadata(let call, let descriptor) = values.kinds[offset.base] else {
             return .unknown("metadataNotProven")
         }
@@ -330,7 +330,13 @@ struct SwiftViewTreeSources {
         }
     }
 
-    private mutating func sum(_ a: Int, _ b: Int) -> Int {
+    /// The sum that the word at `site` makes. With one loaded word among the two it is that offset added there;
+    /// with two or none it is the sum.
+    private mutating func sum(_ a: Int, _ b: Int, at site: UInt64) -> Int {
+        let loaded = [a, b].filter {
+            if case .load(_, _, _, 4, true) = values.kinds[$0] { true } else { false }
+        }
+        if loaded.count == 1 { return values.number(.indexed(site: site, offset: loaded[0])) }
         if a == 1 || b == 1 { return 1 }
         if case .constant(let value) = values.kinds[b] { return adding(a, Int64(bitPattern: value)) }
         if case .constant(let value) = values.kinds[a] { return adding(b, Int64(bitPattern: value)) }
@@ -370,9 +376,9 @@ struct SwiftViewTreeSources {
             var result: Int?
             if effect.operation == .add && rm != 31 {
                 if effect.kind == .addShifted {
-                    if word >> 10 & 63 == 0 && rn != 31 { result = sum(state.registers[rn], state.registers[rm]) }
+                    if word >> 10 & 63 == 0 && rn != 31 { result = sum(state.registers[rn], state.registers[rm], at: site) }
                 } else if word >> 10 & 7 == 0, let index = extended(state.registers[rm], word >> 13 & 7) {
-                    result = sum(state.registers[rn], index)
+                    result = sum(state.registers[rn], index, at: site)
                 }
             }
             computed(effect, word, result, at: site, &state)
@@ -411,7 +417,7 @@ struct SwiftViewTreeSources {
             // A register offset.
             let rm = Int(word >> 16 & 31)
             if word >> 12 & 1 == 0 && rm != 31, let index = extended(state.registers[rm], word >> 13 & 7) {
-                address = sum(state.registers[rn], index)
+                address = sum(state.registers[rn], index, at: site)
                 offset = 0
             }
         }
@@ -525,7 +531,7 @@ struct SwiftViewTreeSources {
             }
         }
         // A call that the flow goes through leaves what its own words leave, each call inside at its own address.
-        if case .result = result, let target, depth < 4, let body = short(target) {
+        if let target, depth < 4, let body = short(target) {
             for (position, instruction) in body.instructions.enumerated() {
                 try resolver.work.add(values: 1 + state.cells.count)
                 let kind = instruction.effect?.kind
@@ -536,6 +542,8 @@ struct SwiftViewTreeSources {
                     step(instruction, at: body.address(position), &state)
                 }
             }
+            // An accessor that the flow goes through still gives the metadata.
+            if case .metadata = result { state.registers[0] = values.number(result) }
             return
         } else {
             forgetAboveLow(&state)

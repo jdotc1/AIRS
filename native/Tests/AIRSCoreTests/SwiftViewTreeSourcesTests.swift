@@ -100,6 +100,11 @@ final class SwiftViewTreeSourcesTests: XCTestCase {
         // Another field on one path: cbz x1, the second load; the first load; b over it.
         XCTAssertEqual(try proven([0xb400_0061, ldrsw(8, 19, 16), 0x1400_0002, ldrsw(8, 19, 28), add(8, 26, 8), pair]),
                        "unlikeOnPaths")
+        // Two bases into one addition: the same property. Two additions: not the same address.
+        XCTAssertEqual(try proven([0xb400_0061, mov(9, 26), 0x1400_0002, mov(9, 25), ldrsw(8, 19, 16), add(8, 9, 8), pair]),
+                       "T.f0")
+        XCTAssertEqual(try proven([ldrsw(8, 19, 16), 0xb400_0061, add(9, 26, 8), 0x1400_0002, add(9, 26, 8),
+                                   0xa940_1524]), "unlikeOnPaths")
         // Metadata of another type on one path, and of a type whose field is no function.
         XCTAssertEqual(try outcome([0xb400_0061, bl(0x1004, 0x2000), 0x1400_0002, bl(0x100c, 0x3000),
                                     ldrsw(8, 0, 16), add(8, 26, 8), pair, 0x9400_1000, ret]), "unlikeOnPaths")
