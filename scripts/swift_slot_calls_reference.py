@@ -1631,7 +1631,11 @@ class Reader:
         return [identity] if exact else sorted(self.families.get(identity, {identity}))
 
     def generic(self, address):
-        return 'generic' in self.s.types.get(address, {}).get('traits', ())
+        # Of a struct or enum that comes from C the runtime keeps one metadata record for all images that carry one,
+        # so its table need not be the one in use either.
+        known = self.s.types.get(address, {})
+        traits = known.get('traits', ())
+        return 'generic' in traits or known.get('kind') != 'class' and 'foreignInitialization' in traits
 
     def candidates(self, table, identity, exact, stated, offset):
         """(slots, whether a candidate table is made at run time, whether a table is unknown)."""

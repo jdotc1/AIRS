@@ -16,6 +16,7 @@ The images are built in `BUILD/comparison-fixtures/slot-calls`.
 | `Values.swift` | value witness calls of unspecialized generic code: copy, destroy, assign, take, enum tags |
 | `Functions.swift` | closures, function values and C function pointers, which go through no slot |
 | `Callers.swift` | the case of an app, linked as an executable (`callers-*`, one of them for macOS 11 with rebase and bind opcodes): internal functions whose callers pass tables, types, class objects and metatypes, handing on and recursion, ways in other than a direct call, existentials, async and throwing functions, merged functions, a switch over all cases |
+| `CallersFromC.swift` | linked as an executable, too (`callers-c-*`), with structs from C through the module map in `sources/Plain`: what callers pass is known, but the runtime may use the metadata record of another image, so these sets are open |
 
 Every image is a dynamic library whose entry points are public and
 `@inline(never)`, so the optimizer cannot know the arguments. All images are
@@ -129,7 +130,9 @@ rows through no slot, the gaps and the jump table branches.
 | `callers-osize` | `-Osize`, executable | 2 | 6 | 6 | 8 | 0 | 0 | 4 | 18 | 1 |
 | `callers-arm64e` | `-O, arm64e`, executable | 18 | 22 | 13 | 40 | 0 | 0 | 7 | 6 | 1 |
 | `callers-macos11` | `-O`, executable, macOS 11 | 18 | 22 | 13 | 40 | 0 | 0 | 7 | 27 | 1 |
-| all | | 222 | 189 | 284 | 223 | 4 | 20 | 167 | 87 | 24 |
+| `callers-c-onone` | `-Onone`, executable | 0 | 0 | 6 | 2 | 0 | 0 | 0 | 0 | 0 |
+| `callers-c-o` | `-O`, executable | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| all | | 222 | 189 | 292 | 225 | 4 | 20 | 167 | 87 | 24 |
 
 ## Scores
 
@@ -151,14 +154,14 @@ the form of a value witness call; they are scored by themselves, never as proven
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
 | onone | protocolWitness | 19 | 0 | 24 | 0 | 18 | 0 | 0 |
-| onone | valueWitness | 57 | 0 | 16 | 0 | 0 | 0 | 0 |
+| onone | valueWitness | 63 | 0 | 16 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | onone | indicated | 27 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 12 | 0 | 29 | 0 | 11 | 0 | 0 |
 | o | protocolWitness | 15 | 0 | 24 | 0 | 14 | 0 | 0 |
 | o | valueWitness | 44 | 0 | 18 | 0 | 0 | 0 | 0 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| o | indicated | 21 | 0 | 0 | 0 | 0 | 0 | 0 |
+| o | indicated | 23 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
 | osize | protocolWitness | 4 | 0 | 14 | 0 | 3 | 0 | 0 |
 | osize | valueWitness | 7 | 0 | 12 | 0 | 0 | 0 | 0 |
@@ -184,5 +187,5 @@ the form of a value witness call; they are scored by themselves, never as proven
 `cases_v3.py` also `synthetic-passed`, for what callers pass, open switches and
 indicated calls, and `cases.json`. Each of the 288 cases changes bytes of one of them and states the
 rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each image and case, and for 744 copies of the images with a few bytes
+for each image and case, and for 792 copies of the images with a few bytes
 changed. A second reader must give the same.

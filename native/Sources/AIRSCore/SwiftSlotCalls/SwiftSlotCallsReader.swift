@@ -318,7 +318,12 @@ struct SCBuilding {
     private mutating func index() throws {
         for type in slots.types { types[type.address] = type }
         for type in metadata.types {
-            if type.traits.contains("generic") { generic.insert(type.address) }
+            // Of a type that comes from C the runtime keeps one metadata record for all images that carry one,
+            // so its tables need not be the ones in use either.
+            if type.traits.contains("generic")
+                || type.kind != "class" && type.traits.contains("foreignInitialization") {
+                generic.insert(type.address)
+            }
             if let accessor = type.accessor { accessorOfType[type.address] = accessor }
             guard type.kind == "struct" || type.kind == "enum", let context = type.generic,
                   !type.declined.contains(where: { $0.hasPrefix("generic:") }),
