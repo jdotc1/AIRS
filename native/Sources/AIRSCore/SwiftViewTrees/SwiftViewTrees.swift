@@ -28,6 +28,9 @@ public struct SwiftViewTrees: Sendable {
         public var captures: Captures?
         /// The string of a `literal` row.
         public var value: String?
+        /// What the action of a row without a function is read from, or why that is not known (§8.9).
+        var source: SwiftViewTreeSources.Source?
+        var sourceUnknown: String?
     }
 
     public enum Captures: Sendable {
@@ -78,6 +81,13 @@ public struct SwiftViewTrees: Sendable {
             b.address("function", row.function); b.address("forwarder", row.forwarder)
             b.address("branchesTo", row.branchesTo); b.address("box", row.box)
             if let captures = row.captures { b.put("captures", captures.json) }
+            if let source = row.source {
+                var s = SMBuilder()
+                s.text("type", source.type); s.address("descriptor", source.descriptor); s.text("field", source.field)
+                s.put("optional", .bool(source.optional))
+                b.put("source", s.json)
+            }
+            b.text("sourceUnknown", row.sourceUnknown)
             rowValues.append(b.json)
         }
         var declinedValues: [SMJSON] = []

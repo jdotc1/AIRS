@@ -8,6 +8,8 @@ public struct SwiftViewTreesReader: Sendable {
     var rowLimit = SwiftViewTreesReader.rowLimit
     /// In tests, the work that is left for §8 of the budget it otherwise shares with the metadata.
     var codeWork: Int?
+    /// §8.9 and §8.10 are not in the model yet: off, but in tests.
+    var version2 = false
     public init() {}
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
@@ -20,7 +22,8 @@ public struct SwiftViewTreesReader: Sendable {
             read.resolver.work = SMWork()
             try read.resolver.work.add((1 << 30) - codeWork)
         }
-        try SwiftViewTreeCode.append(to: &result, &read.resolver, rowLimit: rowLimit)
+        try SwiftViewTreeCode.append(to: &result, &read.resolver, rowLimit: rowLimit,
+                                     sources: version2 ? read.metadata : nil)
         return result
     }
 }

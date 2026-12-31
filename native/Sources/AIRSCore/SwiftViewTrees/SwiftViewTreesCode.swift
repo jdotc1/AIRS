@@ -53,11 +53,12 @@ struct SwiftViewTreeCode {
     private let image: SMImage
 
     /// All the rows of §8, or none of them and one declined entry, whatever stops the reading but a cancellation.
-    static func append(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, rowLimit: Int) throws {
+    static func append(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, rowLimit: Int,
+                       sources: SwiftMetadataDocument? = nil) throws {
         let mark = result.rows.count
         let reason: String
         do {
-            return try rows(to: &result, &resolver, rowLimit)
+            return try rows(to: &result, &resolver, rowLimit, sources)
         } catch is TooManyRows {
             reason = "rowLimit"
         } catch let refusal as SwiftMetadataRefusal {
@@ -69,7 +70,8 @@ struct SwiftViewTreeCode {
         result.declined.append(.init(record: nil, descriptor: nil, reason: "code:" + reason))
     }
 
-    private static func rows(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, _ rowLimit: Int) throws {
+    private static func rows(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, _ rowLimit: Int,
+                             _ metadata: SwiftMetadataDocument?) throws {
         let roots = result.rows.indices.filter { result.rows[$0].parent == nil && result.rows[$0].address != nil }
         if roots.isEmpty { return }
         var reader = try SDCodeReader(&resolver)
@@ -103,6 +105,8 @@ struct SwiftViewTreeCode {
             return found
         }
 
+        var sources = metadata.map { SwiftViewTreeSources(program: program, types: $0.types) }
+        sources?.stubs = reader.stubSymbols
         var stated: [Stated] = []
         var excluded = Set<UInt64>()
         for site in flow.watched.keys.sorted() {
@@ -119,6 +123,15 @@ struct SwiftViewTreeCode {
                 }
             } else {
                 row.captures = .unknown
+            }
+            // §8.9: not for a row of an initializer that the table does not list.
+            if let entry = initializers[symbol], row.function == nil,
+               let outcome = try sources?.source(function: call.function, site: site,
+                                                 registers: (entry.function, entry.context), &resolver) {
+                switch outcome {
+                case .source(let found): row.source = found
+                case .unknown(let reason): row.sourceUnknown = reason
+                }
             }
             // §8.1: only what an action row states is not searched; the code of a scene's content is.
             if row.kind == "action" {
@@ -152,6 +165,7 @@ struct SwiftViewTreeCode {
                 row.evidence = ["call:0x" + String(entry.site, radix: 16), "symbol:" + entry.symbol,
                                 "function:0x" + String(entry.caller, radix: 16)]
                 if times[entry.caller, default: 0] > 1 { row.evidence.append("sharedFunction") }
+                row.evidence += entry.row.source?.evidence ?? []
                 try add(row, &result, rowLimit)
                 let id = result.rows.count - 1
                 // Which node or scene it belongs to is not stated.
