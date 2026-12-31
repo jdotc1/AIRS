@@ -3,7 +3,7 @@
 A SwiftUI `body` returns `some View`, and the image records which type that is, spelled out, also
 after `strip`. This reader turns those types into rows. A row states that a type stands at a place in
 the static type of a `body`: under which node, in which role and in which order. It never states what
-is on the screen: not whether a branch runs, how often a list repeats, what an initializer or a
+is on the screen: not which case of a choice is shown, how often a list repeats, what an initializer or a
 modifier was given, or that nothing else is there. Whatever the type does not say is a row of kind
 `unknown`. Nothing is run, nothing is taken from a symbol of the image's own functions, and nothing is
 inferred from names of values or from counting.
@@ -26,13 +26,16 @@ gives the number of rows of each kind; `unknown` rows are counted by role, as `u
 `id` (the row's position in `rows`) and `kind`; for every row but a root, `parent` (an `id`), `role`
 and `order` (from 0 among the rows of one parent and role). Keys without a value are absent.
 
+A row is identified by its root's `descriptor` and the path of roles and orders from that root. An
+`address` is a fact of a row and never its key: one function can serve several places.
+
 | `kind` | States | Other keys |
 | --- | --- | --- |
 | `app` | the `body` of a type that conforms to `App`; a root | `type`, `descriptor`, `address`, `evidence` |
 | `body` | the `body` of a type that conforms to `View` or `Scene`; a root | the same |
 | `scene` | `WindowGroup`, `Window` or `Settings` | `type`, `evidence` |
 | `view` | a type at a place of the tree | `type`, `descriptor`, `substitutions`, `evidence` |
-| `if` | a `_ConditionalContent` or an `Optional`: what may be shown | `type`, `evidence`; children in `then` and `else` |
+| `choice` | one of several types may be shown: the builder's branches | `type`, `mayBeEmpty`, `evidence`; children in `case` |
 | `foreach` | a `ForEach`: its content, any number of times | `type`, `evidence` |
 | `modifier` | the second argument of a `ModifiedContent` around the parent | `type`, `descriptor`, `evidence` |
 | `unknown` | something that may stand there and is not stated | `reason` |
@@ -45,7 +48,7 @@ and `order` (from 0 among the rows of one parent and role). Keys without a value
 - `substitutions` are the types given to the generic parameters of an own view, in order.
 - `evidence` is `bodyType:<address of the associated type record>` and, for a root with an `address`,
   `witness:<address>`.
-- Roles: `body` (under a root), `content`, `label`, `icon`, `then`, `else`, `modifier`, `generic`
+- Roles: `body` (under a root), `content`, `label`, `icon`, `case`, `modifier`, `generic`
   (the type is given to an own view's generic parameter; whether its `body` shows it is not stated).
 
 Reserved for the next step of this model, without new keys: rows of kind `literal` (`value`,
@@ -59,14 +62,28 @@ descriptor address and record address. An own view used in several places is sev
 one `descriptor`; its body is listed once, under its own root. A conforming type of another kind of
 protocol (a `ViewModifier`) has no root.
 
+A root has no content but an `unknown` edge when its `Body` is `Never` (`noBody`: a representable, a
+primitive), when it is SwiftUI's `_ShapeView` (`shape`), or when one descriptor has several `Body`
+records for the same protocol (`severalRecords`). Where several types conform to `App`, each is a root
+with an `unknown` edge `entryPoint`: which one starts is not stated.
+
 ## 4. From a type to rows
 
 - A tuple (`TupleContent`, `TupleView`, `_TupleScene`) makes no row: its elements stand at its place.
   Where a modifier is applied to a tuple, the tuple is a `view` row and its elements are its content.
 - `ModifiedContent<V, M>` makes the rows of `V` and then one `modifier` row under `V`'s row. The
-  innermost modifier has `order` 0.
-- `_ConditionalContent<A, B>` is an `if` row with `A` in `then` and `B` in `else`; `Optional<A>` has
-  `then` only. A `switch` is nested `if` rows.
+  innermost modifier has `order` 0. Where `M` is itself a `ModifiedContent<M1, M2>`, it is the rows of
+  `M1` and then of `M2`, never one row.
+- The opaque result of a method of SwiftUI's `View` (`.sheet`, `.toolbar`, `.navigationTitle`) has its
+  receiver as argument 0: that makes the rows at this place, then one `modifier` row. Its other
+  arguments are not read (`content`, `opaqueArguments`).
+- Any other type that is not a named type, an opaque reference that stays in the text among them, is an
+  `unknown` row at its place with its `type` (`opaqueType`), never a view of that name.
+- `_ConditionalContent<A, B>` is a `choice`. A `_ConditionalContent` or `Optional` that stands directly
+  in another is part of the same row; its children, role `case`, are the leaves from left to right.
+  `Optional` among these levels sets `mayBeEmpty` to true. A tuple or a modifier between two of them
+  starts a new choice; a tuple in a case is a `view` row, as under a modifier. Nested `if`, `else if`
+  chains and `switch` are not told apart, and the row is not a statement of the source.
 - `ForEach<Data, ID, C>` is a `foreach` row with `C` as content.
 - Every other type is a `scene` row for the three scene types of §2, else a `view` row.
 - A generic parameter of the body's own type (`A`) is a `view` row under that name.
@@ -95,11 +112,13 @@ They are written by this rule, not when something is noticed.
 | every `view` and `scene` | `arguments`, `modifiers` | `notInType` |
 | every `scene` | `closure` | `notProven` |
 | every `modifier` | `arguments` | `notInType` |
-| every `if` | `condition` | `notInType` |
+| every `choice` | `condition` | `notInType` |
+| the `modifier` of an opaque result | `content` | `opaqueArguments` |
+| a root (§3) | `content`, `entryPoint` | `noBody`, `shape`, `severalRecords`, `severalApps` |
 | every `foreach` | `count` | `notInType` |
 | `AnyView` | `content` | `typeErased` |
 | a type outside §5 that is not own | `content` | `unlistedType` |
-| an own view with no body here | `content` | `noBody` |
+| an own type whose body lists no content here | `content` | `noBody` |
 | an own type whose name several types of the image have | `content` | `sharedName` |
 
 `modifiers` stands for the modifiers that keep a view's type, such as most of those of `Text` and

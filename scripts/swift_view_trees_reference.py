@@ -7,6 +7,7 @@ sections. Inspected bytes are data: nothing is loaded or executed.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 
 import swift_function_map_reference as F
@@ -17,6 +18,8 @@ ROW_LIMIT = 100_000
 TYPE_DEPTH_LIMIT = 64
 TYPE_TEXT_LIMIT = 4096
 MODULES = ('SwiftUI', 'SwiftUICore')
+GENERIC_PARAMETER = re.compile(r'[A-Z][0-9]*')
+VIEW_METHOD = '<<opaque return type of $s7SwiftUI4ViewPAAE'
 # §3 Bodies: the protocols whose `Body` is read, and the requirement that is their `body`.
 BODIES = {'App': '$s7SwiftUI3AppP4body4BodyQzvgTq',
           'View': '$s7SwiftUI4ViewP4body4BodyQzvgTq',
@@ -78,6 +81,20 @@ def parts_of(node) -> tuple[str | None, str | None, tuple]:
     return module, name, tuple(node.args or ())
 
 
+def branches(node) -> bool:
+    module, name, args = parts_of(node)
+    return (module in MODULES and name == '_ConditionalContent' and len(args) == 2) or (
+        module == 'Swift' and name == 'Optional' and len(args) == 1)
+
+
+def says_nothing(node) -> str | None:
+    """The reason why a `Body` type lists no content."""
+    module, name, _ = parts_of(node)
+    if (module, name) == ('Swift', 'Never'):
+        return 'noBody'
+    return 'shape' if module in MODULES and name == '_ShapeView' else None
+
+
 def elements(node) -> list:
     return [part for part in node.parts if not isinstance(part, str)]
 
@@ -124,16 +141,20 @@ class Walk:
         ui = module in MODULES
         if ui and name == 'ModifiedContent' and len(args) == 2:
             target = self.node(args[0], parent, role, depth + 1, evidence)
-            modifier = self.add('modifier', target, 'modifier', type=shown(args[1]),
-                                descriptor=self.descriptor(args[1]), evidence=evidence)
-            self.unknown(modifier, 'arguments')
+            for applied in self.modifiers(args[1], depth + 1):
+                modifier = self.add('modifier', target, 'modifier', type=shown(applied),
+                                    descriptor=self.descriptor(applied), evidence=evidence)
+                self.unknown(modifier, 'arguments')
             return target
-        if (ui and name == '_ConditionalContent' and len(args) == 2) or (
-                module == 'Swift' and name == 'Optional' and len(args) == 1):
-            row = self.add('if', parent, role, type=shown(node), evidence=evidence)
+        if name is None and not GENERIC_PARAMETER.fullmatch(shown(node)):
+            return self.opaque(node, parent, role, depth, evidence)
+        if branches(node):
+            cases, empty = self.cases(node, depth)
+            row = self.add('choice', parent, role, type=shown(node), mayBeEmpty=empty or None,
+                           evidence=evidence)
             self.unknown(row, 'condition')
-            for argument, side in zip(args, ('then', 'else')):
-                self.content(argument, row, side, depth + 1, evidence)
+            for case in cases:
+                self.node(case, row, 'case', depth + 1, evidence)
             return row
         if ui and name == 'ForEach' and len(args) == 3:
             row = self.add('foreach', parent, role, type=shown(node), evidence=evidence)
@@ -169,6 +190,41 @@ class Walk:
         elif not (ui and name in LEAVES):
             self.unknown(row, 'content', 'unlistedType')
         return row
+
+    def cases(self, node, depth: int) -> tuple[list, bool]:
+        """The types of a choice from left to right, and whether an `Optional` is among its levels."""
+        if depth > TYPE_DEPTH_LIMIT:
+            raise TooLarge('typeDepth')
+        if not branches(node):
+            return [node], False
+        module, _, args = parts_of(node)
+        cases, empty = [], module == 'Swift'
+        for argument in args:
+            below, also = self.cases(argument, depth + 1)
+            cases += below
+            empty = empty or also
+        return cases, empty
+
+    def opaque(self, node, parent: int, role: str, depth: int, evidence: list) -> int:
+        """A method of SwiftUI's `View` keeps its receiver as argument 0; nothing else is read."""
+        parts = elements(node)
+        if parts and shown(node).startswith(VIEW_METHOD) and len(parts) > 1:
+            target = self.node(parts[1], parent, role, depth + 1, evidence)
+            modifier = self.add('modifier', target, 'modifier', type=shown(parts[0]), evidence=evidence)
+            self.unknown(modifier, 'arguments')
+            self.unknown(modifier, 'content', 'opaqueArguments')
+            return target
+        return self.add('unknown', parent, role, type=shown(node), reason='opaqueType',
+                        evidence=evidence)
+
+    def modifiers(self, node, depth: int) -> list:
+        """A modifier that is itself a `ModifiedContent` is its two, in the order they apply."""
+        if depth > TYPE_DEPTH_LIMIT:
+            raise TooLarge('typeDepth')
+        module, name, args = parts_of(node)
+        if module in MODULES and name == 'ModifiedContent' and len(args) == 2:
+            return self.modifiers(args[0], depth + 1) + self.modifiers(args[1], depth + 1)
+        return [node]
 
     def descriptor(self, node) -> str | None:
         module, name, _ = parts_of(node)
@@ -215,7 +271,12 @@ def read_image(data: bytes) -> dict:
         bodies.append((short != 'App', int(descriptor or '0', 16), int(record['address'], 16),
                        short, protocol, descriptor, record, node))
     bodies.sort(key=lambda body: body[:3])
-    own_bodies = {body[6]['conforming'].get('text', '').partition('<')[0] for body in bodies}
+    seen: dict[tuple, int] = {}
+    for body in bodies:
+        seen[body[5], body[4]] = seen.get((body[5], body[4]), 0) + 1
+    own_bodies = {body[6]['conforming'].get('text', '').partition('<')[0] for body in bodies
+                  if body[7] is not None and says_nothing(body[7]) is None
+                  and seen[body[5], body[4]] == 1}
 
     walk = Walk(own, own_bodies)
     declined = []
@@ -232,12 +293,21 @@ def read_image(data: bytes) -> dict:
             root = walk.add('app' if short == 'App' else 'body', None, type=shown_text(record),
                             descriptor=descriptor, address=witness,
                             evidence=evidence + (['witness:' + witness] if witness else []))
-            walk.content(node, root, 'body', 0, evidence)
+            if seen[descriptor, protocol] != 1:
+                walk.unknown(root, 'content', 'severalRecords')
+            elif says_nothing(node):
+                walk.unknown(root, 'content', says_nothing(node))
+            else:
+                walk.content(node, root, 'body', 0, evidence)
         except TooLarge as error:
             del walk.rows[mark:]
             walk.orders = orders
             declined.append({k: v for k, v in (('descriptor', descriptor), ('record', record['address']),
                                                ('reason', error.reason)) if v})
+    apps = [row['id'] for row in walk.rows if row['kind'] == 'app']
+    if len(apps) > 1:
+        for app in apps:
+            walk.unknown(app, 'entryPoint', 'severalApps')
     counts: dict[str, int] = {}
     for row in walk.rows:
         key = 'unknown:' + row['role'] if row['kind'] == 'unknown' else row['kind']

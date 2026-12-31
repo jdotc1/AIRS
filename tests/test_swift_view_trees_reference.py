@@ -28,6 +28,18 @@ def base(text: str) -> str:
     return text.partition("<")[0].rpartition(".")[2]
 
 
+def branches(node: dict) -> list[list[dict]]:
+    """The leaves of nested conditions, from left to right; an absent `else` is an empty case."""
+    lists = [node["then"], node["else"]] if node["kind"] == "if" else node["cases"]
+    found = []
+    for case in lists:
+        if len(case) == 1 and case[0]["kind"] in ("if", "switch"):
+            found.extend(branches(case[0]))
+        else:
+            found.append(case)
+    return found
+
+
 class Compared:
     def __init__(self, document: dict):
         self.children: dict[int, list[dict]] = {}
@@ -58,14 +70,21 @@ class Compared:
     def node(self, row: dict, node: dict, where: str) -> None:
         kind = node["kind"]
         if kind in ("if", "switch"):
-            if row["kind"] != "if":
+            if row["kind"] != "choice":
                 self.wrong.append(f"{where}: {row['kind']} {row['type']} stands for a condition")
                 return
-            if kind == "if":
-                self.sequence(self.under(row, "then"), node["then"], where + "/then")
-                self.sequence(self.under(row, "else"), node["else"], where + "/else")
-            else:  # nested `if` rows; their leaves are the cases
-                self.sequence(self.leaves(row), [n for case in node["cases"] for n in case], where)
+            cases = branches(node)
+            if any(not case for case in cases) != row.get("mayBeEmpty", False):
+                self.wrong.append(f"{where}: mayBeEmpty")
+            cases = [case for case in cases if case]
+            stated = self.under(row, "case")
+            if len(stated) != len(cases):
+                self.wrong.append(f"{where}: {len(stated)} cases for {len(cases)}")
+            for i, (case, expected) in enumerate(zip(stated, cases)):
+                if base(case["type"]) in ("TupleContent", "TupleView"):
+                    self.sequence(self.under(case, "content"), expected, f"{where}/case{i}")
+                else:
+                    self.sequence([case], expected, f"{where}/case{i}")
             return
         name = node["name"]
         matches = (row["kind"] == "foreach" if name == "ForEach" else
@@ -90,12 +109,6 @@ class Compared:
             self.implied += len(inner)
         elif kind != "call":
             self.sequence(inner, children, where)
-
-    def leaves(self, row: dict) -> list[dict]:
-        found = []
-        for child in self.under(row, "then", "else"):
-            found.extend(self.leaves(child) if child["kind"] == "if" else [child])
-        return found
 
 
 def compare(name: str) -> Compared:
@@ -141,7 +154,7 @@ class ViewTreeReaderTests(unittest.TestCase):
             document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
             edges = {(r["parent"], r["role"]) for r in document["rows"] if r["kind"] == "unknown"}
             need = {"view": ("arguments", "modifiers"), "scene": ("arguments", "modifiers", "closure"),
-                    "modifier": ("arguments",), "if": ("condition",), "foreach": ("count",)}
+                    "modifier": ("arguments",), "choice": ("condition",), "foreach": ("count",)}
             for row in document["rows"]:
                 for role in need.get(row["kind"], ()):
                     self.assertIn((row["id"], role), edges, (name, row))
