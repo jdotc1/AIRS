@@ -6,7 +6,7 @@ capture, the metadata of the boxes that hold it, the shapes of existential types
 conformances, the objects that the compiler lays out itself, the layouts of types, the tables of jumps and the pointers to async functions. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v6`, flow model
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v7`, flow model
   `swift-address-flow-v5`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
@@ -15,6 +15,7 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   Version 4 adds static arrays and objects (§5.10) and type layouts (§5.11), and to the flow what they need.
   Version 5 adds the tables of jumps (§5.12) and async function pointers (§5.13), and to the flow table branches
   (§4.6) and what tells an async function pointer (§4.5).
+  Version 7 adds the slots through which code reaches Objective-C selectors, classes and protocols (§5.16); the flow stays.
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -62,6 +63,10 @@ it. The **names** are the first section `__swift5_typeref` of `__TEXT` and the *
 The **strings** are the first section `__cstring` of `__TEXT`, when its type (the low byte of its flags) is 2, zero-terminated strings, and
 the whole of it is mapped. They are no data place: an address in them is tried only as a `stringLiteral` (§5.15), and only when it has one of
 the uses named there. Any other reached address in them, inside a proven literal or not, counts in `elsewhere.other`, and no range of them is unclaimed.
+
+The **reference places** are the sections named `__objc_selrefs`, `__objc_classrefs`, `__objc_superrefs`, `__objc_protorefs` and `__got` of any segment but `__TEXT`, each under
+the conditions of a data place, after the data places. They are no data places: a reached address in them is tried only by §5.16, and no range of them is unclaimed. A reached address in `__got`
+that is no proven record counts in `elsewhere.other`; in the other four it is an `unknown` record.
 
 Eight bytes are **zero** when they are mapped (M §2) and all zero, or lie in one section, inside one
 segment's memory range and wholly past its file-backed part. They are not zero when the image states a
@@ -329,7 +334,7 @@ It then has `n` + 1 entries after a `B.HI` and `n` after a `B.HS`, if its end is
 
 ## 5. Records
 
-A record, except a `stringLiteral` (§5.15), is tried only at an address in a data place that is reached: used by code (§4.5), the target
+A record, except a `stringLiteral` (§5.15), is tried only at an address in a data place or a reference place that is reached: used by code (§4.5), the target
 of a pointer slot of the image (M §4.2; every slot of every chain and every fixup of the opcodes is tried), given by the
 walk of §5.2, named by a metadata section (§5.3), given by F as an `asyncRecord` (§5.13), or named by a reference of a recognized record. A
 `boxMetadata` is tried at 16 bytes before each such address, too. That alone does not make its start a
@@ -337,7 +342,7 @@ reached address: nothing else is tried there, and it has no unknown row.
 Records are recognized until no more addresses are reached.
 
 "A name" is a mangled name that starts in the names and scans without failure (M §5) to at least one
-byte, with its zero byte in the names. Every record lies inside one data place, a `stringLiteral` inside the strings, and, unless a rule says
+byte, with its zero byte in the names. Every record lies inside one data place, a `stringLiteral` inside the strings, those of §5.16 inside one reference place, and, unless a rule says
 otherwise, is mapped. "A tagged name" is a direct reference whose value, taken as a signed word, has bit
 0 set and which leads to a name once that bit is cleared. "A code reference" is a direct reference to a
 code address.
@@ -364,6 +369,7 @@ code address.
 | `jumpTable` | §5.12 | a data place of `__TEXT`, or the code |
 | `asyncFunctionPointer` | 8 | `__TEXT,__const` |
 | `stringLiteral` | §5.15 | the strings |
+| `selectorReference`, `classReference`, `protocolReference` | 8 | a reference place |
 | `typeName` | the name and its zero byte | the names |
 | `metadataSource` | the string and its zero byte | the names |
 
@@ -793,12 +799,31 @@ is part of the record and lies in the strings. All of this holds:
 
 A `stringLiteral`, proven or unknown, lists only the uses of its own start, all of them. The count word that code puts together beside an object word is not looked at. Text that holds a zero byte never stands in the strings.
 
+### 5.16 Objective-C references
+
+At a multiple of 8 in a reference place, tried only there, and nothing else is: 8 bytes that are one pointer slot of the image, which M does not decline and which has no authentication. No other
+slot starts less than 8 bytes from its start.
+
+| Kind | Section | The slot |
+| --- | --- | --- |
+| `selectorReference` | `__objc_selrefs` | resolves to an address `a` in the first section `__objc_methname` of `__TEXT`, whose type is 2 (as for the strings) and which is mapped |
+| `classReference` | `__objc_classrefs`, `__got` | binds a symbol that begins, as M writes it, with `OBJC_CLASS_$_` and goes on, with the addend 0; or, not in `__got`, resolves to a listed class |
+| `classReference` | `__objc_superrefs` | one of the two; or binds one that begins with `OBJC_METACLASS_$_` and goes on, with the addend 0 |
+| `protocolReference` | `__objc_protorefs` | resolves to a listed protocol |
+
+The bytes from `a` to the first zero byte are the **selector**: at least one byte, well-formed UTF-8, with the zero byte in the section, and `a` is the start of the section or the byte before it is zero.
+A **listed class** is an address to which a pointer slot at a multiple of 8 from the start of a section `__objc_classlist` or `__objc_nlclslist` outside `__TEXT` resolves, a **listed protocol** one for a section
+`__objc_protolist`. The slots of the lists are read whether something reaches them or not. What a class or a protocol holds is not looked at.
+
+A class of the image itself is most often used by its own address and not through a slot; that is no use of a record here. The stubs of `objc_msgSend` lie outside the code (§2), so what
+only they use is not reached.
+
 ## 6. Rows
 
 ### 6.1 Records
 
 One record for each proven record, at its start, and one with the state `unknown` for each reached
-address in a data place that no proven record covers, and for each address at which a `stringLiteral` is tried and not proven. Ordered by address.
+address in a data place that no proven record covers, for each address at which a `stringLiteral` is tried and not proven, and for each reached address in a reference place other than `__got` that no proven record covers. Ordered by address.
 
 `uses` lists every way in which the record or an address in it is reached, each once, ordered by
 `offset`, `by`, `from` and `register`:
@@ -824,7 +849,7 @@ allocate with it when it has none; of a `conformanceDescriptor`, the word of `__
 complete `staticArrayHeader`, its two pointer slots; of the other objects of §5.10, the calls that initialize
 them and, but for a `staticObjectHeader`, the `typeNameReference`; of a `typeLayout`, the calls that use it; of a `jumpTable`, its table branches;
 of an `asyncFunctionPointer`, the calls that use it and the words of F; of a `stringLiteral`, the places of its uses as
-`largeString`, `literalCall` and `literalSlot`;
+`largeString`, `literalCall` and `literalSlot`; of the kinds of §5.16, the slot of the list for a listed class or protocol, the lowest one, and otherwise none;
 of any other, the records and the words of metadata sections that refer to it.
 
 `reason` of an unknown record is the first that applies:
@@ -874,8 +899,9 @@ that is allowed has no row.
 | `element` | `staticArray` | what the slot resolves to |
 | `case` | `jumpTable` | code |
 | `function` | `asyncFunctionPointer` | code |
+| `selector`, `class`, `protocol` | `selectorReference`, `classReference`, `protocolReference` | the text, the class or its symbol, the protocol; `targetKind` is `data` |
 
-References of a `boxMetadata`, a `keyPathArgumentWitnesses` and the objects of §5.10 are pointer slots: 8 bytes
+References of a `boxMetadata`, a `keyPathArgumentWitnesses`, the objects of §5.10 and the kinds of §5.16 are pointer slots: 8 bytes
 wide, with the form `bind` when the slot resolves to a symbol and `absolute` otherwise. Those of a
 `jumpTable` are as wide as its entries, with the form `scaled`. Every other
 one is 4 bytes wide and relative to its own address, with the form `relative`.
@@ -948,7 +974,7 @@ counts     proven! unknown! references! unclaimed! unclaimedBytes!
 record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings
            addressPoint firstCapture components flags signatures parameters requirements traits packs witnesses
            instantiation count stride element size extraInhabitants anchor shift signed clamped bounded contextSize
-           ascii name text
+           ascii name text selector
 use        by! from! register offset
 component  offset! kind! header!
 signature  parameters! requirements! keyArguments!
@@ -991,6 +1017,7 @@ start      address! kind!
 | `traits`, `packs`, `witnesses`, `instantiation` | of a `conformanceDescriptor`, §5.9 |
 | `name` | of a `typeName`: the typeRef of M §8, with its `declined` when the program fails |
 | `text` | of a `metadataSource`: the string |
+| `selector` | of a `selectorReference`: the selector |
 | `form` | `relative`, `absolute`, `bind` or `scaled` |
 
 Limits are those of M §3.1, where an item is an element of any list in the document.
