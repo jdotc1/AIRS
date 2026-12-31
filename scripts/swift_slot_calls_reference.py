@@ -39,7 +39,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v9'
+MODEL = 'swift-slot-calls-v10'
 FLOW_MODEL = 'swift-slot-flow-v7'
 
 # What §3 adds to D's instruction kinds.
@@ -1665,6 +1665,7 @@ class Reader:
         self.async_parts = {int(e['function'], 16) for key in ('asyncContinuations', 'asyncReturns')
                             for e in mapped.get(key, ()) if 'function' in e}
         self.destroyers: dict = {}  # box destroyer: the metadata words of its context
+        self.receiver_memo: dict = {}  # class: the offsets of its metadata that hold a type
         self.unfixed = None  # the symbols that a slot binds which can be written after load
         self.internal: dict = {}
         self.not_internal: dict = {}
@@ -2090,6 +2091,56 @@ class Reader:
         """§5.3: whether `t` is a metadata word of the context of a box destroyer."""
         return (t[0] == 'load' and t[1] == ('arg', 20) and mark_of(t) is None and mark_of(t[1]) is None
                 and t[2] in self.destroyers.get(function, ()))
+
+    # §5.3 The generic arguments of the class of self ---------------------------
+
+    def self_argument(self, t, function):
+        """§5.3: whether `t` is a generic argument read from the class metadata of the receiver object."""
+        if t[0] != 'load' or mark_of(t) is not None:
+            return False
+        c = t[1]
+        if isa_load(c) != ('arg', 20) or mark_of(c[1]) is not None or self.other_mark(c):
+            return False
+        found = self.receivers.get(function)
+        if not found or not found[1] or not self.class_of(('type', found[0])):
+            return False
+        words = self.receiver_memo.get(found[0])
+        if words is None:
+            words = self.receiver_memo[found[0]] = self.argument_words(found[0])
+        return t[2] in words
+
+    def argument_words(self, identity):
+        """§5.3: the offsets in the metadata of an object of class `identity` that hold a type."""
+        classes = {identity} | self.chains.get(identity, set())
+        if any(self.s.types.get(a, {}).get('kind') != 'class' or
+               {'resilientSuperclass', 'negativeImmediateMembers'} & set(self.s.types[a].get('traits', ()))
+               for a in classes):
+            return frozenset()
+        types, others = set(), set()
+        for address in classes:
+            context = self.s.types[address].get('generic')
+            if context is None:
+                continue
+            parameters, requirements = context.get('parameters', []), context.get('requirements', [])
+            self.m.work(1 + len(parameters) + len(requirements))
+            if (any(parameter['kind'] == 'pack' for parameter in parameters)
+                    or any('declined' in r and r['declined'] != 'objcProtocolReference'
+                           or 'declined' in r.get('protocol', {}) for r in requirements)
+                    or not self.image.mapped(address + 28, 8)):
+                continue
+            positive, immediate = struct.unpack('<2I', self.image.read(address + 28, 8))
+            if not 2 <= positive - immediate <= 1 << 20:
+                continue
+            offset = 8 * (positive - immediate)
+            for parameter in parameters:
+                if parameter.get('key'):
+                    (types if parameter['kind'] == 'type' else others).add(offset)
+                    offset += 8
+            for requirement in requirements:
+                if requirement.get('kind') == 'conformance' and requirement.get('key') and 'declined' not in requirement:
+                    others.add(offset)
+                    offset += 8
+        return frozenset(types - others)
 
     # §5.3 Imported metadata ----------------------------------------------------
 
@@ -2700,7 +2751,8 @@ class Reader:
             return [(found, None)]
 
         tag = term[0]
-        if self.imported_metadata(term) or self.captured(term, function):
+        if (self.imported_metadata(term) or self.captured(term, function)
+                or self.self_argument(term, function)):
             return value(a_type(None))
         if tag == 'a' and term[1] in self.witness_tables:
             return value(('tables', frozenset({term[1]})))
@@ -2985,7 +3037,7 @@ class Reader:
         however often they run."""
         if term[0] in ('arg', 'stackArg', 'metadata', 'word'):  # a word: its caller asks whether it is once
             return True
-        if self.imported_metadata(term) or self.captured(term, function):
+        if self.imported_metadata(term) or self.captured(term, function) or self.self_argument(term, function):
             return True
         if term[0] != 'load' or mark_of(term) is not None:
             return False
@@ -2996,7 +3048,7 @@ class Reader:
 
     def same_value(self, m, came, function, place):
         """§5.3: whether `m` is one value wherever the function has it."""
-        if self.imported_metadata(m) or self.captured(m, function):
+        if self.imported_metadata(m) or self.captured(m, function) or self.self_argument(m, function):
             return True
         if any(not self.once(p, function) for p in words_of(m)):
             return False
@@ -3164,6 +3216,8 @@ class Reader:
             return 'importedSymbol', sized
         if self.captured(m, function):
             return 'captureDescriptor', sized
+        if self.self_argument(m, function):
+            return 'selfArgument', sized
         # arm64e: the table in front of `m` is authenticated, or the call would not be looked at.
         return 'signedTable' if signed and once else None, sized
 
@@ -3198,7 +3252,7 @@ class Reader:
         held = regs.get(register)
         if held is None or mark_of(held) is not None or (held != m and not (
                 m[0] == 'load' and shape(held) == shape(m)
-                and (self.captured(m, function) or all(self.once(p, function) for p in words_of(m)))
+                and (self.captured(m, function) or self.self_argument(m, function) or all(self.once(p, function) for p in words_of(m)))
                 and self.stable(m, calls_of(came_type), function, place)
                 and self.stable(held, calls_of(came_type), function, place))):
             return None, 'typeNotPassed'
@@ -3236,8 +3290,8 @@ class Reader:
     def metadata_from(self, m, came):
         """§5.3: the one source of `m`: the root and the offsets of the loads from it to `m`."""
         offsets, root = [], m
-        while root[0] == 'load':
-            offsets.append(root[2])
+        while root[0] in ('load', 'isa'):  # `isa(u)` is the masked load of the word at u
+            offsets.append(root[2] if root[0] == 'load' else 0)
             root = root[1]
         offsets.reverse()
         symbol = self.imported_metadata(m)

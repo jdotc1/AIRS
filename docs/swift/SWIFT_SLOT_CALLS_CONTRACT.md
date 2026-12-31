@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v9`, flow `swift-slot-flow-v7`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v10`, flow `swift-slot-flow-v7`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -485,7 +485,7 @@ in the flow of the function that holds the branch and never in that of a walk th
 | `witness`, and a generic argument that is a witness table | `witness` |
 | `metadata(T)` of this image | `types({T, exact})` |
 | any other `metadata`, and a generic argument that is metadata | `types({other})` |
-| imported metadata (§5.3); a metadata word of the context in a box destroyer | `types({other})` |
+| imported metadata (§5.3); a metadata word of the context in a box destroyer; a generic argument of the receiver | `types({other})` |
 | `object(T)` | `objects({T, exact})` |
 | `arg(x20)` in a function that has a receiver of the class `K` | `objects({K})` for a receiver object, `types({K})` for a receiver type |
 | `arg(q)` that is the own metadata of a value witness | `types({T, exact})`, or `types({other})` without a `T` |
@@ -519,9 +519,10 @@ A row has the key `convention` when all of this holds at the site, in the state 
 | `stackSize` | the metadata in front of which a table stands whose size word the function uses as the size of a stack block (§3): the amount is `load(t, 64)`, plus 15 and with the low four bits cleared, and `t` is the table of (b). Only a value witness table has the size of a value there |
 | `importedSymbol` | imported metadata (below): the type that the name of an imported symbol states |
 | `captureDescriptor` | a metadata word of the context of a box destroyer (below) |
+| `selfArgument` | a generic argument read from the class metadata of the receiver object (below) |
 | `signedTable` | in an arm64e image, a term in front of which a table stands that the function authenticated as the basis `pointerAuth` says. Only the pointer in metadata to its value witness table is signed so, with its own address, and the program ends when a word in front of anything else is authenticated |
 
-For `typeParameter`, `stackSize` and `signedTable`, terms are the same when they are the same value: the same argument, in a register or on the stack; the same `word(p, i)`, or the same `load(t, o, p)` with the same `p`, of a load that is once; or loads with the same offsets from the same value out of metadata or a witness table, whose words do not change. What a call gave is the same value only when it is the result of the same one call, by its place: the call word itself, and for a call in a callee that is walked through also the `BL` in this function that begins the walk and each `BL` on the way, and an address only when it is the same address: two calls that give the term `metadata` can give two types, and so can two calls of one accessor. This holds for a word loaded from there as well. A term counts as metadata here only when the table above gives it an origin at this site other than `signedTable`, for `typeParameter` and `stackSize` with the uses below; that the function uses it as metadata on some path is not enough. Two loads of one place that is neither are two values, since a store between them can change it. A register whose term has itself a mark of a signature shows no use and holds no `m`; a mark of a term that it was loaded through does not matter. A `word`, or a `load` out of anything else than metadata or a witness table, of a load that is not once has none of these origins; imported metadata and the metadata words of a box destroyer are one value without that.
+For `typeParameter`, `stackSize` and `signedTable`, terms are the same when they are the same value: the same argument, in a register or on the stack; the same `word(p, i)`, or the same `load(t, o, p)` with the same `p`, of a load that is once; or loads with the same offsets from the same value out of metadata or a witness table, whose words do not change. What a call gave is the same value only when it is the result of the same one call, by its place: the call word itself, and for a call in a callee that is walked through also the `BL` in this function that begins the walk and each `BL` on the way, and an address only when it is the same address: two calls that give the term `metadata` can give two types, and so can two calls of one accessor. This holds for a word loaded from there as well. A term counts as metadata here only when the table above gives it an origin at this site other than `signedTable`, for `typeParameter` and `stackSize` with the uses below; that the function uses it as metadata on some path is not enough. Two loads of one place that is neither are two values, since a store between them can change it. A register whose term has itself a mark of a signature shows no use and holds no `m`; a mark of a term that it was loaded through does not matter. A `word`, or a `load` out of anything else than metadata or a witness table, of a load that is not once has none of these origins; imported metadata, the metadata words of a box destroyer and the generic arguments of a receiver are one value without that.
 
 **Imported metadata.** A *full record symbol* is `$sytN`, `$sypN`, `$syXlN`, or `$sB` followed by letters, digits
 and `_` and ending in `N`: it names the start of the full record, and the type stands 8 bytes behind it. An *address
@@ -557,6 +558,19 @@ receiver); no signed 32-bit word outside the code and the pointer slots leads to
 `f` is not the entry of the image, and the pointers are all read (conditions 2 and 4 of §5.2). In a box destroyer
 `load(arg(x20), d, p)` is metadata when `d` is a metadata word of **every** box record that names `f`. All such loads
 with one `d` are one value: a binding is written once, before the context is used.
+
+**The arguments of self.** A class `A` of the image with a generic context has *readable arguments* when none of its
+parameters is a pack, no requirement of its context is declined (an `objcProtocolReference` adds no word and stays
+readable), and the number `g` = 8 × (metadataPositiveSizeInWords − numImmediateMembers), the u32 at +28 and at +32 of
+its descriptor, is at least 16. The word `g + 8 i` of class metadata holds the `i`-th key parameter of `A`, and the key
+witness tables follow them. In a function with a receiver object of a class `K` (§5), `K` and the classes of the chain
+above `K` are *its classes*; `a` is an *argument word* when one of them with readable arguments has a key parameter of
+the kind `type` at `a` and none has another of its words there. No class of the image has an argument word when one of
+its classes is not a class of the image or has `resilientSuperclass` or `negativeImmediateMembers` among its traits.
+`load(c, a)` is metadata when `c` is `load(arg(x20), 0)` or `isa(arg(x20))`, with no mark but that of an isa, and `a` is
+an argument word. It is one value: the arguments of a class do not change. For `metadataFrom`, `isa` is a load at 0.
+A final method has no entry in a vtable, so a function has a receiver only as the vtable or override table of a class
+descriptor names it.
 
 **Uses.** The words that show `typeParameter` or `stackSize` are *uses* of `m`: the `BL` or `BLR` that takes the term as metadata, and the block word. A use on one path says nothing about a word that is something else on another. So one of these must hold in the graph of the function:
 
@@ -925,6 +939,8 @@ Limits are those of M §3.1, an item being an element of any list.
   Swift; no other image is read.
 - That a box destroyer is entered by the runtime alone, with the object of its own heap metadata in `x20`, and that a
   binding of a context is written once, rest on the Swift runtime and on what compilers write.
+- That the class of a receiver object is the receiver's class or a subclass of it that the compiler or the Swift runtime
+  made rests on the same; an object of a class that the Objective-C runtime made has no Swift part behind its isa.
 - That a store through an address other than `SP` and `x29` does not reach below the `SP` that a function has at its
   entry, so that the registers it saved there are the ones that it reloads (§3).
 - That a function which a walked function reaches by `BL`, `BLR` or `B` returns with `SP` as it was at the call and
