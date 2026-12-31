@@ -1,10 +1,12 @@
 /// §5.3: the convention of a value witness call.
 
 /// A term with the number of the source of the metadata or witness table that it is loaded from, 0 for none or
-/// for no one source. What two calls gave is one term and two values.
+/// for no one source. What two calls gave is one term and two values. `marked` is set when a self argument in the
+/// term stands on a mark that it may not have.
 private struct SCPlaced: Hashable {
     let term: Int32
     let source: Int32
+    let marked: Bool
 }
 
 /// One entry of `kept`: a value, by its place among `target`, `table` and `type`, and a load of it.
@@ -51,14 +53,16 @@ extension SCBuilding {
         let own = valueWitnesses[start]
         var values: [SCPlaced: String?] = [:]
         var proofs: [String: Bool] = [:]
-        /// `term` with the source of its root, which stands `lane` lanes down in `from` plus one for each load.
-        func placed(_ term: Int32, _ from: SIMD8<Int32>, _ lane: Int) -> SCPlaced {
-            var root = term, lane = lane
+        /// `term`, which stands `lane` lanes down in `value`, with the source of its root, one lane further for
+        /// each load.
+        func placed(_ term: Int32, _ value: SCValue, _ lane: Int) -> SCPlaced {
+            var root = term, lane = lane, marked = false
             while case .load(let base, _, _) = flow.terms[root] {
+                if isSelfArgument(root, start, flow), !hasPlainMarks(value, lane, flow) { marked = true }
                 root = base
                 lane += 1
             }
-            return SCPlaced(term: term, source: lane < 8 ? from[lane] : 0)
+            return SCPlaced(term: term, source: lane < 8 ? value.from[lane] : 0, marked: marked)
         }
         /// Whether the words of what the term points to do not change: metadata or a witness table.
         func holds(_ of: SCPlaced) throws -> Bool {
@@ -67,6 +71,7 @@ extension SCBuilding {
             case .address(let address): return tables.protocolWitness[address] != nil
             case .imported, .plus: if isImportedMetadata(of.term, flow) { return true }
             case .load where isBoxWord(of.term, start, flow): return true
+            case .load where !of.marked && isSelfArgument(of.term, start, flow): return true
             case .arg(let register):
                 if let own, own.register == register { return true }
                 if jump { break }
@@ -103,8 +108,10 @@ extension SCBuilding {
                 result = "r\(base) \(offset - 8)"
             case .load(_, let offset, _) where isBoxWord(of.term, start, flow):
                 result = "b\(offset)"
+            case .load(_, let offset, _) where !of.marked && isSelfArgument(of.term, start, flow):
+                result = "g\(offset)"
             case .load(let base, let offset, let at):
-                let below = SCPlaced(term: base, source: of.source)
+                let below = SCPlaced(term: base, source: of.source, marked: of.marked)
                 if let inner = try value(below), try holds(below) { result = "\(inner) \(offset)" }
                 else if uses.graph.isOnce(at) { result = "t\(of.term)" }
             default: break
@@ -118,7 +125,7 @@ extension SCBuilding {
             proofs[wanted] = false
             var positions: [Int] = [], behind: [Int] = []
             for use in uses.used where !isMarkedImport(use.value, flow) {
-                guard try value(placed(use.value.term, use.value.from, 0)) == wanted else { continue }
+                guard try value(placed(use.value.term, use.value, 0)) == wanted else { continue }
                 positions.append(use.position)
                 if use.behind { behind.append(use.position) }
             }
@@ -138,7 +145,7 @@ extension SCBuilding {
         func sizedType(_ table: SCValue) throws -> String? {
             guard let of = metadataBehind(table.term, &flow),
                   !(isImportedMetadata(of, flow) && table.marks[1] != 0) else { return nil }
-            return try value(placed(of, table.from, 1))
+            return try value(placed(of, table, 1))
         }
 
         var origin: String?
@@ -155,12 +162,12 @@ extension SCBuilding {
         // The table stands one lane down in the target, and the metadata, or the import under it, two. An
         // import with a mark is no imported metadata.
         let marked = isImportedMetadata(metadata, flow) && site.target.marks[2] != 0
-        let wanted = marked ? nil : try value(placed(metadata, site.target.from, 2))
+        let wanted = marked ? nil : try value(placed(metadata, site.target, 2))
         if let wanted, try proven(wanted) {
             for block in uses.sized where try sizedType(block.table) == wanted { sized = true }
             if origin == nil {
                 for use in uses.used where !isMarkedImport(use.value, flow) {
-                    guard try value(placed(use.value.term, use.value.from, 0)) == wanted else { continue }
+                    guard try value(placed(use.value.term, use.value, 0)) == wanted else { continue }
                     origin = "typeParameter"
                 }
             }
@@ -168,6 +175,9 @@ extension SCBuilding {
         if origin == nil && sized { origin = "stackSize" }
         if origin == nil && !marked && isImportedMetadata(metadata, flow) { origin = "importedSymbol" }
         if origin == nil && isBoxWord(metadata, start, flow) { origin = "captureDescriptor" }
+        if origin == nil && isSelfArgument(metadata, start, flow) && hasPlainMarks(site.target, 2, flow) {
+            origin = "selfArgument"
+        }
         // On arm64e the table of (b) was authenticated above as the basis `pointerAuth` says.
         if origin == nil && arm64e && wanted != nil { origin = "signedTable" }
         guard let origin else { call.conventionReason = "typeNotProven"; return }
@@ -184,7 +194,7 @@ extension SCBuilding {
             return
         }
         if passing.term != metadata {
-            guard let wanted, try value(placed(passing.term, passing.from, 0)) == wanted else {
+            guard let wanted, try value(placed(passing.term, passing, 0)) == wanted else {
                 call.conventionReason = "typeNotPassed"
                 return
             }
@@ -192,9 +202,17 @@ extension SCBuilding {
 
         var root = metadata
         var offsets: [Int64] = []
-        while case .load(let base, let offset, _) = flow.terms[root] {
-            offsets.append(offset)
-            root = base
+        // An `isa` is a load at 0.
+        while true {
+            if case .load(let base, let offset, _) = flow.terms[root] {
+                offsets.append(offset)
+                root = base
+            } else if case .isa(let base, _) = flow.terms[root] {
+                offsets.append(0)
+                root = base
+            } else {
+                break
+            }
         }
         // Two calls of an accessor give one term and can give two types: the pointer, two loads further from
         // the metadata, and the register must come from the same one source.
