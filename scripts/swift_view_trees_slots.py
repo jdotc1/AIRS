@@ -265,6 +265,9 @@ class State:
             if key not in self.tuples:
                 self.tuples[key] = value
                 changed = True
+            elif self.tuples[key][1] != value[1] and key not in self.spent:
+                self.spent |= {key}
+                changed = True
         if not other.unsafe <= self.unsafe:
             self.unsafe |= other.unsafe
             changed = True
@@ -418,7 +421,9 @@ class FunctionFlow:
                 continue
             base = address(region, constant, loaded[:index] + loaded[index + 1:])
             if base in state.tuples and state.tuples[base][1] == metadata:
-                return base, (k - 0x20) // 16
+                count = state.tuples[base][6]
+                if count is None or (k - 0x20) // 16 < count:
+                    return base, (k - 0x20) // 16
         return None
 
     def within(self, state, at, base):
@@ -547,7 +552,8 @@ class FunctionFlow:
         """('meta', identity, proof, call, spelled name, element names)."""
         text, parts = name if name else (None, None)
         identity = ('type', text) if text else ('call', place)
-        return ('meta', identity, proof, place, text, tuple(parts) if parts else None)
+        return ('meta', identity, proof, place, text, tuple(parts) if parts else None,
+                len(parts) if parts else None)
 
     def call(self, state, target, place, depth):
         image, regs = self.image, state.regs
@@ -598,8 +604,12 @@ class FunctionFlow:
                     if all(v and v[0] == 'meta' and v[4] for v in given):
                         elements = [v[4] for v in given]
                 text = '(%s)' % ', '.join(elements) if elements else None
+                count = int(name[-1]) if name[-1] in '23' else None
+                flags = regs.get(1)
+                if count is None and flags and flags[0] == 'c':
+                    count = flags[1] & 0xFFFF
                 made = ('meta', ('type', text) if text else ('call', place), 'tupleCall', place,
-                        text, tuple(elements or ()))
+                        text, tuple(elements or ()), count)
             elif METADATA_CALLS.match(name):
                 made = self.metadata(place, 'call')
             self.clobber(state)
@@ -740,6 +750,10 @@ class FunctionFlow:
                     term = metadata[1], k
                     value = address(base[1], base[2], tuple(sorted(base[3] + (term,), key=repr)))
                     if metadata[5] is not None and k >= 0x30 and not (k - 0x20) % 16:
+                        other = state.tuples.get(base)
+                        beyond = metadata[6] is not None and (k - 0x20) // 16 >= metadata[6]
+                        if beyond or (other and other[1] != metadata[1]):
+                            state.spent |= {base}  # no element of it counts
                         state.tuples[base] = metadata
         if value is None:
             self.reaches_outside(state, sources(word, kind))

@@ -199,6 +199,17 @@ class CopyToNoAddress(unittest.TestCase):
         self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'])
 
 
+class ElementsThatAreNone(unittest.TestCase):
+    def test_beyond_the_number_of_elements(self):
+        body = PAIR + [ldrsw(9, 20, 0x40), add(23, 19, 9)] + built(23)    # element 2 of a pair
+        self.assertEqual([element(o) for o in flow(body)], ['notATupleElement'])
+
+    def test_one_base_of_two_tuples(self):
+        other = [bl(TUPLE), mov(24, 0), ldrsw(9, 24, 0x30), add(25, 19, 9)]
+        body = PAIR + SECOND + other + built(25)
+        self.assertEqual([element(o) for o in flow(body)], ['notATupleElement'])
+
+
 class Fixtures(unittest.TestCase):
     """Where a slot is stated, the element index and the shared instances agree with the source."""
 

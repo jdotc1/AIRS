@@ -557,6 +557,11 @@ Only these calls give metadata in `x0`:
 An address a is **element j** of the tuple base b of M when a is b + (M, 0x20 + 16·j), j ≥ 1, and
 element 0 when a is b. Anywhere else inside an element it is no element.
 
+The **number of elements** of M, where known, is 2 or 3 for `…2` and `…3`, the low 16 bits of a
+constant `x1` for `swift_getTupleTypeMetadata`, and the number of names when the name is read. A j at or
+beyond it is no element, and the base is spent. An address that is a tuple base of two different M is
+spent.
+
 A value that **arrives** at an address replaces what stood there (the other place's value is
 `writtenOver`) and writes it. A second write of an element address makes its tuple base spent.
 
