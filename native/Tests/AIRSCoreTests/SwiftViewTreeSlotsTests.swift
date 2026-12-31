@@ -232,6 +232,15 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         XCTAssertEqual(try outcomes(f, through: body(0, 0x500c)), ["usedByCall"])
     }
 
+    func testANarrowStoreIntoTheMiddleOfACell() throws {
+        // str x21, [sp, #0x60]; strb wzr, [sp, #byte]; ldr x21, [sp, #0x60].
+        for (byte, kept) in [(UInt32(0x64), false), (0x67, false), (0x68, true), (0x5f, true)] {
+            var f = Function.tuple()
+            f.emit(0xf900_33f5, 0x3900_03ff | byte << 10, 0xf940_33f5); f.element(); f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f) == ["slot 0 T"], kept, String(byte, radix: 16))
+        }
+    }
+
     func testAnElementThatTheTupleHasNot() throws {
         var f = Function.tuple()
         f.element(); f.element(0x50); f.consume(); f.emit(Self.ret)  // element 3 of two
