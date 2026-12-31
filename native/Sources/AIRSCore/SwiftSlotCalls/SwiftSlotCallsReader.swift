@@ -77,8 +77,9 @@ struct SCBuilding {
     private var tableJumps: [UInt64: SCTableJump] = [:]
     /// Every address that a pointer slot, a use, an ADR or an ADRP and ADD states, ascending.
     private var stated: [UInt64] = []
-    /// False when some pointer slots cannot be listed, so that no function is closed inside.
-    private var chainsReadable = false
+    /// False when some pointer slots cannot be listed, so that no function is closed inside, and none has
+    /// a receiver or is a value witness.
+    private var entriesReadable = false
 
     var image: SMImage { resolver.image }
 
@@ -97,20 +98,23 @@ struct SCBuilding {
             try resolver.work.add(values: 1)
             if let target = reference.address { cases[reference.record, default: []].insert(target) }
         }
-        var found: [UInt64: (table: UInt64, targets: Set<UInt64>, own: Set<UInt64>)] = [:]
+        var found: [UInt64: SCTableJump] = [:]
+        var twice = Set<UInt64>()
         for record in data.records where record.state == "proven" && record.kind == "jumpTable" {
+            let targets = (cases[record.address] ?? []).sorted()
+            try resolver.work.add(values: 1 + targets.count)
+            var own: Set<UInt64> = [record.address]
+            if let anchor = record.anchor { own.insert(anchor) }
+            let jump = SCTableJump(table: record.address, targets: targets,
+                                   text: targets.map { "0x" + String($0, radix: 16) }, own: own)
             for branch in record.provenBy {
                 try resolver.work.add(values: 1)
-                // A branch of two tables goes to the cases of both.
-                var jump = found[branch] ?? (record.address, [], [])
-                jump.own.insert(record.address)
-                if let anchor = record.anchor { jump.own.insert(anchor) }
-                jump.table = min(jump.table, record.address)
-                jump.targets.formUnion(cases[record.address] ?? [])
-                found[branch] = jump
+                if found.updateValue(jump, forKey: branch) != nil { twice.insert(branch) }
             }
         }
-        tableJumps = found.mapValues { SCTableJump(table: $0.table, targets: $0.targets.sorted(), own: $0.own) }
+        // A branch that two records name has no one table.
+        for branch in twice { found[branch] = nil }
+        tableJumps = found
     }
 
     mutating func document() throws -> SwiftSlotCalls {
@@ -128,7 +132,21 @@ struct SCBuilding {
         }
         exports = try SCImage.exports(image, &resolver.work)
         hierarchyKnown = isHierarchyKnown()
-        chainsReadable = try SCImage.chainsReadable(image, resolver.pointers, &resolver.work)
+        // In an image without chained fixups a function is entered by the pointers that D reads: its opcodes.
+        if image.fixups.isEmpty {
+            var opcodes = SMPointers(image, version: 2)
+            entriesReadable = opcodes.declined == nil
+            for slot in try opcodes.slots(&resolver.work) {
+                try resolver.work.add(values: 1)
+                do {
+                    if case .local(let target) = try opcodes.resolve(slot, &resolver.work) {
+                        pointers.append((slot, target))
+                    }
+                } catch is SMDeclined {}
+            }
+        } else {
+            entriesReadable = try SCImage.chainsReadable(image, resolver.pointers, &resolver.work)
+        }
 
         var reader = try SDCodeReader(&resolver)
         reader.symbols = symbols
@@ -159,6 +177,7 @@ struct SCBuilding {
                           witnesses: witnessRanges, tableJumps: tableJumps)
 
         var entered = try otherEntries(program, end: end, data: data)
+        var items = 0
         for index in program.starts.indices {
             try Task.checkCancellation()
             let found = try flow.function(index, &resolver)
@@ -184,7 +203,6 @@ struct SCBuilding {
             }
             for site in found {
                 try resolver.work.add(values: 1)
-                try SMBudget.require(result.calls.count < SMBudget.items)
                 if entered.contains(index) {
                     var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
                     call.reason = "otherEntry"
@@ -193,18 +211,23 @@ struct SCBuilding {
                     var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
                     call.state = "jumpTable"
                     call.jumpTable = jump.table
-                    call.targets = jump.targets.map { "0x" + String($0, radix: 16) }
+                    call.targets = jump.text
                     result.calls.append(call)
                 } else {
                     var call = try row(site, start, &flow)
                     call.tailCall = tailCalls.contains(site.address)
                     result.calls.append(call)
                 }
+                // Ends a document that is too large before its rows are all made.
+                items += 1 + result.calls[result.calls.count - 1].loads.count
+                    + result.calls[result.calls.count - 1].targets.count
+                try SMBudget.require(items <= SMBudget.items)
             }
         }
         try countOutside(program, end: end, data: data)
         finish()
-        var items = 0, strings = 0
+        var strings = 0
+        items = 0
         result.json.measure(items: &items, strings: &strings)
         try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
         return result
@@ -218,8 +241,11 @@ struct SCBuilding {
             guard type.kind == "struct" || type.kind == "enum", let context = type.generic,
                   !type.declined.contains(where: { $0.hasPrefix("generic:") }),
                   context.parameters.allSatisfy({ $0.kind == "type" }),
-                  // A requirement that M could not read may or may not have an argument.
-                  context.requirements.allSatisfy({ $0.declined == nil || $0.declined == "objcProtocolReference" })
+                  // A requirement that M could not read, or whose protocol it could not, may or may not have
+                  // an argument.
+                  context.requirements.allSatisfy({
+                      $0.declined == "objcProtocolReference" || $0.declined == nil && $0.protocol?.declined == nil
+                  })
             else { continue }
             try resolver.work.add(values: context.parameters.count + context.requirements.count)
             arguments[type.address] = SCArguments(
@@ -312,7 +338,7 @@ struct SCBuilding {
     /// §3: nothing states an address in the function from `start` to `end` but its start and the tables and
     /// anchors in `own`.
     private mutating func isClosedInside(_ start: UInt64, _ end: UInt64, _ own: Set<UInt64>) throws -> Bool {
-        guard chainsReadable else { return false }
+        guard entriesReadable else { return false }
         var low = 0, high = stated.count
         while low < high {
             let middle = (low + high) / 2
@@ -494,7 +520,7 @@ struct SCBuilding {
         try resolver.work.add(values: named.count)
         stated = named.sorted()
 
-        guard let exports else { return }
+        guard let exports, entriesReadable else { return }
         for (f, entry) in declared {
             guard entry.count == 1, let receiver = entry.receiver, !other.contains(f), !witnessed.contains(f),
                   !taken.contains(f), !pointed.contains(f), exports[f] ?? 0 <= 1 else { continue }

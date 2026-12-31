@@ -39,11 +39,13 @@ struct SCMark: Hashable {
 
 /// A plain `BR` that a proven jump table of the static data document names.
 struct SCTableJump {
-    var table: UInt64
-    /// The addresses that the cases lead to, ascending and each once.
-    var targets: [UInt64]
-    /// The tables and anchors of its records, which state no computed jump (§3).
-    var own: Set<UInt64>
+    let table: UInt64
+    /// The addresses that the cases lead to, ascending and each once; made once for each record and shared
+    /// by its branches, as are their texts.
+    let targets: [UInt64]
+    let text: [String]
+    /// The table and anchor of its record, which state no computed jump (§3).
+    let own: Set<UInt64>
 }
 
 /// One indirect branch of a function with what the flow knew in front of it.

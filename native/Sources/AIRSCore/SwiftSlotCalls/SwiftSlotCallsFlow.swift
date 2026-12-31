@@ -131,11 +131,15 @@ struct SCFlow {
             default: break
             }
         }
-        // Every address that a case of a table jump leads to begins a block.
+        // Every address that a case of a table jump leads to begins a block. The cases of a table are
+        // listed once, by the table, for all its branches.
+        var cases: [UInt64: [Int]] = [:]
         for position in 0..<count {
-            guard let jump = tableJump(body, position) else { continue }
+            guard let jump = tableJump(body, position), cases[jump.table] == nil else { continue }
             try resolver.work.add(jump.targets.count)
-            for target in jump.targets { if let at = body.index(of: target) { leader[at] = true } }
+            let positions = jump.targets.compactMap { body.index(of: $0) }
+            for at in positions { leader[at] = true }
+            cases[jump.table] = positions
         }
         var starts: [Int] = []
         var block = [Int](repeating: 0, count: count)
@@ -146,6 +150,7 @@ struct SCFlow {
         let blocks = starts.count
         if blocks > 1 << 20 { try resolver.work.add(1 << 31) }
         starts.append(count)
+        cases = cases.mapValues { $0.map { block[$0] } }
 
         var states = [State?](repeating: nil, count: blocks)
         var pending = [UInt64](repeating: 0, count: (blocks + 63) / 64)
@@ -168,8 +173,11 @@ struct SCFlow {
                 pending[first] &= pending[first] - 1
                 var state = states[at]!
                 try walk(body, starts[at]..<starts[at + 1], &state, leader, &resolver)
-                for next in successors(body, starts[at + 1] - 1) {
-                    let to = block[next]
+                let last = starts[at + 1] - 1
+                let shared = tableJump(body, last).map { cases[$0.table]! }
+                // Each case costs a meet of the whole state, and one table can have many branches.
+                if let shared { try resolver.work.add(values: shared.count * (32 + state.slots.count)) }
+                for to in shared ?? successors(body, last).map({ block[$0] }) {
                     try resolver.work.add(32 + state.slots.count)
                     if states[to] == nil {
                         states[to] = state
@@ -193,7 +201,6 @@ struct SCFlow {
     }
 
     private func successors(_ body: SDBody, _ last: Int) -> [Int] {
-        if let jump = tableJump(body, last) { return jump.targets.compactMap { body.index(of: $0) } }
         let instruction = body.instructions[last]
         let next = last + 1 < body.instructions.count ? [last + 1] : []
         if instruction.isData { return [] }

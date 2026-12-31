@@ -548,6 +548,8 @@ def layout(at, signed):
 class Assembled:
     """One image, the addresses of its labels, and edits of it."""
 
+    order, bodies, outside = ORDER, BODIES, 1
+
     def __init__(self, signed):
         first = layout({}, signed).build()
         built = layout(first.addresses, signed).build()
@@ -706,17 +708,19 @@ def row_of(a, name, index, form, stated, words):
     loads = {label: start + 4 * i for i, (label, _, _) in enumerate(walk(words)) if label}
     row = {"address": hex(start + 4 * index), "function": hex(start), "form": form}
 
+    known = {**a.at, **loads}
+
     def target(value):
-        return hex(a.at[value]) if value in a.at else value
+        return hex(known[value]) if value in known else value
 
     for key, value in stated.items():
         if key == "loads":
             if value:
                 row[key] = [{"address": hex(loads[label]), "kind": kind, "offset": offset} for label, kind, offset in value]
         elif key == "targets":
-            found = sorted(a.at[v] for v in value if v in a.at)
-            row[key] = [hex(v) for v in found] + sorted(v for v in value if v not in a.at)
-        elif key in ("base", "target"):
+            found = sorted(known[v] for v in value if v in known)
+            row[key] = [hex(v) for v in found] + sorted(v for v in value if v not in known)
+        elif key in ("base", "target", "jumpTable"):
             row[key] = target(value)
         elif value is not False or key in ("exact", "closed"):
             row[key] = value
@@ -731,8 +735,8 @@ def rows_of(a, name, items):
 
 def base_rows(a):
     rows = {}
-    for name in ORDER:
-        rows.update(rows_of(a, name, BODIES.get(name, [RET])))
+    for name in a.order:
+        rows.update(rows_of(a, name, a.bodies.get(name, [RET])))
     return rows
 
 
@@ -756,7 +760,7 @@ IMAGES = {PLAIN: Assembled(False), SIGNED: Assembled(True)}
 CASES: list[dict] = []
 
 
-def case(name: str, rule: str, why: str, bodies=None, edits=(), rows=None, outside=1, image=PLAIN, refusal=None,
+def case(name: str, rule: str, why: str, bodies=None, edits=(), rows=None, outside=None, image=PLAIN, refusal=None,
          length=None):
     """`bodies`: {function: words} written over the function; `rows`: {function: row} for the one site of a
     function whose words stay, or {(function, index): row}."""
@@ -775,7 +779,7 @@ def case(name: str, rule: str, why: str, bodies=None, edits=(), rows=None, outsi
         after.update(rows_of(a, function, items))
     for key, stated in (rows or {}).items():
         function = key if isinstance(key, str) else key[0]
-        items = padded(function, words.get(function, BODIES[function]))
+        items = padded(function, words.get(function, a.bodies.get(function, [RET])))
         sites = [(i, found) for i, (_, _, found) in enumerate(walk(items)) if found]
         index, found = sites[0] if isinstance(key, str) else next(s for s in sites if s[0] == key[1])
         assert not isinstance(key, str) or len(sites) == 1, key
@@ -784,7 +788,7 @@ def case(name: str, rule: str, why: str, bodies=None, edits=(), rows=None, outsi
     if refusal:
         made["refusal"] = refusal
     else:
-        old, new = document(before), document(after, outside)
+        old, new = document(before, a.outside), document(after, a.outside if outside is None else outside)
         difference = {}
         if old["counts"] != new["counts"]:
             difference["counts"] = new["counts"]
@@ -1444,11 +1448,13 @@ def build_cases():
 
 
 build_cases()
+# The cases of version 2: table jumps, tail calls, value witnesses and generic arguments.
+load("swift_slot_calls_cases_v2", HERE / "cases_v2.py").build(globals())
 
 
 def files():
     lines = ['{"kind":"airs.swift-slot-calls-cases","schemaVersion":1,', '"images":{']
-    lines += [f"{json.dumps(name)}:{json.dumps(document(base_rows(a)), sort_keys=True, separators=(',', ':'))},"
+    lines += [f"{json.dumps(name)}:{json.dumps(document(base_rows(a), a.outside), sort_keys=True, separators=(',', ':'))},"
               for name, a in IMAGES.items()]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"cases":[')
