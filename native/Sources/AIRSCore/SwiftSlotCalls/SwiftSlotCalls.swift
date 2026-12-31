@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v3"
-    public static let flowModel = "swift-slot-flow-v3"
+    public static let model = "swift-slot-calls-v4"
+    public static let flowModel = "swift-slot-flow-v4"
 
     public struct Load: Equatable, Sendable {
         public var address: UInt64
@@ -16,6 +16,58 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         var json: SMJSON {
             var b = SMBuilder()
             b.address("address", address); b.put("kind", .string(kind)); b.put("offset", SwiftSlotCalls.signed(offset))
+            return b.json
+        }
+    }
+
+    /// §5.3: what a value witness call passes, and from where.
+    public struct Convention: Equatable, Sendable {
+        public struct Source: Equatable, Sendable {
+            public var root: String
+            public var register: Int?
+            public var slot: Int64?
+            public var symbol: String?
+            public var function: UInt64?
+            public var address: UInt64?
+            public var loads: [Int64] = []
+
+            var json: SMJSON {
+                var b = SMBuilder()
+                b.put("root", .string(root)); b.number("register", register)
+                if let slot { b.put("slot", SwiftSlotCalls.signed(slot)) }
+                b.text("symbol", symbol)
+                b.address("function", function); b.address("address", address)
+                b.put("loads", .list(loads) { SwiftSlotCalls.signed($0) })
+                return b.json
+            }
+        }
+
+        public struct Kept: Equatable, Sendable {
+            public var value: String
+            public var slot: Int64
+            public var stores: [UInt64]
+            public var load: UInt64
+
+            var json: SMJSON {
+                var b = SMBuilder()
+                b.put("value", .string(value)); b.put("slot", SwiftSlotCalls.signed(slot))
+                b.put("stores", .list(stores) { .string("0x" + String($0, radix: 16)) }); b.address("load", load)
+                return b.json
+            }
+        }
+
+        public var role: String
+        public var origin: String
+        public var stackSize = false
+        public var register: Int
+        public var metadataFrom: Source
+        public var kept: [Kept]
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.put("role", .string(role)); b.put("origin", .string(origin)); b.flag("stackSize", stackSize)
+            b.put("register", .integer(UInt64(register))); b.put("metadataFrom", metadataFrom.json)
+            b.put("kept", .list(kept) { $0.json })
             return b.json
         }
     }
@@ -43,6 +95,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var targets: [String] = []
         public var closed: Bool?
         public var openReason: String?
+        public var convention: Convention?
+        public var conventionReason: String?
         public var record: String?
         public var isSelf = false
         public var errorCleared = false
@@ -64,7 +118,9 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             b.address("jumpTable", jumpTable)
             if state == "proven" || state == "jumpTable" { b.put("targets", .list(targets) { .string($0) }) }
             if let closed { b.put("closed", .bool(closed)) }
-            b.text("openReason", openReason); b.text("record", record); b.flag("self", isSelf)
+            b.text("openReason", openReason)
+            if let convention { b.put("convention", convention.json) }
+            b.text("conventionReason", conventionReason); b.text("record", record); b.flag("self", isSelf)
             b.flag("errorCleared", errorCleared); b.flag("errorTested", errorTested)
             b.number("discriminator", discriminator); b.text("symbol", symbol); b.address("target", target)
             return b.json

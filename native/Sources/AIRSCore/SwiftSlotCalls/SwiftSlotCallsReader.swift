@@ -11,7 +11,9 @@ public struct SwiftSlotCallsReader: Sendable {
         var tables = SSBuilding(resolver: parts.resolver, metadata: parts.metadata, functions: parts.functions)
         let slots = try tables.document()
         // D's document with D's own instruction table decides which jumps go through a table (§3).
-        let data = try SwiftStaticDataReader().readWithBranches(image, functions: parts.functions)
+        // D reads F by itself, with its own pointers, which differ from those here where there are opcodes.
+        let data = try SwiftStaticDataReader().readWithBranches(
+            image, functions: parts.resolver.image.fixups.isEmpty ? nil : parts.functions)
         var building = SCBuilding(resolver: tables.resolver, metadata: parts.metadata, functions: parts.functions,
                                   slots: slots)
         try building.findTableJumps(data.document)
@@ -193,21 +195,9 @@ struct SCBuilding {
         }
         exports = try SCImage.exports(image, &resolver.work)
         hierarchyKnown = isHierarchyKnown()
-        // In an image without chained fixups a function is entered by the pointers that D reads: its opcodes.
-        if image.fixups.isEmpty {
-            var opcodes = SMPointers(image, version: 2)
-            entriesReadable = opcodes.declined == nil
-            for slot in try opcodes.slots(&resolver.work) {
-                try resolver.work.add(values: 1)
-                do {
-                    if case .local(let target) = try opcodes.resolve(slot, &resolver.work) {
-                        pointers.append((slot, target))
-                    }
-                } catch is SMDeclined {}
-            }
-        } else {
-            entriesReadable = try SCImage.chainsReadable(image, resolver.pointers, &resolver.work)
-        }
+        // The slots above are those that D reads: in an image without chained fixups those of its opcodes.
+        entriesReadable = image.fixups.isEmpty ? resolver.pointers.declined == nil
+            : try SCImage.chainsReadable(image, resolver.pointers, &resolver.work)
 
         var reader = try SDCodeReader(&resolver)
         reader.symbols = symbols
@@ -239,27 +229,37 @@ struct SCBuilding {
                           classes: Set(metadata.types.filter { $0.kind == "class" }.map(\.address)),
                           witnesses: witnessRanges, tableJumps: tableJumps,
                           possible: possible.mapValues { (key: $0.key, targets: $0.cases.sorted()) },
-                          watched: Set(callers.keys))
+                          watched: Set(callers.keys), asynchronous: asynchronousFunctions(),
+                          generics: genericAccessors(accessors))
 
-        var entered = try otherEntries(program, end: end, data: data)
-        var sites: [[SCSite]] = []
-        var tailCalls = Set<UInt64>()
-        var calls: [(index: Int, call: SCCall)] = []
-        for index in program.starts.indices {
+        let others = try otherEntries(program, end: end, data: data)
+        var entered = others
+        /// What one reading of a function gave.
+        struct Read {
+            var sites: [SCSite] = []
+            var uses = SCUses()
+            var calls: [SCCall] = []
+            var tails = Set<UInt64>()
+            var entered = false
+            var spared: [UInt64] = []
+        }
+        func read(_ index: Int, strict: Bool) throws -> Read {
             try Task.checkCancellation()
-            let found = try flow.function(index, &resolver)
-            sites.append(found)
-            calls += flow.calls.map { (index, $0) }
+            var result = Read()
+            result.sites = try flow.function(index, strict: strict, &resolver)
+            result.uses = SCUses(used: Set(flow.used).sorted(), sized: Set(flow.sized).sorted())
+            result.calls = flow.calls
+            result.spared = flow.witnessSpared
             let start = program.starts[index]
             let next = index + 1 < program.starts.count ? program.starts[index + 1] : end
             var own = Set<UInt64>()
-            for site in found where site.form == "br" {
+            for site in result.sites where site.form == "br" {
                 if let jump = tableJumps[site.address] { own.formUnion(jump.own) }
                 if flow.openSwitches.contains(site.address), let open = possible[site.address] {
                     own.formUnion(open.own)
                 }
             }
-            for site in found where site.isJump {
+            for site in result.sites where site.isJump {
                 if site.form == "br", tableJumps[site.address] != nil || flow.openSwitches.contains(site.address) {
                     continue
                 }
@@ -272,18 +272,45 @@ struct SCBuilding {
                 default: break
                 }
                 if !leaves && loaded { leaves = try isClosedInside(start, next, own) }
-                if leaves { tailCalls.insert(site.address) } else { entered.insert(index) }
+                if leaves { result.tails.insert(site.address) } else { result.entered = true }
+            }
+            return result
+        }
+        var reads: [Read] = []
+        for index in program.starts.indices { reads.append(try read(index, strict: false)) }
+
+        // §3: each witness call by which an address did not lower `low` has to be one by its row. A function
+        // where one is not is read again, and with it what callers pass.
+        var strict = Set<Int>()
+        while true {
+            entered = others.union(reads.indices.filter { reads[$0].entered })
+            // §5.2: a function is internal when no call of it is in a function with another entry.
+            let hidden = Set(callers.filter { $0.value.isDisjoint(with: entered) }.keys)
+            var calls: [(caller: UInt64, call: SCCall)] = []
+            for index in reads.indices { calls += reads[index].calls.map { (program.starts[index], $0) } }
+            try solvePassed(calls, hidden, flow)
+            var again: [Int] = []
+            for index in reads.indices where !reads[index].spared.isEmpty && !strict.contains(index) {
+                let start = program.starts[index]
+                for address in reads[index].spared {
+                    var stated = false
+                    if !entered.contains(index), let site = reads[index].sites.first(where: { $0.address == address }) {
+                        stated = try row(site, start, open: false, reads[index].uses, &flow).convention != nil
+                    }
+                    if !stated { again.append(index); break }
+                }
+            }
+            if again.isEmpty { break }
+            for index in again {
+                strict.insert(index)
+                reads[index] = try read(index, strict: true)
             }
         }
 
-        // §5.2: a function is internal when no call of it is in a function with another entry.
-        let hidden = Set(callers.filter { $0.value.isDisjoint(with: entered) }.keys)
-        try solvePassed(calls.map { (program.starts[$0.index], $0.call) }, hidden, flow)
-
-        var items = 0
+                var items = 0
         for index in program.starts.indices {
             let start = program.starts[index]
-            for site in sites[index] {
+            for site in reads[index].sites {
                 try resolver.work.add(values: 1)
                 if entered.contains(index) {
                     var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
@@ -296,8 +323,9 @@ struct SCBuilding {
                     call.targets = jump.text
                     result.calls.append(call)
                 } else {
-                    var call = try row(site, start, open: flow.openSwitches.contains(site.address), &flow)
-                    call.tailCall = tailCalls.contains(site.address)
+                    var call = try row(site, start, open: flow.openSwitches.contains(site.address),
+                                       reads[index].uses, &flow)
+                    call.tailCall = reads[index].tails.contains(site.address)
                     result.calls.append(call)
                 }
                 // Ends a document that is too large before its rows are all made.
@@ -312,6 +340,36 @@ struct SCBuilding {
         items = 0
         result.json.measure(items: &items, strings: &strings)
         try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
+        return result
+    }
+
+    /// The functions that F gives an `asyncRecord` or lists as async parts.
+    private func asynchronousFunctions() -> Set<UInt64> {
+        var result = Set(functions.writtenFunctions.compactMap { $0.asyncRecord == nil ? nil : $0.function })
+        for list in [functions.asyncEntries, functions.asyncReturns, functions.asyncContinuations] {
+            result.formUnion(list.compactMap(\.function.function))
+        }
+        return result
+    }
+
+    /// The number of types that each metadata accessor of this image takes in x1 and behind it: none when it
+    /// takes more than three generic arguments, which then are behind a pointer.
+    private func genericAccessors(_ accessors: [UInt64: SCType?]) -> [UInt64: Int] {
+        var result: [UInt64: Int] = [:]
+        for type in metadata.types {
+            guard let accessor = type.accessor, accessors[accessor] != nil, let context = type.generic,
+                  !type.declined.contains(where: { $0.hasPrefix("generic:") }),
+                  context.parameters.allSatisfy({ $0.kind == "type" }),
+                  context.requirements.allSatisfy({
+                      $0.declined == "objcProtocolReference" || $0.declined == nil && $0.protocol?.declined == nil
+                  })
+            else { continue }
+            let parameters = context.parameters.count { $0.key }
+            let witnesses = context.requirements.count {
+                $0.kind == "conformance" && $0.key && $0.declined != "objcProtocolReference"
+            }
+            if parameters + witnesses <= 3 { result[accessor] = parameters }
+        }
         return result
     }
 
@@ -664,7 +722,9 @@ struct SCBuilding {
         var found = Set<UInt64>()
         if candidates.isEmpty { return found }
         let typeref = Array("__swift5_typeref".utf8)
-        for section in image.sections {
+        // What the unwinder is told about the functions leads to none of them.
+        let text = Array("__TEXT".utf8), unwinder = [Array("__unwind_info".utf8), Array("__eh_frame".utf8)]
+        for section in image.sections where !(section.segmentName == text && unwinder.contains(section.name)) {
             let everywhere = section.name == typeref
             // Stubs hold code, too. `__swift5_typeref` is read whatever its flags say.
             if !everywhere && section.flags & 0x8000_0400 != 0 { continue }
@@ -723,6 +783,13 @@ struct SCBuilding {
     private mutating func finish() {
         result.calls.sort { $0.address < $1.address }
         result.counts.sites = result.calls.count
+        // §8: in an image whose pointers were not read, no call was looked at with its tables.
+        if result.image.pointers.declined != nil {
+            for index in result.calls.indices
+            where !["proven", "convention", "indicated", "jumpTable"].contains(result.calls[index].state) {
+                result.calls[index].reason = "pointersNotRead"
+            }
+        }
         for call in result.calls {
             result.counts.state[call.state, default: 0] += 1
             if let reason = call.reason { result.counts.reason[reason, default: 0] += 1 }

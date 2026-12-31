@@ -57,6 +57,13 @@ class Image:
     options: tuple[str, ...]
     target: str = TARGET
     executable: bool = False
+    linker: tuple[str, ...] = ()
+    # A twin that differs from another image in its fixups only takes that image's name inside the file.
+    base: str = ""
+
+    @property
+    def leaf(self) -> str:
+        return self.base or self.name
 
 
 ONONE = ("-Onone",)
@@ -85,6 +92,33 @@ IMAGES = tuple(
     Image("callers-macos11", "Callers.swift", "Callers", (*OPTIMIZED, "-Xfrontend", "-disable-availability-checking"),
           OLDER, executable=True),
 ) + tuple(
+    # The same sources for an older target: the pointers are opcodes, and the code can differ.
+    Image(f"{stem}-o-macos11", f"{module}.swift", module,
+          (*OPTIMIZED, "-Xfrontend", "-disable-availability-checking"), OLDER)
+    for stem, module in SOURCES
+) + (
+    Image("callers-onone-macos11", "Callers.swift", "Callers", (*ONONE, "-Xfrontend", "-disable-availability-checking"),
+          OLDER, executable=True),
+) + tuple(
+    # The image of the present target with opcodes in place of chains, and nothing else changed.
+    Image(f"{stem}-o-opcodes", f"{module}.swift", module, OPTIMIZED, executable=stem == "callers",
+          linker=("-no_fixup_chains",), base=f"{stem}-o")
+    for stem, module in (("classes", "Classes"), ("protocols", "Protocols"), ("callers", "Callers"))
+)
+# Values of generic types in stack blocks of run-time size, and types imported from C through the
+# module map in sources/Imported.
+IMPORTS = ("-I", "sources/Imported")
+IMAGES += tuple(
+    Image(f"stacks-{suffix}", "Stacks.swift", "Stacks", (*options, *IMPORTS), target, linker=linker, base=base)
+    for suffix, options, target, linker, base in (
+        ("onone", ONONE, TARGET, (), ""),
+        ("o", OPTIMIZED, TARGET, (), ""),
+        ("osize", SIZE, TARGET, (), ""),
+        ("arm64e", OPTIMIZED, ARM64E, (), ""),
+        ("macos11", (*OPTIMIZED, "-Xfrontend", "-disable-availability-checking"), OLDER, (), ""),
+        ("o-opcodes", OPTIMIZED, TARGET, ("-no_fixup_chains",), "stacks-o"),
+    )
+) + tuple(
     # Types from C, through a module map beside the source.
     Image(f"callers-c-{suffix}", "CallersFromC.swift", "CallersFromC", (*options, "-I", "sources/Plain"), executable=True)
     for suffix, options in (("onone", ONONE), ("o", OPTIMIZED))
@@ -110,7 +144,8 @@ def output_kind(image: Image) -> str:
 
 
 def link_arguments(image: Image) -> list[str]:
-    linker = ["-reproducible"] if image.executable else ["-reproducible", "-install_name", f"@rpath/{image.name}"]
+    linker = ["-reproducible"] if image.executable else ["-reproducible", "-install_name", f"@rpath/{image.leaf}"]
+    linker += image.linker
     return [item for value in linker for item in ("-Xlinker", value)]
 
 
@@ -128,7 +163,7 @@ def build_one(image: Image, output: Path, cache: Path) -> None:
     # Through an object file, so that dsymutil can read the debug records. The leaf name of
     # the link is the identifier of the linker's ad-hoc signature.
     member = work / f"{image.module}.o"
-    linked = work / image.name
+    linked = work / image.leaf
     full = output / f"{image.name}.full"
     run([*common, "-c", source, "-o", str(member)])
     run([*common, output_kind(image), str(member), *link_arguments(image),

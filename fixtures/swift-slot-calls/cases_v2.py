@@ -378,7 +378,8 @@ def build(G):
     records = [struct.unpack_from("<I", f.data, starts + 4 + 4 * i)[0]
                for i in range(struct.unpack_from("<I", f.data, starts)[0])]
     last = starts + [r for r in records if r][-1]  # that of __DATA
-    flow("pointers-declined", "3 closed inside", "the header of the fixups has another version", rows=opened,
+    flow("pointers-declined", "3 closed inside", "the header of the fixups has another version",
+         rows={("probe", 2): unknown("pointersNotRead")},
          edits=[f.raw(fixups, struct.pack("<I", 1))])
     flow("chain-with-a-declined-format", "3 closed inside", "the chain of __DATA has format 9", rows=opened,
          edits=[f.raw(last + 6, struct.pack("<H", 9))])
@@ -522,4 +523,5 @@ def build(G):
     opcodes("opcodes-data-pointer-to-the-method", "a data pointer resolves to recv", {"recv": lost},
             points(o.at["recv"]))
     opcodes("opcodes-declined", "a rebase opcode that is not in the table: D declines the pointers",
-            {("probe", 2): other_entry(), "recv": lost}, [o.raw(where, b"\xf0")])
+            {("probe", 2): unknown("pointersNotRead"),
+             "recv": unknown("pointersNotRead", [("isa", "load", 0), ("slot", "slot", 80)])}, [o.raw(where, b"\xf0")])

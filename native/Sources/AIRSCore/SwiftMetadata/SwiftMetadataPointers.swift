@@ -74,6 +74,19 @@ struct SMPointers {
         return .init(data: offset, size: size, starts: starts, imports: imports, symbols: symbols, count: count, format: format)
     }
 
+    /// Whether the opcodes state a fixup less than 8 bytes from `address`, where the file can hold zeros that
+    /// the loader writes over. False where no opcodes are read.
+    func statesFixup(near address: UInt64) -> Bool {
+        guard let fixups = opcodes?.fixups else { return false }
+        var low = 0, high = fixups.count
+        while low < high {
+            let middle = (low + high) / 2
+            if fixups[middle].address < address, address - fixups[middle].address >= 8 { low = middle + 1 }
+            else { high = middle }
+        }
+        return low < fixups.count && (fixups[low].address <= address || fixups[low].address - address < 8)
+    }
+
     mutating func resolve(_ slot: UInt64, _ work: inout SMWork) throws -> SMSlotTarget {
         try image.requireRecord(slot, 8)
         if let headerFailure { throw SMDeclined(headerFailure) }

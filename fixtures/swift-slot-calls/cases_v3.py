@@ -50,6 +50,9 @@ def build(G):
             proto.label(f"rec.full.{name}").rel(f"full.{name}")
             meta.label(table).rebase(f"full.{name}").rebase("fn.w0").rebase("rec.wa")
         typeref.label("spare.typeref").text("zzzzzzzzz")
+        # A free word in the unwind table, and one in a section of that name outside __TEXT.
+        section("__TEXT", "__unwind_info").label("unwind.spare").u32(0)
+        image.section("__DATA", "__unwind_info", 4).label("unwind.data").u32(0)
         image.section("__TEXT", "__spare", 4).label("spare.code").u32(0)
         # One data place for the switch tables: 4097, 4096 and 8 words are left from its three labels.
         place = image.section("__TEXT", "__constg_swiftt", 4)
@@ -138,7 +141,7 @@ def build(G):
     passing("table-passed", "one table: no base keys, closed", table_callee, TABLE, [full])
     passing("two-tables", "the union of two tables", table_callee, TABLE, [full, address("table0")])
     passing("eight-tables", "eight addresses stay tables", table_callee, TABLE, [address(t) for t in TABLES[:8]])
-    passing("nine-tables", "more than eight addresses give witness", table_callee, WITNESS,
+    passing("nine-tables", "nine addresses stay tables, the limit is 64", table_callee, TABLE,
             [address(t) for t in TABLES])
     passing("witness-passed", "the result of swift_getWitnessTable", table_callee, WITNESS, [WIT])
     passing("table-and-witness", "they give witness", table_callee, WITNESS, [full, WIT])
@@ -159,7 +162,8 @@ def build(G):
                  exact=True)
     passing("eight-types", "eight types stay", type_callee, eight,
             [metadata(f) for f in ACCESSORS[:8]])
-    passing("nine-types", "more than eight types are types(other)", type_callee, NOTHING_80,
+    nine = kept("class", "passedType", 80, ["fn.w0"], [("s", "slot", 80)], bases=CLASSES, exact=True)
+    passing("nine-types", "nine types stay, the limit is 64", type_callee, nine,
             [metadata(f) for f in ACCESSORS])
 
     def value(targets, why, bases, stated=True):
@@ -180,6 +184,9 @@ def build(G):
     accessor = a.rel(("Point", 12), "handled")
     passing("value-of-a-struct", "Point is exact and its table has the slot: closed", value_callee,
             value(["fn.x1"], None, ("Point",)), [metadata("handled")], rule="6", edits=[accessor])
+    passing("value-of-a-struct-from-c", "Point has foreignInitialization: the runtime may use another image's record",
+            value_callee, value(["fn.x1"], "runtimeTable", ("Point",)), [metadata("handled")], rule="6 runtimeTable",
+            edits=[accessor, a.u32("Point", 0x20051)])
     passing("value-of-a-struct-and-a-class", "the class gives no candidate: open, not noSlot", value_callee,
             value(["fn.x1"], "candidateUnknown", ("Point", "Root")), [metadata("handled"), metadata("acc.Root")],
             rule="4 noSlot 6", edits=[accessor])
@@ -204,7 +211,8 @@ def build(G):
           "probe": calls("jumper", obj("acc.Root"), obj("acc.Leaf"))}, rows={"jumper": lacking})
     passing("eight-classes", "eight classes of objects stay", object_callee,
             objects(["fn.w0"], None, CLASSES[:8]), [obj(f) for f in ACCESSORS[:8]])
-    passing("nine-classes", "more than eight classes are nothing known", object_callee, NO_OBJECT,
+    passing("nine-classes", "nine classes of objects stay, the limit is 64", object_callee,
+            objects(["fn.w0"], None, CLASSES),
             [obj(f) for f in ACCESSORS])
     passing("objects-and-types", "two other kinds give nothing known", object_callee, NO_OBJECT,
             [obj("acc.Root"), metadata("acc.Root")])
@@ -263,6 +271,10 @@ def build(G):
     broken("relative-word-to-f", "a signed word leads to the callee from its own address",
            [a.rel("rec.recv", "sh.site")])
     broken("image-offset-of-f", "a signed word leads to the callee from imageBase", [a.u32("plain.word", start)])
+    passing("word-in-unwind-info-to-f", "the unwind table of __TEXT says where functions start: f stays internal",
+            table_callee, TABLE, [full], rule="5.2 internal", edits=[a.rel("unwind.spare", "sh.site")])
+    broken("word-in-unwind-info-of-another-segment", "a section of that name outside __TEXT counts",
+           [a.rel("unwind.data", "sh.site")])
     where = a.va("spare.typeref") | 1
     broken("unaligned-word-in-typeref", "in __swift5_typeref every address counts",
            [a.write(where, struct.pack("<i", a.va("sh.site") - where))])
@@ -464,6 +476,9 @@ def build(G):
           cbnz(1, "probe", 16))
     made("moved-by-a-mask-into-sp", "3 addresses that move", "an aligned SP lies at an unknown place below", {"probe": [
         subi(SP, SP, 64), At("t", ldr(8, 0)), str_(8, SP, 8), addi(29, SP, 0), addi(9, SP, 32), 0x927CED3F,
+        addi(10, SP, 0), str_(2, 10), ldr(19, 29, 8), site(blr(19), "blr", unknown("untracked")), RET]})
+    made("moved-by-a-sum-into-sp", "3 addresses that move", "SP moves by an amount that the flow does not know", {"probe": [
+        subi(SP, SP, 64), At("t", ldr(8, 0)), str_(8, SP, 8), addi(29, SP, 0), addi(9, SP, 32), 0x8B21C13F,
         addi(10, SP, 0), str_(2, 10), ldr(19, 29, 8), site(blr(19), "blr", unknown("untracked")), RET]})
     moved("on-one-path", "x9 is an address of the frame on one path only", cbz(1, "probe", 24), mov(9, 3), through)
     moved("in-a-slot", "a slot holds two addresses where the paths meet", ldr(9, SP, 16), through, subi(9, 9, 8),

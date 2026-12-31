@@ -751,14 +751,78 @@ def document(rows, outside=1):
                 counts[key][call[key]] = counts[key].get(call[key], 0) + 1
         if "closed" in call:
             counts["closed" if call["closed"] else "open"] += 1
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v3",
-            "flowModel": "swift-slot-flow-v3", "slotModel": "swift-dispatch-slots-v2",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v4",
+            "flowModel": "swift-slot-flow-v4", "slotModel": "swift-dispatch-slots-v3",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
 
 
 IMAGES = {PLAIN: Assembled(False), SIGNED: Assembled(True)}
 CASES: list[dict] = []
+
+
+# §5.3: what the value witness rows of the cases say beside their rows: {case: {address: keys}}.
+CV_NOT_PASSED, CV_NOT_PROVEN = {"conventionReason": "typeNotPassed"}, {"conventionReason": "typeNotProven"}
+CV_NO_SLOT = {"conventionReason": "slotNotAFunction"}
+# The own metadata of a value witness, which `destroy` takes in x1 as it got it.
+CV_OWN = {"convention": {"role": "destroy", "origin": "ownMetadata", "register": 1, "kept": [],
+                      "metadataFrom": {"root": "argument", "register": 1, "loads": []}}}
+CONVENTIONS = {
+    'value-witness-of-another-image': {0x1000009c8: CV_NOT_PASSED},
+    'value-witness-of-a-struct': {0x1000009cc: CV_NOT_PASSED},
+    'value-witness-of-a-generic-struct': {0x1000009c8: CV_NOT_PASSED},
+    'metadata-of-no-type-object-type': {0x1000009c8: CV_NOT_PASSED},
+    'metadata-of-no-type-associated-type-witness': {0x1000009c8: CV_NOT_PASSED},
+    'value-witness-of-a-generic-struct-without-proven-table': {0x1000009c8: CV_NOT_PASSED},
+    'pointer-auth': {0x1000009d0: CV_NOT_PROVEN},
+    'metadata-of-a-proven-class': {0x1000009d4: CV_NOT_PROVEN},
+    'value-witness-of-a-new-object': {0x1000009d0: CV_NOT_PROVEN},
+    'value-witness-of-a-receiver-type': {0x100000b94: CV_NOT_PROVEN},
+}
+
+
+# §5.3 in the witness functions of `synthetic-values`: a site passes the own metadata of its function on in the
+# register of its role, or it does not.
+OWN_METADATA_PASSED = (0x10000081c, 0x1000008a8, 0x1000008bc, 0x1000008e4, 0x1000008f8)
+OWN_METADATA_HELD_BACK = (0x100000808, 0x100000830, 0x100000844, 0x100000858, 0x10000086c, 0x100000880,
+                          0x100000894, 0x1000008d0, 0x100000914, 0x10000092c)
+# The sites of the generic arguments, whose register holds no metadata either.
+ARGUMENT_SITES = (0x100000960, 0x100000970, 0x10000097c, 0x10000098c, 0x10000099c, 0x1000009ac)
+
+
+def said(image, rows):
+    """The rows with what §5.3 says at those sites and at the value witness sites of `synthetic-passed`."""
+    if image != "synthetic-values":
+        rows = dict(rows)
+        for address in (0x100000d84, 0x100000d8c, 0x100000d90, 0x100000eb4, 0x100000ec0):
+            row = rows.get(address)
+            loads = [] if row is None else row.get("loads", [])
+            if len(loads) < 2 or int(loads[-2].get("offset", 0)) != -8:
+                continue
+            if loads[-1]["offset"] == 64:
+                keys = CV_NO_SLOT
+            elif address == 0x100000eb4 and "basis" in row:
+                keys = CV_NOT_PASSED
+            else:
+                keys = CV_NOT_PROVEN
+            rows[address] = {**row, **copy.deepcopy(keys)}
+        return rows
+    rows = dict(rows)
+    for address in OWN_METADATA_PASSED + OWN_METADATA_HELD_BACK + ARGUMENT_SITES:
+        row = rows.get(address)
+        if row is None or row.get("table") == "protocolWitness" \
+                or row.get("reason") in ("noSlot", "recordDisagrees", "discriminatorDisagrees", "otherEntry"):
+            continue
+        if row.get("basis") == "ownMetadata":
+            keys = CV_OWN if address in OWN_METADATA_PASSED else CV_NOT_PASSED
+        elif row.get("basis") == "genericArgument":
+            keys = CV_NOT_PASSED
+        elif row.get("basis") == "metadataPassed" or "basis" not in row and row["state"] == "unknown":
+            keys = CV_NOT_PROVEN
+        else:
+            continue
+        rows[address] = {**row, **copy.deepcopy(keys)}
+    return rows
 
 
 def case(name: str, rule: str, why: str, bodies=None, edits=(), rows=None, outside=None, image=PLAIN, refusal=None,
@@ -789,11 +853,13 @@ def case(name: str, rule: str, why: str, bodies=None, edits=(), rows=None, outsi
     if refusal:
         made["refusal"] = refusal
     else:
-        old, new = document(before, a.outside), document(after, a.outside if outside is None else outside)
+        old, new = document(said(image, before), a.outside), document(said(image, after), a.outside if outside is None else outside)
         difference = {}
         if old["counts"] != new["counts"]:
             difference["counts"] = new["counts"]
         first, second = ({r["address"]: r for r in d["calls"]} for d in (old, new))
+        for address, keys in CONVENTIONS.get(name, {}).items():
+            second[hex(address)] = {**second[hex(address)], **copy.deepcopy(keys)}  # rows share objects
         changed = {k: second.get(k) for k in sorted(set(first) | set(second)) if first.get(k) != second.get(k)}
         if changed:
             difference["calls"] = changed
@@ -863,6 +929,27 @@ def build_cases():
          {"probe": [subi(SP, SP, 64), At("t", ldr(8, 0)), str_(8, SP, 8), addi(9, SP, 16), str_(8, 9), ldr(19, SP, 8),
                     ldr(23, SP, 16), mov(24, 23), site(blr(19), "blr", untyped("t")),
                     site(blr(24), "blr", untyped("t")), RET]})
+    def kept_slot(name, why, *between, kept=False, reload=SP, stated=()):
+        """A term stored at [sp, #8], the words between, a call, and the site of the loaded value."""
+        row = untyped("t") if kept else unknown("untracked")
+        case(name, "3 frame", why, {"probe": [
+            subi(SP, SP, 64), *stated, At("t", ldr(8, 0)), str_(8, SP, 8), *between,
+            bl("probe"), ldr(23, reload, 8), site(blr(23), "blr", row), RET]})
+
+    def sub_register(d, n, m):
+        return 0xCB000000 | m << 16 | n << 5 | d
+
+    kept_slot("frame-base-in-x19", "x19 takes no argument: a copy of SP in it does not lower low",
+              addi(19, SP, 0), kept=True)
+    kept_slot("frame-base-in-x20", "x20 is self of a method that changes its struct: it is no base register",
+              addi(20, SP, 0))
+    kept_slot("frame-base-stored-behind-the-copy", "only the save before the copy of SP may store the register",
+              addi(19, SP, 0), str_(19, SP, 16))
+    kept_slot("stack-block", "a SUB that is written to SP makes a block below the frame: the slot stays",
+              addi(9, SP, 0), sub_register(9, 9, 10), addi(SP, 9, 0), kept=True, reload=29,
+              stated=(addi(29, SP, 0),))
+    kept_slot("sub-that-is-no-block", "a SUB that is not written to SP counts back in an array: it moves the address",
+              addi(9, SP, 32), sub_register(9, 9, 10))
     case("add-and-sub-of-an-immediate", "3",
          "plus(t, a) grows and shrinks, a load of plus(t, c) is at c + a, and ADD #0 keeps t",
          {"probe": [At("t", ldr(19, 0)), addi(8, 19, 8), addi(8, 8, 16), subi(8, 8, 8), At("u", ldr(23, 8, 16)),
@@ -997,12 +1084,12 @@ def build_cases():
                    site(blr(9), "blr", unknown("untracked")), RET]})
     case("x22-and-x21-without-a-call", "3 calls 7", "both are kept",
          {"probe": [mov(21, XZR), At("t", ldr(19, 22)), site(blr(19), "blr", untyped("t", errorCleared=True)), RET]})
-    case("x22-and-x21-after-a-call", "3 calls", "a call loses them; x19 is kept",
-         {"probe": [mov(21, XZR), At("k", ldr(19, 0)), bl("stub.retain"), ldr(8, 22),
-                    site(blr(8), "blr", unknown("untracked")), site(blr(19), "blr", untyped("k")), RET]})
-    case("flow-through-a-short-function", "3 calls", "the state goes through it, x21 and x22 do not stay",
-         {"probe": [mov(21, XZR), mov(22, 1), bl("sh.move"), At("t", ldr(19, 8)), ldr(23, 22),
-                    site(blr(19), "blr", untyped("t")), site(blr(23), "blr", unknown("untracked")), RET]})
+    case("x22-and-x21-after-a-call", "3 calls", "x21 held zero and is lost; x22 and x19 are kept",
+         {"probe": [mov(21, XZR), At("k", ldr(19, 0)), bl("stub.retain"), At("j", ldr(8, 22)),
+                    site(blr(8), "blr", untyped("j")), site(blr(19), "blr", untyped("k")), RET]})
+    case("flow-through-a-short-function", "3 calls", "the state goes through it, x21 and x22 hold what it left",
+         {"probe": [mov(21, XZR), mov(22, 1), bl("sh.move"), At("t", ldr(19, 8)), At("u", ldr(23, 22)),
+                    site(blr(19), "blr", untyped("t", errorCleared=True)), site(blr(23), "blr", untyped("u")), RET]})
 
     # ---------------------------------------------------------- §3, the callee table; §4 bases
     def of(basis, targets, offset=80, base="Root", exact=True, loads=None, why=None, **keys):
@@ -1430,6 +1517,11 @@ def build_cases():
          {"probe": [adr(8, "plain.word"), ldrsw(9, 8), add(8, 8, 9),
                     site(blr(8), "blr", unknown("noTable", record="coroutine")), RET]})
 
+    case("value-witness-with-the-type-of-a-second-call", "4 6 5.3",
+         "two calls of acc.Box give one term: the table is from the first, x1 from the second",
+         witnessed([bl("acc.Box"), mov(19, 0), bl("acc.Box"), mov(1, 0), mov(0, 19)],
+                   value("metadata", ["fn.x1"], base="Box", exact=True, why="runtimeTable",
+                         conventionReason="typeNotPassed")))
     case("value-witness-of-a-generic-struct-without-proven-table", "4 6 candidateUnknown",
          "no stated table, so no candidate and no table that is made at run time",
          witnessed([bl("acc.Box")], value("metadata", [], base="Box", exact=True, why="candidateUnknown")),
@@ -1456,7 +1548,7 @@ load("swift_slot_calls_cases_v3", HERE / "cases_v3.py").build(globals())
 
 def files():
     lines = ['{"kind":"airs.swift-slot-calls-cases","schemaVersion":1,', '"images":{']
-    lines += [f"{json.dumps(name)}:{json.dumps(document(base_rows(a), a.outside), sort_keys=True, separators=(',', ':'))},"
+    lines += [f"{json.dumps(name)}:{json.dumps(document(said(name, base_rows(a)), a.outside), sort_keys=True, separators=(',', ':'))},"
               for name, a in IMAGES.items()]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"cases":[')

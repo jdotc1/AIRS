@@ -38,11 +38,22 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v3'
-FLOW_MODEL = 'swift-slot-flow-v3'
+MODEL = 'swift-slot-calls-v4'
+FLOW_MODEL = 'swift-slot-flow-v4'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
+ROUND, BLOCK = 107, 108  # AND #~15; SUB or SUBS with a register
+BELOW = -(1 << 62)  # `low` below every slot
+STACK_PROBES = ('__chkstk_darwin', '___chkstk_darwin')
+# Runtime functions that take type metadata, and the registers in which they take it.
+METADATA_ARGUMENTS = {'swift_getAssociatedTypeWitness': (2,), 'swift_getWitnessTable': (1,),
+                      'swift_dynamicCast': (2, 3), 'swift_getMetatypeMetadata': (0,),
+                      'swift_conformsToProtocol': (0,), 'swift_conformsToProtocol2': (0,),
+                      'swift_getAssociatedConformanceWitness': (1, 2)}
+# arm64e: the discriminators of the function slots of a value witness table.
+ROLE_DISCRIMINATORS = {0: 0xDA4A, 8: 0x04F8, 16: 0xE3BA, 24: 0x8751, 32: 0x48D8, 40: 0xEFDA, 48: 0x60F0,
+                       56: 0xA0D1, 88: 0xA3B5, 96: 0x041D, 104: 0xB2E4}
 
 METHOD_ROLES = frozenset(S.FUNCTION_REQUIREMENTS)
 VALUE_ROLES = {offset: name for offset, name in S.OPERATIONS + S.ENUM_OPERATIONS}
@@ -54,7 +65,7 @@ ISA_DIVERSITY, VALUE_DIVERSITY = 0x6AE1, 0x2E3F
 ARGUMENTS = (0, 1, 2, 3, 4, 5, 6, 7, 20, 22)
 MAX_STEPS = 8
 PASSED_REGISTERS = (0, 1, 2, 3, 4, 5, 6, 7, 20)
-PASSED_LIMIT = 8
+PASSED_LIMIT = 64
 PASSED_BASES = ('passedObject', 'passedType', 'passedTable')
 NOTHING = ('nothing',)  # §5.2 "nothing known"; None is "no answer yet"
 # §5.1: the register of a value witness's own metadata, by its role.
@@ -116,11 +127,56 @@ def added(word: int):
         return SXTW, compute, written, (d, n)
     if word & 0xFFE0FC00 == 0x8B000000:
         return SUM, compute, written, (d, n, m)
-    if word & 0xFFE0FC00 == 0x8B20C000:  # ADD Xd, Xn, Wm, SXTW
+    if word & 0xFFE0FC00 == 0x8B20C000 and d != 31:  # ADD Xd, Xn, Wm, SXTW; 31 is SP, which D forgets
         return SUM_SIGNED, compute, written, (d, n, m)
     if word & 0xFFE0FC00 == 0x8A000000:
         return AND, compute, written, (d, n, m)
+    if word & 0xFFFFFC00 == 0x927CEC00 and d != 31:  # AND Xd, Xn, #~15; 31 is SP, which D forgets
+        return ROUND, compute, written, (d, n)
+    # SUB or SUBS Xd, Xn, Xm{, shift} (31 as Xn is XZR) and the extended forms (31 is SP).
+    if word & 0xDF200000 == 0xCB000000 and n != 31 or word & 0xDFE00000 == 0xCB200000:
+        made = () if d == 31 and word & 1 << 29 else (d,)
+        return BLOCK, A.Effect('compute', made, writes_sp=d == 31 and not word & 1 << 29), made, (d, n, m)
     return None
+
+
+def read_registers(word, effect):
+    """The registers that a word may read: at least those that it reads."""
+    if effect is None:
+        return range(32)
+    kind = effect.kind
+    d, n, a, m = word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31
+    # The encodings whose other fields are an immediate, a condition or part of the opcode.
+    if word & 0x1F000000 == 0x10000000 or word & 0xFFFFF01F == 0xD503201F or word & 0xFFF00000 == 0xD5300000 \
+            or word & 0x7C000000 == 0x14000000 and word >> 31 == 0 or word & 0xFF000010 == 0x54000000:
+        return ()  # ADR, ADRP, a hint, MRS, B, B.cond
+    if word & 0x1F800000 == 0x12800000:  # MOVZ and MOVN read nothing, MOVK keeps bits of Rd
+        return (d,) if word & 0x60000000 == 0x60000000 else ()
+    if word & 0x7C000000 == 0x34000000 or word & 0xFFF00000 == 0xD5100000:
+        return (d,)  # CBZ, CBNZ, TBZ, TBNZ, MSR
+    if word & 0x1F000000 == 0x11000000 and kind not in ('store', 'update', 'load'):
+        return (n,)  # ADD and SUB of an immediate
+    if word & 0x1F800000 == 0x13000000:
+        return (n, d) if word & 0x60000000 == 0x20000000 else (n,)  # a bitfield move; BFM keeps bits of Rd
+    if kind == 'store' and word & 0x3A000000 == 0x28000000:
+        return (n, d, a)  # STP
+    if kind == 'store' and (word & 0x3B000000 == 0x39000000 or word & 0x3B200C00 == 0x38000000):
+        return (n, d)  # STR and STUR with an immediate
+    if kind == 'constant':
+        return (d,) if word & 0x7F800000 == 0x72800000 else ()
+    if kind == 'move':
+        return (effect.rm,)
+    if kind in ('call', 'call_register', 'branch_register', 'return'):
+        return (0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 20) + (() if effect.rn is None else (effect.rn,))
+    if kind in ('store', 'update'):
+        return (n, m, d, a)
+    if kind == 'load':
+        return (n, m) if word & 0x3B200C00 == 0x38200800 else (n,)
+    if kind in ('add', 'logical'):
+        return (n,)
+    if word & 0x7F800000 in (0x33000000, 0x72800000) or word >> 16 == 0xDAC1:
+        return (n, m, a, d)
+    return (n, m, a)
 
 
 # §3 Terms ---------------------------------------------------------------------
@@ -152,7 +208,7 @@ def steps(term):
     while term is not None:
         count += 1
         following = None
-        if term[0] in ('load', 'plus', 'blend', 'isa', 'half', 'offset', 'code'):
+        if term[0] in ('load', 'plus', 'blend', 'isa', 'half', 'offset', 'code', 'amount'):
             following = term[1]
         term = following
     return count
@@ -177,9 +233,6 @@ def common(mine, theirs):
     if mark != mark_of(theirs):
         mark, changed = None, True
     return with_mark(parts, mark) if changed else mine
-
-
-BELOW = -(1 << 62)  # `low` below every slot
 
 
 def computes(word):
@@ -216,10 +269,15 @@ def computes(word):
 
 
 class State(D.State):
-    __slots__ = ()
+    # via: {register or ('slot', d): frozenset of what the value came through}
+    __slots__ = ('via',)
+
+    def __init__(self, regs=None, slots=None, low=None, via=None):
+        super().__init__(regs, slots, low)
+        self.via = {} if via is None else via
 
     def copy(self):
-        return State(self.regs.copy(), self.slots.copy(), self.low)
+        return State(self.regs.copy(), self.slots.copy(), self.low, self.via.copy())
 
     def meet(self, other) -> bool:
         moved = self.low != BELOW and any(
@@ -230,6 +288,11 @@ class State(D.State):
         changed = super().meet(other)
         if moved:
             self.low, changed = BELOW, True
+        for key, found in other.via.items():
+            held = self.via.get(key, frozenset())
+            if not found <= held:
+                self.via[key] = held | found
+                changed = True
         for mine, theirs in ((self.regs, other.regs), (self.slots, other.slots)):
             for key, term in list(mine.items()):
                 kept = common(term, theirs[key])
@@ -257,11 +320,32 @@ class DataFlow(D.Flow):
         return super().decode(index)
 
 
+def witness_form(term):
+    """§3: whether a call of `term` has the form of a witness call, `load(load(m, -8), o)`."""
+    if term is not None and term[0] == 'code':
+        term = term[1]
+    return (term is not None and term[0] == 'load' and term[1][0] == 'load' and term[1][2] == -8
+            and OWN_REGISTERS.get(VALUE_ROLES.get(term[2])) is not None)
+
+
 class Flow(D.Flow):
     def __init__(self, reader, base, words, starts, data):
         self.reader = reader
         self.sites: dict = {}  # address: registers before the branch
         self.calls: dict = {}  # address of a branch to a start: the registers that §5.2 passes
+        self.reached: dict = {}  # address of a branch: what its registers came through
+        self.stacked: dict = {}  # address of a block SUB: (number of the function, m)
+        self.used: dict = {}  # address of a call: (number, terms in metadata registers)
+        self.limit = None
+        self.base_memo: dict = {}
+        self.left: dict = {}  # number of a function: whether it leaves x8 alone
+        self.home = 0  # the start of the function whose flow runs
+        self.named = None  # what the innermost call that gave metadata called
+        self.kinds: dict = {}  # address of a BLR: 'probe' or 'other', found after an address passed it
+        self.strict: set = set()  # functions in which every call reads x8
+        self.strict_now = False
+        self.crossed, self.spared, self.again = set(), set(), False
+        self.spared_by: dict = {}  # number of a function: the witness calls by which an x8 address passed
         super().__init__(base, words, starts, data, reader.stubs.stub_symbol)
 
     def decode(self, index):
@@ -274,11 +358,16 @@ class Flow(D.Flow):
     def address(self, value):
         """§3: an address that is an address point of metadata is `metadata(T)` from the start."""
         found = self.reader.points.get(value)
+        if found is not None:
+            self.made = value
+            self.reader.metadata_addresses.setdefault(found, value)
         return ('metadata', found) if found is not None else ('a', value)
 
     def sum(self, term, k, place, facts):
         """64-bit ADD/SUB of an immediate, and the change of a base register."""
         tag = term[0]
+        if tag == 'block':
+            return term
         if tag in ('p', 'a'):
             value = (term[1] + k) & MASK
             if facts is not None:
@@ -296,6 +385,42 @@ class Flow(D.Flow):
             state.set(register, term)
 
     def step(self, state, op, place, facts):
+        """One word, and what the values that it writes came through."""
+        what, effect, writes, number = op
+        regs, via = state.regs, state.via
+        reloads: dict = {}
+        if what == D.MOVE and writes and effect.rm in via:
+            reloads[effect.rd] = via[effect.rm]
+        elif what == PAC and number[1] in via:
+            reloads[number[1]] = via[number[1]]
+        elif what == D.MEMORY and effect.rn is not None:
+            base = regs.get(effect.rn)
+            eights = not effect.vector and effect.width == 8 and len(effect.registers) <= 2
+            offset = effect.offset
+            if base is not None and base[0] == 's' and offset is not None and eights:
+                for i, r in enumerate(effect.registers):
+                    d = base[1] + offset + 8 * i
+                    if effect.kind == 'load' and d in state.slots:
+                        held = via.get(('slot', d), frozenset())
+                        stores = frozenset(x[1] for x in held if x[0] == 'store')
+                        reloads[r] = (held - {x for x in held if x[0] == 'store'}
+                                      | {('reload', d, place, stores, state.slots[d])})
+                    elif effect.kind == 'store':
+                        via[('slot', d)] = via.get(r, frozenset()) | {('store', place)}
+            elif base is not None and effect.kind == 'load' and effect.rn in via:
+                for r in effect.registers:
+                    reloads[r] = via[effect.rn]
+        self.made = None
+        self.one(state, op, place, facts)
+        if self.made is not None:
+            for r in writes:
+                if r not in reloads and r in regs and regs[r][0] == 'metadata':
+                    reloads[r] = frozenset({('address', self.made)})
+        for r in writes:
+            via.pop(r, None)
+        via.update(reloads)
+
+    def one(self, state, op, place, facts):
         what, effect, writes, number = op
         regs = state.regs
 
@@ -306,22 +431,44 @@ class Flow(D.Flow):
             for r in writes:
                 regs.pop(r, None)
 
-        for r in computes(self.words[(place - self.base) // 4]):
-            if r in regs and regs[r][0] == 's':
-                state.low = BELOW
+        block = self.block_word(state, what, effect, number, place)
+        if not block:
+            for r in computes(self.words[(place - self.base) // 4]):
+                if r in regs and regs[r][0] == 's':
+                    state.low = BELOW
+
         if what == D.MEMORY:
             base = regs.get(effect.rn) if effect.rn is not None else None
             if base is not None and base[0] == 's' and (
                     effect.offset is None and effect.kind != 'load' or number and effect.step is None):
                 state.low = BELOW
             self.memory(state, effect, writes, number, place, facts)
+        elif what == BLOCK:
+            d, n, m = number
+            second = take(m)
+            forget()
+            if not block:
+                return
+            if second is not None and second[0] == 'amount' and facts is not None:
+                self.stacked[self.home, place] = second[1]
+            state.set(d, ('block',))
+        elif what == ROUND:
+            d, n = number
+            term = take(n)
+            forget()
+            if (term is not None and term[0] == 'plus' and term[2] == 15
+                    and term[1][0] == 'load' and term[1][2] == 64):
+                self.put(state, d, ('amount', term[1]))
         elif what == D.ADD:
             source = regs.get(effect.rn)
             forget()
             if source is not None and writes:
                 value = self.sum(source, effect.value, place, facts)
                 if value is not None:
-                    state.set(effect.rd, value)
+                    if value[0] == 's' and effect.rd != 31 and self.private(effect.rd, place, facts):
+                        regs[effect.rd] = value  # the address escapes to nobody: `low` stays
+                    else:
+                        state.set(effect.rd, value)
         elif what == D.ADDRESS:
             forget()
             if writes:
@@ -400,7 +547,7 @@ class Flow(D.Flow):
             if found is not None:
                 return bounded(('load', ('a', found), v - found + a, place))
             return None
-        if tag == 's':
+        if tag in ('s', 'block'):
             return None
         if base == ('import', ISA_MASK) and a == 0:
             return ('mask',)
@@ -418,7 +565,12 @@ class Flow(D.Flow):
             return
         base = regs.get(rn)
         step = effect.step if number else None
-        if kind != 'load':
+        if kind != 'load' and base == ('block',):  # a store at a block changes no slot
+            for r in writes:
+                regs.pop(r, None)
+            if step is not None:
+                state.set(rn, base)
+        elif kind != 'load':
             super().memory(state, effect, writes, number, place, facts)
         else:
             results = []
@@ -457,6 +609,191 @@ class Flow(D.Flow):
             moved = self.sum(base, step, place, None)
             if moved is not None:
                 state.set(rn, moved)
+
+    def block_word(self, state, what, effect, number, place):
+        """§3, "Stack blocks": whether the word is a block word here."""
+        if what != BLOCK:
+            return False
+        d, n, m = number
+        first, second = state.regs.get(n), state.regs.get(m) if m != 31 else None
+        return ((n == 31 or first is not None and (first[0] == 'block' or first == state.regs.get(31)))
+                and m != 31 and not (second is not None and second[0] in ('c', 'zero'))
+                and self.becomes_sp((place - self.base) // 4, d, effect))
+
+    def becomes_sp(self, index, d, effect):
+        """§3, "Stack blocks": whether the result of the `SUB` at `index` is written to SP in the same
+        instruction block, by the word or by the first `MOV SP, Xb` behind it."""
+        if d == 31:
+            return effect.writes_sp
+        for later in range(index + 1, len(self.words) if self.limit is None else self.limit):
+            if self.words[later] == 0x9100001F | d << 5:
+                return True
+            what, after, writes, _ = self.ops[later]
+            if what in (D.DATA, D.B, D.COND) or after is None or after.writes_sp or d in writes or 31 in writes \
+                    or after.kind in ('call', 'call_register', 'branch_register', 'return'):
+                return False
+        return False
+
+    def private(self, register, place, facts):
+        """§3: whether the frame address that the `ADD` or `SUB` at `place` writes to `register` does
+        not lower `low`: `register` is a base register, or the address only serves as a base."""
+        index = (place - self.base) // 4
+        if facts is None or self.limit is None:
+            return False
+        if (register == 19 or 23 <= register <= 28) and self.words[index] == 0x910003E0 | register and self.base_register(register, index):
+            return True
+        crossed, witness = [], []
+        for later in range(index + 1, self.limit):
+            what, effect, writes, number = self.ops[later]
+            word, at = self.words[later], self.base + 4 * later
+            if what == D.DATA or effect is None:
+                return False
+            if effect.kind in ('call', 'call_register', 'branch_register'):
+                kind = 'other'
+                if what == D.BL and not self.strict_now and register == 8 and self.leaves_x8(self.ops[later][3]):
+                    kind = 'leaves'
+                elif effect.kind == 'call_register':
+                    kind = 'other' if self.strict_now and self.kinds.get(at) != 'probe' \
+                        else self.kinds.get(at, 'witness')
+                    crossed.append(at)
+                elif what == D.BL and self.symbol_of(self.ops[later][3]) in STACK_PROBES:
+                    kind = 'probe'
+                target = effect.kind != 'call' and effect.rn == register
+                passed = register <= 7 or register in (15, 20) or register == 8 and kind not in ('witness', 'leaves')
+                if target or passed or register == 9 and kind == 'probe':
+                    return False
+                written = (register in (16, 17) or register == 8 and kind in ('witness', 'leaves')
+                           or 9 <= register <= 14)
+                if written:
+                    if register == 8 and kind == 'witness':
+                        witness.append(at)
+                    break
+                continue
+            read = register in read_registers(word, effect)
+            if read:
+                based = (effect.kind in ('load', 'store') and effect.rn == register and not effect.step
+                         and effect.offset is not None
+                         and not (effect.kind == 'store' and register in effect.registers))
+                sub = (what == BLOCK and number[1] == register and number[2] != register
+                       and self.becomes_sp(later, number[0], effect))
+                if not (based or sub):
+                    return False
+            if register in writes:
+                if read and not (effect.kind == 'load' and register in effect.registers
+                                 or what == BLOCK and number[0] == register):
+                    return False
+                break
+        else:
+            return False
+        self.crossed.update(crossed)
+        self.spared.update(witness)
+        return True
+
+    def leaves_x8(self, target):
+        """§3: whether the function of F that starts at `target` writes all of x8 on every way from its
+        first word before it reads it, calls, leaves or takes an indirect branch."""
+        number = self.function.get(target)
+        if number is None:
+            return False
+        found = self.left.get(number)
+        if found is None:
+            first, end = self.starts[number], self.ends[number]
+            seen, pending, found = set(), [first], True
+            while pending and found:
+                index = pending.pop()
+                if index in seen:
+                    continue
+                seen.add(index)
+                if not first <= index < end:
+                    found = False
+                    break
+                self.reader.m.work(1)
+                what, effect, writes, _ = self.ops[index]
+                if what == D.DATA or effect is None or effect.kind in ('call', 'call_register', 'branch_register'):
+                    found = False
+                elif effect.kind == 'return':
+                    continue
+                elif 8 in read_registers(self.words[index], effect):
+                    found = False
+                elif 8 in writes and not effect.vector:
+                    continue
+                elif what in (D.B, D.COND):
+                    goal = (self.ops[index][3] - self.base) // 4
+                    if not first < goal < end:
+                        found = False
+                    else:
+                        pending.append(goal)
+                        if what == D.COND:
+                            pending.append(index + 1)
+                elif what not in D.NO_PASS:
+                    pending.append(index + 1)
+            self.left[number] = found
+        return found
+
+    def base_register(self, register, index):
+        number = bisect_right(self.starts, index) - 1
+        found = self.base_memo.get((number, register))
+        if found is None:
+            found, moved = True, False  # `moved`: a MOV Xa, SP has been passed
+            for i in range(self.starts[number], self.ends[number]):
+                what, effect, writes, _ = self.ops[i]
+                word = self.words[i]
+                if what == D.DATA or effect is None:
+                    continue
+                constant = effect.kind == 'add' and effect.rn == register and (
+                    effect.rd != register)
+                based = effect.kind in ('load', 'store') and effect.rn == register and effect.offset is not None \
+                    and not effect.step and register not in effect.registers
+                if register in writes:
+                    from_sp = word == 0x910003E0 | register
+                    moved = moved or from_sp
+                    reload = effect.kind == 'load' and register in effect.registers and effect.rn in (29, 31)
+                    found = found and (from_sp or reload)
+                elif effect.kind in ('call', 'call_register', 'branch_register', 'return'):
+                    found = found and effect.rn != register
+                elif effect.kind in ('store', 'update'):
+                    found = found and (based or register not in (word & 31, word >> 10 & 31, effect.rn) or
+                                       (not moved and effect.kind == 'store' and effect.rn in (29, 31)
+                                        and register in effect.registers))
+                elif register in read_registers(word, effect):
+                    found = found and (based or constant)
+            self.base_memo[number, register] = found
+        return found
+
+    def probe(self, state, op, target):
+        """§3: whether the call is that of the stack probe, whose effect is then made."""
+        if op[0] == D.BLR:
+            held = state.regs.get(op[1].rn)
+            found = held is not None and held[0] == 'import' and held[1] in STACK_PROBES
+        else:
+            found = target is not None and self.symbol_of(target) in STACK_PROBES
+        if found:
+            for r in (9, 16, 17, 30):
+                state.regs.pop(r, None)
+                state.via.pop(r, None)
+        return found
+
+    def metadata_uses(self, state, op, target, place):
+        """§5.3: what the call at `place` takes in registers that hold type metadata."""
+        if op[0] == D.BLR:
+            held = state.regs.get(op[1].rn)
+            symbol = held[1] if held is not None and held[0] == 'import' else None
+        else:
+            symbol = None if target is None else self.symbol_of(target)
+        registers = METADATA_ARGUMENTS.get(symbol, ())
+        known = self.reader.accessors.get(target) if target is not None else None
+        if known is not None:
+            held = self.reader.generic_arguments(known)
+            if len(held) <= 3:
+                registers = tuple(1 + i for i, kind in enumerate(held) if kind == 'metadata')
+        self.used[place] = tuple(state.regs[r] for r in registers if r in state.regs)
+
+    def called(self, target):
+        """§5.3: the symbol of the import that a call takes, or the address of the function."""
+        symbol = self.symbol_of(target)
+        if target in self.function or symbol is None:
+            return 'function', hexadecimal(target)
+        return 'symbol', symbol
 
     # §3 Calls
     def result(self, target, x0):
@@ -497,11 +834,16 @@ class Flow(D.Flow):
                 elif what == D.B:
                     self.call(state, op[3], at, facts, depth + 1)
                 elif what != D.RET:
+                    limit, self.limit = self.limit, None
                     self.step(state, op, at, facts)
-            for r in (21, 22):
-                regs.pop(r, None)
+                    self.limit = limit
             return
-        for r in [r for r in regs if r <= 18 or r in (21, 22, 30)]:
+        if 21 in regs and regs[21][0] in ('zero', 'c'):
+            del regs[21]
+        if 22 in regs:
+            if self.home in self.reader.async_functions:
+                del regs[22]
+        for r in [r for r in regs if r <= 18 or r == 30]:
             del regs[r]
         state.forget_above()
         number = None if target is None else self.function.get(target)
@@ -510,14 +852,34 @@ class Flow(D.Flow):
                 self.reader.m.work(self.ends[number] - self.starts[number])
             lost, every = self.summary(number)
             for r in lost:
-                regs.pop(r, None)
+                if r not in (21, 22):
+                    regs.pop(r, None)
             if every:
                 state.slots.clear()
         if value is not None:
             state.set(0, value)
+            if value[0] == 'metadata' and target is not None:
+                self.named = self.called(target)
 
     # §3 Order: D §4.4, but a block that nothing reaches passes its state on like any other.
     def run(self, number):
+        """One function, again when a call that an address passed by turns out to be no witness call."""
+        first, end = self.base + 4 * self.starts[number], self.base + 4 * self.ends[number]
+        self.strict_now = number in self.strict
+        while True:
+            self.home = first
+            for held in (self.sites, self.reached, self.calls, self.used):
+                for place in range(first, end, 4):
+                    held.pop(place, None)
+            for key in [key for key in self.stacked if key[0] == first]:
+                del self.stacked[key]
+            self.crossed, self.spared, self.again = set(), set(), False
+            self.run_once(number)
+            if not self.again:
+                break
+        self.spared_by[number] = sorted(self.spared)
+
+    def run_once(self, number):
         first, end = self.starts[number], self.ends[number]
         if first == end:
             return
@@ -548,7 +910,8 @@ class Flow(D.Flow):
         limits = dict(zip(order, order[1:] + [end]))
         entry = {r: ('arg', r) for r in ARGUMENTS}
         entry[31] = ('s', 0)
-        states = {first: State(entry)}
+        # The arguments that the caller left on the stack.
+        states = {first: State(entry, {d: ('stackArg', d) for d in range(0, 512, 8)})}
         facts: dict = {}
         pending, queued, unreached = [first], {first}, 0
         while True:
@@ -560,18 +923,35 @@ class Flow(D.Flow):
                 limit = limits[block]
                 self.reader.m.work(limit - block + len(state.regs) + len(state.slots))
                 what = D.OTHER
+                self.limit = limit
                 for index in range(block, limit):
                     op = ops[index]
                     what = op[0]
                     if what != D.DATA and words[index] >> 25 == 0x6B and branch_form(words[index]):
                         self.sites[base + 4 * index] = dict(state.regs)
+                        self.reached[base + 4 * index] = dict(state.via)
                     if what in D.BRANCHES or what == D.DATA:
                         place, target = base + 4 * index, op[3]
                         if what in (D.B, D.BL, D.COND) and target in self.function:
                             self.calls[place] = {r: state.regs[r] for r in PASSED_REGISTERS if r in state.regs}
                         if what == D.BL or what == D.BLR:
                             state.regs.pop(30, None)
-                            self.call(state, target, place, found)
+                            held = state.regs.get(op[1].rn) if what == D.BLR else None
+                            probed = self.probe(state, op, target)
+                            if what == D.BLR and place in self.crossed:
+                                actual = 'probe' if probed else 'witness' if witness_form(held) else 'other'
+                                known = self.kinds.get(place, 'witness')
+                                if actual != known and known == 'witness' and not (
+                                        self.strict_now and actual == 'other'):
+                                    self.kinds[place], self.again = actual, True
+                            if not probed:
+                                self.metadata_uses(state, op, target, place)
+                                self.named = None
+                                self.call(state, target, place, found)
+                                for r in [r for r in state.via if isinstance(r, int) and r not in state.regs]:
+                                    del state.via[r]
+                                if self.named and 0 in state.regs and state.regs[0][0] == 'metadata':
+                                    state.via[0] = frozenset({('result', place, self.named)})
                         elif what == D.B:
                             if not low_address <= target < high_address or target == low_address:
                                 self.call(state, target, place, found)
@@ -739,6 +1119,21 @@ class Reader:
     def __init__(self, data: bytes):
         # S reads F, F reads M: an image that one of them refuses is refused with its code.
         self.s = S.Reader(data)
+        self.metadata_addresses: dict = {}
+        self.unsourced: list = []
+        self.async_functions: set = set()
+        mapped = self.s.map
+        items = [mapped]
+        while items:
+            item = items.pop()
+            if isinstance(item, dict):
+                if 'asyncRecord' in item and 'function' in item:
+                    self.async_functions.add(int(item['function'], 16))
+                items.extend(item.values())
+            elif isinstance(item, list):
+                items.extend(item)
+        for key in ('asyncEntries', 'asyncContinuations', 'asyncReturns'):
+            self.async_functions.update(int(e['function'], 16) for e in mapped.get(key, ()) if 'function' in e)
         self.slot_document = self.s.document()
         self.m, self.image, self.fixups = self.s.m, self.s.image, self.s.fixups
         self.arm64e = self.image.architecture == 'arm64e'
@@ -750,7 +1145,6 @@ class Reader:
         self.receivers: dict = {}
         self.witnesses: dict = {}  # value witness: (register of its own metadata, T or None)
         self.jumps: dict = {}  # word index of a table jump: (table, targets, anchor)
-        self.stated_fixups = None
         self.case_names: dict = {}  # table: its targets as the rows state them
         # number of a function that is not closed inside: an address in it, or None for unread pointers
         self.open_functions: dict = {}
@@ -1160,32 +1554,16 @@ class Reader:
             found.setdefault(number, []).append(('handler', None, None))
         return found
 
-    def entry_fixups(self):
-        """The pointers that D reads: the chains, or the opcodes of an image without them."""
-        if self.stated_fixups is None:
-            self.stated_fixups = self.fixups if self.image.fixup_commands else M.OpcodeFixups(self.image)
-        return self.stated_fixups
-
     def entry_pointers(self):
         """§3, §5: (slot, what it resolves to) of the pointer slots by which a function is entered."""
-        if self.image.fixup_commands:
-            for slot in self.s.pointer_slots():
-                found = self.s.resolved(slot)
-                if found:
-                    yield slot, found
-            return
-        opcodes = self.entry_fixups()
-        slots = opcodes.all()
-        self.m.work(len(slots))
-        for slot in slots:
-            try:
-                yield slot, opcodes.resolve(slot)
-            except Declined:
-                pass
+        for slot in self.s.pointer_slots():
+            found = self.s.resolved(slot)
+            if found:
+                yield slot, found
 
     def pointers_unread(self):
         """§3: whether a pointer of the image can be one that is not listed."""
-        fixups, image = self.entry_fixups(), self.image
+        fixups, image = self.fixups, self.image
         if fixups.failure:
             return True
         if not image.fixup_commands:
@@ -1257,6 +1635,9 @@ class Reader:
             for (name, _, _), (address, size, flags) in zip(segment.sections, raw[id(segment)]):
                 typeref = name == b'__swift5_typeref'
                 if flags & F.INSTRUCTIONS and not typeref:
+                    continue
+                # They say where functions start and end for the unwinder, which calls none of these starts.
+                if segment.name == b'__TEXT' and name in (b'__unwind_info', b'__eh_frame'):
                     continue
                 end = min(address + size, segment.address + segment.mapped)
                 start = address if typeref else address + -address % 4
@@ -1568,6 +1949,148 @@ class Reader:
             return 'receiverNotProven'
         return 'untypedTable'
 
+    # §5.3 The convention of a value witness call --------------------------------
+
+    def same(self, term):
+        """The value of a term without the addresses of the loads, when its loads are out of
+        metadata of a known type or of an argument's metadata; else the term itself."""
+        offsets, root = [], term
+        while root[0] == 'load':
+            offsets.append(root[2])
+            root = root[1]
+        if root[0] in ('arg', 'stackArg') or root[0] == 'metadata' and root[1] is not None:
+            return ('same', tuple(root), tuple(offsets))
+        return term
+
+    def metadata_root(self, term, function, known):
+        """Whether `term` is one value however often it is loaded: a register argument, or loads out
+        of metadata."""
+        if term[0] in ('arg', 'stackArg', 'metadata'):
+            return True
+        if term[0] == 'load' and mark_of(term) is None:
+            m = term[1]
+            if m[0] == 'metadata' and m[1] is not None:
+                return True
+            if self.own_metadata(m, function)[0]:
+                return True
+            return self.same(m) in known and self.metadata_root(m, function, known)
+        return False
+
+    def evidence(self, flow):
+        """§5.3: per function, the values that it uses as metadata and those it sizes a block by."""
+        used: dict = {}
+        stacked: dict = {}
+        for place, held in flow.used.items():
+            number = bisect_right(flow.starts, (place - flow.base) // 4) - 1
+            function = flow.base + 4 * flow.starts[number]
+            for term in held:
+                if mark_of(term) is None:
+                    used.setdefault(function, set()).add(self.same(term))
+        for (function, _), held in flow.stacked.items():
+            if held[0] == 'load' and held[1][0] == 'load' and held[1][2] == -8 and mark_of(held[1][1]) is None:
+                stacked.setdefault(function, set()).add(self.same(held[1][1]))
+        self.used_as_metadata, self.sized = used, stacked
+
+    def origin(self, m, function):
+        if m[0] == 'metadata':
+            return 'metadata'
+        if self.own_metadata(m, function)[0]:
+            return 'ownMetadata'
+        if self.generic_argument(m, function) == 'metadata':
+            return 'genericArgument'
+        if self.passed_in(m, function)[0] == 'types':
+            return 'passed'
+        known = self.used_as_metadata.get(function, set()) | self.sized.get(function, set())
+        if self.metadata_root(m, function, known):
+            if self.same(m) in self.used_as_metadata.get(function, ()):
+                return 'typeParameter'
+            if self.same(m) in self.sized.get(function, ()):
+                return 'stackSize'
+        return None
+
+    def convention(self, v, regs, came, form, target_register, k, function):
+        """(convention or None, conventionReason or None) of a call of `v`; None when `v` is no
+        value witness call."""
+        if v is None or v[0] != 'load' or v[1][0] != 'load' or v[1][2] != -8:
+            return None
+        t, offset = v[1], v[2]
+        m = t[1]
+        role = VALUE_ROLES.get(offset)
+        register = OWN_REGISTERS.get(role)
+        if register is None:
+            return None, 'slotNotAFunction'
+        signed = struct.unpack_from('<I', self.image.data, 8)[0] & 0xFFFFFF == 2
+        mark = mark_of(t)
+        expected = ('DA', ('blend', ('plus', m, -8), VALUE_DIVERSITY)) if signed else None
+        if signed and (not form.startswith(('blraa', 'braa')) or k != ROLE_DISCRIMINATORS.get(offset)):
+            return None, 'slotNotAFunction'
+        if mark != expected or marked_within(m):
+            return None, 'typeNotProven'
+        origin = self.origin(m, function)
+        if origin is None:
+            return None, 'typeNotProven'
+        held = regs.get(register)
+        if held is None or mark_of(held) is not None or (held != m and not (
+                self.metadata_root(m, function, self.used_as_metadata.get(function, set())
+                                   | self.sized.get(function, set())) and self.same(held) == self.same(m))):
+            return None, 'typeNotPassed'
+        came_target = came.get(target_register, frozenset())
+        came_type = came.get(register, frozenset())
+        root = m
+        while root[0] == 'load':
+            root = root[1]
+        if root[0] == 'metadata':  # equal terms can be two types: one call, by its place, or one address
+            sources = [{x[:2] for x in c if x[0] in ('result', 'address')} for c in (came_target, came_type)]
+            if sources[0] != sources[1] or len(sources[0]) != 1:
+                return None, 'typeNotPassed'
+        source = self.metadata_from(m, came_type)
+        if source is None:
+            return None, 'typeNotProven'
+        kept = []
+        for entry in came_target | came_type:
+            if entry[0] == 'reload':
+                _, d, load, stores, term = entry
+                value = 'target' if term == v else 'table' if term == t else 'type' if term == m else None
+                if value:
+                    kept.append({'value': value, 'slot': d, 'load': hexadecimal(load),
+                                 'stores': [hexadecimal(a) for a in sorted(stores)]})
+        # One entry for each value, load and slot, in the order of the numbers.
+        found: dict = {}
+        for x in kept:
+            key = int(x['load'], 16), x['slot'], ('target', 'table', 'type').index(x['value'])
+            stores = set(x['stores']) | set(found.get(key, {}).get('stores', ()))
+            found[key] = {**x, 'stores': sorted(stores, key=lambda a: int(a, 16))}
+        kept = [found[key] for key in sorted(found)]
+        found = {'role': role, 'origin': origin, 'register': register, 'metadataFrom': source, 'kept': kept}
+        if (self.same(m) in self.sized.get(function, ()) and self.metadata_root(
+                m, function, self.used_as_metadata.get(function, set()) | self.sized.get(function, set()))):
+            found['stackSize'] = True
+        return found, None
+
+    def metadata_from(self, m, came):
+        """§5.3: the one source of `m`: the root and the offsets of the loads from it to `m`."""
+        offsets, root = [], m
+        while root[0] == 'load':
+            offsets.append(root[2])
+            root = root[1]
+        offsets.reverse()
+        if root[0] == 'stackArg':
+            return {'root': 'stackArgument', 'slot': root[1], 'loads': offsets}
+        if root[0] == 'arg':
+            return {'root': 'argument', 'register': root[1], 'loads': offsets}
+        if root[0] == 'metadata':
+            results = sorted({x[2] for x in came if x[0] == 'result'})
+            if results:
+                return {'root': 'result', results[0][0]: results[0][1], 'loads': offsets}
+            addresses = sorted({x[1] for x in came if x[0] == 'address'})
+            address = addresses[0] if addresses else self.metadata_addresses.get(root[1])
+            if address is not None:
+                return {'root': 'address', 'address': hexadecimal(address), 'loads': offsets}
+        elif root[0] == 'a':
+            return {'root': 'address', 'address': hexadecimal(root[1]), 'loads': offsets}
+        self.unsourced.append(m)
+        return None
+
     # §4 The stated table and the three checks
 
     def stated_table(self, table, basis, identity, t):
@@ -1680,12 +2203,11 @@ class Reader:
     def family(self, identity, exact):
         return [identity] if exact else sorted(self.families.get(identity, {identity}))
 
-    def generic(self, address):
-        # Of a struct or enum that comes from C the runtime keeps one metadata record for all images that carry one,
-        # so its table need not be the one in use either.
-        known = self.s.types.get(address, {})
-        traits = known.get('traits', ())
-        return 'generic' in traits or known.get('kind') != 'class' and 'foreignInitialization' in traits
+    def shared_record(self, address):
+        """Whether the runtime may use a metadata record that is not this image's: it makes that of a generic
+        type, and keeps one for all images of a type that comes from C."""
+        traits = self.s.types.get(address, {}).get('traits', ())
+        return 'generic' in traits or 'foreignInitialization' in traits
 
     def candidates(self, table, identity, exact, stated, offset):
         """(slots, whether a candidate table is made at run time, whether a table is unknown)."""
@@ -1706,8 +2228,8 @@ class Reader:
         elif stated is not None and (table == 'protocolWitness' or local and exact):
             runtime = bool(stated[0].get('provisional'))
             if table == 'valueWitness':
-                runtime = runtime or self.generic(identity[1]) or any(
-                    self.generic(int(address, 16)) for address in stated[0].get('types', ()))
+                runtime = runtime or self.shared_record(identity[1]) or any(
+                    self.shared_record(int(address, 16)) for address in stated[0].get('types', ()))
             slots.append(stated[1].get(offset))
         return slots, runtime, unknown
 
@@ -1926,6 +2448,22 @@ class Reader:
                     if reason:
                         row['openReason'] = reason
 
+        if not switch and row.get('table') in (None, 'valueWitness'):
+            refused = row['state'] == 'unknown' and row.get('reason') in (
+                'otherEntry', 'tableExtent', 'noTable', 'noSlot', 'recordDisagrees', 'discriminatorDisagrees')
+            found = None if refused else self.convention(
+                v, regs, flow.reached.get(place, {}), form, target_register, k, function)
+            if found:
+                convention, why = found
+                if convention is None:
+                    row['conventionReason'] = why
+                else:
+                    row['convention'] = convention
+                    if row.get('state') != 'proven':
+                        for key in ('reason', 'basis'):
+                            row.pop(key, None)
+                        row.update(state='convention', table='valueWitness', offset=v[2])
+
         chain = self.loads(v)
         if chain:
             last = len(chain) - 1 if given is not None and given[0] in ('load', 'isa') else None
@@ -1943,7 +2481,7 @@ class Reader:
         row['self'] = self.rule_self(proven, basis, t, regs.get(20))
         row['errorCleared'] = self.rule_error_cleared(regs.get(21))
         row['errorTested'] = self.rule_error_tested(flow, index, number, form)
-        keep = tuple(key for key in ('exact', 'closed', 'targets', 'bases') if key in row)
+        keep = tuple(key for key in ('exact', 'closed', 'targets', 'bases', 'convention') if key in row)
         return compact(row, keep)
 
     def bound_symbol(self, slot):
@@ -2053,9 +2591,30 @@ class Reader:
         self.other = self.other_entries(flow, sites)
         self.passed = {}  # empty while the terms of the calls are read
         self.passed = self.passes(flow)
+        self.evidence(flow)
+        # §3: a witness call that an address passed by has a row with a convention, or the function's
+        # flow is done once more, in which every call reads x8.
+        while True:
+            again = [number for number, places in sorted(flow.spared_by.items())
+                     if number not in flow.strict and any(
+                         'convention' not in self.row(flow, (place - base) // 4, number, self.other)
+                         for place in places)]
+            if not again:
+                break
+            for number in again:
+                flow.strict.add(number)
+                flow.run(number)
+            self.passed = {}
+            self.passed = self.passes(flow)
+            self.evidence(flow)
+        self.second_runs = [base + 4 * flow.starts[number] for number in sorted(flow.strict)]
         calls, items = [], 0
+        unread = 'declined' in self.slot_document['image']['pointers']
         for index, number in sites:
             row = self.row(flow, index, number, self.other)
+            # No pointer was read: the call was not looked at with the tables of the image.
+            if unread and row['state'] not in ('proven', 'indicated', 'jumpTable', 'convention'):
+                row['reason'] = 'pointersNotRead'
             items += 1 + sum(len(row.get(key, ())) for key in ('loads', 'targets', 'bases'))
             if items > M.ITEM_LIMIT:
                 raise Refusal('documentLimit')

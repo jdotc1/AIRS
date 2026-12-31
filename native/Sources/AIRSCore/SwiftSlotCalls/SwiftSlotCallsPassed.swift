@@ -12,7 +12,7 @@ enum SCPassed: Equatable {
     /// Instances of classes of this image, each exact or not.
     case objects([UInt64: Bool])
 
-    private static let limit = 8
+    private static let limit = 64
 
     static func joined(_ first: SCPassed, _ second: SCPassed) -> SCPassed {
         switch (first, second) {

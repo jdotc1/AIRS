@@ -31,7 +31,7 @@ Refusal, Declined = M.Refusal, M.Declined
 compact, hexadecimal = M.compact, M.hexadecimal
 
 KIND = 'airs.swift-dispatch-slots'
-MODEL = 'swift-dispatch-slots-v2'
+MODEL = 'swift-dispatch-slots-v3'
 
 # §7
 SECTIONS = ('__swift5_types', '__swift5_types2', '__swift5_protos', '__swift5_proto')
@@ -69,7 +69,7 @@ def held(function: dict):
 class Reader:
     def __init__(self, data: bytes):
         # F reads M first: an image that either refuses is refused here with the same code.
-        self.f = F.Reader(data)
+        self.f = F.Reader(data, pointers=2)
         self.map = self.f.document()
         self.m, self.metadata = self.f.m, self.f.metadata
         self.image, self.fixups, self.targets = self.f.image, self.f.fixups, self.f.targets
@@ -113,7 +113,7 @@ class Reader:
         try:
             kind, target = self.fixups.resolve(at)
         except Declined as error:
-            if error.reason != 'slotNotAFixup':
+            if error.reason != 'slotNotAFixup' or self.opcodes() and F.fixup_near(self.fixups, at):
                 return 'unknown', {}, error.reason
             value = int.from_bytes(self.image.read(at, 8), 'little')
             if not value:
@@ -127,8 +127,12 @@ class Reader:
             return 'local', {'target': hexadecimal(target)}, None
         return 'function', {'function': hexadecimal(target)}, None
 
+    def opcodes(self) -> bool:
+        """Whether the pointers are those that rebase and bind opcodes state."""
+        return isinstance(self.fixups, M.OpcodeFixups)
+
     def empty(self, at: int) -> bool:
-        return self.image.mapped(at, 8) and self.image.read(at, 8) == bytes(8)
+        return F.empty(self.image, self.fixups, at)
 
     def resolved(self, at: int):
         try:
@@ -139,8 +143,13 @@ class Reader:
     # §2 Metadata ----------------------------------------------------------------
 
     def pointer_slots(self):
-        """The address of every slot of every chain."""
+        """The address of every slot of every chain, or of every fixup of the opcodes."""
         image, fixups = self.image, self.fixups
+        if self.opcodes():
+            for slot in fixups.all():
+                self.m.work(1)
+                yield slot
+            return
         if fixups.table is None:
             return
         blob = fixups.blob
@@ -171,7 +180,8 @@ class Reader:
         if a % 8 or not self.outside_text(a, 80) or self.resolved(a) is None:
             return None
         data = self.resolved(a + 32)
-        if data is None or data[0] != 'local' or data[1] & 3 != 2:
+        # Bit 1 marks a Swift class; a class for iOS before 12.2, whose pointers are opcodes, is marked with bit 0.
+        if data is None or data[0] != 'local' or data[1] & 3 not in ((1, 2) if self.opcodes() else (2,)):
             return None
         z, p = image.u32(a + 56), image.u32(a + 60)
         if p % 8 or p < 24 or z - p < 80 or (z - p) % 8 or a < p or not image.mapped(a - p, z):
@@ -212,6 +222,8 @@ class Reader:
             elif self.value_metadata(slot - 8, known['kind']):
                 candidates[found[1]][slot - 8] = None
         self.metadata_of, self.reasons = {}, {}
+        # Without a slot that resolves, no metadata was looked for.
+        missing = 'pointersNotRead' if 'declined' in self.metadata['image']['pointers'] else 'notFound'
         for address, known in self.types.items():
             traits, found = known.get('traits', ()), candidates[address]
             generic = 'generic' in traits
@@ -222,7 +234,7 @@ class Reader:
             elif found:
                 reason = None
             else:
-                reason = 'generic' if generic else 'notFound'
+                reason = 'generic' if generic else missing
             self.metadata_of[address] = {} if reason else dict(sorted(found.items()))
             self.reasons[address] = reason
 

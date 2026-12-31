@@ -173,7 +173,7 @@ extension SCBuilding {
         return [nil]
     }
 
-    private static let operations: Set<Int64> = [0x00, 0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x58, 0x60, 0x68]
+    private static var operations: Set<Int64> { SCTerms.witnesses }
 
     private func dispatches(_ slot: SwiftDispatchSlots.Slot) -> Bool {
         guard slot.role != nil, let offset = slot.offset else { return false }
@@ -206,10 +206,10 @@ extension SCBuilding {
         }
         // The register of the role of §5.1 at this offset.
         let register = offset == 0x38 ? 3 : offset == 0x08 || offset == 0x58 || offset == 0x60 ? 1 : 2
-        return site.last[register - 1] == metadata
+        return site.last.count == 3 && site.last[register - 1].term == metadata
     }
 
-    mutating func row(_ site: SCSite, _ start: UInt64, open: Bool, _ flow: inout SCFlow) throws
+    mutating func row(_ site: SCSite, _ start: UInt64, open: Bool, _ uses: SCUses, _ flow: inout SCFlow) throws
         -> SwiftSlotCalls.Call {
         var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
         call.errorCleared = flow.terms[site.x21] == .zero
@@ -235,7 +235,7 @@ extension SCBuilding {
         case .code(let term):
             isCode = true
             if case .load = flow.terms[term] { gave = term; steps = 2 } else { call.reason = "noTable" }
-        case .unknown: call.reason = "untracked"
+        case .unknown, .constant, .aligned: call.reason = "untracked"
         case .isa: call.reason = "noTable"
         default: call.reason = "noTable"
         }
@@ -267,6 +267,7 @@ extension SCBuilding {
         }
 
         // The checks that can still turn the row unknown, with the stated table of each element.
+        var failed = false
         if let proof = proven {
             var noSlot = offset % 8 != 0 || (proof.table == "valueWitness" && !Self.operations.contains(offset))
             var recordDisagrees = false, discriminatorDisagrees = false
@@ -287,6 +288,7 @@ extension SCBuilding {
             if let reason {
                 call.reason = reason
                 proven = nil
+                failed = true
             }
         }
 
@@ -308,6 +310,16 @@ extension SCBuilding {
             current = term.child ?? 0
         }
         call.loads = loads.reversed()
+
+        // §5.3, whatever proves the row; none for one that a check turned unknown.
+        if !failed, gave == v, gave != 0 { try convention(&call, site, start, uses, &flow) }
+        if call.convention != nil && proven == nil {
+            call.state = "convention"
+            call.reason = nil
+            call.table = "valueWitness"
+            call.offset = offset
+            return call
+        }
 
         if formOnly {
             call.state = "indicated"

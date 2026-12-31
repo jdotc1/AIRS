@@ -19,10 +19,11 @@ public struct SwiftFunctionMapReader: Sendable {
         return (metadata, try mapping.document())
     }
 
-    /// Both documents and the resolver that read them, for a reader that goes on from there.
+    /// Both documents and the resolver that read them, for a reader that goes on from there. They are read
+    /// with version 2 of the pointers, which for an image with chained fixups says what version 1 does.
     func readResolving(_ image: [UInt8]) throws
         -> (metadata: SwiftMetadataDocument, functions: SwiftFunctionMap, resolver: SMResolver) {
-        var reading = SMReading(try SMImage(image))
+        var reading = SMReading(try SMImage(image), pointerVersion: 2)
         let metadata = try reading.document()
         var mapping = SMMapping(resolver: reading.resolver, metadata: metadata)
         let functions = try mapping.document()
@@ -341,7 +342,7 @@ private struct SMMapping {
 
     private mutating func witnessTable(_ entry: inout SwiftFunctionMap.Conformance, _ item: SwiftMetadataConformance,
                                        table: UInt64, known: SMRequirements?) throws -> String? {
-        if SMTargets.isEmptySlot(table, image) { return "witnessTableHeader" }
+        if SMTargets.isEmptySlot(table, image, resolver.pointers) { return "witnessTableHeader" }
         do {
             guard try resolver.resolve(table) == .local(item.address) else { return "witnessTableHeader" }
         } catch let failure as SMDeclined {

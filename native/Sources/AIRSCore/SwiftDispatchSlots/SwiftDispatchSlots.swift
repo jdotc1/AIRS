@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftDispatchSlots: Equatable, Sendable {
     public static let kind = "airs.swift-dispatch-slots"
     public static let schemaVersion = 1
-    public static let model = "swift-dispatch-slots-v2"
+    public static let model = "swift-dispatch-slots-v3"
 
     /// One object of M's `types`.
     public struct NominalType: Equatable, Sendable {
@@ -158,7 +158,7 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
         [("kind", .string(Self.kind)), ("schemaVersion", .integer(UInt64(Self.schemaVersion))),
          ("model", .string(Self.model)), ("metadataModel", .string(SwiftMetadataDocument.model)),
          ("functionModel", .string(SwiftFunctionMap.model)),
-         ("pointerModel", .string(SwiftMetadataDocument.pointerModel)), ("image", image.json),
+         ("pointerModel", .string(SwiftStaticData.pointerModel)), ("image", image.json),
          ("sections", .list(sections) { $0.json }), ("counts", counts.json)]
     }
 

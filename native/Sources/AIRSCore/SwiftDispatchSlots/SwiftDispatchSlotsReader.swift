@@ -122,7 +122,7 @@ struct SSBuilding {
         do { return try resolver.resolve(slot) } catch is SMDeclined { return nil }
     }
 
-    /// §2: every pointer slot of every chain is tried.
+    /// §2: every pointer slot of every chain, or of the opcodes, is tried.
     private mutating func findMetadata() throws {
         for slot in try resolver.pointers.slots(&resolver.work) {
             try resolver.work.add(values: 1)
@@ -140,7 +140,9 @@ struct SSBuilding {
         guard !trait(index, "resilientSuperclass"), slot >= 64 else { return nil }
         let a = slot - 64
         guard a % 8 == 0, isData(a, 80), try target(of: a, &resolver) != nil,
-              case .local(let data)? = try target(of: a + 32, &resolver), data & 3 == 2 else { return nil }
+              case .local(let data)? = try target(of: a + 32, &resolver),
+              // A class for iOS before 12.2, in an image without chained fixups, is marked with bit 0.
+              data & 3 == 2 || image.fixups.isEmpty && data & 3 == 1 else { return nil }
         let z = UInt64(try image.word(a + 56)), p = UInt64(try image.word(a + 60))
         guard p % 8 == 0, p >= 24, z >= p + 80, (z - p) % 8 == 0, a >= p, image.isMapped(a - p, Int(z)) else {
             return nil
@@ -180,7 +182,9 @@ struct SSBuilding {
             row.metadata = points[index].map(\.address)
             if row.metadata.isEmpty {
                 row.reason = type.kind == "class" && trait(index, "resilientSuperclass") ? "resilientSuperclass"
-                    : several ? "severalMetadata" : generic ? "generic" : "notFound"
+                    : several ? "severalMetadata" : generic ? "generic"
+                    // No slot resolves, so metadata was not looked for.
+                    : metadata.image.pointers.declined != nil ? "pointersNotRead" : "notFound"
             }
             if type.kind != "class" { try valueKeys(&row, index, generic: generic) }
             try count(1 + row.metadata.count, row.valueWitnessSymbol)
@@ -320,7 +324,7 @@ struct SSBuilding {
                 }
             }
         } catch let failure as SMDeclined {
-            guard failure.reason == "slotNotAFixup" else {
+            guard failure.reason == "slotNotAFixup", !resolver.pointers.statesFixup(near: at) else {
                 slot.content = "unknown"; slot.reason = failure.reason
                 return
             }
@@ -513,7 +517,7 @@ struct SSBuilding {
             return chain.classes.contains { trait($0, "defaultOverrideTable") } ? "defaultOverrides" : nil
         }
         let slot = point.address + 8
-        if SMTargets.isEmptySlot(slot, image) { return nil }
+        if SMTargets.isEmptySlot(slot, image, resolver.pointers) { return nil }
         let found = try target(of: slot, &resolver)
         if chain.classes.count > 1 {
             guard case .local(let address)? = found,
@@ -752,7 +756,7 @@ struct SSBuilding {
 
     /// The requirements whose witness is data (§4).
     private mutating func data(_ at: UInt64, _ role: String, into slot: inout SwiftDispatchSlots.Slot) throws {
-        if SMTargets.isEmptySlot(at, image) {
+        if SMTargets.isEmptySlot(at, image, resolver.pointers) {
             slot.content = "null"; slot.empty = true
             return
         }
