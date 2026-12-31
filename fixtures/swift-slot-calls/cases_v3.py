@@ -312,6 +312,14 @@ def build(G):
     made("declined-export-trie", "5.2 internal", "a label without end", base,
          a.trie(b"\0\x01abc"), {**no_receivers(), "sh.site": NOTHING_8})
 
+    fixups = struct.unpack_from("<I", a.data, a.command(0x80000034) + 8)[0]
+    starts = fixups + struct.unpack_from("<I", a.data, fixups + 4)[0]
+    records = [struct.unpack_from("<I", a.data, starts + 4 + 4 * i)[0]
+               for i in range(struct.unpack_from("<I", a.data, starts)[0])]
+    last = starts + [r for r in records if r][-1]  # that of the last segment with a chain
+    made("chain-declined-nothing-internal", "5.2 internal", "a page start with the high bit: a pointer can be unread",
+         base, [a.raw(last + 22, struct.pack("<H", 0x8000))], {**no_receivers(), "sh.site": NOTHING_8})
+
     # -------------------------------------------------------------- the order of the bases, with marks
 
     def isa_marked(k, row):

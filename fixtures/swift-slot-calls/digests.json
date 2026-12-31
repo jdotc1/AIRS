@@ -298,6 +298,7 @@
 "mark-on-the-passed-term":"ac7e4fa6867d1477f5263d0a490a36d9f16c3e0542b696325d4f6b0347715ce4",
 "no-export-trie":"0fca1e14c2f3348a0025ad7ae20ee3111a0864930286be9a311b570b88a42b20",
 "declined-export-trie":"010d4cc714110f21f26d8a01d350a522de8beb1194f8e963c3cf2ffc99dad7a6",
+"chain-declined-nothing-internal":"87269d6b3658c6aa81c67c81df68a19766a2fd32dda0868fc5444aa65bb43a5a",
 "isa-mark-with-objects":"573083e19fe9ab536a23a06e42e90547393ce5f109dbe5a2e43df9cb4485b555",
 "isa-mark-without-objects":"d2b69ce51056067cd8732e81068d36fdb7b79d8eefce23a6aaec5eea6bad0231",
 "other-mark-on-the-isa":"9d27a52f5ba444c9818c787df82ec9054c53bba3e4542c995b14e2e14735ceab",
