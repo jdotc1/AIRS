@@ -391,6 +391,7 @@ class Flow(D.Flow):
         self.used: dict = {}  # address of a call: (number, terms in metadata registers)
         self.walked: dict = {}  # (function, address of a BL): the uses in the callee that it walks
         self.walk_at, self.walk_called = None, False
+        self.chain: list = []  # the BLs of the walks that are open
         self.limit = None
         self.base_memo: dict = {}
         self.left: dict = {}  # number of a function: whether it leaves x8 alone
@@ -958,6 +959,7 @@ class Flow(D.Flow):
                 self.walk_called = False
                 self.walked.pop((self.home, place), None)
             self.walking += 1
+            self.chain.append(place)
             for i in body:
                 op = self.ops[i]
                 what, at = op[0], self.base + 4 * i
@@ -974,6 +976,7 @@ class Flow(D.Flow):
                     self.step(state, op, at, facts)
                     self.limit = limit
             self.walking -= 1
+            self.chain.pop()
             return
         if 21 in regs and regs[21][0] in ('zero', 'c'):
             del regs[21]
@@ -997,6 +1000,9 @@ class Flow(D.Flow):
             state.set(0, value)
             if value[0] == 'metadata' and target is not None:
                 self.named = self.called(target)
+                if self.named:
+                    # §5.3: the place of a call: the BLs of the walks that lead to it, and its word.
+                    state.via[0] = frozenset({('result', (*self.chain, place), self.named)})
 
     # §3 Order: D §4.4, but a block that nothing reaches passes its state on like any other.
     def run(self, number):
@@ -1088,8 +1094,6 @@ class Flow(D.Flow):
                                 self.call(state, target, place, found)
                                 for r in [r for r in state.via if isinstance(r, int) and r not in state.regs]:
                                     del state.via[r]
-                                if self.named and 0 in state.regs and state.regs[0][0] == 'metadata':
-                                    state.via[0] = frozenset({('result', place, self.named)})
                         elif what == D.B:
                             if not low_address <= target < high_address or target == low_address:
                                 self.call(state, target, place, found)
