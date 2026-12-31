@@ -409,7 +409,8 @@ counts    sites! outsideFunctions! state! reason! table! closed! open!
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
 | `bases` | §5.2; more than one descriptor |
-| `reason` | of a row that is neither `proven`, `indicated` nor `jumpTable` |
+| `image` | as S writes it, `pointers` included: with `declined` there, no pointer of the image was read |
+| `reason` | of a row that is neither `proven`, `indicated` nor `jumpTable`. In an image whose `pointers` have `declined` it is `pointersNotRead` in every such row, whatever it would be otherwise: the call was not looked at with the tables of the image |
 | `discriminator` | of a row whose branch takes its modifier from a register: the constant `k` of a modifier `blend(a, k)` of the branch |
 | `counts.sites` | the number of rows |
 | `counts.outsideFunctions` | indirect branches among the code words (§5) that are in no function |

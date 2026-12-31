@@ -84,6 +84,7 @@ why a type has none is the first that applies:
 | `resilientSuperclass` | a class with that trait |
 | `severalMetadata` | the type is not generic and more than one candidate holds |
 | `generic` | a type with that trait |
+| `pointersNotRead` | any other, in an image whose `pointers` have `declined` (§7): no slot resolves, so metadata was not looked for |
 | `notFound` | any other |
 
 ## 3. Classes
@@ -102,7 +103,7 @@ A class has one table of the kind `class` for each address point `a` that it has
 `start` is `a - p` and `end` is `a - p + z`. A class with the trait `generic` or `resilientSuperclass` has
 one table of the kind `runtimeClass`, too, with or without metadata; `address` is that of its descriptor.
 Any other class without metadata has one `unknown` table of the kind `class`, with the address of its
-descriptor and the reason of §2, `severalMetadata` or `notFound`: the image holds or should hold its table,
+descriptor and the reason of §2, `severalMetadata`, `pointersNotRead` or `notFound`: the image holds or should hold its table,
 and this model did not find it.
 
 A table of a class has `chain` and `outside` in every state. When a class stands in its own chain, or when M
@@ -316,7 +317,9 @@ slot      table! tableKind! state! reason provisional offset role index declarin
 
 | Key | Value |
 | --- | --- |
-| `metadataModel`, `pointerModel`, `image` | as M writes `model`, `pointerModel` and `image`; `functionModel` is F's `model` |
+| `metadataModel`, `image` | as M writes `model` and `image`, but for `pointers`; `functionModel` is F's `model` |
+| `pointerModel` | `swift-metadata-pointer-v2` |
+| `pointers` of `image` | as the static data contract ([SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md) §7) writes them: the `encoding` can be `opcodes`, and `declined` says that no slot of the image was read, and why |
 | `sections` | M's objects for `__swift5_types`, `__swift5_types2`, `__swift5_protos` and `__swift5_proto`, so that a record which M declined is seen |
 | `types` | one object for each object of M's `types`, in its order; `metadata` lists the address points, ascending |
 | `state` of a table | `proven`, or `unknown` with `reason`. An `unknown` table has no other keys than `address`, `kind`, `state`, `reason`, and those of its identity: `type`, `chain`, `chainBroken` and `outside` of a class table; `conformance` and those of the protocol and the type of a witness table |
