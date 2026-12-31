@@ -330,10 +330,13 @@
 "moved-by-add-of-an-extended-register":"2298796a5f5cfb12eb044065d96f7b66223afd0ea036009310c8019e4b59b06f",
 "moved-by-madd":"2a8b5b823ae332827bcad973a75f6e08d20966e28ebd373676af68b87a511974",
 "moved-by-a-mask":"43ca52b2a497e9461e567b61a4c649dacf91e74050229a4cd9a02342d0376a4f",
+"moved-by-subs-of-an-immediate":"284c5a44286523a68f292e35139ccdffe58eeb8dd35081a37f644eefbb6739c2",
 "moved-by-a-post-index-register":"b08620b24ff901f7cc8f1bccd504ad6edede994808a944e04060db930a2c2c1b",
 "moved-then-a-call":"92bfd2d0ec4946a4fee2cc0995893a3c18c3eb2e855a3c678a2b4dabc755b6cd",
 "moved-store-with-a-register-offset":"89e037d081e738996a266c8a49008e9cc05cb396d5c9eb016c6d910c5d520994",
 "moved-in-a-loop":"b580f706b7bde03464632896857cc0e850ef3cb21f0ca5d5bd3fbac448fc6871",
+"moved-by-a-mask-into-sp":"cd3acd886837aefb76a71eb6c5d7f02ed3c59cc1c4227a805538f9c48dc41636",
+"moved-on-one-path":"f1d54258a5ec2b63705e8954b7f3d17a372c08c889d07b58399c9ce58456f2d3",
 "moved-in-a-slot":"db7ba4a1050a9a007ae66fc4abdb9ff72a25ecfb55cab4de94b6369778928768"},
 "changed":[
 ["callers-arm64e",25952,"38fcffff","c047fa009409308f3e6cef83faa34661df0ce2cc23641520d63a062fb8678237"],
