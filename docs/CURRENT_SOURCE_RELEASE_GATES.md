@@ -43,11 +43,10 @@ records, signing/notarization and archive facts remain local evidence until the
 specific output has completed its publication checks. No installed application
 replacement is part of candidate preparation.
 
-The minimum system for current source is macOS 27 (deployment target and
-LSMinimumSystemVersion 27.0). Releases up to 0.3.4 build 32 declared macOS 14 and
-were never tested on it. Source verification builds and tests the native package
-on a hosted macOS 27 runner, which is evidence for the minimum system at the
-source level only.
+The minimum system for current source is macOS 27.4, which Lumen 2 requires (deployment
+target and LSMinimumSystemVersion 27.3.99). Releases up to 0.3.4 build 32 declared macOS
+14 and were never tested on it. The hosted macOS 27 runner is on macOS 27.0, so it cannot
+be evidence for this minimum.
 
 Clean-machine acceptance requires an independently provisioned Apple silicon Mac
 or VM running the published archive. A hosted macOS 27 runner is such a machine;
