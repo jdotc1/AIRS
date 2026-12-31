@@ -246,6 +246,10 @@ After 0.4.0, each milestone below that changes what a user sees ends in a releas
 6. **Indirect calls.** A census of how the 5,263 unresolved indirect targets on Maccy
    are loaded (value witness, protocol witness, class table, closure context) before
    any design.
+   State: counted. By how the target register was loaded, 1,607 are value-witness slots,
+   1,457 GOT entries or global function pointers, 169 protocol-witness slots, 82 closure
+   contexts, 76 class tables and 9 Objective-C or runtime pointers. The load of the other
+   1,863 was not found. These are shapes of a load, not targets.
 
 Items 2 to 5 land in one second-generation broad profile whose report lists its
 capabilities and limits. The seven earlier profile names stay admitted and
@@ -257,7 +261,7 @@ Outcome: on the six panel applications with candidates, at least 92% of the sele
 candidates are still unresolved. The other six were not evaluated: five are outside the
 profiles' input bounds and one has no candidates. The rule is applied on that subset as
 a maintainer's decision, and no further Swift profile work is scheduled. Items 4 and 6
-stay open as measurements, not as profile work.
+were measurements, not profile work, and both are taken.
 
 Still separate and not scheduled: Swift-frontend emission and runtime qualification
 for the CMP-based layouts, wider success arithmetic, async continuation
@@ -364,8 +368,14 @@ conformances. It gives no verdict, is not a profile, and changes no audit result
    protocols, conformances and recorded layouts that differ between two builds, and what could
    not be compared ([contract](swift/SWIFT_METADATA_COMPARISON_CONTRACT.md),
    [command](ENTITLEMENT_CLI.md)). It compares what the metadata records, not code.
+6. Started: static data that no section lists. One `airs.swift-static-data` document says
+   where the small records that code reaches by address begin and end and what they refer to,
+   which addresses stay unknown and why, and which bytes nothing claims
+   ([contract](swift/SWIFT_STATIC_DATA_CONTRACT.md), [command](ENTITLEMENT_CLI.md)). Its first
+   model reads the references, cells and strings that name types, and capture descriptors.
+   Next: key path patterns, and the metadata of boxes and closure contexts.
 
-Items 3 and 5 are document kinds of their own, each with its own contract, owned fixtures
+Items 3, 5 and 6 are document kinds of their own, each with its own contract, owned fixtures
 and two readers.
 
 ## 5. Not planned

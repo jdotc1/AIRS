@@ -77,6 +77,12 @@ public enum SwiftMetadataFile {
         return (read.metadata, read.functions, loaded.slice, loaded.image)
     }
 
+    /// The static data document of one ARM64 slice.
+    public static func readStaticData(_ url: URL, architecture: String? = nil) throws -> (data: SwiftStaticData, slice: SwiftMetadataSlice, image: URL) {
+        let loaded = try load(url, architecture: architecture, afterReading: {})
+        return (try SwiftStaticDataReader().read(loaded.bytes), loaded.slice, loaded.image)
+    }
+
     /// Both documents of the ARM64 slice that has this size and SHA-256, or nil when no slice has both.
     /// The name of an architecture does not decide: two ARM64 subtypes are both called `arm64`.
     public static func readWithFunctionMap(_ url: URL, sliceSize: UInt64, sliceSHA256: String) throws -> (metadata: SwiftMetadataDocument, functions: SwiftFunctionMap, slice: SwiftMetadataSlice, image: URL)? {

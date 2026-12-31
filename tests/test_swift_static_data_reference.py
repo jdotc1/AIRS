@@ -1,0 +1,214 @@
+"""The reference reader of the static data: committed documents, accounting and the flow rules.
+
+The compiler's truth and the hand-made cases check the values; no external tools are needed here.
+"""
+import contextlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import struct
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / 'fixtures/swift-static-data'
+spec = importlib.util.spec_from_file_location('swift_static_data_under_test',
+                                              ROOT / 'scripts/swift_static_data_reference.py')
+R = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(R)
+
+IMAGES = {path.stem: path.read_bytes() for path in sorted((FIXTURES / 'images').glob('*.macho'))}
+# The compiler's images are those of the manifest; their documents are committed.
+COMPILED = [entry['name'] for entry in json.loads((FIXTURES / 'manifest.json').read_text())['images']]
+READ = {}
+
+
+def read(name):
+    """(the reader, its document) for one image."""
+    if name not in READ:
+        reader = R.Reader(IMAGES[name])
+        READ[name] = reader, reader.document()
+    return READ[name]
+
+
+class FixtureTests(unittest.TestCase):
+    def test_committed_documents(self):
+        for name in COMPILED:
+            with self.subTest(name):
+                committed = (FIXTURES / 'expected' / (name + '.json')).read_bytes()
+                self.assertEqual(R.canonical(read(name)[1]), committed)
+
+    def test_accounting(self):
+        for name in IMAGES:
+            with self.subTest(name):
+                reader, document = read(name)
+                counts, records = document['counts'], document['records']
+                proven = [r for r in records if r['state'] == 'proven']
+                for state, key in (('proven', 'kind'), ('unknown', 'reason')):
+                    found = {}
+                    for record in records:
+                        if record['state'] == state:
+                            found[record[key]] = found.get(record[key], 0) + 1
+                    self.assertEqual(counts[state], found)
+                self.assertEqual(counts['references'], len(document['references']))
+                self.assertEqual(counts['unclaimed'], len(document['unclaimed']))
+                spans = [(int(r['address'], 16), int(r['end'], 16)) for r in proven]
+                gaps = [(int(r['address'], 16), int(r['end'], 16)) for r in document['unclaimed']]
+                self.assertEqual(counts['unclaimedBytes'], sum(end - start for start, end in gaps))
+                covered = sorted(spans + gaps)
+                for place in reader.ordered:
+                    inside = [(start, end) for start, end in covered if place.address <= start < place.end]
+                    position = place.address
+                    for start, end in inside:
+                        self.assertEqual(start, position)
+                        position = end
+                    self.assertEqual(position, place.end)
+                    covered = [span for span in covered if span not in inside]
+                self.assertEqual(covered, [])
+                starts = {int(r['address'], 16) for r in records}
+                outside = 0
+                for address in reader.uses:
+                    if reader.place(address) is None:
+                        outside += 1
+                    else:
+                        self.assertTrue(address in starts or any(s <= address < e for s, e in spans))
+                self.assertEqual(sum(document['elsewhere'].values()), outside)
+
+    def test_symbols_are_not_read(self):
+        """Symbol, string and indirect symbol tables can hold anything without changing a value."""
+        tables = 0
+        for name, image in IMAGES.items():
+            data, at = bytearray(image), 32
+            for _ in range(struct.unpack_from('<I', data, 16)[0]):
+                command, size = struct.unpack_from('<II', data, at)
+                if command == 2:
+                    symbols, count, strings, length = struct.unpack_from('<IIII', data, at + 8)
+                    data[symbols:symbols + 16 * count] = b'\xa5' * (16 * count)
+                    data[strings:strings + length] = b'Z' * length
+                    tables += count
+                if command == 0xB:
+                    start, count = struct.unpack_from('<II', data, at + 56)
+                    data[start:start + 4 * count] = b'\x5a' * (4 * count)
+                at += size
+            with self.subTest(name):
+                before, after = dict(read(name)[1]), R.read_static_data(bytes(data))
+                after['image'] = dict(after['image'], sha256=before['image']['sha256'])
+                self.assertEqual(after, before)
+        self.assertGreater(tables, 0)
+
+    def test_lines_hold_the_document(self):
+        for name in IMAGES:
+            with self.subTest(name):
+                document = read(name)[1]
+                head, *rest = [json.loads(line) for line in R.lines(document).splitlines()]
+                self.assertEqual(head.pop('table'), 'image')
+                rebuilt = dict(head, records=[], references=[], unclaimed=[])
+                key = {'record': 'records', 'reference': 'references', 'range': 'unclaimed'}
+                for row in rest:
+                    table = row.pop('table')
+                    self.assertEqual(row.pop('image', None), document['image'].get('uuid'))
+                    rebuilt[key[table]].append(row)
+                self.assertEqual(rebuilt, document)
+
+    def test_command_line(self):
+        output, errors = io.TextIOWrapper(io.BytesIO()), io.StringIO()
+        path = str(FIXTURES / 'images/closures-o.macho')
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = R.main([path, '--lines'])
+        output.flush()
+        self.assertEqual((code, errors.getvalue()), (0, ''))
+        self.assertEqual(output.buffer.getvalue(), R.lines(read('closures-o')[1]))
+
+
+# Words, assembled by hand.
+BASE, STUB, DATA = 0x1000, 0x9000, 0x1000
+RET = 0xD65F03C0
+ADRP_X0, ADRP_X1 = 0x90000000, 0x90000001
+
+
+def add(rd, rn, value):
+    return 0x91000000 | value << 10 | rn << 5 | rd
+
+
+def move(rd, rm):
+    return 0xAA0003E0 | rm << 16 | rd
+
+
+def branch(word_at, target, link=True):
+    return (0x94000000 if link else 0x14000000) | ((target - (BASE + 4 * word_at)) >> 2 & 0x3FFFFFF)
+
+
+def store(rt, rn, offset=0):
+    return 0xF9000000 | offset // 8 << 10 | rn << 5 | rt
+
+
+def load(rt, rn, offset=0):
+    return 0xF9400000 | offset // 8 << 10 | rn << 5 | rt
+
+
+def flow(words, starts=(0,), symbol=None):
+    return R.Flow(BASE, words, [BASE + 4 * s for s in starts],
+                  symbol_of=lambda target: symbol if target == STUB else None)
+
+
+def used(words, **more):
+    return flow(words, **more).facts()[0]
+
+
+class FlowTests(unittest.TestCase):
+    def test_a_lookup_function_gives_its_role_to_its_caller(self):
+        words = [ADRP_X0, add(0, 0, 0x100), ADRP_X1, add(1, 1, 0x200), 0, RET]
+        first = len(words)
+        words[4] = branch(4, BASE + 4 * first)
+        words += [0xA9BE7BFD, 0xA9014FF4, move(19, 0), load(8, 1), 0x8B28C020, 0x9360FD01,
+                  0, store(0, 19), 0xA9414FF4, 0xA8C27BFD, RET]
+        words[first + 6] = branch(first + 6, STUB)
+        _, roles, lookups = flow(words, (0, first), 'swift_getTypeByMangledNameInContext2').facts()
+        self.assertEqual(roles, {BASE + 4 * first: {(0, 1)}})
+        self.assertEqual(lookups, {(DATA + 0x100, DATA + 0x200): {BASE + 16}})
+
+    def test_formed_moved_and_accessed(self):
+        words = [ADRP_X0, add(0, 0, 8), add(2, 0, 8), load(3, 2, 16), RET]
+        self.assertEqual(used(words), {(DATA + 8, 'formed', BASE + 4, 0), (DATA + 16, 'moved', BASE + 8, 2),
+                                       (DATA + 32, 'accessed', BASE + 12, 2)})
+
+    def test_a_slot_that_is_overwritten(self):
+        kept = [ADRP_X0, store(0, 31), load(1, 31), load(2, 1), RET]
+        self.assertIn((DATA, 'accessed', BASE + 12, 1), used(kept))
+        lost = [ADRP_X0, store(0, 31), store(9, 31), load(1, 31), load(2, 1), RET]
+        self.assertNotIn((DATA, 'accessed', BASE + 16, 1), used(lost))
+
+    def test_a_call_keeps_saved_registers_that_the_callee_leaves(self):
+        for callee, kept in (([RET], True), ([move(19, 0), RET], False),
+                             ([store(19, 31), move(19, 0), RET], True)):
+            # Too many words for the flow to go through.
+            body = [0xD503201F] * 16 + callee
+            words = [ADRP_X0, move(19, 0), 0, load(1, 19), RET] + body
+            words[2] = branch(2, BASE + 20)
+            found = used(words, starts=(0, 5))
+            self.assertEqual((DATA, 'accessed', BASE + 12, 19) in found, kept, callee)
+
+    def test_the_flow_goes_through_a_short_function(self):
+        words = [ADRP_X0, 0, load(1, 0), RET, add(0, 0, 8), RET]
+        words[1] = branch(1, BASE + 16)
+        found = used(words, starts=(0, 4))
+        self.assertIn((DATA + 8, 'formed', BASE + 16, 0), found)
+        self.assertIn((DATA + 8, 'accessed', BASE + 8, 0), found)
+
+    def test_paths_that_disagree_and_blocks_that_nothing_reaches(self):
+        # CBZ over an ADD: the two paths reach the load with different addresses.
+        words = [ADRP_X0, add(0, 0, 0), 0xB4000041, add(0, 0, 8), load(2, 0), RET]
+        self.assertNotIn('accessed', {by for _, by, _, _ in used(words)})
+        # A block after RET starts with nothing known.
+        words = [ADRP_X0, RET, load(1, 0), ADRP_X1, load(2, 1), RET]
+        self.assertEqual(used(words), {(DATA, 'accessed', BASE + 16, 1)})
+
+    def test_a_refused_word_and_a_stub_of_another_symbol(self):
+        self.assertEqual(used([ADRP_X0, 0xD65F0FFF, load(1, 0), RET]), set())
+        words = [ADRP_X0, 0, load(1, 0), RET]
+        words[1] = branch(1, STUB)
+        self.assertEqual(used(words, symbol='swift_release'), set())
+
+
+if __name__ == '__main__':
+    unittest.main()
