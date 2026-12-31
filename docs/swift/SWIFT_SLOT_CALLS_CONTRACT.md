@@ -118,6 +118,7 @@ record of F in this contract is that of F read so, not that of F's own document 
 | Term | Meaning |
 | --- | --- |
 | `arg(r)` | what `r` held at the entry of the function; `r` is `x0`–`x7`, `x20` or `x22` |
+| `stackArg(d)` | what the eight bytes at `d` above the stack pointer held at the entry of the function, where the caller leaves the arguments that no register holds; `d` is a multiple of 8 from 0 to 504 |
 | `load(t, o, p)` | the eight bytes at `t` + `o`, loaded at `p`; `o` is a signed constant |
 | `plus(t, o)` | `t` + `o` |
 | `blend(t, k)` | `t` with `k` in its high 16 bits |
@@ -164,6 +165,10 @@ its term; `x22` keeps its term, but in a function that F gives an `asyncRecord`,
 caller passes null to a callee that can throw, and only async functions, which are entered by a jump, change `x22`.
 
 **The stack probe.** A call of an import stub that leads to `___chkstk_darwin`, and a `BLR` whose target term is that import, makes only `x9`, `x16`, `x17` and `x30` unknown. No stack slot is forgotten, and `low` stays.
+
+**Arguments on the stack.** At the entry of the function the slot at each such `d` holds `stackArg(d)`. It is a slot as any other: a store there replaces the term, a store that cannot be placed, a word that the table of effects refuses and a call after an address at or below it was made
+forget it. An 8-byte load of a general register gives the term; a load of another size, or at another offset, gives nothing known. The area belongs to the function that is called, so its caller does not change it while the function runs. §5.1 and §5.2 say nothing about a `stackArg`: it
+is neither the context nor something that callers are asked for. For §5.3 it is a value like `arg(r)`.
 
 **Stack blocks.** The term `block` is the result of a 64-bit `SUB` or `SUBS` with a register, shifted or extended, whose first source holds the stack pointer (`SP`, or a `frame(d)` that `MOV Xa, SP` gave) and whose second source is no constant; `SP` holds it after `MOV SP, Xb`.
 A constant added to a `block`, or a further such `SUB` from it, is `block`. A block lies below every slot of the frame as it was before: a store at a `block` changes no slot, a load from it is `unknown`, and passing or storing a `block` does not lower `low`.
@@ -363,13 +368,13 @@ A row has the key `convention` when all of this holds at the site, in the state 
 | `typeParameter` | a term that the function itself uses as metadata: it is in the register in which a runtime function takes metadata, or in which a metadata accessor of this image takes a generic argument that is a type, at a call of it in the function |
 | `stackSize` | the metadata in front of which a table stands whose size word the function uses as the size of a stack block (§3): the amount is `load(t, 64)`, plus 15 and with the low four bits cleared, and `t` is the table of (b). Only a value witness table has the size of a value there |
 
-For the last two, terms are the same when they are the same value: the same register argument, or loads with the same offsets from the same value out of metadata or a witness table, whose words do not change.
+For the last two, terms are the same when they are the same value: the same argument, in a register or on the stack, or loads with the same offsets from the same value out of metadata or a witness table, whose words do not change.
 
 (c) **The type is passed.** The register in which the witness of the role at `o` takes the metadata (S §5, as for §5.1) holds `m`, the same term. `register` is its number.
 (d) **Kept values.** `kept` lists what of the pointer, the table and `m` went through the frame on the way to the site: `value` (`target`, `table`, `type`), `slot` (`d`), `stores` (the addresses of the stores that a path from which the reload can have it ends with) and `load`. The flow gives a slot a term only while nothing can have written it: a store that it cannot place, a call after an address at or below the slot was made (`low`), and a word that the table of effects refuses end it.
 
 `convention` holds `role`, `origin`, `stackSize` true when the last line of the table holds also beside another origin, `register`, `metadataFrom` and `kept`; `loads` of the row lists the loads as before. `metadataFrom` is the one source of `m`, which is the same on every path since the flow has one
-term for it: `root` is `argument` with `register`, `result` with the `symbol` or `function` that was called, or `address` with `address`, and `loads` lists the offsets of the loads from there to `m`, in order. It says how the call is made and not which type `m` is.
+term for it: `root` is `argument` with `register`, `stackArgument` with `slot`, the `d` of `stackArg(d)`, `result` with the `symbol` or `function` that was called, or `address` with `address`, and `loads` lists the offsets of the loads from there to `m`, in order. It says how the call is made and not which type `m` is.
 A row with a `convention` that is proven by no basis of §5 has the state `convention`: the kind of the table, the slot and the passing of the type are proven, the target is open. It has `table`, `offset`, `convention` and `loads`, never `targets` or `closed`, and is counted apart from `proven` and from `indicated`. A `proven` value witness row can have the key as well; that adds nothing to its set.
 A value witness call that has none says why in `conventionReason`, the first that holds: `slotNotAFunction`, `typeNotProven`, `typeNotPassed`.
 
@@ -436,7 +441,7 @@ document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! funct
 call      address! function! form! state! tailCall reason table basis offset base bases baseSymbol baseReason exact loads
           jumpTable targets closed openReason convention conventionReason record self errorCleared errorTested discriminator symbol target
 convention  role! origin! stackSize register! metadataFrom! kept!
-metadataFrom  root! register symbol function address loads!
+metadataFrom  root! register slot symbol function address loads!
 kept      value! slot! stores! load!
 load      address! kind! offset!
 counts    sites! outsideFunctions! state! reason! table! closed! open!
