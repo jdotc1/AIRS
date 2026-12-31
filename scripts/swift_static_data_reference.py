@@ -1468,10 +1468,12 @@ class Reader:
         if at % 4 or not listed:
             return
         for word in range(at, at + size // 4 * 4, 4):
-            address = self.image.direct(word)
-            if address in listed:
+            # A later word for the same descriptor is a duplicate: M reads no conformance there.
+            entry = listed.pop(self.image.direct(word), None)
+            if entry is not None:
+                address = int(entry['address'], 16)
                 self.reach(address, 'metadata', word)
-                self.conformance(address, listed[address], word)
+                self.conformance(address, entry, word)
 
     def conformance(self, address: int, entry, source: int):
         kind = 'conformanceDescriptor'

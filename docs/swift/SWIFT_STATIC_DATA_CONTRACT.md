@@ -503,8 +503,8 @@ ends after the last:
 - **Conditional requirements.** Flags u32, a name as the subject (`requirementSubject`) and a second word,
   as the table of §5.7 says for the flags `0x80`, `0x00`, `0x01`, `0x02`, `0x05` and `0x1F`, and with these
   changes: flags may also have bit `0x20`, and all but the first two also `0x100`; the kind 4, same shape,
-  has a name (`requirementType`) as second word; and the index of the kind 5 has no upper limit, since a
-  descriptor does not state the number of parameters. The compiler counts the requirements that suppress
+  has a name (`requirementType`) as second word; and an index of the kind 5 other than `0xFFFF` has no
+  upper limit, since a descriptor does not state the number of parameters. The compiler counts the requirements that suppress
   `Copyable` or `Escapable` here, unlike in a generic environment (§5.5).
 - **Resilient witnesses.** Each pair is the requirement (`witnessRequirement`), an indirectable reference,
   not null, and what satisfies it (`witness`), a direct reference into a segment, not null. When the word of
