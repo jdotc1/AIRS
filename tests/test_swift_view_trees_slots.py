@@ -26,6 +26,7 @@ class Words(S.Image):
         self.words = [item[0](BASE + 4 * i) if isinstance(item, tuple) else item for i, item in enumerate(items)]
         self.starts, self.startset = [BASE], {BASE}
         self.modifiers = frozenset({NAMES[MODIFIER]})
+        self.initializers = frozenset({NAMES[BUTTON]})
         self.accessors = {}
         self.kinds, self.texts = {}, {}
 
@@ -293,6 +294,22 @@ class ListedLoadsAndStores(unittest.TestCase):
             self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'], hex(word))
         body = PAIR + SECOND + built(19) + built(21) + [mov(0, 31), 0xF9800040]    # prfm, a hint
         self.assertEqual([element(o) for o in flow(body)], [0, 1])
+
+
+class UnlistedInitializers(unittest.TestCase):
+    def test_a_callee_outside_the_table_is_given_no_value(self):
+        # `Button(action:label:)` of views-o under a name that the table does not have
+        data = (FIXTURES / 'images' / 'views-o.macho').read_bytes()
+        name = b'ButtonV6action5label'
+        self.assertEqual(data.count(name), 2)
+        changed = data.replace(name, name[:13] + b'N' + name[14:])
+
+        def placed(image):
+            return {key: row[key] for row in R.read_image(image, True)['rows'] if row.get('id') == 153
+                    for key in ('slot', 'slotUnknown') if key in row}
+
+        self.assertEqual(placed(data)['slot']['element'], 1)
+        self.assertEqual(placed(changed), {'slotUnknown': 'notProven'})
 
 
 class Fixtures(unittest.TestCase):

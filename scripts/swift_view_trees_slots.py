@@ -156,6 +156,7 @@ class Image:
         if modifiers is None:
             modifiers = json.loads(MOVES_FILE.read_text())['modifiers']
         self.modifiers = frozenset(modifiers)
+        self.initializers = frozenset(C.initializers())  # §8.2: these write their result at `x8`
         self.accessors = {}  # address of a metadata accessor: the registers it takes
         for entry in types:
             registers = self.accessor_registers(entry)
@@ -587,7 +588,11 @@ class FunctionFlow:
         image, regs = self.image, state.regs
         self.moving = place
         name = image.symbol(target)
-        if place in self.places:
+        if place in self.places and name not in self.image.initializers:
+            # Nobody knows that its result goes to `x8`, which may hold a left-over address.
+            self.taken(state, RECEIVED)
+            self.clobber(state)
+        elif place in self.places:
             for at, value in list(state.live.items()):
                 if value[0] == place:
                     del state.live[at]
