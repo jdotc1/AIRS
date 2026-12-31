@@ -6,15 +6,15 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from airs import ANALYSIS_MODEL_VERSION
 from airs.engine import audit_path
 from airs.report import validate_report
 from airs.diff import compare_reports
-from airs.types import InputError, Limits
+from airs.types import InputError, Limits, UnwindTable
 from test_dwarf_cfi import eh_image
 from parser_helpers import build_macho, regular_unwind
+from typed_image import typed_image
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -24,9 +24,7 @@ class C13ReportTests(unittest.TestCase):
         image=replace(image,container_sha256='a'*64,slice_sha256='b'*64)
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'owned.macho'; path.write_bytes(image.data)
-            with patch('airs.engine.parse_macho',return_value=image), patch('airs.engine.parse_compact_unwind') as compact:
-                from airs.types import UnwindTable
-                compact.return_value=UnwindTable((entry,))
+            with typed_image(image, UnwindTable((entry,))):
                 return audit_path(path,limits=limits)
 
     def test_engine_emits_new_model_evaluated_coverage_and_cfi_evidence(self):
@@ -34,7 +32,7 @@ class C13ReportTests(unittest.TestCase):
         self.assertEqual(report['generator']['analysis_model_version'],ANALYSIS_MODEL_VERSION)
         self.assertEqual(report['summary']['agreement_count'],1)
         self.assertEqual(report['findings'][0]['coverage'],'dwarf_evaluated')
-        self.assertTrue(any(e['code']=='dwarf_cfi_row' for e in report['findings'][0]['evidence']))
+        self.assertTrue(any(e['code']=='caller_state_recovered' for e in report['findings'][0]['evidence']))
 
     def test_old_model_still_rejects_supported_dwarf_and_new_model_checks_relationships(self):
         report=self.report()

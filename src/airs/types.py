@@ -19,7 +19,7 @@ class Limits:
     max_total_instructions: int = 1_000_000
     max_observations_per_function: int = 256
     max_evidence_per_function: int = 32
-    max_total_evidence: int = 8192
+    max_total_evidence: int = 131_072
     max_cfi_bytes: int = 8 * 1024 * 1024
     max_cfi_records: int = 4096
     max_cfi_instructions: int = 200_000
@@ -27,7 +27,7 @@ class Limits:
     max_cfi_state_depth: int = 64
     max_cfg_steps_per_function: int = 4096
     max_cfg_paths_per_function: int = 64
-    max_total_cfg_steps: int = 100_000
+    max_total_cfg_steps: int = 1 << 24
 
     def __post_init__(self) -> None:
         if any(type(value) is not int or value < 0 for value in self.__dict__.values()):
@@ -189,3 +189,4 @@ class AuditResult:
     limitations: tuple[str, ...] = ()
     instruction_count: int = 0
     cfg_steps: int = 0
+    assumptions: tuple[str, ...] = ()  # what the verdict rests on, by name

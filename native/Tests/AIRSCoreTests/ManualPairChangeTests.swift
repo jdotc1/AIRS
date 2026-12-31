@@ -13,14 +13,15 @@ final class ManualPairChangeTests: XCTestCase {
                       "container_sha256": String(repeating: "0", count: 64), "slice_sha256": String(repeating: digest, count: 64),
                       "cpu_subtype": 0, "slice_offset": 0, "slice_size": 16],
             "summary": ["function_count": 1, "agreement_count": 1, "inconsistency_count": 0, "unresolved_count": 0,
-                        "metadata_entry_count": 1, "checked_pc_count": 1],
+                        "metadata_entry_count": 1, "checked_pc_count": 1,
+                        "assumed_agreement_count": 0, "assumed_inconsistency_count": 0, "no_rule_count": 0],
             "issues": [], "limitations": ["Synthetic compatibility test"],
             "metadata_ranges": [["start": "0x1000", "end": "0x1010", "encoding": "0x04000000", "mode": "frame"]],
             "findings": [["id": id, "function": ["name": name, "address": "0x1000", "end_address": "0x1010", "image_offset": "0x0",
                                                   "size": 16, "boundary_source": "lc_function_starts"],
                           "verdict": "agreement", "coverage": "compact", "mode": "frame", "scope": "synchronous_call_sites",
                           "encoding": "0x04000000", "checked_pcs": ["0x1008"], "instruction_count": 4,
-                          "reason_codes": ["supported_model_agreement"], "evidence": [], "limitations": []]]]
+                          "assumptions": [String](), "reason_codes": ["supported_model_agreement"], "evidence": [], "limitations": []]]]
         if let config { value["analysis_config"] = config }
         return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
     }
@@ -113,7 +114,7 @@ final class ManualPairChangeTests: XCTestCase {
         let changes: [[String: Any]] = [
             ["verdict": "inconsistency"], ["coverage": "dwarf_reference"], ["mode": "frameless"],
             ["scope": "modeled_leaf_body"], ["encoding": "0x4000000"],
-            ["checked_pcs": ["0x100c"]], ["reason_codes": ["new_reason"]]]
+            ["checked_pcs": ["0x100c"]], ["assumptions": [String](), "reason_codes": ["new_reason"]]]
         for fields in changes {
             let edited = try edit(after, fields: fields)
             XCTAssertNoThrow(try validate("changed", before: before, after: edited))
@@ -123,10 +124,10 @@ final class ManualPairChangeTests: XCTestCase {
 
     func testReasonsSortButRetainDuplicateCounts() throws {
         let (before, after) = try pair()
-        let old = try edit(before, fields: ["reason_codes": ["z", "a"]])
-        let reordered = try edit(after, fields: ["reason_codes": ["a", "z"]])
+        let old = try edit(before, fields: ["assumptions": [String](), "reason_codes": ["z", "a"]])
+        let reordered = try edit(after, fields: ["assumptions": [String](), "reason_codes": ["a", "z"]])
         XCTAssertNoThrow(try validate("unchanged", before: old, after: reordered))
-        let repeated = try edit(after, fields: ["reason_codes": ["a", "z", "z"]])
+        let repeated = try edit(after, fields: ["assumptions": [String](), "reason_codes": ["a", "z", "z"]])
         XCTAssertNoThrow(try validate("changed", before: old, after: repeated))
     }
 
@@ -182,7 +183,7 @@ final class ManualPairChangeTests: XCTestCase {
             XCTAssertNoThrow(try validate("changed", before: old, after: new))
             XCTAssertThrowsError(try validate("unchanged", before: old, after: new))
         }
-        XCTAssertNoThrow(try validate("changed", before: edit(before, fields: ["reason_codes": [composed]]), after: edit(after, fields: ["reason_codes": [decomposed]])))
+        XCTAssertNoThrow(try validate("changed", before: edit(before, fields: ["assumptions": [String](), "reason_codes": [composed]]), after: edit(after, fields: ["assumptions": [String](), "reason_codes": [decomposed]])))
     }
 
     func testIncompatibleInputsStayAmbiguousAndCompatibleAmbiguityRejects() throws {

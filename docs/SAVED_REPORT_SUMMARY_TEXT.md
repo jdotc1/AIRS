@@ -18,8 +18,9 @@ five source caveats. Clipped groups state their omitted row counts; example
 clipping states its omitted count even when zero. All summary caveats are
 retained, and source-caveat clipping directs the reader to the saved report.
 Counts always describe the complete source. Example details retain finding ID,
-name, address, verdict, scope, mode, coverage and checked-PC count so readers can
-locate full evidence in the saved report.
+name, address, verdict, scope, mode, coverage and checked-PC count, and any
+assumptions the verdict rests on, so readers can locate full evidence in the saved
+report.
 
 Every source value is rendered as ASCII JSON with escaped terminal controls,
 ANSI escape characters, newlines and Unicode direction controls. Names and other

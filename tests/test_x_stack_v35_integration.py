@@ -6,7 +6,6 @@ import struct
 import tempfile
 from output_paths import output_root
 import unittest
-from unittest.mock import patch
 from airs import ANALYSIS_MODEL_VERSION
 from airs.engine import audit_path
 from airs.report import dumps, load_report
@@ -14,6 +13,7 @@ from airs.types import InputError, Limits, UnwindTable
 from test_rbit_x_candidate import fixture, BASE
 from test_report_v32_admission_candidate import synthetic_report
 from test_x_stack_slots import O0_CLZ, O0_CTZ, O0_UDIV
+from typed_image import typed_image
 
 MODEL='arm64-bounded-x-stack-v35'
 OUTPUT = output_root()
@@ -32,7 +32,7 @@ def report_for(words,limits=Limits(),second=False):
         entries=(entry,replace(entry,start=next_function.start,end=next_function.end))
     with tempfile.TemporaryDirectory(dir=OUTPUT) as directory:
         path=Path(directory)/'synthetic-x-stack.bin';path.write_bytes(image.data)
-        with patch('airs.engine.parse_macho',return_value=image),patch('airs.engine.parse_compact_unwind',return_value=UnwindTable(entries)):
+        with typed_image(image, UnwindTable(entries)):
             return audit_path(path,limits=limits)
 
 
@@ -43,7 +43,7 @@ class XStackV35IntegrationTests(unittest.TestCase):
             self.assertEqual(report['generator']['analysis_model_version'],ANALYSIS_MODEL_VERSION)
             finding=report['findings'][0]
             self.assertEqual((finding['verdict'],finding['scope']),('agreement','modeled_leaf_body'))
-            self.assertEqual(finding['checked_pcs'],[hex(BASE+i*4) for i in range(1,len(words)-2)])
+            self.assertEqual(finding['checked_pcs'],[hex(BASE+i*4) for i in range(1,len(words)-1)])
             output=OUTPUT/('x-stack-v37-'+name+'.json');output.write_text(dumps(report))
             self.assertEqual(load_report(output),report)
 
@@ -64,9 +64,9 @@ class XStackV35IntegrationTests(unittest.TestCase):
             path=Path(directory)/'future.json';path.write_text(json.dumps(future))
             self.assertEqual(load_report(path),future)
 
-    def test_total_instruction_and_cfg_budgets_include_new_memory_work(self):
+    def test_total_instruction_and_work_limits_cover_the_whole_image(self):
         for limits in (replace(Limits(),max_total_cfg_steps=7),replace(Limits(),max_total_instructions=7)):
             report=report_for(O0_CLZ,limits,second=True)
             self.assertEqual(report['summary']['function_count'],2)
-            self.assertEqual([f['verdict'] for f in report['findings']],['agreement','unresolved'])
-            self.assertEqual(report['findings'][1]['checked_pcs'],[])
+            self.assertEqual([f['reason_codes'] for f in report['findings']],[['cfg_work_limit']]*2)
+            self.assertEqual(report['issues'][-1]['code'],'analysis_budget_reached')

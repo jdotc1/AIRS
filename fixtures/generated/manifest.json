@@ -47,8 +47,8 @@
       "verdict": "agreement"
     },
     "_conditional_flow": {
-      "explanation": "Conditional control flow is outside the linear model",
-      "verdict": "unresolved"
+      "explanation": "The frame is the same on both ways to the end",
+      "verdict": "agreement"
     },
     "_dwarf_fallback": {
       "explanation": "DWARF reference is recorded but no FDE interpreter is implemented",

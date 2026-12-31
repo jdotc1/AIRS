@@ -59,7 +59,11 @@ CFG_MODELS = frozenset((
 ))
 KNOWN_MODELS = CFG_MODELS | frozenset(('arm64-linear-v1', 'arm64-linear-dwarf-v2'))
 EVALUATED_CFI_MODELS = CFG_MODELS | frozenset(('arm64-linear-dwarf-v2',))
-CURRENT_MODEL = 'arm64-bounded-extract-class-v51'
+# Whole-function models, each with the names of the assumptions its conclusions can rest on.
+WHOLE_FUNCTION_MODELS = {
+    'arm64-whole-function-v52': ('callee_keeps_registers', 'point_is_reached', 'run_time_stack_space', 'saved_slots_not_overwritten', 'swift_error_register'),
+}
+CURRENT_MODEL = 'arm64-whole-function-v52'
 SWIFT_CALLER_ERROR_TEST_MODEL = 'swift-caller-error-test-v1'
 SWIFT_IMPORT_EFFECT_ADMISSION_MODEL = 'swift-import-effect-admission-v1'
 SWIFT_INDIRECT_TARGET_SHAPE_MODEL = 'swift-indirect-target-shape-v1'

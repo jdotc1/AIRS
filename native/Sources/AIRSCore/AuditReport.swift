@@ -16,6 +16,11 @@ public enum AuditVerdict: String, Codable, CaseIterable, Identifiable, Sendable 
         }
     }
 
+    /// The title, saying so where the verdict rests on a named assumption.
+    public func title(assumptions: [String]?) -> String {
+        assumptions?.isEmpty == false ? title + ", on an assumption" : title
+    }
+
     public var systemImage: String {
         switch self {
         case .agreement: return "equal.circle"
@@ -131,6 +136,16 @@ public struct AuditReport: Codable, Sendable {
               image.uuid == nil || UUID(uuidString: image.uuid ?? "") != nil else {
             throw ReportError.invalidContents("Unsupported or malformed image identity.")
         }
+        let wholeFunction = AnalysisModels.wholeFunction[generator.analysisModelVersion]
+        let withoutRule = findings.count { [["empty_unwind_rule"], ["missing_unwind_metadata"]].contains($0.reasonCodes) }
+        // Reports of other models need not have these counts, but no view may show wrong ones.
+        for (stated, counted) in [(summary.assumedAgreementCount, assumedCount(.agreement)),
+                                  (summary.assumedInconsistencyCount, assumedCount(.inconsistency)),
+                                  (summary.noRuleCount, withoutRule)] {
+            guard stated == counted || stated == nil && wholeFunction == nil else {
+                throw ReportError.invalidContents("The counts of assumptions and of functions without a rule do not match the findings.")
+            }
+        }
         let base = try Self.address(image.preferredBase)
         let modes: Set<String> = ["frame", "frameless", "dwarf", "pauth_frame", "none", "unknown"]
         let coverage: Set<String> = ["compact", "dwarf_reference", "dwarf_evaluated", "none", "unavailable"]
@@ -172,6 +187,9 @@ public struct AuditReport: Codable, Sendable {
                 encoding = value
             } else {
                 encoding = nil
+            }
+            if let wholeFunction {
+                try validateWholeFunctionFinding(finding, encoding: encoding, assumptions: wholeFunction)
             }
             if finding.verdict != .unresolved {
                 guard ["compact", "dwarf_reference", "dwarf_evaluated"].contains(finding.coverage),
@@ -223,6 +241,39 @@ public struct AuditReport: Codable, Sendable {
                 throw ReportError.invalidContents("Metadata ranges must be ordered, nonoverlapping, and correctly encoded.")
             }
             previousEnd = end
+        }
+    }
+
+    /// How many conclusions of one verdict rest on a named assumption.
+    public func assumedCount(_ verdict: AuditVerdict) -> Int {
+        findings.count { $0.verdict == verdict && $0.assumptions?.isEmpty == false }
+    }
+
+    /// The structure a whole-function model gives a finding; not whether the analysis is right.
+    private func validateWholeFunctionFinding(_ finding: Finding, encoding: UInt64?, assumptions names: Set<String>) throws {
+        guard let assumptions = finding.assumptions, names.isSuperset(of: assumptions),
+              zip(assumptions, assumptions.dropFirst()).allSatisfy({ $0 < $1 }) else {
+            throw ReportError.invalidContents("Assumptions must be sorted, unique names of this analysis model.")
+        }
+        if finding.verdict == .unresolved {
+            guard assumptions.isEmpty, finding.checkedPCs.isEmpty else {
+                throw ReportError.invalidContents("An unresolved finding has neither checked PCs nor assumptions.")
+            }
+            return
+        }
+        guard image.architecture == "arm64", [0, 1].contains(image.cpuSubtype),
+              finding.function.boundarySource == "lc_function_starts" else {
+            throw ReportError.invalidContents("This analysis model needs ordinary ARM64 and independent function boundaries.")
+        }
+        let shape: (mode: String, coverage: String, unused: UInt64)? = switch (encoding ?? 0) & 0x0F00_0000 {
+        case 0x0200_0000: ("frameless", "compact", 0xFFF)
+        case 0x0300_0000: ("dwarf", "dwarf_evaluated", 0)
+        case 0x0400_0000: ("frame", "compact", 0xFFF0E0)
+        default: nil
+        }
+        guard let shape, let encoding, finding.mode == shape.mode, finding.coverage == shape.coverage,
+              encoding & shape.unused == 0 else {
+            throw ReportError.invalidContents("The finding's encoding, mode and coverage contradict this analysis model.")
         }
     }
 
@@ -324,13 +375,32 @@ public struct ImageInfo: Codable, Sendable {
     }
 }
 
-public struct ReportSummary: Codable, Sendable {
+public struct ReportSummary: Codable, Equatable, Sendable {
     public let functionCount: Int
     public let agreementCount: Int
     public let inconsistencyCount: Int
     public let unresolvedCount: Int
     public let metadataEntryCount: Int
     public let checkedPCCount: Int
+    /// Counts of whole-function models; absent in older reports.
+    public let assumedAgreementCount: Int?
+    public let assumedInconsistencyCount: Int?
+    public let noRuleCount: Int?
+
+    /// Whether the counts that a model needs beyond the common ones are there.
+    public func isComplete(forModel model: String) -> Bool {
+        AnalysisModels.wholeFunction[model] == nil || ![assumedAgreementCount, assumedInconsistencyCount, noRuleCount].contains(nil)
+    }
+
+    /// The verdicts in one line; what rests on an assumption is counted on its own.
+    public var verdictLine: String {
+        func with(_ count: Int?, _ words: String) -> String {
+            if let count, count > 0 { " (\(count) \(words))" } else { "" }
+        }
+        return "\(functionCount) functions · \(agreementCount) agreement\(with(assumedAgreementCount, "on an assumption"))"
+            + " · \(inconsistencyCount) inconsistency\(with(assumedInconsistencyCount, "on an assumption"))"
+            + " · \(unresolvedCount) unresolved\(with(noRuleCount, "without a rule"))"
+    }
 
     enum CodingKeys: String, CodingKey {
         case functionCount = "function_count"
@@ -339,6 +409,9 @@ public struct ReportSummary: Codable, Sendable {
         case unresolvedCount = "unresolved_count"
         case metadataEntryCount = "metadata_entry_count"
         case checkedPCCount = "checked_pc_count"
+        case assumedAgreementCount = "assumed_agreement_count"
+        case assumedInconsistencyCount = "assumed_inconsistency_count"
+        case noRuleCount = "no_rule_count"
     }
 }
 
@@ -368,9 +441,11 @@ public struct Finding: Codable, Identifiable, Sendable {
     public let encoding: String?
     public let evidence: [Evidence]
     public let limitations: [String]
+    /// The names of what the verdict rests on; absent in reports of older models.
+    public let assumptions: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case id, function, verdict, coverage, mode, scope, evidence, limitations, encoding
+        case id, function, verdict, coverage, mode, scope, evidence, limitations, encoding, assumptions
         case reasonCodes = "reason_codes"
         case checkedPCs = "checked_pcs"
         case instructionCount = "instruction_count"
@@ -387,7 +462,7 @@ public struct Finding: Codable, Identifiable, Sendable {
         words.isEmpty || words.isIn(displayName) || words.isIn(function.address)
             || words.isIn(function.endAddress) || words.isIn(function.imageOffset)
             || words.isIn(verdict.title) || words.isIn(coverage) || words.isIn(mode) || words.isIn(scope)
-            || reasonCodes.contains(where: words.isIn) || evidence.contains { words.isIn($0.message) }
+            || reasonCodes.contains(where: words.isIn) || assumptions?.contains(where: words.isIn) == true || evidence.contains { words.isIn($0.message) }
     }
 }
 

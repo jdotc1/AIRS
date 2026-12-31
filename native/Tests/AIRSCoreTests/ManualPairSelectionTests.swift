@@ -15,7 +15,7 @@ enum ManualPairRequestFixtures {
                 "image_offset": "0x" + String(index * 0x20, radix: 16), "size": 16, "boundary_source": "lc_function_starts"],
                 "verdict": "agreement", "coverage": "compact", "mode": "frame", "scope": "synchronous_call_sites",
                 "encoding": "0x04000000", "checked_pcs": ["0x" + String(start + 8, radix: 16)], "instruction_count": 4,
-                "reason_codes": ["supported_model_agreement"], "evidence": [], "limitations": []]
+                "assumptions": [String](), "reason_codes": ["supported_model_agreement"], "evidence": [], "limitations": []]
         }
         return try JSONSerialization.data(withJSONObject: [
             "schema_version": 1, "report_kind": "airs.audit",
@@ -25,7 +25,8 @@ enum ManualPairRequestFixtures {
                 "slice_sha256": String(repeating: digest ?? (current ? "2" : "1"), count: 64),
                 "cpu_subtype": subtype, "slice_offset": 0, "slice_size": 48],
             "summary": ["function_count": 2, "agreement_count": 2, "inconsistency_count": 0, "unresolved_count": 0,
-                "metadata_entry_count": 2, "checked_pc_count": 2],
+                "metadata_entry_count": 2, "checked_pc_count": 2,
+                "assumed_agreement_count": 0, "assumed_inconsistency_count": 0, "no_rule_count": 0],
             "issues": [], "limitations": ["Synthetic saved-report review fixture."],
             "metadata_ranges": [
                 ["start": "0x1000", "end": "0x1010", "encoding": "0x04000000", "mode": "frame"],

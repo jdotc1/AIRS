@@ -61,7 +61,19 @@
       "evaluated_cfi": true
     }
   ],
-  "current_model": "arm64-bounded-extract-class-v51",
+  "whole_function_models": [
+    {
+      "label": "arm64-whole-function-v52",
+      "assumptions": [
+        "callee_keeps_registers",
+        "point_is_reached",
+        "run_time_stack_space",
+        "saved_slots_not_overwritten",
+        "swift_error_register"
+      ]
+    }
+  ],
+  "current_model": "arm64-whole-function-v52",
   "swift_broad_pairs": [
     {
       "model": "swift-broad-error-flow-v1",

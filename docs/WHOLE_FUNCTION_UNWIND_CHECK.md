@@ -4,7 +4,7 @@ An unwind rule says where a caller's registers are while a function runs. This c
 follows all paths of a function, works out where those registers really are, and
 applies the rule at each instruction where it matters. Nothing is executed.
 
-The audit does not use it yet. Its reports still come from the bounded model.
+The audit model `arm64-whole-function-v52` reports its conclusions.
 
 | Module | Part |
 | --- | --- |
@@ -123,6 +123,24 @@ Nothing is set aside if the function saves the register together with the others
 before its frame is complete: then the rule had to say where. x22 alone in the slot below
 the frame record is the function's own async context, not a saved register.
 
+## In a report
+
+Reports of the model `arm64-whole-function-v52` have, besides the members of earlier
+models:
+
+- `assumptions` on every finding: the names above, sorted; empty where the verdict rests on
+  none and on every unresolved finding.
+- `assumed_agreement_count` and `assumed_inconsistency_count` in the summary: how many of
+  the agreements and inconsistencies rest on at least one.
+- `no_rule_count` in the summary: functions for which the metadata has no rule at all. They
+  are part of the unresolved count.
+- Evidence with the code `assumption` for each name, and `register_not_compared` for each
+  register that was set aside.
+
+`src/airs/report.py` and `AuditReport.swift` check the names and the counts when they read a
+report; they do not compare the evidence with them. Both are tested with the same file of
+wrong reports.
+
 ## Examples
 
 `fixtures/unwind-flow/cases.s` holds small functions written for this check. A comment
@@ -143,6 +161,7 @@ comments; CI runs it. The unit tests use the stored image and need no Xcode.
   joined or looked through, the entries of jump tables and the bytes of DWARF programs.
   Above the second limit no function has a conclusion, because what one gives back depends
   on others.
+- The audit follows no image with more than 1,000,000 instructions.
 - Vector-length (SVE and SME) instructions are not described.
 - A write to the upper half of v8 to v15 makes d8 to d15 unknown.
 - Agreement is about the points named above. It says nothing about the set-up and

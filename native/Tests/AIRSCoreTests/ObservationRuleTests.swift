@@ -90,7 +90,7 @@ final class ObservationRuleTests: XCTestCase {
                                        "image_offset": hex(start - 0x1000), "size": 16, "boundary_source": "lc_function_starts"],
                 "verdict": "agreement", "coverage": "compact", "mode": "frame", "scope": "synchronous_call_sites",
                 "encoding": "0x04000000", "checked_pcs": [hex(start + 8)], "instruction_count": 4,
-                "reason_codes": ["supported_model_agreement"], "limitations": [],
+                "assumptions": [String](), "reason_codes": ["supported_model_agreement"], "limitations": [],
                 "evidence": [["code": "cfg_call_site", "message": "Synthetic call site", "address": hex(start + 4),
                               "expected": "constant " + hex(start + 8), "observed": observed]]]
     }
@@ -105,7 +105,8 @@ final class ObservationRuleTests: XCTestCase {
                       "container_sha256": String(repeating: "0", count: 64), "slice_sha256": String(repeating: digest, count: 64),
                       "cpu_subtype": 0, "slice_offset": 0, "slice_size": 16],
             "summary": ["function_count": 1, "agreement_count": 1, "inconsistency_count": 0, "unresolved_count": 0,
-                        "metadata_entry_count": 1, "checked_pc_count": 1],
+                        "metadata_entry_count": 1, "checked_pc_count": 1,
+                        "assumed_agreement_count": 0, "assumed_inconsistency_count": 0, "no_rule_count": 0],
             "issues": [], "limitations": ["Synthetic observation-rule test"], "metadata_ranges": [range],
             "findings": [finding(start: start, id: id, observed: "constant 0x" + String(start + 8, radix: 16))]]
         return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])

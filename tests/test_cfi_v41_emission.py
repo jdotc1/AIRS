@@ -72,7 +72,6 @@ class CFIControlV41EmissionTests(unittest.TestCase):
     def test_complete_macho_emits_current_model_and_round_trips(self):
         report = report_for()
         self.assertEqual(report['generator']['analysis_model_version'], ANALYSIS_MODEL_VERSION)
-        self.assertEqual(report['analysis_config']['limits']['max_cfi_state_depth'], 64)
         finding = report['findings'][0]
         self.assertEqual((finding['verdict'], finding['coverage'], finding['scope']),
                          ('agreement', 'dwarf_evaluated', 'synchronous_call_sites'))
@@ -100,12 +99,12 @@ class CFIControlV41EmissionTests(unittest.TestCase):
         self.assertEqual((late['verdict'], late['coverage'], late['checked_pcs']),
                          ('unresolved', 'dwarf_reference', []))
 
-    def test_state_budget_failure_is_reported_as_unresolved(self):
-        report = report_for(limits=replace(Limits(), max_cfi_state_depth=0))
+    def test_the_work_limit_is_reported_as_unresolved(self):
+        report = report_for(limits=replace(Limits(), max_total_cfg_steps=0))
         finding = report['findings'][0]
         self.assertEqual((finding['verdict'], finding['coverage'], finding['reason_codes']),
-                         ('unresolved', 'dwarf_reference', ['dwarf_cfi_unsupported']))
-        self.assertEqual(report['analysis_config']['limits']['max_cfi_state_depth'], 0)
+                         ('unresolved', 'dwarf_reference', ['cfg_work_limit']))
+        self.assertEqual(report['analysis_config']['limits']['max_total_cfg_steps'], 0)
         self.assertIs(validate_report(report), report)
 
     def test_exact_v41_admission_rejects_untrusted_dwarf_claims(self):

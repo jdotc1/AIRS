@@ -131,6 +131,8 @@ def render_summary_text(summary: dict, *, maximum_bytes: int = MAX_REPORT_BYTES)
         detail['name'] = finding['function'].get('name')
         detail['address'] = finding['function'].get('address')
         detail['checked_pc_count'] = len(finding.get('checked_pcs', []))
+        if 'assumptions' in finding:
+            detail['assumptions'] = finding['assumptions']
         lines.append('  ' + lines.quoted(detail))
     if not findings:
         lines.append('  (none)')

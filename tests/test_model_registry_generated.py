@@ -109,6 +109,10 @@ class ModelRegistryGeneratedTests(unittest.TestCase):
         change('duplicate-cross-model', ('swift_broad_pairs', 0, 'model'), source['cfg_models'][0])
         change('duplicate-profile', ('swift_broad_pairs', 1, 'profile'), source['swift_broad_pairs'][0]['profile'])
         change('current-not-cfg', ('current_model',), source['linear_models'][0]['label'])
+        whole = ('whole_function_models', 0)
+        change('duplicate-cross-whole-function', (*whole, 'label'), source['cfg_models'][0])
+        for wrong in (None, 'name', ['Upper'], ['with space'], [1], ['b', 'a'], ['a', 'a']):
+            change(f'assumptions-{wrong}', (*whole, 'assumptions'), wrong)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.copy_tree(root)

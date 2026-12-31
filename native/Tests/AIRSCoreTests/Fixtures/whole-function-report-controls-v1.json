@@ -1,0 +1,353 @@
+{
+ "format_version": 1,
+ "note": "A value of null takes the member away.",
+ "report": {
+  "schema_version": 1,
+  "report_kind": "airs.audit",
+  "generator": {
+   "name": "AIRS",
+   "version": "0.0.0",
+   "analysis_model_version": "arm64-whole-function-v52"
+  },
+  "image": {
+   "display_name": "Owned control",
+   "architecture": "arm64",
+   "file_type": "dylib",
+   "preferred_base": "0x1000",
+   "container_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "slice_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+   "cpu_subtype": 0,
+   "slice_offset": 0,
+   "slice_size": 64
+  },
+  "summary": {
+   "function_count": 4,
+   "agreement_count": 2,
+   "inconsistency_count": 1,
+   "unresolved_count": 1,
+   "metadata_entry_count": 4,
+   "checked_pc_count": 4,
+   "assumed_agreement_count": 1,
+   "assumed_inconsistency_count": 1,
+   "no_rule_count": 1
+  },
+  "issues": [],
+  "limitations": [
+   "Written by hand; it describes no program"
+  ],
+  "metadata_ranges": [
+   {
+    "start": "0x1000",
+    "end": "0x1010",
+    "encoding": "0x04000001",
+    "mode": "frame"
+   },
+   {
+    "start": "0x1010",
+    "end": "0x1020",
+    "encoding": "0x03000010",
+    "mode": "dwarf"
+   },
+   {
+    "start": "0x1020",
+    "end": "0x1030",
+    "encoding": "0x02001000",
+    "mode": "frameless"
+   },
+   {
+    "start": "0x1030",
+    "end": "0x1040",
+    "encoding": "0x00000000",
+    "mode": "none"
+   }
+  ],
+  "findings": [
+   {
+    "id": "airsf-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "function": {
+     "name": "_plain",
+     "address": "0x1000",
+     "end_address": "0x1010",
+     "image_offset": "0x0",
+     "size": 16,
+     "boundary_source": "lc_function_starts"
+    },
+    "verdict": "agreement",
+    "coverage": "compact",
+    "mode": "frame",
+    "scope": "synchronous_call_sites",
+    "encoding": "0x04000001",
+    "checked_pcs": [
+     "0x1008"
+    ],
+    "instruction_count": 4,
+    "reason_codes": [
+     "supported_model_agreement"
+    ],
+    "assumptions": [],
+    "evidence": [],
+    "limitations": []
+   },
+   {
+    "id": "airsf-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "function": {
+     "name": "_with_d8",
+     "address": "0x1010",
+     "end_address": "0x1020",
+     "image_offset": "0x10",
+     "size": 16,
+     "boundary_source": "lc_function_starts"
+    },
+    "verdict": "agreement",
+    "coverage": "dwarf_evaluated",
+    "mode": "dwarf",
+    "scope": "synchronous_call_sites",
+    "encoding": "0x03000010",
+    "checked_pcs": [
+     "0x1014",
+     "0x1018"
+    ],
+    "instruction_count": 4,
+    "reason_codes": [
+     "supported_model_agreement"
+    ],
+    "assumptions": [
+     "run_time_stack_space",
+     "saved_slots_not_overwritten"
+    ],
+    "evidence": [],
+    "limitations": []
+   },
+   {
+    "id": "airsf-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "function": {
+     "name": "_wrong_rule",
+     "address": "0x1020",
+     "end_address": "0x1030",
+     "image_offset": "0x20",
+     "size": 16,
+     "boundary_source": "lc_function_starts"
+    },
+    "verdict": "inconsistency",
+    "coverage": "compact",
+    "mode": "frameless",
+    "scope": "modeled_leaf_body",
+    "encoding": "0x02001000",
+    "checked_pcs": [
+     "0x1024"
+    ],
+    "instruction_count": 4,
+    "reason_codes": [
+     "caller_state_mismatch"
+    ],
+    "assumptions": [
+     "point_is_reached"
+    ],
+    "evidence": [],
+    "limitations": []
+   },
+   {
+    "id": "airsf-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "function": {
+     "name": "_no_rule",
+     "address": "0x1030",
+     "end_address": "0x1040",
+     "image_offset": "0x30",
+     "size": 16,
+     "boundary_source": "lc_function_starts"
+    },
+    "verdict": "unresolved",
+    "coverage": "none",
+    "mode": "none",
+    "scope": "metadata_only",
+    "encoding": "0x00000000",
+    "checked_pcs": [],
+    "instruction_count": 4,
+    "reason_codes": [
+     "empty_unwind_rule"
+    ],
+    "assumptions": [],
+    "evidence": [],
+    "limitations": []
+   }
+  ]
+ },
+ "refused": [
+  {
+   "name": "unsorted assumptions",
+   "path": [
+    "findings",
+    1,
+    "assumptions"
+   ],
+   "value": [
+    "saved_slots_not_overwritten",
+    "run_time_stack_space"
+   ]
+  },
+  {
+   "name": "repeated assumption",
+   "path": [
+    "findings",
+    2,
+    "assumptions"
+   ],
+   "value": [
+    "point_is_reached",
+    "point_is_reached"
+   ]
+  },
+  {
+   "name": "unknown assumption",
+   "path": [
+    "findings",
+    2,
+    "assumptions"
+   ],
+   "value": [
+    "it_looks_fine"
+   ]
+  },
+  {
+   "name": "assumptions are no list",
+   "path": [
+    "findings",
+    0,
+    "assumptions"
+   ],
+   "value": "point_is_reached"
+  },
+  {
+   "name": "no assumptions member",
+   "path": [
+    "findings",
+    0,
+    "assumptions"
+   ],
+   "value": null
+  },
+  {
+   "name": "assumption without a verdict",
+   "path": [
+    "findings",
+    3,
+    "assumptions"
+   ],
+   "value": [
+    "point_is_reached"
+   ]
+  },
+  {
+   "name": "assumed agreements not counted",
+   "path": [
+    "summary",
+    "assumed_agreement_count"
+   ],
+   "value": 0
+  },
+  {
+   "name": "assumed inconsistencies not counted",
+   "path": [
+    "summary",
+    "assumed_inconsistency_count"
+   ],
+   "value": 0
+  },
+  {
+   "name": "functions without a rule not counted",
+   "path": [
+    "summary",
+    "no_rule_count"
+   ],
+   "value": 0
+  },
+  {
+   "name": "no count of functions without a rule",
+   "path": [
+    "summary",
+    "no_rule_count"
+   ],
+   "value": null
+  },
+  {
+   "name": "arm64e",
+   "path": [
+    "image",
+    "architecture"
+   ],
+   "value": "arm64e"
+  },
+  {
+   "name": "other subtype",
+   "path": [
+    "image",
+    "cpu_subtype"
+   ],
+   "value": 2
+  },
+  {
+   "name": "boundary from a symbol",
+   "path": [
+    "findings",
+    0,
+    "function",
+    "boundary_source"
+   ],
+   "value": "symbol_table"
+  },
+  {
+   "name": "unused bits of a frame rule",
+   "path": [
+    "findings",
+    0,
+    "encoding"
+   ],
+   "value": "0x04001001"
+  },
+  {
+   "name": "unused bits of a frameless rule",
+   "path": [
+    "findings",
+    2,
+    "encoding"
+   ],
+   "value": "0x02001001"
+  },
+  {
+   "name": "frame rule called frameless",
+   "path": [
+    "findings",
+    0,
+    "mode"
+   ],
+   "value": "frameless"
+  },
+  {
+   "name": "compact rule called evaluated DWARF",
+   "path": [
+    "findings",
+    0,
+    "coverage"
+   ],
+   "value": "dwarf_evaluated"
+  },
+  {
+   "name": "DWARF record not evaluated",
+   "path": [
+    "findings",
+    1,
+    "coverage"
+   ],
+   "value": "dwarf_reference"
+  },
+  {
+   "name": "agreement without a rule",
+   "path": [
+    "findings",
+    0,
+    "encoding"
+   ],
+   "value": null
+  }
+ ]
+}

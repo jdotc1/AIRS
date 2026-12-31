@@ -10,7 +10,7 @@ import re
 import tempfile
 import uuid
 
-from .analysis_models import CFG_MODELS, KNOWN_MODELS, EVALUATED_CFI_MODELS
+from .analysis_models import CFG_MODELS, KNOWN_MODELS, EVALUATED_CFI_MODELS, WHOLE_FUNCTION_MODELS
 from .types import InputError
 from .body_fingerprint import KIND as BODY_FINGERPRINT_KIND, MAX_INSTRUCTIONS as MAX_BODY_INSTRUCTIONS
 from . import ANALYSIS_MODEL_VERSION
@@ -79,6 +79,24 @@ def _address(value: object, name: str) -> int:
     return int(value, 16)
 
 
+def _whole_function_finding(finding: dict, encoding: int | None, identity: dict, names: tuple[str, ...]) -> None:
+    """The structure a whole-function model gives a finding; not whether the analysis is right."""
+    assumptions = _strings(finding.get("assumptions"), "assumptions")
+    if assumptions != sorted(set(assumptions)) or not set(assumptions) <= set(names):
+        _bad("Assumptions must be sorted, unique names of this analysis model")
+    if finding["verdict"] == "unresolved":
+        if assumptions or finding["checked_pcs"]:
+            _bad("An unresolved finding has neither checked PCs nor assumptions")
+        return
+    if (identity["architecture"] != "arm64" or identity["cpu_subtype"] not in (0, 1)
+            or finding["function"]["boundary_source"] != "lc_function_starts"):
+        _bad("This analysis model needs ordinary ARM64 and independent function boundaries")
+    mode, coverage, unused = {0x02000000: ("frameless", "compact", 0xfff), 0x03000000: ("dwarf", "dwarf_evaluated", 0),
+                              0x04000000: ("frame", "compact", 0xfff0e0)}.get((encoding or 0) & 0x0f000000, (None, None, 0))
+    if finding["mode"] != mode or finding["coverage"] != coverage or encoding & unused:
+        _bad("The finding's encoding, mode and coverage contradict this analysis model")
+
+
 def validate_report(report: object) -> dict:
     """Validate imported v1 reports, including semantic count/identity invariants.
 
@@ -118,6 +136,7 @@ def validate_report(report: object) -> dict:
     base = _address(identity.get("preferred_base"), "image.preferred_base")
     findings = _array(report.get("findings"), "findings", maximum=50_000)
     ids: set[str] = set()
+    whole_function = WHOLE_FUNCTION_MODELS.get(generator["analysis_model_version"])
     for finding in findings:
         finding = _object(finding, "finding")
         fid = _string(finding.get("id"), "finding.id")
@@ -191,6 +210,8 @@ def validate_report(report: object) -> dict:
                 _bad('Body fingerprint contradicts its bounded ARM64 function context')
         _strings(finding.get("reason_codes"), "reason_codes")
         _strings(finding.get("limitations"), "finding.limitations")
+        if whole_function is not None:
+            _whole_function_finding(finding, encoding, identity, whole_function)
         for evidence in _array(finding.get("evidence"), "evidence"):
             evidence = _object(evidence, "evidence")
             for key in ("code", "message"):
@@ -219,6 +240,9 @@ def validate_report(report: object) -> dict:
     summary = _object(report.get("summary"), "summary")
     counts = Counter(f["verdict"] for f in findings)
     expected_counts = {"function_count": len(findings), "agreement_count": counts["agreement"], "inconsistency_count": counts["inconsistency"], "unresolved_count": counts["unresolved"], "metadata_entry_count": len(ranges), "checked_pc_count": sum(len(f["checked_pcs"]) for f in findings)}
+    # Reports of other models need not have these counts, but no reader may meet wrong ones.
+    expected_counts.update((key, count) for key, count in assumption_counts(findings).items()
+                           if whole_function is not None or summary.get(key) is not None)
     for key, expected in expected_counts.items():
         if _integer(summary.get(key), f"summary.{key}") != expected:
             _bad(f"summary.{key} does not match report contents")
@@ -226,6 +250,13 @@ def validate_report(report: object) -> dict:
         from .dsym import validate_annotations
         validate_annotations(report["source_annotations"], report)
     return report
+
+
+def assumption_counts(findings: list) -> dict[str, int]:
+    """How many conclusions rest on a named assumption, and how many functions have no unwind rule."""
+    assumed = Counter(f["verdict"] for f in findings if f.get("assumptions"))
+    return {"assumed_agreement_count": assumed["agreement"], "assumed_inconsistency_count": assumed["inconsistency"],
+            "no_rule_count": sum(f["reason_codes"] in (["empty_unwind_rule"], ["missing_unwind_metadata"]) for f in findings)}
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict:
@@ -299,6 +330,10 @@ def atomic_write(path: Path | str, text: str, *, protected: tuple[Path | str, ..
                 pass
 
 
+def _label(finding: dict) -> str:
+    return LABELS[finding["verdict"]] + (", on a named assumption" if finding.get("assumptions") else "")
+
+
 def render_html(report: dict) -> str:
     validate_report(report)
     esc = lambda value: escape(str(value), quote=True)
@@ -308,17 +343,20 @@ def render_html(report: dict) -> str:
         f"<p class=\"muted\">AIRS · analysis model {esc(report['generator']['analysis_model_version'])}</p><h1>{esc(identity['display_name'])}</h1><p>{esc(identity['architecture'])} · UUID <code>{esc(identity.get('uuid') or 'unavailable')}</code></p>",
         f"<p>Image SHA-256: <code>{esc(identity['slice_sha256'])}</code></p><div class=\"grid\">",
     ]
-    for key, label in (("function_count", "Functions listed"), ("agreement_count", "Agreement within scope"), ("inconsistency_count", "Supported inconsistencies"), ("unresolved_count", "Unresolved")):
+    metrics = [("function_count", "Functions listed"), ("agreement_count", "Agreement within scope"), ("inconsistency_count", "Supported inconsistencies"), ("unresolved_count", "Unresolved")]
+    if report["generator"]["analysis_model_version"] in WHOLE_FUNCTION_MODELS:
+        metrics += [("assumed_agreement_count", "Agreements that rest on a named assumption"), ("assumed_inconsistency_count", "Inconsistencies that rest on a named assumption"), ("no_rule_count", "Unresolved because there is no unwind rule")]
+    for key, label in metrics:
         parts.append(f"<div class=\"card metric\"><strong>{summary[key]}</strong>{label}</div>")
     parts.append("</div><section><h2>Scope and limitations</h2><ul>" + "".join(f"<li>{esc(s)}</li>" for s in report["limitations"]) + "</ul></section>")
     if report["issues"]:
         parts.append("<section><h2>Input and coverage notes</h2><ul>" + "".join(f"<li><code>{esc(i['code'])}</code>: {esc(i['message'])}</li>" for i in report["issues"]) + "</ul></section>")
     parts.append("<section><h2>Function index</h2><table><thead><tr><th>Function / preferred VM address</th><th>Finding</th><th>Coverage / scope</th></tr></thead><tbody>")
     for f in report["findings"]:
-        parts.append(f"<tr><td><a href=\"#{esc(f['id'])}\">{esc(f['function']['name'])}</a><br><code>{esc(f['function']['address'])}</code></td><td>{LABELS[f['verdict']]}</td><td>{esc(f['coverage'])}<br>{esc(f['scope'])}</td></tr>")
+        parts.append(f"<tr><td><a href=\"#{esc(f['id'])}\">{esc(f['function']['name'])}</a><br><code>{esc(f['function']['address'])}</code></td><td>{_label(f)}</td><td>{esc(f['coverage'])}<br>{esc(f['scope'])}</td></tr>")
     parts.append("</tbody></table></section>")
     for f in report["findings"]:
-        parts.append(f"<section id=\"{esc(f['id'])}\"><h2>{esc(f['function']['name'])}</h2><p><span class=\"badge {f['verdict']}\">{LABELS[f['verdict']]}</span></p><p><code>{esc(f['function']['address'])}–{esc(f['function']['end_address'])}</code> · {esc(f['mode'])} · {esc(f['scope'])}</p><p>Boundary source: {esc(f['function']['boundary_source'])}. Checked PCs: <code>{esc(', '.join(f['checked_pcs']) or 'none')}</code>.</p>")
+        parts.append(f"<section id=\"{esc(f['id'])}\"><h2>{esc(f['function']['name'])}</h2><p><span class=\"badge {f['verdict']}\">{_label(f)}</span></p><p><code>{esc(f['function']['address'])}–{esc(f['function']['end_address'])}</code> · {esc(f['mode'])} · {esc(f['scope'])}</p><p>Boundary source: {esc(f['function']['boundary_source'])}. Checked PCs: <code>{esc(', '.join(f['checked_pcs']) or 'none')}</code>.</p>")
         for e in f["evidence"]:
             parts.append(f"<h3>{esc(e['code'])}</h3><p>{esc(e['message'])}</p>")
             if e.get("address") is not None:

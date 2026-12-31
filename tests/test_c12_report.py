@@ -28,13 +28,14 @@ class CFGReportTests(unittest.TestCase):
         self.assertEqual(report['generator']['analysis_model_version'],ANALYSIS_MODEL_VERSION)
         self.assertEqual(report['summary']['function_count'],2)
         self.assertEqual(report['summary']['agreement_count'],2)
-        self.assertTrue(all(any(e['code']=='cfg_paths_checked' for e in f['evidence']) for f in report['findings']))
+        self.assertTrue(all(any(e['code']=='caller_state_recovered' for e in f['evidence']) for f in report['findings']))
 
-    def test_global_cfg_budget_cannot_be_reset_for_next_function(self):
+    def test_the_work_limit_of_the_image_leaves_every_function_without_a_result(self):
         report=validate_report(self.report(replace(Limits(),max_total_cfg_steps=5)))
-        self.assertEqual([f['verdict'] for f in report['findings']],['agreement','unresolved'])
+        self.assertEqual([f['reason_codes'] for f in report['findings']],[['cfg_work_limit']]*2)
+        self.assertEqual([f['verdict'] for f in report['findings']],['unresolved','unresolved'])
         self.assertEqual(report['summary']['function_count'],2)
-        self.assertTrue(any(i['code']=='cfg_budget_reached' for i in report['issues']))
+        self.assertTrue(any(i['code']=='analysis_budget_reached' for i in report['issues']))
 
     def test_v3_requires_exact_subtype_and_preserves_reference_or_compact_coverage(self):
         report=validate_report(self.report(subtype=0x01000000))
@@ -44,5 +45,5 @@ class CFGReportTests(unittest.TestCase):
         with self.assertRaises(InputError):validate_report(report)
 
     def test_v3_invalid_supported_metadata_relationship_is_rejected(self):
-        report=self.report();report['findings'][0].update(scope='synchronous_call_sites')
+        report=self.report();report['findings'][0].update(scope='metadata_only')
         with self.assertRaises(InputError):validate_report(report)

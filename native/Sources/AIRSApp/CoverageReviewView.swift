@@ -20,6 +20,10 @@ struct CoverageReviewView:View {
             if !embedded { Text("Saved-report Coverage Inventory").font(.title2).bold() }
             Text("Aggregation: "+(inventory.status == "complete" ? "Complete" : "Conflicting reports")+" · Supplied reports: \(inventory.summary.input_report_count) · Duplicate reports excluded: \(inventory.summary.duplicate_report_count)")
             Text("Supplied findings: \(inventory.summary.function_count) · Agreement: \(inventory.summary.agreement_count) · Inconsistency: \(inventory.summary.inconsistency_count) · Unresolved: \(inventory.summary.unresolved_count)")
+            let assumed=inventory.assumedCounts
+            if assumed.agreement+assumed.inconsistency > 0 {
+                Text("On a named assumption: \(assumed.agreement) of the agreements · \(assumed.inconsistency) of the inconsistencies")
+            }
             DisclosureGroup("Interpretation and limits") {
                 Text("Aggregation complete does not mean analysis complete. Input limits, partial reads and issues remain in each source report. These are verdict counts, separate from metadata coverage and observation scope; they are not real-world prevalence.").foregroundStyle(.secondary)
                 if let ratio=inventory.compatibleVerdictRatio {

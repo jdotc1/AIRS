@@ -746,6 +746,7 @@ class ImageCheck:
             check.scope = points.scope
             if not points.indices:
                 raise FlowRefusal('no_supported_observation', 'No instruction to check', function.start)
+            self.rule(function, function.start)  # a finding is described by it, also where nothing is compared with it
             assumed: set[str] = set()
             for i, effect, state in flow.states():
                 if i in points.indices:

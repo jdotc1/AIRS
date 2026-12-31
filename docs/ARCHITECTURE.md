@@ -51,12 +51,13 @@ front ends without coupling analysis to a window lifecycle.
 | [types.py](../src/airs/types.py) | Frozen internal records, preferred-address conventions, limits, input errors, issues, and analysis outcomes. |
 | [macho.py](../src/airs/macho.py) | Bounded final-image/FAT parsing, slice identity, sections, symbols, and independently derived function boundaries. |
 | [compact.py](../src/airs/compact.py) | Compact-unwind page/table parsing and ordered metadata ranges, including no-rule and DWARF-reference ranges. Exact repeats are read once and noted. |
-| [unwind_rules.py](../src/airs/unwind_rules.py) | Compact and DWARF rules in one form, including d8 to d15; shared with Swift and not yet used by the audit. See [UNWIND_REGISTER_RULES.md](UNWIND_REGISTER_RULES.md) |
-| [unwind_flow.py](../src/airs/unwind_flow.py) | The state before every instruction of one function, over all its paths. Not used by the audit yet; see [the page](WHOLE_FUNCTION_UNWIND_CHECK.md). |
-| [unwind_check.py](../src/airs/unwind_check.py) | Calls, jump tables and callees of one image, the points to compare, and the comparison with the unwind rule. Not used by the audit yet. |
+| [unwind_rules.py](../src/airs/unwind_rules.py) | Compact and DWARF rules in one form, including d8 to d15; shared with Swift. See [UNWIND_REGISTER_RULES.md](UNWIND_REGISTER_RULES.md) |
+| [unwind_flow.py](../src/airs/unwind_flow.py) | The state before every instruction of one function, over all its paths; see [the page](WHOLE_FUNCTION_UNWIND_CHECK.md). |
+| [unwind_check.py](../src/airs/unwind_check.py) | Calls, jump tables and callees of one image, the points to compare, and the comparison with the unwind rule. |
 | [no_return.py](../src/airs/no_return.py) | Exact names of functions that never return. |
+| [whole_function.py](../src/airs/whole_function.py) | The current audit model: conclusions of the whole-function check as audit results, with their evidence, reasons and named assumptions. |
 | [arm64.py](../src/airs/arm64.py) | Explicit instruction decoding and symbolic integer/stack state; unknown instruction effects raise model errors. |
-| [audit.py](../src/airs/audit.py) | Complete-function eligibility, modeled observations, caller recovery, uncertainty precedence, and evidence retention. |
+| [audit.py](../src/airs/audit.py) | The checker of earlier models: complete-function eligibility, modeled observations, caller recovery, uncertainty precedence, and evidence retention. |
 | [engine.py](../src/airs/engine.py) | Input resolution, function/rule joins, global budgets, deterministic finding identities, and report assembly. |
 | [report.py](../src/airs/report.py) | Report validation, bounded JSON serialization/import, escaped static HTML, and protected atomic output. |
 | [diff.py](../src/airs/diff.py) | Conservative function matching and comparison of findings, scopes, encodings, and evidence. |
@@ -85,17 +86,17 @@ prefers ordinary ARM64, and records both container and slice identity.
 Function starts come from `LC_FUNCTION_STARTS`, with weaker symbol provenance
 available for display. Compact entries independently describe half-open address
 ranges. A rule may cover several functions. The engine uses ordered range
-lookup to join each function to a rule, and makes functions crossing multiple
-rules unresolved. Metadata entries never manufacture function boundaries.
+lookup to join each function to its rules; where several cover a function, each
+instruction is compared with its own. Metadata entries never manufacture
+function boundaries.
 
-For eligible functions, the decoder accepts only documented instruction forms
-and requires a recognized return with supported trailing padding. The checker
-separates setup, body, and teardown; compares frame metadata at supported
-direct-call observations; and uses a separately labelled leaf-body comparison
-for the supported frameless subset. Unknown required recovery values take
-precedence over known discrepancies. The precise ABI, aliasing, return-state,
-and observation rules belong in [ANALYSIS_CONTRACT.md](ANALYSIS_CONTRACT.md) and
-[DECODER_SCOPE.md](DECODER_SCOPE.md), rather than being redefined by the UI.
+The checker follows all paths of every function, and the functions that it calls
+in the same image. It compares the unwind rule at every reached call or, in a
+function without calls, in the body between setup and release. A known wrong
+value in a register that the function itself gives back is an inconsistency,
+also when another value is unknown. The precise rules belong in
+[WHOLE_FUNCTION_UNWIND_CHECK.md](WHOLE_FUNCTION_UNWIND_CHECK.md) and
+[ANALYSIS_CONTRACT.md](ANALYSIS_CONTRACT.md), rather than being redefined by the UI.
 
 ## 4. State and outcome contracts
 
@@ -111,8 +112,11 @@ limitations, and instruction count as independent fields.
 | `InputError` | Input, structural, usage, or resource rejection with a stable code; no complete audit report is substituted. |
 | `Issue` | A report-level input/metadata/budget note compatible with continued reporting. |
 | Unresolved finding | Required metadata, boundaries, instructions, observations, or resources cannot support a comparison. |
-| Supported inconsistency | A complete supported modeled comparison contains a known recovery discrepancy. |
-| Agreement within scope | Every required comparison agrees at the justified observations, within the declared model. |
+| Supported inconsistency | The rule gives back a known wrong value in a register that the function itself gives back. |
+| Agreement within scope | Every required comparison agrees at the listed instructions, within the declared model. |
+
+A conclusion that rests on something the instructions do not show names it in
+`assumptions` and is counted apart.
 
 Report import checks internal consistency, not authorship or whether someone
 actually ran the analyzer. Supported findings require metadata, checked PCs,
@@ -228,9 +232,9 @@ The effective defaults in [Limits](../src/airs/types.py) are:
 | Input file | 512 MiB |
 | Load commands / sections | 4,096 each |
 | Functions / unwind entries | 50,000 / 200,000 |
-| Instructions per function / candidate instructions per audit | 16,384 / 1,000,000 |
-| Observations per function | 256 |
-| Evidence per function / per report | 32 / 8,192 |
+| Instructions per audit | 1,000,000 |
+| Steps of the checker per function / per audit | 1,048,576 / 16,777,216 |
+| Evidence per function / per report | 32 / 131,072 |
 
 Additional parser ceilings are 256 FAT slices, one million symbols, 4,096 bytes
 per decoded executable-symbol name, and a 16 MiB aggregate decoded-name budget.
@@ -239,12 +243,13 @@ limited to 64 MiB; native diagnostic display reads at most the final 16 KiB.
 ([macho.py](../src/airs/macho.py), [engine.py](../src/airs/engine.py),
 [report.py](../src/airs/report.py), [EngineRunner.swift](../native/Sources/AIRSCore/EngineRunner.swift))
 
-Limits have different outcomes. Structural/parser limits fail the input.
-Instruction and global evidence budgets retain affected functions as explicitly
-unresolved. Observation exhaustion makes that function unresolved. Retained
-evidence can be a labelled sample while all recovery comparisons are still
-evaluated; a later unknown must still override an earlier discrepancy. Generated
-JSON exceeding its size ceiling fails before output commit.
+Limits have different outcomes. Structural/parser limits fail the input. A
+function that needs too many steps is unresolved. If the whole image has too many
+instructions or needs too many steps, every function is unresolved, because what
+one gives back depends on others. Where the report has no room for all evidence,
+within its entry limit and its 64 MiB, the last functions lose their conclusion and
+stay in it as unresolved. Other generated JSON exceeding its size ceiling fails
+before output commit.
 
 These are bounded-work and artifact-size controls, not measured peak-RSS,
 wall-clock, or disk quotas. The implementation holds input bytes, model objects,

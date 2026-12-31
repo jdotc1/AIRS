@@ -55,9 +55,13 @@ enum AnalysisModels {
         "arm64-bounded-cfi-control-v36",
     ]
     /// The one current engine model. Must equal the engine ANALYSIS_MODEL_VERSION; reuse is pinned to it.
-    static let current = "arm64-bounded-extract-class-v51"
+    static let current = "arm64-whole-function-v52"
     static let known = cfg.union(["arm64-linear-v1", "arm64-linear-dwarf-v2"])
     static let evaluatedCFI = cfg.union(["arm64-linear-dwarf-v2"])
+    /// Whole-function models, each with the names of the assumptions its conclusions can rest on.
+    static let wholeFunction: [String: Set<String>] = [
+        "arm64-whole-function-v52": ["callee_keeps_registers", "point_is_reached", "run_time_stack_space", "saved_slots_not_overwritten", "swift_error_register"],
+    ]
     static let swiftCallerErrorTest = "swift-caller-error-test-v1"
     static let swiftImportEffectAdmission = "swift-import-effect-admission-v1"
     static let swiftIndirectTargetShape = "swift-indirect-target-shape-v1"

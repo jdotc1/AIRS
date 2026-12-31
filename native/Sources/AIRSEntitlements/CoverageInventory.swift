@@ -69,6 +69,10 @@ public struct CoverageInventory:Decodable,Sendable {
               inputs.allSatisfy({$0.model.utf8.elementsEqual(first.model.utf8) && configurationIdentities[$0.index] == configurationIdentities[first.index] && $0.image.architecture == first.image.architecture && $0.image.cpu_subtype == first.image.cpu_subtype}) else {return nil}
         return .init(resolvedNumerator:summary.agreement_count+summary.inconsistency_count,functionDenominator:summary.function_count)
     }
+    /// The verdicts of these reports that rest on a named assumption. Reports of older models have none.
+    public var assumedCounts:(agreement:Int,inconsistency:Int) {
+        reports.filter{$0.duplicate_of == nil}.reduce((0,0)) {($0.0+($1.summary.assumedAgreementCount ?? 0),$0.1+($1.summary.assumedInconsistencyCount ?? 0))}
+    }
     public func configurationLabel(for record:Record)->String {
         guard configurationIdentities.indices.contains(record.index),configurationIdentities[record.index] != .null else {return "Configuration not recorded"}
         let first=configurationIdentities.firstIndex(of:configurationIdentities[record.index]) ?? record.index
@@ -96,6 +100,8 @@ public struct CoverageInventory:Decodable,Sendable {
     private func validate() throws {
         func nonnegative(_ s:ReportSummary)->Bool {
             [s.functionCount,s.agreementCount,s.inconsistencyCount,s.unresolvedCount,s.metadataEntryCount,s.checkedPCCount].allSatisfy{$0 >= 0 && $0 <= 10_000_000} && s.functionCount <= 50_000 && s.agreementCount+s.inconsistencyCount+s.unresolvedCount == s.functionCount
+                && (0...s.agreementCount).contains(s.assumedAgreementCount ?? 0) && (0...s.inconsistencyCount).contains(s.assumedInconsistencyCount ?? 0)
+                && (0...s.unresolvedCount).contains(s.noRuleCount ?? 0)
         }
         guard schema_version == 1,report_kind == "airs.coverage_inventory",["complete","conflicting_reports"].contains(status),reports.count <= 128,configurationIdentities.count == reports.count,reasons.count <= 4096,models.count <= 128,limitations.count <= 64,
               summary.input_report_count == reports.count,summary.function_count >= 0,summary.function_count <= 200_000,
@@ -108,14 +114,13 @@ public struct CoverageInventory:Decodable,Sendable {
         }
         for (index,r) in reports.enumerated() {
             guard r.index == index,ReviewPolicy.validDigest(r.image.slice_sha256),["arm64","arm64e"].contains(r.image.architecture),r.image.cpu_subtype >= 0,
-                  r.image.uuid.map({UUID(uuidString:$0) != nil}) ?? true,!r.model.isEmpty,r.model.utf8.count <= 256,r.image.display_name.utf8.count <= 4096,nonnegative(r.summary) else {throw InspectionArchiveError.invalid}
+                  r.image.uuid.map({UUID(uuidString:$0) != nil}) ?? true,!r.model.isEmpty,r.model.utf8.count <= 256,r.image.display_name.utf8.count <= 4096,nonnegative(r.summary),
+                  r.summary.isComplete(forModel:r.model) else {throw InspectionArchiveError.invalid}
             inputFindings += r.summary.functionCount
             guard inputFindings <= 200_000 else {throw InspectionArchiveError.limit}
             if let earlier=r.duplicate_of {
                 guard earlier >= 0,earlier < index,reports[earlier].duplicate_of == nil,sameKey(r,reports[earlier]),
-                      r.summary.functionCount == reports[earlier].summary.functionCount,r.summary.agreementCount == reports[earlier].summary.agreementCount,
-                      r.summary.inconsistencyCount == reports[earlier].summary.inconsistencyCount,r.summary.unresolvedCount == reports[earlier].summary.unresolvedCount,
-                      r.summary.checkedPCCount == reports[earlier].summary.checkedPCCount,r.summary.metadataEntryCount == reports[earlier].summary.metadataEntryCount else {throw InspectionArchiveError.invalid}
+                      r.summary == reports[earlier].summary else {throw InspectionArchiveError.invalid}
                 duplicates += 1;continue
             }
             if let group=groups.firstIndex(where:{$0.first.map{sameKey($0,r)} ?? false}) {groups[group].append(r)} else {groups.append([r])}
@@ -144,12 +149,7 @@ public struct CoverageInventory:Decodable,Sendable {
               report.image.uuid == record.image.uuid, ProjectionAdmission.same(report.image.displayName, record.image.display_name),
               ProjectionAdmission.same(report.generator.analysisModelVersion, record.model),
               (root["analysis_config"] ?? .null) == configurationIdentities[index],
-              report.summary.functionCount == record.summary.functionCount,
-              report.summary.agreementCount == record.summary.agreementCount,
-              report.summary.inconsistencyCount == record.summary.inconsistencyCount,
-              report.summary.unresolvedCount == record.summary.unresolvedCount,
-              report.summary.metadataEntryCount == record.summary.metadataEntryCount,
-              report.summary.checkedPCCount == record.summary.checkedPCCount else { throw InspectionArchiveError.invalid }
+              report.summary == record.summary else { throw InspectionArchiveError.invalid }
         return report
     }
 
@@ -251,7 +251,7 @@ public struct CoverageInventory:Decodable,Sendable {
         let config=try CoverageJSONIdentity.parse(sourceBytes, detailedLimits: true)["analysis_config"] ?? .null
         guard report.image.sliceSHA256 == record.image.slice_sha256,report.image.architecture == record.image.architecture,report.image.cpuSubtype == record.image.cpu_subtype,report.image.uuid == record.image.uuid,
               report.generator.analysisModelVersion.utf8.elementsEqual(record.model.utf8),config == configurationIdentities[record.index],
-              report.summary.functionCount == record.summary.functionCount,report.summary.agreementCount == record.summary.agreementCount,report.summary.inconsistencyCount == record.summary.inconsistencyCount,report.summary.unresolvedCount == record.summary.unresolvedCount,report.summary.metadataEntryCount == record.summary.metadataEntryCount,report.summary.checkedPCCount == record.summary.checkedPCCount,
+              report.summary == record.summary,
               let finding=report.findings.first(where:{$0.id == example.finding_id}),finding.verdict == .unresolved,finding.function.address == example.pc,finding.function.name.map{Data($0.utf8)} == example.function_name.map{Data($0.utf8)},finding.scope == example.scope,finding.mode == example.mode,finding.reasonCodes.contains(where:{$0.utf8.elementsEqual(reason.utf8)}) else {throw InspectionArchiveError.invalid}
         return (report,finding)
     }

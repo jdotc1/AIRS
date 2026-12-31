@@ -6,6 +6,7 @@ from airs.cfg import audit_current_function
 from airs.types import Limits, Section
 from test_cfg_calls import call_fixture, CHOICE, FLAGS, SKIP, PAIR_BAD, PRO, EPI, CALL
 from test_dwarf_cfi import CIE, record, EH_ADDRESS
+from typed_image import typed_image
 
 # After STP: CFA=SP+16, FP@CFA-16, LR@CFA-8; after MOV: CFA=FP+16.
 CFI=bytes.fromhex('440e109d029e01440c1d10')
@@ -66,8 +67,7 @@ class DwarfCFGTests(unittest.TestCase):
         words=(*PRO,0x910003e0,0x11000000,0x5400004d,CALL,*EPI)
         self.assertEqual(check(words).reason_codes,('stack_address_truncation_not_modeled',))
 
-    def test_pipeline_charges_shared_cfg_budget_and_accepts_common_flags(self):
-        from unittest.mock import patch
+    def test_pipeline_reports_the_shared_work_limit_and_accepts_common_flags(self):
         import tempfile
         from pathlib import Path
         from airs.engine import audit_path
@@ -77,11 +77,11 @@ class DwarfCFGTests(unittest.TestCase):
         image=replace(image,functions=(fn,fn,image.functions[1]))
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'owned';path.write_bytes(image.data)
-            with patch('airs.engine.parse_macho',return_value=image),patch('airs.engine.parse_compact_unwind',return_value=UnwindTable((entry,))):
+            with typed_image(image, UnwindTable((entry,))):
                 # Two retained denominator entries deliberately share the same test range;
                 # inspect engine outcomes before validator duplicate-identity gate.
                 report=audit_path(path,limits=replace(Limits(),max_total_cfg_steps=15))
-        self.assertEqual([f['verdict'] for f in report['findings'][:2]],['agreement','unresolved'])
-        self.assertTrue(any(i['code']=='cfg_budget_reached' for i in report['issues']))
+        self.assertEqual([f['reason_codes'] for f in report['findings'][:2]],[['cfg_work_limit']]*2)
+        self.assertTrue(any(i['code']=='analysis_budget_reached' for i in report['issues']))
         image,fn,entry=image_for()
         self.assertEqual(audit_current_function(image,fn,replace(entry,encoding=entry.encoding|0x80000000)).verdict,'agreement')

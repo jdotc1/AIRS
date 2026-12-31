@@ -7,7 +7,8 @@ remain inherited from v40.
 
 `parse_eh_frame` and `program` expose keyword-only
 `enable_cfi_controls=False`. Their default preserves historical v40 direct
-parser behavior. The active engine opts in when constructing its shared table.
+parser behavior. The engine opted in through model v51; v52 reads records with
+`unwind_rules.py` instead.
 Direct auditor fallbacks remain historical; callers can supply an explicitly
 opted-in table through the existing `cfi_table` parameter.
 

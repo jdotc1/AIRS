@@ -22,6 +22,13 @@ def product_version():
     return matches[0]
 
 
+def as_current_model(report):
+    """Give a report the members that the current model adds."""
+    report["summary"].update(assumed_agreement_count=0, assumed_inconsistency_count=0, no_rule_count=0)
+    for item in report["findings"]:
+        item["assumptions"] = []
+
+
 def serialized(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
 
@@ -36,6 +43,8 @@ def controls():
             report["image"]["display_name"] = label
         if prepare:
             prepare(before, after)
+        as_current_model(before)
+        as_current_model(after)
         comparison = compare_reports(before, after, manual_pairs=pins, match_exact_bodies=setting)
         # Expectations are supplied independently, never copied from the result.
         values.append({"name": name, "baselineJSON": serialized(before), "currentJSON": serialized(after),

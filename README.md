@@ -19,7 +19,8 @@ It has two parts:
 
 - **Unwind audit.** For each function in an ARM64 image, AIRS compares the recorded
   unwind information with what a bounded reading of the instructions supports. Each
-  function gets a verdict and, when the verdict is not agreement, a reason.
+  function gets a verdict and, when the verdict is not agreement, a reason. A verdict that
+  rests on an assumption names it and is counted separately.
 - **Component review.** AIRS lists the code units inside an application bundle with
   their signatures and entitlements. For a previous and a current version of the same
   application it reports what changed in the declared permissions and components

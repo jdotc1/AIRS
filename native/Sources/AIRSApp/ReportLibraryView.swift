@@ -61,7 +61,7 @@ private struct ReportLibraryRow: View {
                 if let uuid = image.uuid { Text("UUID: \(uuid)").font(.caption).textSelection(.enabled) }
             }
             if let summary = entry.summary {
-                Text("\(summary.functionCount) functions · \(summary.agreementCount) agreement · \(summary.inconsistencyCount) inconsistency · \(summary.unresolvedCount) unresolved")
+                Text(summary.verdictLine)
                     .font(.callout)
             }
             Text(entry.sourceLabel).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)

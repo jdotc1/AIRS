@@ -42,9 +42,9 @@ class EngineReportTests(unittest.TestCase):
         for name, expectation in self.manifest["mixed_expectations"].items():
             with self.subTest(function=name):
                 self.assertEqual(findings[name]["verdict"], expectation["verdict"], findings[name])
-        self.assertEqual(report["summary"]["agreement_count"], 3)
+        self.assertEqual(report["summary"]["agreement_count"], 4)
         self.assertEqual(report["summary"]["inconsistency_count"], 2)
-        self.assertEqual(report["summary"]["unresolved_count"], 4)
+        self.assertEqual(report["summary"]["unresolved_count"], 3)
         self.assertEqual(findings["_frameless_leaf"]["scope"], "modeled_leaf_body")
 
     def test_regular_and_compressed_formats_have_same_analysis(self):
@@ -75,17 +75,17 @@ class EngineReportTests(unittest.TestCase):
         self.assertEqual([issue["code"] for issue in repeated["issues"]],
                          [issue["code"] for issue in plain["issues"]] + ["repeated_unwind_entries"])
 
-    def test_a_function_over_several_ranges_stays_unresolved_beside_a_repeat(self):
+    def test_a_function_over_several_ranges_is_compared_with_each_beside_a_repeat(self):
         leaf = struct.pack("<4I", 0xD10043FF, 0x91000400, 0x910043FF, 0xD65F03C0)
         entries = ((0x1000, 0x02001000), (0x1008, 0x02001000))
-        for name, table, verdict in (("split", entries, "agreement"),
-                                     ("split-repeated", entries + entries[-1:], "unresolved")):
+        for name, table in (("split", entries), ("split-repeated", entries + entries[-1:])):
             with self.subTest(name=name):
                 path = self.directory / f"{name}-entries.macho"
                 path.write_bytes(build_macho(leaf, function_offsets=(0,), unwind_info=regular_unwind(table, 0x1010)))
                 finding, = validate_report(audit_path(path))["findings"]
-                self.assertEqual(finding["verdict"], verdict)
-                self.assertEqual("multiple_metadata_ranges" in finding["reason_codes"], verdict == "unresolved")
+                self.assertEqual(finding["verdict"], "agreement")
+                self.assertEqual([item["address"] for item in finding["evidence"] if item["code"] == "metadata_range"],
+                                 ["0x100001000", "0x100001008"])
 
     def test_fat_auto_selection_preserves_selected_slice_identity(self):
         thin = self.report("before.macho")
@@ -211,7 +211,7 @@ class EngineReportTests(unittest.TestCase):
                 path.unlink()
 
     def test_import_rejects_supported_findings_outside_declared_model(self):
-        for mutation in ("arm64e", "dwarf", "no_metadata", "simd", "weak_boundary", "wrong_scope"):
+        for mutation in ("arm64e", "dwarf", "no_metadata", "unused_bits", "weak_boundary", "wrong_scope", "assumption"):
             report = self.report("before.macho")
             finding = report["findings"][0]
             if mutation == "arm64e":
@@ -220,12 +220,14 @@ class EngineReportTests(unittest.TestCase):
                 finding.update(mode="dwarf", coverage="dwarf_reference", encoding="0x03000000")
             elif mutation == "no_metadata":
                 finding.update(coverage="none", encoding=None)
-            elif mutation == "simd":
-                finding["encoding"] = "0x04000100"
+            elif mutation == "unused_bits":
+                finding["encoding"] = "0x04001000"
             elif mutation == "weak_boundary":
                 finding["function"]["boundary_source"] = "symbol_table"
+            elif mutation == "wrong_scope":
+                finding["scope"] = "metadata_only"
             else:
-                finding["scope"] = "modeled_leaf_body"
+                finding["assumptions"] = ["everything_is_fine"]
             with self.subTest(mutation=mutation), self.assertRaises(InputError):
                 validate_report(report)
 

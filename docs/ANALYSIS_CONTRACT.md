@@ -2,7 +2,49 @@ Reader's note: this contract cites many result and design pages by name, and mos
 of the pages for earlier models are not in this repository. A cited page that is
 absent is a historical reference and cannot be consulted here.
 
-Current source model: `arm64-bounded-extract-class-v51` restricts extract-family
+Current source model: `arm64-whole-function-v52` follows all paths of every function
+and compares the unwind rule at each call, or in the body of a function without calls.
+[WHOLE_FUNCTION_UNWIND_CHECK.md](WHOLE_FUNCTION_UNWIND_CHECK.md) describes it. It
+replaces the bounded auditor for new reports; reports of earlier models keep their
+identity and meaning. Sections 1 to 8 below were written for the earlier models. For
+v52 they hold with these changes:
+
+- **Precedence.** A known wrong value in a register that the function itself restores is
+  an inconsistency, also when another value is unknown. Earlier models left such a
+  function unresolved.
+- **Assumptions.** A verdict may rest on something the instructions do not show. Each
+  such assumption has a fixed name, stands on the finding in `assumptions`, and is
+  counted apart: `assumed_agreement_count` and `assumed_inconsistency_count`. An
+  unresolved finding has none.
+- **No rule.** A function that the metadata gives no rule stays unresolved and in the
+  denominator. `no_rule_count` says how many there are.
+- **Callees.** Functions of the same image are followed too. Only code outside the image,
+  and code called through a pointer that was passed in or read from memory, is taken to
+  keep the calling convention without a name for it.
+- **Ranges.** A function under several metadata ranges is compared at each instruction
+  with the range that covers it, also when the table has an issue such as repeated
+  entries. The rule of the range at its start, which the finding shows, must be readable
+  even if nothing is compared with it.
+- **Which functions.** The conditions here replace those of section 7. The image is
+  ordinary ARM64, the function starts are the image's own, and every instruction, branch
+  and call that is reached can be followed. At least one instruction is compared, and an
+  agreement has no unknown value there. A function need not have one shape, one rule or a
+  return: an agreement says nothing about what it gives back at its end. For an
+  inconsistency, it must give the register back at each return that it has.
+- **Rules read.** Compact frame rules with d8 to d15, frameless rules, and DWARF records
+  as [UNWIND_REGISTER_RULES.md](UNWIND_REGISTER_RULES.md) lists them.
+- **Swift.** x20, x21 and x22 are set aside where Swift does not preserve them, and the
+  evidence says so.
+- **Limits.** The limits of section 8 on instructions, observations and evidence are those
+  of earlier models. For v52 there is no limit on the instructions or observations of one
+  function. A function may take 1,048,576 steps and an image 16,777,216. An image with
+  more than 1,000,000 instructions, or one that needs more steps, has no conclusion for
+  any function, because what one function gives back depends on others; the report has the
+  issue `analysis_budget_reached`. A report holds at most 131,072 evidence entries, 32 for
+  each function, and 64 MiB. Where it has no room, the last functions lose their
+  conclusion, not their place: their reason is `report_evidence_budget`.
+
+Earlier source model: `arm64-bounded-extract-class-v51` restricts extract-family
 entry to the EXTR class. Outside-class words remain unsupported; valid EXTR and
 inside-class refusal behavior are unchanged. The bitfield family is deliberately
 unchanged. See EXTRACT_CLASS.md. Historical checkpoints below retain their meaning.

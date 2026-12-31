@@ -5,7 +5,6 @@ import json
 import tempfile
 from output_paths import output_root
 import unittest
-from unittest.mock import patch
 from airs import ANALYSIS_MODEL_VERSION
 from airs.engine import audit_path
 from airs.report import dumps, load_report
@@ -13,6 +12,7 @@ from airs.types import InputError, UnwindEntry, UnwindTable
 from test_rbit_x_candidate import fixture
 from test_fp_x_stack import MODEL, FRAME_WORDS
 from test_report_v32_admission_candidate import synthetic_report
+from typed_image import typed_image
 
 OUTPUT = output_root()
 
@@ -26,7 +26,7 @@ class FPXStackIntegrationTests(unittest.TestCase):
         table=UnwindTable((entry,UnwindEntry(sink.start,sink.end,0x02000000,0)))
         with tempfile.TemporaryDirectory(dir=OUTPUT) as directory:
             path=Path(directory)/'synthetic-fp-x.bin';path.write_bytes(image.data)
-            with patch('airs.engine.parse_macho',return_value=image),patch('airs.engine.parse_compact_unwind',return_value=table):
+            with typed_image(image, table):
                 report=audit_path(path)
         self.assertEqual(report['generator']['analysis_model_version'],ANALYSIS_MODEL_VERSION)
         self.assertEqual((report['summary']['function_count'],report['summary']['agreement_count']),(2,2))

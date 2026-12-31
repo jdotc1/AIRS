@@ -21,7 +21,8 @@ macOS 14 to 26.
 generated from one source file, the core module in Swift 6 language mode, the contract
 for the complete declaration grammar
 ([DECLARATION_GRAMMAR_CONTRACT.md](swift/DECLARATION_GRAMMAR_CONTRACT.md)), and a reader of
-Swift runtime metadata (section 4.8), among others.
+Swift runtime metadata (section 4.8), and the whole-function unwind model
+`arm64-whole-function-v52` (section 4.4), among others.
 
 **New in 0.4.0.** Twenty-one pull requests merged between build 32 and the 0.4.0 freeze.
 
@@ -279,9 +280,14 @@ reconstruction.
 3. **Panel audit.** Run the unwind audit over the panel and rank refusal reasons by
    the number of functions each one blocks.
 
-Stop rule: an instruction family is added only when item 3 shows it blocks functions
-in the panel. The families added in versions 42 to 50 were chosen without such a
-ranking. Until the ranking exists the chain is treated as complete.
+4. **Whole functions.** Done. `arm64-whole-function-v52` follows all paths of a function
+   and describes instructions by what they change, in whole groups, instead of adding one
+   instruction family at a time
+   ([WHOLE_FUNCTION_UNWIND_CHECK.md](WHOLE_FUNCTION_UNWIND_CHECK.md)). Verdicts that rest
+   on an assumption name it and are counted apart.
+
+Stop rule: the bounded models, v51 and earlier, get no further instruction families. A
+change to the whole-function model needs an owned example with a stated conclusion first.
 
 ### 4.5 Native application
 

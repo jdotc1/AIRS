@@ -149,11 +149,14 @@ private struct TriageFindingsView: View {
             List {
                 ForEach(Array(value.summary.findings.dropFirst(page * 50).prefix(50))) { row in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text((row.function.name ?? row.function.address) + " · " + row.verdict.title)
+                        Text((row.function.name ?? row.function.address) + " · " + row.verdict.title(assumptions: row.assumptions))
                         DisclosureGroup("Saved finding details") {
                             Text(row.id).textSelection(.enabled)
                             Text("Function entry: " + row.function.address + " · " + row.scope + " · " + row.mode)
                             Text(row.reason_codes.joined(separator: ", ")).textSelection(.enabled)
+                            if let assumptions = row.assumptions, !assumptions.isEmpty {
+                                Text("Rests on: " + assumptions.joined(separator: ", ")).textSelection(.enabled)
+                            }
                         }
                         Button("Open Original Finding") { session.openFinding(row.id) }.disabled(busy)
                     }

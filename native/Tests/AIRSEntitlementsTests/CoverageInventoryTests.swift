@@ -33,6 +33,27 @@ final class CoverageInventoryTests:XCTestCase {
         var changed=try XCTUnwrap(JSONSerialization.jsonObject(with:source) as? [String:Any]),config=try XCTUnwrap(changed["analysis_config"] as? [String:Any]);config["owned-change"]=true;changed["analysis_config"]=config
         XCTAssertThrowsError(try inventory.resolve(example,reason:reason.reason,sourceBytes:JSONSerialization.data(withJSONObject:changed)))
     }
+    func testCountsOfAssumptionsAreBoundToTheirSource() throws {
+        func object(_ name:String) throws -> [String:Any] {try XCTUnwrap(JSONSerialization.jsonObject(with:data(name)) as? [String:Any])}
+        let keys=["assumed_agreement_count","assumed_inconsistency_count","no_rule_count"],v52="arm64-whole-function-v52"
+        // The model needs the counts; what they count is checked where a report is read.
+        for missing in [nil]+keys.map(Optional.some) {
+            var value=try object("single"),reports=try XCTUnwrap(value["reports"] as? [[String:Any]]),summary=try XCTUnwrap(reports[0]["summary"] as? [String:Any])
+            for key in keys where key != missing {summary[key]=0}
+            reports[0]["summary"]=summary;reports[0]["model"]=v52;value["reports"]=reports;value["models"]=[v52:1]
+            let bytes=try JSONSerialization.data(withJSONObject:value)
+            if missing == nil {XCTAssertNoThrow(try CoverageInventory.decode(bytes))} else {XCTAssertThrowsError(try CoverageInventory.decode(bytes),missing ?? "")}
+        }
+        let source=try data("source.audit"),single=try CoverageInventory.decode(data("single")),reason=try XCTUnwrap(single.reasons.first),example=try XCTUnwrap(reason.examples.first)
+        XCTAssertNoThrow(try single.bindSource(source,at:0))
+        for key in keys {
+            var value=try object("single"),reports=try XCTUnwrap(value["reports"] as? [[String:Any]]),summary=try XCTUnwrap(reports[0]["summary"] as? [String:Any])
+            summary[key]=1;reports[0]["summary"]=summary;value["reports"]=reports
+            let altered=try CoverageInventory.decode(JSONSerialization.data(withJSONObject:value))
+            XCTAssertThrowsError(try altered.bindSource(source,at:0),key)
+            XCTAssertThrowsError(try altered.resolve(example,reason:reason.reason,sourceBytes:source),key)
+        }
+    }
     func testMalformedTotalsDanglingExamplesAndDuplicateChainsAreRejected() throws {
         var value=try XCTUnwrap(JSONSerialization.jsonObject(with:data("single")) as? [String:Any]),summary=try XCTUnwrap(value["summary"] as? [String:Any]);summary["function_count"]=10;value["summary"]=summary
         XCTAssertThrowsError(try CoverageInventory.decode(JSONSerialization.data(withJSONObject:value)))
@@ -40,6 +61,21 @@ final class CoverageInventoryTests:XCTestCase {
         XCTAssertThrowsError(try CoverageInventory.decode(JSONSerialization.data(withJSONObject:value)))
         value=try XCTUnwrap(JSONSerialization.jsonObject(with:data("duplicates")) as? [String:Any]);var reports=try XCTUnwrap(value["reports"] as? [[String:Any]]);reports[1]["duplicate_of"]=1;value["reports"]=reports
         XCTAssertThrowsError(try CoverageInventory.decode(JSONSerialization.data(withJSONObject:value)))
+    }
+    func testVerdictsOnAnAssumptionAreCountedOnceAndWithinTheirVerdict() throws {
+        func inventory(assumed:Int) throws -> CoverageInventory {
+            var value=try XCTUnwrap(JSONSerialization.jsonObject(with:data("duplicates")) as? [String:Any]),reports=try XCTUnwrap(value["reports"] as? [[String:Any]])
+            for index in reports.indices {
+                var summary=try XCTUnwrap(reports[index]["summary"] as? [String:Any])
+                summary["assumed_agreement_count"]=assumed;summary["assumed_inconsistency_count"]=1;reports[index]["summary"]=summary
+            }
+            value["reports"]=reports
+            return try CoverageInventory.decode(JSONSerialization.data(withJSONObject:value))
+        }
+        XCTAssertTrue(try CoverageInventory.decode(data("duplicates")).assumedCounts == (0,0))
+        let counts=try inventory(assumed:2).assumedCounts
+        XCTAssertTrue(counts == (2,1),"\(counts)")
+        XCTAssertThrowsError(try inventory(assumed:4));XCTAssertThrowsError(try inventory(assumed:-1))
     }
 }
 

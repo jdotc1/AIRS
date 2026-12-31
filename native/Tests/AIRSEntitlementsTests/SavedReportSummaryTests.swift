@@ -43,6 +43,32 @@ final class SavedReportSummaryTests: XCTestCase {
         XCTAssertNil(value.finding_selection); XCTAssertNil(value.finding_name_selection); XCTAssertNil(value.finding_order); XCTAssertNil(value.finding_limit)
         XCTAssertFalse(bound.findings[0].evidence.isEmpty)
     }
+    func testSavedSummaryKeepsWhatEachVerdictRestsOn() throws {
+        func changed(_ row: Int, _ assumptions: Any) throws -> [String: Any] {
+            var source = try SummaryProjectionFixture.source()
+            var rows = try XCTUnwrap(source["findings"] as? [[String: Any]])
+            rows[row]["assumptions"] = assumptions
+            source["findings"] = rows
+            return source
+        }
+        let rows = try XCTUnwrap(SummaryProjectionFixture.source()["findings"] as? [[String: Any]])
+        let agreement = try XCTUnwrap(rows.firstIndex { $0["verdict"] as? String == "agreement" })
+        let unresolved = try XCTUnwrap(rows.firstIndex { $0["verdict"] as? String == "unresolved" })
+        let source = try changed(agreement, ["saved_slots_not_overwritten"])
+        let bytes = try SummaryProjectionFixture.bytes(SummaryProjectionFixture.summary(source)), value = try SavedReportSummary.decode(bytes)
+        _ = try value.bind(SummaryProjectionFixture.bytes(source), projectionBytes: bytes, options: SummaryOptions())
+        let row = value.findings[agreement]
+        XCTAssertEqual(row.verdict.title(assumptions: row.assumptions), "Agreement within scope, on an assumption")
+        XCTAssertEqual(row.verdict.title(assumptions: []), "Agreement within scope")
+        XCTAssertNil(value.findings[unresolved].assumptions)
+        // A summary that leaves the name out does not belong to that report.
+        let silent = try SummaryProjectionFixture.bytes(SummaryProjectionFixture.summary(SummaryProjectionFixture.source()))
+        XCTAssertThrowsError(try SavedReportSummary.decode(silent).bind(SummaryProjectionFixture.bytes(source), projectionBytes: silent, options: SummaryOptions()))
+        for (index, wrong) in [(agreement, NSNull() as Any), (agreement, "x"), (agreement, ["a", "a"]), (unresolved, ["a"])] {
+            let bytes = try SummaryProjectionFixture.bytes(SummaryProjectionFixture.summary(changed(index, wrong)))
+            XCTAssertThrowsError(try SavedReportSummary.decode(bytes), "\(wrong)")
+        }
+    }
     func testSavedSummaryORWithinFamiliesANDNameAndStableVerdictOrderBind() throws {
         let source = try SummaryProjectionFixture.source()
         var output = try SummaryProjectionFixture.summary(source)

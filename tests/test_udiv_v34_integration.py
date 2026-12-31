@@ -5,13 +5,13 @@ from pathlib import Path
 import tempfile
 from output_paths import output_root
 import unittest
-from unittest.mock import patch
 from airs import ANALYSIS_MODEL_VERSION
 from airs.engine import audit_path
 from airs.report import dumps, load_report, validate_report
 from airs.types import InputError, UnwindTable
 from test_rbit_x_candidate import fixture
 from test_udiv_x import WITNESS
+from typed_image import typed_image
 
 OUTPUT = output_root()
 
@@ -24,11 +24,11 @@ class UDIVV34IntegrationTests(unittest.TestCase):
         # Typed substitute tests composition, not Mach-O parsing or real digests.
         with tempfile.TemporaryDirectory(dir=OUTPUT) as directory:
             path=Path(directory)/'synthetic-udiv.bin';path.write_bytes(image.data)
-            with patch('airs.engine.parse_macho',return_value=image),patch('airs.engine.parse_compact_unwind',return_value=UnwindTable((entry,))):
+            with typed_image(image, UnwindTable((entry,))):
                 report=audit_path(path)
         self.assertEqual(report['generator']['analysis_model_version'],ANALYSIS_MODEL_VERSION)
         finding=report['findings'][0]
-        self.assertEqual((finding['verdict'],finding['scope'],finding['checked_pcs']),('agreement','modeled_leaf_body',['0x1000']))
+        self.assertEqual((finding['verdict'],finding['scope'],finding['checked_pcs']),('agreement','modeled_leaf_body',['0x1000','0x1004']))
         output=OUTPUT/'udiv-v37.json';output.write_text(dumps(report))
         self.assertEqual(load_report(output),report)
 

@@ -64,5 +64,5 @@ class CompareBranchEmissionTests(unittest.TestCase):
             self.assertEqual((report['summary']['unresolved_count'], report['summary']['inconsistency_count']), (1, 0))
             first = report['findings'][0]
             self.assertEqual(first['verdict'], 'unresolved')
-            self.assertIn('cfg_path_feasibility_unknown', first['reason_codes'])
+            self.assertEqual(first['reason_codes'], ['unknown_recovery_value'])
             self.assertEqual(first['checked_pcs'], [])

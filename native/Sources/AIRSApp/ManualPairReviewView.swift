@@ -140,7 +140,7 @@ private struct ManualPairFindingList: View {
                             }
                             .buttonStyle(.plain)
                             Text(finding.id).font(.system(.caption, design: .monospaced))
-                            Text("Entry offset: \(finding.function.imageOffset) · \(finding.verdict.title) · \(finding.scope)")
+                            Text("Entry offset: \(finding.function.imageOffset) · \(finding.verdict.title(assumptions: finding.assumptions)) · \(finding.scope)")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         .textSelection(.enabled)

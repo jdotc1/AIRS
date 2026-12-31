@@ -2,8 +2,9 @@
 
 A compact-unwind encoding and a DWARF call-frame record answer the same question:
 given the registers inside a function, where are its caller's? AIRS reads both into
-one form, in Python and in Swift. The audit does not use these readers yet; its
-current models keep their own, narrower ones.
+one form, in Python and in Swift. The audit uses the Python reader since the model
+`arm64-whole-function-v52`; earlier models had their own, narrower ones. The app does
+not use the Swift reader yet.
 
 | File | Role |
 | --- | --- |
