@@ -27,7 +27,7 @@ def build(G):
     At, site, case = G["At"], G["site"], G["case"]
     ldr, mov, blr, br, str_, SP, adr, adrp, lo, bl, b, cbz = (G[n] for n in (
         "ldr", "mov", "blr", "br", "str_", "SP", "adr", "adrp", "lo", "bl", "b", "cbz"))
-    RET, unknown, other_entry = G["RET"], G["unknown"], G["other_entry"]
+    RET, NOP, unknown, other_entry = (G[n] for n in ("RET", "NOP", "unknown", "other_entry"))
     encoded, uleb, B = G["encoded"], G["uleb"], G["B"]
 
     SYMBOLS = {"retain": "_swift_retain", "cast": "_swift_dynamicCast", "willThrow": "_swift_willThrow",
@@ -345,3 +345,101 @@ def build(G):
     made("v7-c-function-that-reads-x20-by-blraaz", "the same set called as a C pointer: unstated", image=SIGNED,
          maker=returning("reads", "other"), reads=[str_(20, 2), RET], other=QUIET,
          probe=called(members("unstated", ("reads", "other")), *RECEIVER, word=blraaz(0), form="blraaz"))
+
+    # ------------------------------------------------------------------ behind a reload of x20
+
+    def ldp(t, u, n, offset=0):
+        return 0xA9400000 | offset // 8 << 15 | u << 10 | n << 5 | t
+
+    def of_other(name, why, state, body, other):
+        made(name, why, maker=returning("reads"), reads=body, other=other,
+             probe=called(members(state, ("reads",), "argument" if state == "context" else None), *RECEIVER))
+
+    # x20 is not written between the save and the reload, so a way reaches the reload.
+    saved = [str_(20, SP), bl("quiet"), ldr(20, SP, 0)]
+    paired = [stp(20, 19, SP), bl("quiet"), ldp(20, 19, SP)]
+    of_other("v7-save-reload-and-branch-to-a-reader", "the reload gives x20 back, so the reader reads it: not none",
+             "unstated", [*paired, b("other")], READ)
+    of_other("v7-spill-reload-and-branch-to-a-reader", "the same with STR and LDR", "unstated",
+             [*saved, b("other")], READ)
+    of_other("v7-reload-from-an-unknown-address", "LDR X20, [X29] is a reload too", "unstated",
+             [ldr(20, 29, 0), b("other")], READ)
+    of_other("v7-save-reload-and-branch-to-no-reader", "a B to a function without a context keeps none", "none",
+             [*saved, b("other")], QUIET)
+
+    def beside(row, callee):
+        made(callee[0], callee[1], reads=callee[2], other=callee[3], probe=[
+            mov(19, 0), mov(21, 1), mov(20, 1), bl("reads"), site(blr(19), "blr", row), ldr(20, SP, 0), RET])
+
+    beside(unknown("noTable"), ("v7-call-of-a-save-reload-branch-to-a-reader", "that BL is not transparent: no pair",
+                                [*saved, b("other")], READ))
+    beside(TAKEN, ("v7-call-of-a-save-and-reload", "a plain epilogue leaves the BL transparent",
+                   [*saved, RET], QUIET))
+
+    # ------------------------------------------------------------------ what reads x20, word by word
+
+    for name, why, state, words in (
+            ("csel-with-le", "the condition is no register", "none", [csel(0, 1, 2, 13)]),
+            ("lsl-by-20", "the shift is no register", "none", [0xD3400000 | 44 << 16 | 43 << 10 | 1 << 5]),
+            ("str-pre-indexed-by-minus-192", "the offset is no register", "none",
+             [0xF8000C00 | 0x140 << 12 | 31 << 5]),
+            ("ret-x20", "RET X20 is no read", "none", [0xD65F0000 | 20 << 5]),
+            ("stxr-status-in-w20", "the status register is written", "none",
+             [0xC8007C00 | 20 << 16 | 1 << 5 | 2, mov(0, 20)]),
+            ("stp-x20-x20", "a pair of x20 with itself is no save, and a store to the frame no use", "unstated",
+             [stp(20, 20, SP), ldr(20, SP, 0)]),
+            ("cbz-within", "CBZ reads", "context", [cbz(20, "end"), At("end", NOP)]),
+            ("tbz", "TBZ reads", "context", [0x36000000 | 1 << 5 | 20]),
+            ("ld1-post-indexed-by-x20", "the index of LD1 is read", "context",
+             [0x4CC07000 | 20 << 16 | 1 << 5]),
+            ("vector-load-with-index-x20", "LDR Q0, [X1, X20]", "context", [0x3CE06800 | 20 << 16 | 1 << 5]),
+            ("cas", "the compared register of CAS is read", "context", [0xC8A07C00 | 20 << 16 | 1 << 5 | 2]),
+            ("swp", "the stored register of SWP is read", "context", [0xF8208000 | 20 << 16 | 1 << 5 | 2]),
+            ("ldadd", "the operand of LDADD is read", "context", [0xF8200000 | 20 << 16 | 1 << 5 | 2]),
+            ("stxr-data", "the data register of STXR is read", "context", [0xC8007C00 | 2 << 16 | 1 << 5 | 20]),
+            ("msr", "MSR NZCV, X20 reads", "context", [0xD51B4200 | 20])):
+        member(f"v7-word-{name}", why, state, [*words, RET])
+    of_other("v7-word-cbz-that-leaves", "CBZ of x20 reads it, though the way ends there", "context",
+             [cbz(20, "other"), RET], QUIET)
+
+    # ------------------------------------------------------------------ an arm without a function
+
+    def chosen(name, why, row, never):
+        made(name, why, maker=returning("reads"), other=never, probe=[
+            mov(20, 5), bl("maker"), mov(19, 0), bl("other"), CMP, csel(8, 19, 0),
+            site(blr(8), "blr", row), RET], **reading)
+
+    chosen("v7-either-with-an-arm-that-never-returns", "the callee of one arm has no exit: open",
+           unknown("untracked"), Full([BRK] * SIZES["other"]))
+    chosen("v7-either-of-two-results", "both callees return: closed", members("context", ("reads", "quiet"),
+           "argument"), Full([adr(0, "quiet"), RET] + [BRK] * (SIZES["other"] - 2)))
+
+    # ------------------------------------------------------------------ marks and flag words
+
+    lost = unknown("untracked")
+    made("v7-select-with-a-marked-arm", "an arm with a mark gives no term", image=SIGNED, probe=[
+        adr(1, "reads"), 0xDAC133E0 | 1, adr(2, "quiet"), CMP, csel(8, 1, 2), site(blr(8), "blr", lost), RET],
+         **reading)
+    for name, why, word in (("v7-selects-around-msr-nzcv", "MSR NZCV writes the flags: no pair", 0xD51B4200 | 9),
+                            ("v7-selects-around-fjcvtzs", "FJCVTZS writes the flags: no pair",
+                             0x1E7E0000 | 9)):
+        made(name, why, take=[CMP, csel(8, 1, 3), word, csel(20, 2, 4), site(blr(8), "blr", lost),
+                              ldr(20, SP, 0), RET])
+
+    # ------------------------------------------------------------------ marks, words and other entries
+
+    signed = members("context", ("reads",), "argument")
+    made("v7-autiaz-before-the-call-of-a-result", "BL maker; AUTIAZ X0; BLR X0: the mark is disregarded",
+         image=SIGNED, maker=returning("reads"),
+         probe=[*RECEIVER, bl("maker"), 0xDAC133E0, site(blr(0), "blr", signed), RET], **reading)
+    made("v7-async-return-out-of-a-word-context", "the context is loaded out of a result: the row has its loads",
+         rule="3 async returns", probe=[
+             0xB24403BD, bl("quiet"), ldr(22, 0, 16), At("l", ldr(1, 22, 8)),
+             site(br(1), "br", {"state": "notSlot", "reason": "asyncReturn", "tailCall": True,
+                                "loads": [("l", "slot", 8)]})])
+    # The site of the import is in a function that a pointer jump enters anywhere. Its term is still the import,
+    # so it stays a transparent call.
+    member("v7-listed-import-in-a-function-with-another-entry", "the row is otherEntry; the call ends no way",
+           "context", [adrp(16, "slot.retain"), G["ldr_lo"](16, 16, "slot.retain"),
+                       site(blr(16), "blr", other_entry()), cbz(0, "jump"), mov(0, 20), RET,
+                       At("jump", site(br(3), "br", other_entry()))])

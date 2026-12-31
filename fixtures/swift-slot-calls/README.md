@@ -359,3 +359,10 @@ What the compiler did not produce:
   non-throwing ones the context can stay in `x20`.
 - At `-Osize` the outliner takes the branches of the loops with many live values and of the async calls into
   functions of its own, and three merged functions have branches that cannot be tied. These are gaps.
+
+## Restored images
+
+`sources/Restored.swift`, images `restored-{o,arm64e}`, truth as for the passing images. Two closures save the
+context register, call a method of an object that they captured, and give the register back; the call of them
+follows. A function calls a method of a class and then a C function pointer twice, with that object still in the
+register: those two calls are `unstated`.

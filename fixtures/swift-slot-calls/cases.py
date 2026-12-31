@@ -837,6 +837,7 @@ def case(name: str, rule: str, why: str, bodies=None, edits=(), rows=None, outsi
          length=None):
     """`bodies`: {function: words} written over the function; `rows`: {function: row} for the one site of a
     function whose words stay, or {(function, index): row}."""
+    assert all(made["name"] != name for made in CASES), f"two cases are named {name}"
     a = IMAGES[image]
     flat = []
     for edit in edits:

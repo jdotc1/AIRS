@@ -153,6 +153,11 @@ IMAGES += tuple(
     Image(f"passing-{suffix}", "Passing.swift", "Passing", options, target)
     for suffix, options, target in (("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET), ("arm64e", OPTIMIZED, ARM64E))
 )
+# Calls behind functions that restore the context register.
+IMAGES += tuple(
+    Image(f"restored-{suffix}", "Restored.swift", "Restored", OPTIMIZED, target)
+    for suffix, target in (("o", TARGET), ("arm64e", ARM64E))
+)
 BY_NAME = {image.name: image for image in IMAGES}
 
 
