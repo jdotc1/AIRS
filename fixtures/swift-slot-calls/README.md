@@ -118,7 +118,8 @@ register, offset or types) and `kept` (the reloads from the frame on a straight 
 call, with `value`, `slot`, `stores` and `load`; `[]` when nothing went through the frame, null when such a
 line does not settle it). An `argumentRegister` of `x8` or above is the count of the argument: it is on the
 stack at `8 * (n - 8)`. A type imported from C is never complete, since the runtime keeps one metadata
-record of it for all images. `truth.py` does not write these records.
+record of it for all images. The truth does not list a reload of an argument that was passed on the stack, which the
+reader states as an entry of `kept` with empty `stores`.
 
 ## Counts
 
