@@ -39,8 +39,10 @@ final class SwiftStaticDataTests: XCTestCase {
             let name = String(file.dropLast(5))
             XCTAssertTrue(try Self.document(Self.image(name)) == Data(contentsOf: expected.appendingPathComponent(file)), name)
         }
-        let lines = try Data(contentsOf: Self.folder.appendingPathComponent("lines/closures-o.jsonl"))
-        XCTAssertTrue(try SwiftStaticDataReader().read(Self.image("closures-o")).lines() == lines)
+        for name in ["closures-o", "keypaths-o"] {
+            let lines = try Data(contentsOf: Self.folder.appendingPathComponent("lines/\(name).jsonl"))
+            XCTAssertTrue(try SwiftStaticDataReader().read(Self.image(name)).lines() == lines, name)
+        }
     }
 
     func testEveryImageAccounts() throws {

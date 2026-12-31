@@ -35,8 +35,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v1'
-FLOW_MODEL = 'swift-address-flow-v1'
+MODEL = 'swift-static-data-v2'
+FLOW_MODEL = 'swift-address-flow-v2'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
 SYMBOL_STUBS = 8
@@ -47,10 +47,16 @@ TYPE_LOOKUPS = {'swift_getTypeByMangledNameInContext': (0, 1),
                 'swift_getTypeByMangledNameInContext2': (0, 1),
                 'swift_getTypeByMangledNameInContextInMetadataState': (1, 2),
                 'swift_getTypeByMangledNameInContextInMetadataState2': (1, 2)}
+# §4.5: the metadata is in x0.
+ALLOCATIONS = ('swift_allocObject', 'swift_initStackObject')
 SHORT_WORDS, SHORT_DEPTH = 16, 4
 TARGET_KINDS = {'class': 'typeDescriptor', 'struct': 'typeDescriptor', 'enum': 'typeDescriptor',
                 'nominal': 'typeDescriptor', 'protocol': 'protocolDescriptor',
                 'opaqueType': 'opaqueTypeDescriptor', 'accessor': 'code'}
+# §5.4: the kinds of a key path component, and the words of a computed one.
+OPTIONALS = ('optionalChain', 'optionalWrap', 'optionalForce')
+FIELDS = {1: 'struct', 3: 'class'}
+WITNESS_ROLES = ('destroy', 'copy', 'equals', 'hash')
 
 
 # §3, §4 Instructions and address flow ------------------------------------------
@@ -462,7 +468,8 @@ class Flow:
             pending, queued, fresh = [block], {block}, [block]
 
     def facts(self):
-        """(uses as a set, {function: roles}, {(cell, reference): calls}) of the whole code."""
+        """(uses as a set, {function: roles}, {(cell, reference): calls}, {metadata: calls that
+        allocate with it}) of the whole code."""
         uses, roles, sites = set(), {}, {}
         for number, start in enumerate(self.starts):
             address = self.base + 4 * start
@@ -491,7 +498,30 @@ class Flow:
                         lookups.setdefault((first[1], second[1]), set()).add(place)
                         uses.add((first[1], 'cell', place, c))
                         uses.add((second[1], 'reference', place, r))
-        return uses, roles, lookups
+        allocated: dict = {}
+        for (place, value, register) in self.allocations(sites):
+            allocated.setdefault(value, set()).add(place)
+            uses.add((value, 'allocated', place, register))
+        return uses, roles, lookups, allocated
+
+    def allocations(self, sites):
+        """(call, metadata address, register) of every allocation of §4.5."""
+        found = set()
+        holders = {target: {0} for target in sites
+                   if target not in self.function and self.symbol_of(target) in ALLOCATIONS}
+        spread = [(target, 0) for target in holders]
+        while spread:
+            target, register = spread.pop()
+            for caller, place, held in sites.get(target, ()):
+                value = held[register]
+                if value is None:
+                    continue
+                if value[0] == 'a':
+                    found.add((place, value[1], register))
+                elif value[0] == 'e' and value[1] not in holders.setdefault(caller, set()):
+                    holders[caller].add(value[1])
+                    spread.append((caller, value[1]))
+        return found
 
 
 # The reader -------------------------------------------------------------------
@@ -517,6 +547,7 @@ class Reader:
         self.uses: dict[int, set] = {}
         self.queue: list[int] = []
         self.candidates: dict = {}  # (address, kind): entry
+        self.tried_environments: set[int] = set()  # tried as one
 
     # §2 Places, and what §3 needs of the load commands.
     def commands(self):
@@ -778,8 +809,7 @@ class Reader:
     def name_reference(self, record, at, role, target, end):
         """A direct reference from a record to a name."""
         address = record['address']
-        record['references'].append(dict(offset=at - address, role=role, address=hexadecimal(target),
-                                         targetKind='data'))
+        record['references'].append(self.direct_row(at - address, role, target))
         self.reach(target, 'record', address)
         self.type_name_at(target, end, address)
 
@@ -895,8 +925,7 @@ class Reader:
         record['provenBy'].add(start)
         for at, role, (target, end) in references:
             if role == 'metadataSource':
-                record['references'].append(dict(offset=at - address, role=role,
-                                                 address=hexadecimal(target), targetKind='data'))
+                record['references'].append(self.direct_row(at - address, role, target))
                 self.reach(target, 'record', address)
                 text = self.image.read(target, end - 1 - target).decode('ascii')
                 found, _ = self.candidate(target, 'metadataSource', end, text=text)
@@ -904,12 +933,360 @@ class Reader:
             else:
                 self.name_reference(record, at, role, target, end)
 
+    # §5.4 Key path patterns
+    def tagged_name(self, at: int):
+        """(start, end) of the name that a tagged name leads to, or None."""
+        value = self.image.i32(at)
+        if not value & 1:
+            return None
+        end = self.name_end(at + value - 1)
+        return None if end is None else (at + value - 1, end)
+
+    def in_code(self, address) -> bool:
+        return bool(self.code) and self.code[0] <= address < self.code[0] + self.code[1] and not address % 4
+
+    def in_segment(self, address) -> bool:
+        return any(s.address <= address < s.address + s.size for s in self.image.segments)
+
+    def resolved(self, slot: int):
+        """What a pointer slot leads to as part of a row, or None."""
+        try:
+            kind, target = self.fixups.resolve(slot)
+        except Declined:
+            return None
+        if kind != 'local':
+            return {'symbol': target}
+        return {'address': hexadecimal(target), 'targetKind': 'code' if self.in_code(target) else 'data'}
+
+    def indirectable(self, at: int):
+        """A row for an indirectable reference that is not null, or None."""
+        value = self.image.i32(at)
+        if value & 1:
+            slot = at + value - 1
+            found = self.resolved(slot) if 0 <= slot <= MASK else None
+            return found and dict(found, indirect=True, slot=hexadecimal(slot))
+        target = at + value
+        if not value or not self.in_segment(target):
+            return None
+        return {'address': hexadecimal(target), 'targetKind': 'code' if self.in_code(target) else 'data'}
+
+    def key_path_pattern(self, address: int):
+        place = self.place(address, 24)
+        if (place is None or address % 8 or place.segment != b'__TEXT' or place.name != b'__const'
+                or not self.image.mapped(address, 24)):
+            return
+        image = self.image
+        header = image.u32(address + 20)
+        size = header & 0xFFFFFF
+        end = address + 24 + size
+        if header & 0x7F000000 or size % 4 or end > place.end or not image.mapped(address, 24 + size):
+            return
+        rows, names, components = [], [], []
+        token, environment, text = (image.direct(address + offset) for offset in (0, 4, 16))
+        witnesses = []
+
+        def code(at, role):
+            target = image.direct(at)
+            if target is None or not self.in_code(target):
+                return False
+            rows.append(dict(offset=at - address, role=role, address=hexadecimal(target), targetKind='code'))
+            return True
+
+        def name(at, role):
+            found = self.tagged_name(at)
+            if found is None:
+                return False
+            rows.append(dict(self.direct_row(at - address, role, found[0]), tag=1))
+            names.append(found)
+            return True
+
+        if token is not None:
+            if not self.cell_place(token):
+                return
+            rows.append(self.direct_row(0, 'onceToken', token))
+        if environment is not None:
+            if environment % 4 or self.names is None or not self.names.address <= environment < self.names.end:
+                return
+            rows.append(self.direct_row(4, 'genericEnvironment', environment))
+        if text is not None:
+            try:
+                self.m.c_string(text)
+            except Declined:
+                return
+            rows.append(self.direct_row(16, 'objcKeyPath', text))
+        if not name(address + 8, 'rootType') or not name(address + 12, 'valueType'):
+            return
+        proof = set(names)
+
+        def computed(at, flags):
+            """The address after the body, or None."""
+            how, numeric = flags & 15, flags & 0x300000
+            if flags & 0x07FFF0 or how > 2 or numeric == 0x300000 or numeric and how:
+                return None
+            words = 2 + bool(flags & 0x400000) + 3 * bool(flags & 0x80000)
+            if at + 4 * words > end:
+                return None
+            if not numeric:
+                target = image.direct(at)
+                if target is None:
+                    return None
+                row = dict(offset=at - address, role='identifier')
+                if how == 2:
+                    found = self.resolved(target) if 0 <= target <= MASK else None
+                    if found is None:
+                        return None
+                    row.update(found, indirect=True, slot=hexadecimal(target))
+                else:
+                    if how == 1 and not self.in_code(target) or not self.in_segment(target):
+                        return None
+                    row.update(address=hexadecimal(target),
+                               targetKind='code' if self.in_code(target) else 'data')
+                rows.append(row)
+            at += 4
+            if not code(at, 'getter'):
+                return None
+            at += 4
+            if flags & 0x400000:
+                if not code(at, 'setter'):
+                    return None
+                at += 4
+            if flags & 0x80000:
+                table = image.direct(at + 4)
+                if not code(at, 'argumentLayout') or not code(at + 8, 'argumentInitializer'):
+                    return None
+                if table is not None:
+                    if not self.argument_witnesses(table):
+                        return None
+                    witnesses.append(table)
+                    rows.append(self.direct_row(at + 4 - address, 'argumentWitnesses', table))
+                at += 12
+            return at
+
+        at, external = address + 24, False
+        while size:
+            if at + 4 > end:
+                return
+            header = image.u32(at)
+            kind, payload, start = header >> 24, header & 0xFFFFFF, at
+            at += 4
+            if external and kind not in (1, 2, 3):
+                return
+            external = False
+            if kind in FIELDS:
+                word = FIELDS[kind]
+                offset = payload & 0x7FFFFF
+                if offset >= 0x7FFFFD:
+                    if at + 4 > end:
+                        return
+                    if offset == 0x7FFFFD:
+                        found = self.indirectable(at)
+                        if found is None:
+                            return
+                        rows.append(dict(found, offset=at - address, role='fieldOffset'))
+                    at += 4
+            elif kind == 2:
+                word = 'computed'
+                at = computed(at, payload)
+                if at is None:
+                    return
+            elif kind == 4:
+                if payload >= len(OPTIONALS):
+                    return
+                word = OPTIONALS[payload]
+            elif kind == 0:
+                word, external = 'external', True
+                if at + 4 + 4 * payload > end:
+                    return
+                if image.u32(at):
+                    found = self.indirectable(at)
+                    if found is None:
+                        return
+                    if 'address' in found:
+                        found['targetKind'] = 'propertyDescriptor'
+                    rows.append(dict(found, offset=at - address, role='propertyDescriptor'))
+                if not all(name(at + 4 + 4 * i, 'externalArgument') for i in range(payload)):
+                    return
+                at += 4 + 4 * payload
+            else:
+                return
+            components.append({'offset': start - address, 'kind': word, 'header': hexadecimal(header)})
+            if external:
+                continue
+            if at == end:
+                break
+            if at + 4 > end or not name(at, 'componentType'):
+                return
+            at += 4
+
+        record, _ = self.candidate(address, 'keyPathPattern', end)
+        if components:
+            record['components'] = components
+        record['provenBy'].update(start for start, _ in proof)
+        record['references'].extend(rows)
+        for row in rows:
+            if 'address' in row:
+                self.reach(int(row['address'], 16), 'record', address)
+        for start, stop in names:
+            self.type_name_at(start, stop, address)
+        if token is not None:
+            self.candidate(token, 'keyPathOnceToken', token + 8)[0]['provenBy'].add(address)
+        for table in witnesses:
+            found, new = self.candidate(table, 'keyPathArgumentWitnesses', table + 32)
+            found['provenBy'].add(address)
+            if new:
+                found['references'].extend(self.argument_witnesses(table))
+                self.follow(found)
+        if environment is not None:
+            self.generic_environment(environment, address)
+
+    def follow(self, record):
+        for row in record['references']:
+            if 'address' in row:
+                self.reach(int(row['address'], 16), 'record', record['address'])
+
+    def direct_row(self, offset, role, target):
+        return dict(offset=offset, role=role, address=hexadecimal(target),
+                    targetKind='code' if self.in_code(target) else 'data')
+
+    def pointer_row(self, slot, offset, role, found):
+        return dict(found, offset=offset, role=role, width=8, form='bind' if 'symbol' in found else 'absolute')
+
+    def argument_witnesses(self, address: int):
+        """The rows of a keyPathArgumentWitnesses, or None."""
+        place = self.place(address, 32)
+        if place is None or address % 8 or place.segment == b'__TEXT' or not self.image.mapped(address, 32):
+            return None
+        rows = []
+        for index, role in enumerate(WITNESS_ROLES):
+            slot = address + 8 * index
+            if not index and self.zero(slot):
+                continue
+            found = self.resolved(slot)
+            if found is None or 'address' in found and found['targetKind'] != 'code':
+                return None
+            rows.append(self.pointer_row(slot, 8 * index, role, dict(found, targetKind='code')))
+        return rows
+
+    # §5.5
+    def generic_environment(self, address: int, source: int):
+        found = self.candidates.get((address, 'genericEnvironment'))
+        if found is not None:
+            found['provenBy'].add(source)
+        elif address not in self.tried_environments:
+            self.tried_environments.add(address)
+            self.read_environment(address, source)
+
+    def read_environment(self, address: int, source: int):
+        image, names = self.image, self.names
+
+        def holds(size):
+            return address + size <= names.end and image.mapped(address, size)
+
+        if not holds(4):
+            return
+        flags = image.u32(address)
+        levels, count = flags & 0xFFF, flags >> 12 & 0xFFFF
+        if flags >> 28 or not levels or not holds(4 + 2 * levels):
+            return
+        counts = struct.unpack('<%dH' % levels, image.read(address + 4, 2 * levels))
+        parameters = counts[-1]
+        last = 4 + 2 * levels + parameters
+        first = M.align4(last)
+        size = first + 12 * count
+        if list(counts) != sorted(counts) or not holds(size) or any(image.read(address + last, first - last)):
+            return
+        rows, found = [], []
+        last = -1  # the highest parameter of a requirement of kind 5
+        read, at = 0, address + first
+
+        def requirement():
+            """§5.5: whether the 12 bytes at `at` fit as a requirement; adds its rows."""
+            nonlocal last
+            flags = image.u32(at)
+            kind = flags & 31
+            if flags & ~0x1BF or kind not in M.REQUIREMENT_KINDS or kind == 3:
+                return False
+            added = []
+            for word, role in ((at + 4, 'requirementSubject'), (at + 8, 'requirementType')):
+                if role == 'requirementType' and kind not in (1, 2, 4):
+                    continue
+                target = self.named_word(word)
+                if target is None:
+                    return False
+                added.append(self.direct_row(word - address, role, target[0]))
+                found.append(target)
+            if not kind:
+                protocol = None if image.u32(at + 8) & 2 else self.indirectable(at + 8)
+                if protocol is None:
+                    return False
+                if 'address' in protocol:
+                    protocol['targetKind'] = 'protocolDescriptor'
+                added.append(dict(protocol, offset=at + 8 - address, role='requirementProtocol'))
+            if kind == 5 and image.u16(at + 8) != 0xFFFF:
+                last = max(last, image.u16(at + 8))
+            rows.extend(added)
+            return True
+
+        while read < count:
+            if not requirement():
+                return
+            read, at = read + 1, at + 12
+        while holds(at + 12 - address):
+            flags, _, index, suppressed = struct.unpack('<2I2H', image.read(at, 12))
+            if (flags not in (5, 0x25) or not last < index < parameters or not 1 <= suppressed <= 3
+                    or not requirement()):
+                break
+            read, at = read + 1, at + 12
+        size = at - address
+        record, _ = self.candidate(address, 'genericEnvironment', address + size, parameters=parameters,
+                                   requirements=read)
+        record['provenBy'].add(source)
+        record['references'].extend(rows)
+        self.follow(record)
+        for target, end in found:
+            self.type_name_at(target, end, address)
+
+    # §5.6
+    def box(self, address: int):
+        place = self.place(address, 40)
+        if place is None or address % 8 or place.segment == b'__TEXT' or not self.image.mapped(address, 40):
+            return
+        _, witnesses, kind, first, rest, _ = struct.unpack('<3Q2IQ', self.image.read(address, 40))
+        if witnesses or kind != 0x400 or rest or 0 < first < 16:
+            return
+        destructor = self.resolved(address)
+        if destructor is None or destructor.get('targetKind') != 'code':
+            return
+        rows = [self.pointer_row(address, 0, 'destructor', destructor)]
+        if self.zero(address + 32):
+            proof = self.allocated.get(address + 16)
+            if not proof:
+                return
+        else:
+            found = self.resolved(address + 32)
+            if found is None or 'address' not in found:
+                return
+            descriptor = int(found['address'], 16)
+            if (descriptor, 'captureDescriptor') not in self.candidates:
+                return
+            rows.append(self.pointer_row(address + 32, 32, 'captureDescriptor', found))
+            proof = {descriptor}
+        record, new = self.candidate(address, 'boxMetadata', address + 40, addressPoint=address + 16,
+                                     firstCapture=first)
+        if new:
+            record['provenBy'].update(proof)
+            record['references'].extend(rows)
+            self.follow(record)
+
     def recognize(self, lookups_of):
         """The records that are tried at each reached address."""
         while self.queue:
             address = self.queue.pop()
             if self.place(address) is None:
                 continue
+            self.key_path_pattern(address)
+            self.box(address)
+            self.box(address - 16)
             for kind, sign in (('typeNameReference', 1), ('selfNamedTypeCell', -1)):
                 found = self.length_record(address, sign)
                 if found:
@@ -925,7 +1302,7 @@ class Reader:
                     record['provenBy'].add(reference)
 
     def proven(self):
-        """§5.4: (the proven records by address, addresses of those dropped)."""
+        """§5.7: (the proven records by address, addresses of those dropped)."""
         ordered = sorted(self.candidates.values(), key=lambda r: (r['address'], r['end']))
         kept, dropped = {}, set()
         cluster, limit = [], 0
@@ -954,7 +1331,7 @@ class Reader:
     def document(self) -> dict:
         declined, words, starts, data = self.functions()
         flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol)
-        used, roles, lookups = flow.facts()
+        used, roles, lookups, self.allocated = flow.facts()
         if declined:
             code = {'declined': declined}
         else:
@@ -1019,12 +1396,15 @@ class Reader:
                              provenBy=[hexadecimal(a) for a in sorted(found['provenBy'])])
                 if 'lookup' in found:
                     entry['lookup'] = hexadecimal(found['lookup'])
-                for key in ('captures', 'sources', 'bindings', 'name', 'text'):
+                if 'addressPoint' in found:
+                    entry['addressPoint'] = hexadecimal(found['addressPoint'])
+                for key in ('captures', 'sources', 'bindings', 'firstCapture', 'components', 'parameters',
+                            'requirements', 'name', 'text'):
                     if key in found:
                         entry[key] = found[key]
                 counts['proven'][kind] = counts['proven'].get(kind, 0) + 1
                 for row in sorted(found['references'], key=lambda r: r['offset']):
-                    row = dict(row, record=hexadecimal(address), width=4, form='relative')
+                    row = dict({'width': 4, 'form': 'relative'}, record=hexadecimal(address), **row)
                     references.append(compact(row, ('record', 'offset', 'width', 'form', 'role', 'control')))
             records.append(entry)
 

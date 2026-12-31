@@ -621,8 +621,8 @@ def rows(model):
 
 
 def document(model):
-    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v1",
-            "flowModel": "swift-address-flow-v1", "metadataModel": "swift-runtime-metadata-v1",
+    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v2",
+            "flowModel": "swift-address-flow-v2", "metadataModel": "swift-runtime-metadata-v1",
             "pointerModel": "swift-metadata-pointer-v1", **rows(model)}
 
 
@@ -970,13 +970,22 @@ case("constant-segment-without-the-read-only-flag", "7 writable",
      [[segment(DATA, "__DATA_CONST") + 68, struct.pack("<I", 0).hex()]], constant_is_writable)
 
 
+def patterns():
+    """The second image and its cases; pattern_cases.py takes its helpers from a copy of this file."""
+    return load("swift_static_pattern_cases", HERE / "pattern_cases.py")
+
+
 def files():
-    text = {"kind": "airs.swift-static-data-cases", "schemaVersion": 1, "images": {NAME: document(BASE)}, "cases": CASES}
-    lines = [f'{{"kind":{json.dumps(text["kind"])},"schemaVersion":1,', '"images":{',
-             f"{json.dumps(NAME)}:{json.dumps(text['images'][NAME], sort_keys=True, separators=(',', ':'))}}},", '"cases":[']
-    lines += [json.dumps(case_, sort_keys=True, separators=(",", ":")) + "," for case_ in CASES]
+    second = patterns()
+    images = {NAME: document(BASE), second.NAME: second.document()}
+    lines = ['{"kind":"airs.swift-static-data-cases","schemaVersion":1,', '"images":{']
+    lines += [f"{json.dumps(name)}:{json.dumps(made, sort_keys=True, separators=(',', ':'))}," for name, made in images.items()]
+    lines[-1] = lines[-1][:-1] + "},"
+    lines.append('"cases":[')
+    lines += [json.dumps(case_, sort_keys=True, separators=(",", ":")) + "," for case_ in CASES + second.CASES]
     lines[-1] = lines[-1][:-1] + "]}"
-    return {f"images/{NAME}.macho": DATA, "cases.json": ("\n".join(lines) + "\n").encode()}
+    return {f"images/{NAME}.macho": DATA, f"images/{second.NAME}.macho": second.DATA,
+            "cases.json": ("\n".join(lines) + "\n").encode()}
 
 
 # ------------------------------------------------------------------ digests (needs the reference reader)
@@ -1018,7 +1027,7 @@ def digests():
     lines += [f"{json.dumps(name)}:{json.dumps(M.outcome(reader, images[name])[0])}," for name in names]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"cases":{')
-    for case_ in CASES:
+    for case_ in CASES + patterns().CASES:
         result = M.outcome(reader, M.changed(images[case_["image"]], case_["edits"]))[0]
         lines.append(f"{json.dumps(case_['name'])}:{json.dumps(result)},")
     lines[-1] = lines[-1][:-1] + "},"
@@ -1039,4 +1048,4 @@ if __name__ == "__main__":
         for name, data in files().items():
             (HERE / name).parent.mkdir(exist_ok=True)
             (HERE / name).write_bytes(data)
-        print(f"{len(CASES)} cases")
+        print(f"{len(json.loads(files()['cases.json'])['cases'])} cases")
