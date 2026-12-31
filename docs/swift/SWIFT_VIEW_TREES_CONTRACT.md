@@ -194,23 +194,109 @@ A signed function pointer (`arm64e`) is no address to the flow: the row then has
 
 - `"none"`: the context is the constant 0.
 - A list of `{type, value}`: the context is the result of `swift_allocObject` for metadata of kind
-  `0x400` (a box) with a capture descriptor without metadata sources. The types are the descriptor's.
-  `box` is the metadata's address. A `value` says what the code stores into the box before the call, as
-  `swift_view_trees_captures.py` proves it in the straight run that allocates it. Only types of the
-  standard library with a fixed layout have an offset; a capture of another type, and those behind it,
-  are unknown.
-
-| `value.kind` | Further keys, beside `evidence` (the addresses of the stores) |
-| --- | --- |
-| `constant` | `bytes` (hex), `width` |
-| `string` | `text` |
-| `address` | `address`, `function` (whether it is a function start) |
-| `argument` | `parts`: `register`, `offset` when loaded through it, `at`, `width` |
-| `box` | `allocation`: the address of the call that allocates it |
-| `result` | `call`, and `symbol` or `target` |
-| `unknown` | `reason`, and no `evidence` |
-
+  `0x400` (a box) with a capture descriptor without metadata sources. The types are the descriptor's,
+  in its order. `box` is the metadata's address. A `value` says what the code stores into the box
+  between its allocation and the initializer's call (8.4.1 to 8.4.4).
 - `"unknown"`: anything else.
+
+#### 8.4.1 The run
+
+The call is a `BL` or `BLR` of a function that the literal reader reads (otherwise `noCall`, or that
+reader's reason for the function). Blocks end after every `B`, conditional branch, `RET`, trap and
+data word, and begin at every target of a `B` or conditional branch of the function. A conditional
+branch whose target is a trap word does not end a block and is passed over. The run is the words of
+the call's block from its beginning to the call. At the beginning of the function `x0` to `x8` and
+`x20` hold the arguments of those numbers; at another block nothing is known. `x31` is the frame.
+
+A `B`, a branch, `BR`, `RET`, trap or data word, a word that 8.4.2 does not list, or a function that is
+read through and cannot be followed, ends what is known: if a box was already allocated in the run,
+every value is unknown (`calleeNotRead` for the function, otherwise `instructionNotModelled`);
+otherwise reading goes on from the next word with nothing known.
+
+The context register must then hold a box allocated in the run, at offset 0. Otherwise the reason is
+`noContext` (it is the constant 0), `resultOfACall`, `referenceNotABox` (an argument, or loaded
+through one) or `notABoxAllocatedInThisBlock` (anything else). A box whose pointer left the registers
+and the frame has the first of these that happened: `storedInAnObject` (stored into a box),
+`storedElsewhere`, `computedWith`, `givenToACall`. `anotherBox`: its metadata is not the row's.
+
+#### 8.4.2 Words and calls
+
+Known values are constants, addresses, frame addresses, box pointers with an offset, arguments, what
+is loaded through an argument, results of calls and the halves of a `String`. Modelled: hints;
+`MOVZ`, `MOVN`, `MOVK`; `ADR`, `ADRP`; `ADD` and `SUB` of an immediate (of a constant, address, frame
+address or box pointer; adding 0 copies any value); `ORR` of an immediate; `ORR` of two registers (a
+copy when one is the zero register, or of two constants); loads and stores of one register with an
+unsigned, unscaled, pre- or post-indexed offset, of 1, 2, 4, 8 or 16 bytes, general or SIMD; pairs
+with an offset, pre- or post-index (not `LDPSW`, not the no-allocate forms); loads and stores at a
+register offset; `FMOV` to a general register; `MOVI` (only zero is followed); add, subtract and
+logical operations on registers, `AND` and `EOR` of an immediate, bit fields and selects (the result is
+not known); the `PAC` instructions of one register, which keep an address. A box or frame pointer used
+by arithmetic is `computedWith`. A 32-bit write keeps the low half of a constant or address and no
+pointer.
+
+A store through a box pointer writes the box. A store through a frame address writes the frame, and
+replaces what it overlaps; a load from the frame needs the same place and width. A store anywhere else
+leaves the box alone; a box pointer stored there is `storedElsewhere`. A store at a register offset is
+not followed, and forgets the frame when its base or index is a frame address. A 16-byte SIMD load
+from an address in `__TEXT` of a section that nothing writes gives its bytes; a SIMD store of known
+bytes is one constant store for each 8 bytes.
+
+A call of a function of the image (a target without a symbol) that has no conditional branch and no
+`B` into itself, which is how outlined code looks, is read through with the same registers, to three
+levels: to its `RET`, or a final `B`, which is a call in turn. It may hold the allocation; `allocation`
+is then the address of the outer call. One allocating call twice is not modelled. A function that runs
+off its end or holds a word that is not modelled is `calleeNotRead`.
+
+Every other call forgets `x0` to `x18`, `x30` and the SIMD registers; `x19` to `x29` are taken to be
+kept. `swift_retain`, `objc_retain`, `swift_unknownObjectRetain`, `swift_bridgeObjectRetain` and their
+four releases (leading underscores aside) do nothing to a box, and the retains give `x0` back. For any
+other callee a box pointer in `x0` to `x8` or `x20` is `givenToACall`; so is a box pointer in the frame
+when one of those registers holds a frame address. The frame is forgotten once a frame address has
+been given or stored away. `swift_allocObject` gives a new box of metadata `x0` and size `x1`. The
+`String` initializer for literals with `x0` and `x1` constant gives the two halves of a `String` in
+`x0` and `x1`.
+
+#### 8.4.3 Offsets
+
+The first capture is at offset 16. Only these types have a layout (size, alignment): (8, 8)
+`Swift.Int`, `Swift.UInt`, `Swift.Int64`, `Swift.UInt64`, `Swift.Double`, `CoreGraphics.CGFloat`,
+`CoreFoundation.CGFloat`, `Builtin.NativeObject`; (4, 4) `Swift.Int32`, `Swift.UInt32`, `Swift.Float`;
+(2, 2) `Swift.Int16`, `Swift.UInt16`; (1, 1) `Swift.Int8`, `Swift.UInt8`, `Swift.Bool`; (16, 8)
+`Swift.String`. Each offset is rounded up to the alignment. The first capture of another type, and all
+behind it, are `typeOfUnknownSizeAtOrBefore`. Before that: `sizeNotKnown` when `x1` of the allocation
+is not a constant, and `sizeMismatch` when every type has a layout and the last end is not that size;
+either holds for all captures.
+
+#### 8.4.4 Values
+
+Of the stores that overlap a capture's bytes, in the order of their offsets, the first rule that fits:
+
+1. A byte stored twice: `writtenTwice`. A byte not stored: `partlyWritten`, or `notWritten` when none is.
+2. All constants, type not `String`: `constant`, from the bytes that fall in the capture.
+3. A stored value not known: `valueNotKnown`.
+4. A store that reaches beyond the capture: `storeSpansFields`.
+5. `String`: the stores are two of 8 bytes at 0 and 8, else `valueNotKnown`. Two constants or addresses
+   are read as the small or large form of 8.5, and the two halves of one initializer call as its form:
+   `string`, or the string reader's reason (`unusedBytesNotZero`, `notAString`, `flags`, `count`,
+   `notInAConstantSection`, `notTerminatedAtCount`, `asciiFlag`, `notUtf8`). Two words that are
+   arguments or loaded through them: `argument`. Otherwise `valueNotKnown`.
+6. All arguments or loaded through arguments: `argument`; `valueNotKnown` when a loaded width is not
+   the stored width, or an argument is stored wider than 8.
+7. One store of 8 bytes: `address`, `box`, or `result` of a call that has a symbol or a direct target.
+   Otherwise `valueNotKnown`.
+
+| `value.kind` | Keys |
+| --- | --- |
+| `constant` | `bytes`: lower-case hex of `width` bytes, low byte first; `width`: the capture's size; `evidence` |
+| `string` | `text`, `evidence` |
+| `argument` | `parts`: for each store `register`, `offset` (only when loaded through it), `at` (in the capture), `width`; `evidence` |
+| `address` | `address`; `function`: whether it is a function start; `evidence` |
+| `box` | `allocation`: the address of the allocating call; `evidence` |
+| `result` | `call`; `symbol` (without leading underscores), or else `target`; `evidence` |
+| `unknown` | `reason` only |
+
+`evidence` has the address of the storing word of each of those stores, in the same order, as `0x…`
+text; a pair that stores both halves is listed twice.
 
 ### 8.5 Literal strings
 
