@@ -815,6 +815,7 @@ The bytes from `a` to the first zero byte are the **selector**: at least one byt
 A **list** is every section named `__objc_classlist` or `__objc_nlclslist`, for protocols `__objc_protolist`, of a segment other than `__TEXT`, that has bytes and whose range is inside its segment's memory range and ends below 2^64. Its slots
 are those at the offsets 0, 8, 16 and so on that lie wholly inside it, whether something reaches them or not; one that does not resolve to an address is left out. A **listed class** and a **listed protocol** are the addresses to which they resolve, and a
 **listed metaclass** is an address to which the pointer slot at a listed class, its first eight bytes, resolves, with authentication or without. Nothing else of what a class or a protocol holds is looked at.
+In `__objc_superrefs` a target that is both a listed metaclass and a listed class counts as the metaclass; elsewhere only listed classes count.
 
 A **selector stub** is an entry of the first section `__objc_stubs` of `__TEXT`, wholly mapped, whose words are those of one of these. An entry of 32 bytes begins at a multiple of 32 from the start of the section, one of 12 at a multiple of 12:
 
@@ -822,8 +823,10 @@ A **selector stub** is an entry of the first section `__objc_stubs` of `__TEXT`,
 - 32: `ADRP X1`; `LDR X1, [X1, #i]`; `ADRP X17`; `ADD X17, X17, #j`; `LDR X16, [X17]`; `BRAA X16, X17`; twice `BRK #1`
 - 12: `ADRP X1`; `LDR X1, [X1, #i]`; `B t`
 
-The pointer slot that the second `LDR` of the first two names resolves to the symbol `objc_msgSend`, and `t` is an import stub (§3.2) that leads to it. The loads are of 8 bytes. A call (§4.3) whose target is the start of a selector stub is a use of the address
+The pointer slot that the second `LDR` of the first two names resolves to the symbol `objc_msgSend`, and `t` is an import stub (§3.2) that leads to it. The loads are of 8 bytes, and no `ADD` is shifted. A call (§4.3) whose target is the start of a selector stub is a use of the address
 that `LDR X1` loads from, as `selectorStub`, from the call, with the register 1. It is a fact of this section and not of the flow. No word of a stub is a use, and an address that only stubs without a call use is not reached.
+
+As for every record, the target of a proven one is reached (§5), with the use `record`. An address in a reference place that is used as a table and is no proven record has the reason that it would have in the strings.
 
 A class of the image itself is most often used by its own address and not through a slot; that is no use of a record here.
 
@@ -910,7 +913,7 @@ that is allowed has no row.
 | `case` | `jumpTable` | code |
 | `function` | `asyncFunctionPointer` | code |
 | `selector`, `protocol` | `selectorReference`, `protocolReference` | the text, the protocol; `targetKind` is `data` |
-| `class`, `metaclass` | `classReference` | the class or metaclass, as the slot resolves to one or the other; `targetKind` of an address is `data`, and a symbol has none |
+| `class`, `metaclass` | `classReference` | the class or metaclass, as the slot resolves to one or the other or binds the symbol of one or the other; `targetKind` of an address is `data`, and a symbol has none |
 
 References of a `boxMetadata`, a `keyPathArgumentWitnesses`, the objects of §5.10 and the kinds of §5.16 are pointer slots: 8 bytes
 wide, with the form `bind` when the slot resolves to a symbol and `absolute` otherwise. Those of a
