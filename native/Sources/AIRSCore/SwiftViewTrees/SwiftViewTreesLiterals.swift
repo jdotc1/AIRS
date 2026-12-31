@@ -249,7 +249,7 @@ struct SwiftViewTreeLiterals {
             let operation = word >> 29 & 3
             let source = read(rn)
             guard operation < 2, let immediate = Self.bitMask(word) else { return write(.unknown) }
-            if operation == 0, immediate == 1, case .key(_, 2) = source { return write(source) }
+            if !wide, operation == 0, immediate == 1, case .key(_, 2) = source { return write(source) }
             guard case .number(let held, let from) = source else { return write(.unknown) }
             return write(constant(operation == 0 ? held & immediate : held | immediate, from))
         }
@@ -258,7 +258,8 @@ struct SwiftViewTreeLiterals {
             if rn == 31, shift == 0, amount == 0 {
                 switch read(rm) {
                 case .number(let held, let from): return write(constant(held, from))
-                case let other: return write(other)
+                // A 32-bit move clears the upper half: only a 64-bit one carries a part of a result.
+                case let other: return write(wide ? other : .unknown)
                 }
             }
             guard shift == 0, case .number(let first, let one) = read(rn),

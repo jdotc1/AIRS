@@ -150,6 +150,85 @@ final class SwiftViewTreesTests: XCTestCase {
         XCTAssertNil(short.declined.first?.record)
     }
 
+    /// Made instructions at 0x1000, with functions that do nothing at 0x2000 and 0x3000. Nothing runs.
+    private static func made(_ words: [UInt32]) -> SDProgram {
+        SDProgram(starts: [0x1000, 0x2000, 0x3000], body: { index in
+            let code: [UInt32] = index == 0 ? words : [0xd65f_03c0]
+            return SDBody(start: UInt64(index + 1) * 0x1000, count: code.count, word: { code[$0] },
+                          isData: { _ in false })
+        }, stubs: [:])
+    }
+
+    /// `BL` or `B` from word `position` of the function at 0x1000.
+    private static func jump(_ opcode: UInt32, _ position: Int, to target: Int) -> UInt32 {
+        opcode | UInt32((target - 0x1000 - position * 4) / 4)
+    }
+
+    /// §8.5 and §8.6: only a 64-bit move, store and load carry a part of a result.
+    func testThirtyTwoBitWordsCarryNoPartOfAResult() throws {
+        let image = try SMImage(try Self.image("views-o"))
+        // Any zero byte of `__TEXT` ends an empty string.
+        let zero = try XCTUnwrap(image.sections.lazy
+            .filter { $0.segmentName == Array("__TEXT".utf8) && $0.size > 1 }
+            .flatMap { section in (section.address..<(section.address + section.size - 1)).lazy }
+            .first { (try? image.offset($0, 1)).map { image.bytes[$0] == 0 } ?? false })
+        // MOVZ and two MOVK of x0 with the address of a zero byte; MOVZ x1, #0.
+        let empty: [UInt32] = [0xd280_0000 | UInt32(zero & 0xffff) << 5, 0xf2a0_0000 | UInt32(zero >> 16 & 0xffff) << 5,
+                               0xf2c0_0000 | UInt32(zero >> 32 & 0xffff) << 5, 0xd280_0001]
+        func calls(_ words: [UInt32]) throws -> [SwiftViewTreeLiterals.Call] {
+            var literals = SwiftViewTreeLiterals(program: Self.made(words), image: image, symbols: [
+                0x2000: "$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC",
+                0x3000: SwiftViewTreeLiterals.key,
+            ])
+            var work = SMWork()
+            return try literals.calls(0x1000, wanted: [SwiftViewTreeLiterals.key: [0]], &work)
+        }
+        // The string of the initializer, the words between, and the call that is given the registers.
+        func given(_ between: [UInt32]) throws -> String? {
+            var words = empty
+            words.append(Self.jump(0x9400_0000, words.count, to: 0x2000))
+            words += between
+            words.append(Self.jump(0x9400_0000, words.count, to: 0x3000))
+            words.append(0xd65f_03c0)
+            return try calls(words).last?.strings[0]?.value
+        }
+        XCTAssertEqual(try given([]), "")
+        XCTAssertEqual(try given([0xaa01_03e8, 0xaa08_03e1]), "", "MOV x8, x1; MOV x1, x8")
+        XCTAssertNil(try given([0x2a01_03e1]), "MOV w1, w1")
+        XCTAssertNil(try given([0x2a00_03e0]), "MOV w0, w0")
+        XCTAssertNil(try given([0xaa01_03e8, 0x2a08_03e1]), "MOV x8, x1; MOV w1, w8")
+        XCTAssertEqual(try given([0xa900_07e0, 0xa940_07e0]), "", "STP x0, x1, [sp]; LDP x0, x1, [sp]")
+        XCTAssertNil(try given([0xa900_07e0, 0xb900_03e8, 0xa940_07e0]), "STR w8 over a stored half")
+        XCTAssertNil(try given([0xa900_07e0, 0x2900_27e8, 0xa940_07e0]), "STP w8, w9 over a stored half")
+
+        // The key that a call of the constructor gives to the next call.
+        func tied(_ between: [UInt32]) throws -> Bool {
+            var words = empty
+            words.append(Self.jump(0x9400_0000, words.count, to: 0x3000))
+            words += between
+            words.append(Self.jump(0x9400_0000, words.count, to: 0x3000))
+            words.append(0xd65f_03c0)
+            return try calls(words).last?.keyCall != nil
+        }
+        XCTAssertTrue(try tied([0x1200_0042]), "AND w2, w2, #1")
+        XCTAssertTrue(try tied([0xaa00_03e8, 0xaa08_03e0]), "MOV x8, x0; MOV x0, x8")
+        XCTAssertFalse(try tied([0x9240_0042]), "AND x2, x2, #1")
+        XCTAssertFalse(try tied([0x2a00_03e0]), "MOV w0, w0")
+    }
+
+    /// §8.3: a forwarder loads and moves 64 bits only.
+    func testAForwarderWithAThirtyTwoBitWordStatesNoTarget() {
+        func target(_ word: UInt32) -> UInt64? {
+            SwiftViewTreeCode.branch(0x1000, Self.made([word, Self.jump(0x1400_0000, 1, to: 0x2000)]))
+        }
+        XCTAssertEqual(target(0xf940_0a80), 0x2000, "LDR x0, [x20, #16]")
+        XCTAssertEqual(target(0xa941_0680), 0x2000, "LDP x0, x1, [x20, #16]")
+        XCTAssertEqual(target(0xaa00_03e1), 0x2000, "MOV x1, x0")
+        XCTAssertNil(target(0xb940_1280), "LDR w0, [x20, #16]")
+        XCTAssertNil(target(0x2942_0680), "LDP w0, w1, [x20, #16]")
+        XCTAssertNil(target(0x2a00_03e1), "MOV w1, w0")
+    }
+
     /// §8.5: a word that more than 64 instructions form is not known. Made instructions, nothing runs.
     func testAWordOfMoreThan64InstructionsIsNotKnown() throws {
         let image = try SMImage(try Self.image("views-o"))
