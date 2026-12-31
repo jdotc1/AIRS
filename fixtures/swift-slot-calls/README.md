@@ -181,7 +181,7 @@ rows through no slot, the gaps and the jump table branches.
 | `callers-c-o` | `-O`, executable | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | all | | 222 | 189 | 292 | 225 | 4 | 20 | 167 | 87 | 24 |
 
-The images `*-o-macos11`, `callers-onone-macos11`, `*-o-opcodes`, `stacks-*` and `origins-*` are not in this table; their records are in `truth/` as well.
+The images `*-o-macos11`, `callers-onone-macos11`, `*-o-opcodes`, `stacks-*`, `origins-*` and `kept-*` are not in this table; their records are in `truth/` as well.
 
 ## Scores
 
@@ -203,22 +203,22 @@ the form of a value witness call; they are scored by themselves, never as proven
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
 | onone | protocolWitness | 20 | 0 | 23 | 0 | 19 | 0 | 0 |
-| onone | valueWitness | 70 | 0 | 100 | 0 | 2 | 0 | 0 |
+| onone | valueWitness | 70 | 0 | 88 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
-| onone | indicated | 68 | 0 | 0 | 0 | 0 | 0 | 4 |
+| onone | indicated | 80 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 13 | 0 | 28 | 0 | 12 | 0 | 0 |
 | o | protocolWitness | 20 | 0 | 25 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 233 | 0 | 296 | 0 | 0 | 0 | 0 |
+| o | valueWitness | 233 | 0 | 348 | 0 | 0 | 0 | 0 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | o | indicated | 71 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 15 | 0 | 5 | 0 | 0 |
-| osize | valueWitness | 54 | 0 | 98 | 0 | 0 | 0 | 0 |
+| osize | valueWitness | 54 | 0 | 109 | 0 | 0 | 0 | 0 |
 | osize | jumpTable | 1 | 0 | 26 | 0 | 0 | 0 | 0 |
 | osize | indicated | 52 | 0 | 0 | 0 | 0 | 0 | 5 |
 | arm64e | class | 33 | 0 | 7 | 0 | 12 | 0 | 3 |
 | arm64e | protocolWitness | 20 | 0 | 26 | 0 | 19 | 0 | 0 |
-| arm64e | valueWitness | 534 | 0 | 14 | 0 | 0 | 0 | 0 |
+| arm64e | valueWitness | 586 | 0 | 14 | 0 | 0 | 0 | 0 |
 | arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 39 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 35 | 0 | 0 | 0 | 0 |
@@ -251,9 +251,10 @@ uses in a callee that is walked through, the mangled name helper and witness
 jumps, with `cases_v6.py` also `synthetic-functions` and `synthetic-functions-arm64e`, for calls of function
 values, async returns and direct async calls, the check of the return address, values of an earlier run and
 landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contexts-arm64e`, for closed sets that
-state their context by what their targets read, and `cases.json`. Each of the <!--cases-->588<!--/--> cases changes bytes of one of
+state their context by what their targets read, with `cases_v8.py` also `synthetic-restored` and
+`synthetic-restored-arm64e`, for registers that a walked callee restores or does not, and `cases.json`. Each of the <!--cases-->616<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->69<!--/--> images and each case, and for <!--copies-->1656<!--/--> copies of the images with a few bytes
+for each of the <!--images-->74<!--/--> images and each case, and for <!--copies-->1776<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.
 
 ## Closures images
@@ -369,3 +370,15 @@ context register, call a method of an object that they captured, and give the re
 follows. `Journal.post` puts another object in the register for a call, gives the register back and jumps to a
 method that reads it. A function calls a method of a class and then a C function pointer twice, with that object still in the
 register: those two calls are `unstated`.
+
+## Kept images
+
+`sources/Kept.swift`, images `kept-{o,osize,arm64e}`, truth as for the origins images. A generic function moves SP by
+a run-time amount and keeps a type in a callee-saved register. It then calls a short function that the flow goes
+through (at most 16 words, no branch, one `BL`), which saves that register itself, and uses the register as the type
+of a value witness call. The type is passed there, so a reader that says it is not has lost the saved value.
+
+- `keepOne` and `keepTwo` save one pair, `keepFour` two. `keepFour` is 16 words, 17 with `PACIBSP`: in the arm64e
+  image the flow takes its summary instead, and the calls behind it are the control.
+- `keepThree` saves two pairs and is 15 words with `PACIBSP`, so `behindThree` shows the shape on arm64e too.
+- `twoTypes` and `threeTypes` keep the types in further registers, and some of their tables.

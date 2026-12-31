@@ -900,7 +900,7 @@ def open_switches(folder: Path, name: str) -> list[dict]:
 
 # ---------------------------------------------------------------- one image
 def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
-    origins = name.startswith("origins-")
+    origins = name.startswith(("origins-", "kept-"))
     stacks = name.startswith("stacks-") or origins
     twin = folder / f"{name}.full"
     linked = tables_truth.Linked(folder / f"{name}.map", twin)
@@ -1133,7 +1133,7 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
         for address, mnemonic, start, where in machine[symbol]:
             candidates = [c for c in calls if c["id"] == exact_calls.get(address)] or \
                          [c for c in calls if c["where"] == where] or \
-                         [c for c in calls if c["where"][:2] == where[:2]] or \
+                         [c for c in calls if where[1] and c["where"][:2] == where[:2]] or \
                          (calls if len(calls) == len(machine[symbol]) else [])
             ties[address] = candidates
             if address in probes:
@@ -1360,8 +1360,8 @@ def probes_through_pointer(image: Path, document: dict) -> None:
 def stacks_records(folder: Path, name: str, document: dict) -> dict:
     """Add to each value witness record of a stacks or origins image what the compiler says about its
     metadata."""
-    origins = name.startswith("origins-")
-    module = "Origins" if origins else "Stacks"
+    origins = name.startswith(("origins-", "kept-"))
+    module = "Kept" if name.startswith("kept-") else "Origins" if origins else "Stacks"
     ir = (folder / f"{name}.ll").read_text()
     # A function with a stack block whose size is known only at run time.
     blocks = {match[1] or match[2] for match in re.finditer(
@@ -1998,7 +1998,7 @@ def main() -> int:
             flags = image["flags"]
             level = "-O0" if "-Onone" in flags else "-Os" if "-Osize" in flags else "-O2"
             document = image_truth(folder, name, flags[flags.index("-target") + 1], level)
-            if name.startswith(("stacks-", "origins-")):
+            if name.startswith(("stacks-", "origins-", "kept-")):
                 document = stacks_records(folder, name, document)
         except (tables_truth.TruthError, static_truth.TruthError) as error:
             print(f"{name}: {error}", file=sys.stderr)

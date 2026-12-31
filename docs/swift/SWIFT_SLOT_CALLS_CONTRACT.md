@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v7`, flow `swift-slot-flow-v6`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v8`, flow `swift-slot-flow-v7`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -60,7 +60,7 @@ Each `PAC`, `AUT` and `XPAC` word writes `Xd` only. A `BLR` form is a call, a `B
 in the flow, for the short functions and for the words of a callee (D §4.3), and for the ends of blocks (D §4.4). `AUTIA` and the other words without `Z` and the `BLRA` and
 `BRA` forms take the modifier from the register named; register 31 there is the stack pointer.
 
-## 3. Flow (`swift-slot-flow-v6`)
+## 3. Flow (`swift-slot-flow-v7`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
 two differences. One is stated under *Addresses that move*. The other: a block that nothing reaches starts with nothing known and then passes its state on like any
@@ -240,9 +240,50 @@ As in D §4.2 everything written becomes unknown and then the results are taken 
 | `MOVK Xd, #k, LSL #48` | `blend(t, k)` of `Xd`'s term `t` |
 | `PAC`, `AUT` and `XPAC` words | the term of `Xd` |
 
-**Calls.** D §4.3 holds, with every `BLR` form a call, and for `x21` and `x22` this: when the flow goes through the callee, both hold what the walk left. After any other call `x21` becomes unknown when it held `zero` or `constant` before the call, else it keeps
+**Calls.** D §4.3 holds, with every `BLR` form a call, and for `x21` and `x22` this: when the flow goes through the callee, both hold what the walk left, unless the callee restores them (below). After any other call `x21` becomes unknown when it held `zero` or `constant` before the call, else it keeps
 its term; `x22` keeps its term, but in a function that F gives an `asyncRecord`, or whose address is an element of `asyncEntries`, `asyncReturns` or `asyncContinuations`, it becomes unknown. Both are callee-saved: a callee writes `x21` only as the error register, in which a
 caller passes null to a callee that can throw, and only async functions, which are entered by a jump, change `x22`.
+
+**Registers that a walked callee restores.** After the flow went through a function `h` of D §4.3, 1, at any depth
+of nesting, each register `r` of `x19` to `x29` that `h` *restores* holds what it held before the call, with what it
+came through (the facts behind `kept` and `metadataFrom`), or nothing known if it held nothing. This comes after
+everything that the walk makes unknown. A term that is built, at any depth or as the modifier of a mark, on a load
+word of a function that this walk went through, those of the walks inside it included, is not given back, nor is one
+built on an `either` whose flags word is a word of such a function: `r` then holds what the walk left. (The walk runs
+that word again, so the old term would equal a new value.) No load is run again, and no frame slot is given back.
+
+Whether `h` restores `r` is read from its words, taken in order, whatever the flow knows about `SP`. `e` and every
+other *distance* count from the `SP` that the function has at its entry. A word writes `r` when it writes the general
+register `r`; a vector register of the same number is another one. `h` **restores** `r` when all of this holds:
+
+1. The last word of `h` is a `RET` form. A function that ends in a `B` restores nothing.
+2. Every word that writes `SP` is a 64-bit `ADD` or `SUB` of `SP` and an immediate to `SP`, or a load or store with
+   base `SP` that changes it by an immediate. What these add to `SP` sums to zero.
+3. No word makes a value from `SP` or `x29` except those of 2 and `ADD x29, SP, #k`, and no load or store has the base
+   `x29`. `ADD`, `SUB`, `ADDS` and `SUBS` with `SP` as a source, `CMP SP` included, make such a value, and so does a
+   `PAC` or `AUT` word with `SP` as its modifier; `PACIASP`, `PACIBSP`, `AUTIASP` and `AUTIBSP`, which make only
+   `x30`, are allowed. No word reads `x29`, but a store of the pair `x29`, `x30` with base `SP`; a `BLR` or `RET` form
+   that names `x29` reads it. Nor does `x29` come out of the frame elsewhere: no load and no atomic word with base `SP`
+   overlaps the eight bytes where a word of `h` stored `x29`, but a 64-bit load, alone or in a pair, that gives them
+   to `x29`, and when `h` stores `x29`, no such word has an offset or a size that is not known from the word.
+   Every such store of `h` stands before any word of `h` writes `x29`.
+4. `r` has a **save**: a store of the 64-bit general register `r`, alone or in a pair, with base `SP`, at the distance
+   `e`, before any word of `h` writes `r` and before every `BL` and `BLR` of `h`. A store exclusive is no save.
+5. `r` has a **reload**: the last word of `h` that writes `r` is a 64-bit load of `r`, alone or in a pair, with base
+   `SP`, from the same distance `e`, and it comes after every `BL` and `BLR` of `h`. `LDRAA` and `LDRAB` are no reload.
+6. `e + 8 <= 0`, and from the save to the reload `SP` is never above `e`.
+7. No other store of `h` with base `SP`, atomic words included, overlaps the eight bytes at `e`, and no store with
+   base `SP` has an offset or a size that is not known from the word.
+8. Each `BL` of `h` goes to a stub, or to a function of F that **leaves its caller's frame alone**. That function is
+   followed from its first word, a `B` being followed, up to its first call, `RET` or branch other than a `B`. On
+   that way no word reads `x29`, but a store of the pair `x29`, `x30` with base `SP`, and none takes a stored `x29` out
+   of the frame, as in 3: `x29` can hold an address in the frame of `h`. At the call or branch that ends the way, `SP`
+   is not above the distance 0. It has no store with base `SP` that reaches the distance 0 or higher or whose
+   offset or size is unknown, no word that writes `SP` other than those of 2, and no word that makes a value from `SP`
+   other than those that 2 and 3 allow. At a `RET` that the way reaches, what its words added to `SP` sums to zero,
+   and so it does at a `B` to a stub, which ends the way. The way fails at a word that the table refuses, a data word,
+   a trap, the end of the function, a `B` that it has followed before, and a `B` to what is neither a stub nor the
+   start of a function of F. A stub passes, and so does a `BLR` of `h`.
 
 **The stack probe.** A call of an import stub that leads to `___chkstk_darwin`, and a `BLR` whose target term is that import, makes only `x9`, `x16`, `x17` and `x30` unknown. No stack slot is forgotten, and `low` stays.
 
@@ -503,7 +544,7 @@ A runtime function takes metadata in the registers that this table names; `r` co
 | `swift_dynamicCast` | 2, 3 |
 
 (c) **The type is passed.** The register in which the witness of the role at `o` takes the metadata (S §5, as for §5.1) holds `m`: the same term, or one that is the same value by the rules for the last three origins, such as a second load of one word out of metadata. `register` is its number. Two calls of the accessor of a generic type give one term and can give two types. So when `m` is `metadata`, or a load from it, the pointer of the call and that register must both have come from the same one source: one call that gave it, by its place, or one address. With another source on any path, or two, it is `typeNotPassed`.
-(d) **Kept values.** `kept` lists what of the pointer, the table and `m` went through the frame on the way to the site: `value` (`target`, `table`, `type`), `slot` (`d`), `stores` (the addresses of the stores that a path from which the reload can have it ends with) and `load`. `type` stands for `m` both in the register that the witness takes and on the way to the load of the table, and `table` for `t` on the way to the load of the pointer. The list is in the order of the numbers `load`, then `slot`, then of the names as listed here; an entry stands once, and `stores` ascend. A reload of an argument that was passed on the stack is an entry with empty `stores`. The flow gives a slot a term only while nothing can have written it: a store that it cannot place, a call after an address at or below the slot was made (`low`), and a word that the table of effects refuses end it.
+(d) **Kept values.** `kept` lists what of the pointer, the table and `m` went through the frame on the way to the site, on any path: `value` (`target`, `table`, `type`), `slot` (`d`), `stores` (the addresses of the stores that a path from which the reload can have it ends with) and `load`. `type` stands for `m` both in the register that the witness takes and on the way to the load of the table, and `table` for `t` on the way to the load of the pointer. The list is in the order of the numbers `load`, then `slot`, then of the names as listed here; an entry stands once, and `stores` ascend. A reload of an argument that was passed on the stack is an entry with empty `stores`. The flow gives a slot a term only while nothing can have written it: a store that it cannot place, a call after an address at or below the slot was made (`low`), and a word that the table of effects refuses end it.
 
 `convention` holds `role`, `origin`, `stackSize` true whenever the line `stackSize` of the table holds, whatever the `origin` is, `register`, `metadataFrom` and `kept`; `loads` of the row lists the loads as before. `metadataFrom` is the one source of `m`, which is the same on every path since the flow has one
 term for it: `root` is `argument` with `register`, `stackArgument` with `slot`, the `d` of `stackArg(d)`, `result` with the `symbol` or `function` that was called, `address` with `address`, or `word` with the `address` `p` and the `index` `i`, and `loads` lists the offsets of the loads from there to `m`, in order. It says how the call is made and not which type `m` is.
@@ -842,3 +883,9 @@ Limits are those of M §3.1, an item being an element of any list.
 - A jump of an async function through the word at +8 of its context is its return.
 - A direct `BL` inside an image is not rebound.
 - No computed entry into a function, no patched code, no forged signed pointer (as before).
+- That a store through an address other than `SP` and `x29` does not reach below the `SP` that a function has at its
+  entry, so that the registers it saved there are the ones that it reloads (§3).
+- That a function which a walked function reaches by `BL`, `BLR` or `B` returns with `SP` as it was at the call and
+  does not write the bytes where that function saved a register, beyond what "leaves its caller's frame alone" (§3)
+  looks at: a function behind a stub or a `BLR`, and what a function of F does after its first call or conditional
+  branch, are not looked at.

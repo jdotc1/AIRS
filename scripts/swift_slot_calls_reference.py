@@ -38,8 +38,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v7'
-FLOW_MODEL = 'swift-slot-flow-v6'
+MODEL = 'swift-slot-calls-v8'
+FLOW_MODEL = 'swift-slot-flow-v7'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
@@ -492,6 +492,8 @@ class Flow(D.Flow):
         self.crossed, self.spared, self.again = set(), set(), False
         self.spared_by: dict = {}  # number of a function: the witness calls by which an x8 address passed
         self.walking = 0  # how many callees the flow walks through at the moment
+        self.walked_words: set = set()  # the words that the open walk has gone through
+        self.restore_memo: dict = {}  # number of a function: the registers of x19-x29 that it restores
         self.taken: set = set()  # (start of the function, p): a load that it takes from such a callee
         super().__init__(base, words, starts, data, reader.stubs.stub_symbol)
 
@@ -567,7 +569,7 @@ class Flow(D.Flow):
         if base is not None and base in via and base in writes:
             reloads.setdefault(base, via[base])
         if what == D.ADD and writes and base in via:
-            found = frozenset(x for x in via[base] if x[0] in ('result', 'address'))
+            found = frozenset(x for x in via[base] if x[0] in ('result', 'address', 'reload'))
             if found:
                 reloads[effect.rd] = found
         self.made = None
@@ -1093,6 +1095,9 @@ class Flow(D.Flow):
                 self.walked.pop((self.home, place), None)
             self.walking += 1
             self.chain.append(place)
+            restored = self.restored(self.function[target])
+            held = [(r, regs.get(r), state.via.get(r)) for r in restored]
+            outer, self.walked_words = self.walked_words, {self.base + 4 * i for i in body}
             for i in body:
                 op = self.ops[i]
                 what, at = op[0], self.base + 4 * i
@@ -1110,6 +1115,9 @@ class Flow(D.Flow):
                     self.limit = limit
             self.walking -= 1
             self.chain.pop()
+            self.give_back(state, held)
+            outer |= self.walked_words
+            self.walked_words = outer
             return
         if 21 in regs and regs[21][0] in ('zero', 'c'):
             del regs[21]
@@ -1150,6 +1158,196 @@ class Flow(D.Flow):
                 if self.named:
                     # §5.3: the place of a call: the BLs of the walks that lead to it, and its word.
                     state.via[0] = frozenset({('result', (*self.chain, place), self.named)})
+
+    # §3 Registers that a walked callee restores
+    def give_back(self, state, held):
+        for r, term, came in held:
+            if term is not None and any(dependent(term, ('load', 'isa', 'word', 'either'), place)
+                                        for place in self.walked_words):
+                continue  # the walk ran that word again: what the walk left stays
+            state.regs.pop(r, None)
+            state.via.pop(r, None)
+            if term is not None:
+                state.regs[r] = term
+            if came is not None:
+                state.via[r] = came
+
+    def restored(self, number):
+        """§3: the registers of x19-x29 that a walked function restores, read from its words."""
+        found = self.restore_memo.get(number)
+        if found is None:
+            self.reader.m.work(self.ends[number] - self.starts[number])
+            found = self.restore_memo[number] = self.restores(number)
+        return found
+
+    def restores(self, number):
+        first, end = self.starts[number], self.ends[number]
+        if self.ops[end - 1][0] != D.RET:
+            return ()
+        sp, before, calls = 0, [], []
+        stores = []  # (index, distance, size, the registers that it keeps)
+        loads, last = {}, {}
+        saves, taken = set(), []  # where x29 is stored; every load and atomic word with base SP
+        for i in range(first, end):
+            what, effect, writes, _ = self.ops[i]
+            word = self.words[i]
+            if i in self.data or what in (D.DATA, D.REFUSED) or effect is None:
+                return ()
+            before.append(sp)
+            call = what in (D.BL, D.BLR)
+            memory = effect.kind in ('load', 'store', 'update')
+            if memory and effect.rn == 29:
+                return ()
+            if effect.kind in ('store', 'update') and effect.rn == 31:
+                if effect.offset is None or not effect.size:
+                    return ()
+                plain = (effect.kind == 'store' and not effect.vector and effect.width == 8
+                         and word & 0x3F000000 != 0x08000000)  # no store exclusive
+                stores.append((i, sp + effect.offset, effect.size, effect.registers if plain else ()))
+                if plain and 29 in effect.registers:  # the pair x29, x30
+                    if 29 in last:
+                        return ()  # it can be an address in this frame, for the function behind a BL to load
+                    saves.add(sp + effect.offset)
+            if effect.kind in ('load', 'update') and effect.rn == 31:
+                taken.append((None if effect.offset is None else sp + effect.offset, effect))
+            if effect.kind == 'load' and effect.rn == 31 and not effect.vector and effect.width == 8 \
+                    and effect.offset is not None and word & 0xFF200400 != 0xF8200400:  # no LDRAA, LDRAB
+                for n, r in enumerate(effect.registers):
+                    if effect.registers.count(r) == 1:
+                        loads[i, r] = sp + effect.offset + 8 * n
+            for r in writes:
+                if 19 <= r <= 29:
+                    last.setdefault(r, []).append(i)
+            if call:
+                calls.append(i)
+                form = branch_form(word)
+                if form is not None and 29 in form[1:3]:
+                    return ()
+                if what == D.BL and not self.leaves_frame(effect.target):
+                    return ()
+                continue
+            if 31 in writes or effect.writes_sp:
+                moved = self.stack_moved(word, effect)
+                if moved is None:
+                    return ()
+                sp += moved
+            elif self.from_stack(word) and word & 0xFF8003FF != 0x910003FD:  # ADD x29, SP, #k
+                return ()
+            if what == D.RET:
+                if word & 0xFFFFFC1F == 0xD65F0000 and word >> 5 & 31 == 29:
+                    return ()
+            elif self.reads_frame_register(word, effect):
+                return ()
+        if sp or self.takes_saved_x29(saves, taken):
+            return ()
+        found = []
+        for r, written in sorted(last.items()):
+            e = loads.get((written[-1], r))
+            if e is None or e + 8 > 0 or calls and written[-1] <= calls[-1]:
+                continue
+            for save, distance, _, registers in stores:
+                if (distance + 8 * registers.index(r) != e if r in registers else True):
+                    continue
+                if save >= written[0] or calls and save >= calls[0]:
+                    continue
+                if any(before[i - first] > e for i in range(save + 1, written[-1] + 1)):
+                    continue
+                if any(i != save and d < e + 8 and e < d + size for i, d, size, _ in stores):
+                    continue
+                found.append(r)
+                break
+        return tuple(found)
+
+    @staticmethod
+    def takes_saved_x29(saves, loads):
+        """§3: whether a load or an atomic word with base SP takes the bytes of a stored x29 elsewhere than to x29.
+        `saves` are the distances of the stores, `loads` the pairs (distance or None, effect)."""
+        for at, effect in loads if saves else ():
+            if at is None or not effect.size:
+                return True
+            if effect.kind == 'load' and not effect.vector and effect.width == 8 and effect.size == 8 * len(effect.registers):
+                parts = [(at + 8 * n, 8, r) for n, r in enumerate(effect.registers)]
+            else:
+                parts = [(at, effect.size, None)]
+            if any(d < e + 8 and e < d + size and not (r == 29 and d == e) for d, size, r in parts for e in saves):
+                return True
+        return False
+
+    @staticmethod
+    def reads_frame_register(word, effect):
+        """Whether the word reads x29 and is no store of the pair x29, x30 with base SP."""
+        return 29 in source_registers(word, effect) and not (
+            effect.kind == 'store' and effect.rn == 31 and not effect.vector
+            and tuple(effect.registers) == (29, 30))
+
+    @staticmethod
+    def stack_moved(word, effect):
+        """What a word that writes SP adds to it, when it is one of those that are followed."""
+        if word & 0xFF8003FF in (0x910003FF, 0xD10003FF):  # ADD, SUB SP, SP, #imm
+            value = (word >> 10 & 0xFFF) << (12 if word >> 22 & 1 else 0)
+            return -value if word >> 30 & 1 else value
+        if effect.kind in ('load', 'store') and effect.rn == 31 and effect.step is not None:
+            return effect.step
+        return None
+
+    @staticmethod
+    def from_stack(word):
+        """Whether the word makes a value from SP."""
+        return (word >> 5 & 31 == 31 and (
+            word & 0x1F000000 == 0x11000000  # ADD, SUB, ADDS, SUBS with an immediate
+            or word & 0x1FE00000 == 0x0B200000  # with an extended register
+            or word & 0xFFFF0000 == 0xDAC10000 and word >> 10 & 63 < 8))  # PAC, AUT with SP as modifier
+
+    def leaves_frame(self, target):
+        """§3: whether a BL of a walked function goes to a stub, or to a function that leaves its caller's frame
+        alone."""
+        if self.symbol_of(target) is not None:
+            return True
+        number = self.function.get(target)
+        if number is None:
+            return False
+        i, end, sp, followed = self.starts[number], self.ends[number], 0, set()
+        saves, loads = set(), []
+        while i < end:
+            what, effect, writes, _ = self.ops[i]
+            word = self.words[i]
+            self.reader.m.work(1)
+            if i in self.data or what in (D.DATA, D.REFUSED, D.TRAP) or effect is None:
+                return False
+            if what in (D.BL, D.BLR, D.COND, D.BR):
+                return sp <= 0 and not self.takes_saved_x29(saves, loads)
+            if what == D.RET:
+                return not sp and not self.takes_saved_x29(saves, loads)
+            if what == D.B:
+                if self.symbol_of(effect.target) is not None:
+                    return not sp and not self.takes_saved_x29(saves, loads)
+                other = self.function.get(effect.target)
+                if other is None or i in followed:
+                    return False
+                followed.add(i)
+                i, end = self.starts[other], self.ends[other]
+                continue
+            if effect.kind in ('store', 'update'):
+                if effect.rn == 29:
+                    return False
+                if effect.rn == 31 and (effect.offset is None or not effect.size
+                                        or sp + effect.offset + effect.size > 0):
+                    return False
+            if self.reads_frame_register(word, effect):
+                return False
+            if effect.kind in ('load', 'update') and effect.rn == 31:
+                loads.append((None if effect.offset is None else sp + effect.offset, effect))
+            elif effect.kind == 'store' and effect.rn == 31 and not effect.vector and 29 in effect.registers:
+                saves.add(sp + effect.offset)  # the pair x29, x30
+            if 31 in writes or effect.writes_sp:
+                moved = self.stack_moved(word, effect)
+                if moved is None:
+                    return False
+                sp += moved
+            elif self.from_stack(word) and word & 0xFF8003FF != 0x910003FD:
+                return False
+            i += 1
+        return False
 
     # §3 Order: D §4.4, but a block that nothing reaches passes its state on like any other.
     def run(self, number):

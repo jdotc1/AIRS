@@ -207,14 +207,17 @@ extension SCBuilding {
         // Each reload of the pointer (lane 0 of the target), of the table (lane 1) and of the metadata, on the
         // way to the load of the table (lane 2) and in the register that the witness takes.
         var found: [SCKept: Set<UInt64>] = [:]
-        for (name, first) in [(0, site.target.kept[0]), (1, site.target.kept[1]), (2, site.target.kept[2]),
-                              (2, passing.kept[0])] {
-            var number = first
-            while number != 0 {
-                try resolver.work.add(values: 1)
-                let reload = flow.reloads[number]
-                found[SCKept(load: reload.load, slot: reload.slot, name: name), default: []].formUnion(reload.stores)
-                number = reload.before
+        for (name, number) in [(0, site.target.kept[0]), (1, site.target.kept[1]), (2, site.target.kept[2]),
+                               (2, passing.kept[0])] {
+            let members = flow.reloads.members(number)
+            try resolver.work.add(values: members.count)
+            for reload in members {
+                let entry = SCKept(load: reload.load, slot: reload.slot, name: name)
+                if reload.store == SCReload.none {
+                    found[entry] = found[entry] ?? []
+                } else {
+                    found[entry, default: []].insert(reload.store)
+                }
             }
         }
         let names = ["target", "table", "type"]
