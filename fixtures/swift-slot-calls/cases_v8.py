@@ -139,6 +139,10 @@ def build(G):
          framed(addi(0, SP, 8), bl("stub.ext")))
     made("v8-fragment-stores-into-the-frame", "the called function stores at its entry SP",
          framed(bl("v8inner")), inner=leaf(str_(9, SP)))
+    made("v8-fragment-stores-through-a-copy-of-x29", "x29 can hold an address in the frame: the store hits the save",
+         framed(0x910003FD, bl("v8inner")), inner=leaf(mov(0, 29), str_(9, 0, 24)))
+    made("v8-fragment-adds-to-x29", "the same through an ADD of x29",
+         framed(0x910003FD, bl("v8inner")), inner=leaf(addi(0, 29, 24), str_(9, 0)))
     made("v8-fragment-writes-after-the-reload", "a call stands behind the reload",
          leaf(PUSH, SAVE, RELOAD, bl("v8inner"), POP), inner=leaf(mov(19, 0)))
     made("v8-call-before-the-save", "the register that is saved is not the one of the caller",
