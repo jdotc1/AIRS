@@ -843,15 +843,15 @@ class Reader:
             if control in SHAPES or control == OBJC_REFERENCE:
                 value = self.image.i32(at)
                 # §6.2: M declines every 0x0a; here it leads to its target.
-                if control == 10 and row['address'] is not None:
-                    row['declined'] = None
+                if control == 10 and value and 0 <= at + value <= MASK and self.image.mapped(at + value, 1):
+                    row.update(address=hexadecimal(at + value), declined=None, targetKind='data')
                 if value and (control != OBJC_REFERENCE or found.get('declined') is None):
                     self.tries.append((control, at + value, address))
             if 'kind' in found:
                 row['targetKind'] = TARGET_KINDS.get(found['kind'], 'data')
             record['references'].append(row)
-            if found.get('address') is not None:
-                self.reach(int(found['address'], 16), 'record', address)
+            if row['address'] is not None:
+                self.reach(int(row['address'], 16), 'record', address)
 
     def walk(self):
         """§5.2: (records that fit, where the walk stopped or None)."""
@@ -1459,6 +1459,180 @@ class Reader:
         self.reach(slot, 'record', address)
         self.name_reference(record, address + 4, 'protocolName', *name)
 
+    # §5.9
+    def conformances(self):
+        at, size = self.image.record_sections.get('__swift5_proto', (0, 0))
+        listed = {int(entry['address'], 16): entry for entry in self.metadata['conformances']}
+        if at % 4 or not listed:
+            return
+        for word in range(at, at + size // 4 * 4, 4):
+            address = self.image.direct(word)
+            if address in listed:
+                self.reach(address, 'metadata', word)
+                self.conformance(address, listed[address], word)
+
+    def conformance(self, address: int, entry, source: int):
+        kind = 'conformanceDescriptor'
+        if (address, kind) in self.candidates:
+            self.candidates[address, kind]['provenBy'].add(source)
+            return
+        read = None if entry.get('unrecognizedFlags') else self.conformance_parts(address)
+        if read is None:
+            return
+        size, more, rows, names = read
+        record, _ = self.candidate(address, kind, address + size, traits=entry.get('traits', []), **more)
+        record['provenBy'].add(source)
+        record['references'].extend(rows)
+        self.follow(record)
+        for target, end in names:
+            self.type_name_at(target, end, address)
+
+    def conformance_parts(self, address: int):
+        """(size, keys, rows, names) of the descriptor at an address, or None."""
+        image = self.image
+        if not self.constant(address, 16):
+            return None
+        rows, names, more = [], [], {}
+        flags = image.u32(address + 12)
+        at = address
+
+        def add(role, row, target_kind=None):
+            if row is None:
+                return False
+            row = dict(row, offset=at - address, role=role)
+            if target_kind and 'address' in row:
+                row['targetKind'] = target_kind
+            rows.append(row)
+            return True
+
+        def direct(clear=0):
+            value = image.i32(at) & ~clear
+            target = at + value
+            if not value or not self.in_segment(target):
+                return None
+            return {'address': hexadecimal(target), 'targetKind': 'code' if self.in_code(target) else 'data'}
+
+        def name(role):
+            found = self.named_word(at)
+            if found is None:
+                return False
+            names.append(found)
+            return add(role, direct())
+
+        def requirement():
+            nonlocal at
+            word = image.u32(at)
+            kind = word & 0x1F
+            if word & ~(0xBF if not kind else 0x13F) or kind not in (0, 1, 2, 4, 5, 31):
+                return False
+            at += 4
+            if not name('requirementSubject'):
+                return False
+            at += 4
+            if not kind:
+                fits = add('requirementProtocol', self.shape_protocol(at, not word & 0x80))
+            elif kind == 5:
+                which, suppressed = image.u16(at), image.u16(at + 2)
+                fits = suppressed in ((0xFFFE, 0xFFFD) if which == 0xFFFF else (1, 2, 3))
+            elif kind == 31:
+                fits = not image.u32(at)
+            else:
+                fits = name('requirementType')
+            at += 4
+            return fits
+
+        if not add('protocol', self.indirectable(at), 'protocolDescriptor'):
+            return None
+        at += 4
+        form = flags >> 3 & 7
+        if form == 1:
+            slot = image.direct(at)
+            found = self.resolved(slot) if slot is not None and 0 <= slot <= MASK else None
+            if not add('conformingType', found and dict(found, indirect=True, slot=hexadecimal(slot)),
+                       'typeDescriptor'):
+                return None
+        elif form in (0, 2):
+            if form:
+                try:
+                    if not self.m.c_string(image.direct(at) or 0):
+                        return None
+                except Declined:
+                    return None
+            if not add('conformingType', direct(), None if form else 'typeDescriptor'):
+                return None
+        else:
+            return None
+        at += 4
+        generic = bool(flags & 0x20000)
+        if not add('witnessTable', direct(), 'witnessTable') and (image.u32(at) or not generic):
+            return None
+        at += 8
+        conditions, packs = flags >> 8 & 0xFF, flags >> 24
+        size = 16 + 4 * bool(flags & 0x40) + 12 * conditions + 8 * packs
+        if not self.constant(address, size):
+            return None
+        if flags & 0x40:
+            if not add('retroactiveContext', self.indirectable(at), 'contextDescriptor'):
+                return None
+            at += 4
+        for _ in range(conditions):
+            if not requirement():
+                return None
+        for _ in range(packs):
+            if image.u16(at) > 1 or image.u16(at + 6):
+                return None
+            at += 8
+        if flags & 0x10000:
+            if not self.constant(address, size + 4):
+                return None
+            count = image.u32(at)
+            size += 4 + 8 * count
+            if not count or not self.constant(address, size):
+                return None
+            more['witnesses'] = count
+            at += 4
+            for _ in range(count):
+                if not add('witnessRequirement', self.indirectable(at), 'protocolRequirement'):
+                    return None
+                at += 4
+                tagged = image.u32(at) & 1
+                row = direct(1)
+                if not add('witness', row and (dict(row, tag=1) if tagged else row)):
+                    return None
+                if tagged:
+                    target = int(row['address'], 16)
+                    end = self.name_end(target)
+                    if end is not None:
+                        names.append((target, end))
+                at += 4
+        size += 12 * generic + 8 * bool(flags & 0x80000)
+        if not self.constant(address, size):
+            return None
+        if generic:
+            private = image.u16(at + 2)
+            if not private & 1:
+                return None
+            more['instantiation'] = {'words': image.u16(at), 'privateWords': private >> 1}
+            at += 4
+            row = direct()
+            if image.u32(at) and (row is None or row['targetKind'] != 'code' or not add('instantiator', row)):
+                return None
+            at += 4
+            if image.u32(at) and not add('privateData', direct()):
+                return None
+            at += 4
+        if flags & 0x80000:
+            if not name('globalActor'):
+                return None
+            at += 4
+            if not add('globalActorConformance', self.indirectable(at), 'conformanceDescriptor'):
+                return None
+        if conditions:
+            more['requirements'] = conditions
+        if packs:
+            more['packs'] = packs
+        return size, more, rows, names
+
     def recognize(self, lookups_of):
         """The records that are tried at each reached address."""
         while self.queue or self.tries:
@@ -1491,7 +1665,7 @@ class Reader:
                     record['provenBy'].add(reference)
 
     def proven(self):
-        """§5.9: (the proven records by address, addresses of those dropped)."""
+        """§5.10: (the proven records by address, addresses of those dropped)."""
         ordered = sorted(self.candidates.values(), key=lambda r: (r['address'], r['end']))
         kept, dropped = {}, set()
         cluster, limit = [], 0
@@ -1541,6 +1715,7 @@ class Reader:
         self.slots()
         captured, stopped = self.walk()
         self.metadata_names()
+        self.conformances()
         self.recognize(lookups_of)
         kept, dropped = self.proven()
 
@@ -1593,7 +1768,8 @@ class Reader:
                 if 'addressPoint' in found:
                     entry['addressPoint'] = hexadecimal(found['addressPoint'])
                 for key in ('captures', 'sources', 'bindings', 'firstCapture', 'components', 'flags',
-                            'signatures', 'parameters', 'requirements', 'name', 'text'):
+                            'signatures', 'parameters', 'requirements', 'traits', 'packs', 'witnesses',
+                            'instantiation', 'name', 'text'):
                     if key in found:
                         entry[key] = found[key]
                 counts['proven'][kind] = counts['proven'].get(kind, 0) + 1
@@ -1604,7 +1780,7 @@ class Reader:
                         if target in NAMED_TARGETS:
                             row['targetKind'] = target
                     references.append(compact(row, ('record', 'offset', 'width', 'form', 'role', 'control')))
-            records.append(entry)
+            records.append(compact(entry, tuple(key for key in entry if key != 'traits')))
 
         unclaimed, unclaimed_bytes = [], 0
         index = 0
