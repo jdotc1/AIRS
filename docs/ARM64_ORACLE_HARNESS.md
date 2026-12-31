@@ -129,3 +129,33 @@ This uses the same disassembler family as the recorded vectors, so it is not a
 second independent oracle. Coverage is of derived kinds, not of the instruction
 set, all encodings of a kind, execution semantics or unwind recovery. A nonzero
 blocking count must be investigated; generation does not establish decoder correctness.
+
+## Instruction effects
+
+`src/airs/arm64_effects.py` describes what a word changes, not what it computes.
+The audit does not use it yet. `scripts/arm64-effects-check.py` compares it with
+the disassembler over a fixed list of 868,840 words: every value of bits 31 to 21
+and 15 to 10, and every value of bits 31 to 21 and 20 to 16 with eight values of
+bits 15 to 10, each with fixed register numbers, plus register numbers 29, 30 and
+31 in a sparser grid.
+
+    python3 -I -B scripts/arm64-effects-check.py words --out build/effect-words.s
+    python3 -I -B scripts/arm64-oracle-generate.py --input build/effect-words.s --out build/effects
+    python3 -I -B scripts/arm64-effects-check.py compare --generated build/effects/generated.tsv --out build/effects/summary.json
+
+The expected effect comes from the disassembler's text alone: the general and
+vector registers written, the stack pointer, the base, offset, write-back and size
+of a memory access, constants, branch targets, and the operands of additions,
+moves and logical immediates. Any difference fails, and so does a kind that never
+agrees. A word the disassembler does not know must be refused, with one exception:
+vector data processing is admitted as a group that writes vector register Rd, and
+the summary counts the unallocated words in it.
+
+The first run, on 2026-12-30, agreed on 271,423 words, refused 87,905 that the
+disassembler knows, and had no failure. Ten vector words agreed by group only,
+because LLVM prints their matrix-multiply mnemonics without operands. As above, this checks
+the words in the list against one disassembler family; it does not prove the
+decoder complete.
+
+`tests/fixtures/arm64-effect-words.tsv` holds assembler input with its words, so
+the same comparison runs in the unit tests without a disassembler.
