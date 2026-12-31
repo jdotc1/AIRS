@@ -5,6 +5,12 @@ cases.py loads this file and passes its own names to `build`, which adds cases f
 import struct
 
 
+class Full(list):
+    """A function that fills its room."""
+
+    full = True
+
+
 def build(G):
     At, site, case = G["At"], G["site"], G["case"]
     ldr, ldur, blr, RET = (G[n] for n in ("ldr", "ldur", "blr", "RET"))
@@ -46,6 +52,27 @@ def build(G):
         "state": "convention", "table": "valueWitness", "offset": 8, "loads": self_loads(80),
         "convention": {"role": "destroy", "origin": "selfArgument", "register": 1, "kept": [],
                        "metadataFrom": {"root": "argument", "register": 20, "loads": [0, 80]}}})
+
+    # The class of self comes masked and plain in one method: the word at 80 of both is one argument.
+    masked = [G["adrp"](13, "slot.mask"), G["ldr_lo"](13, 13, "slot.mask"), ldr(13, 13)]
+
+    def mixed(name, why, table, passed):
+        """The table is read from the type in `table`, and the witness gets the one read from `passed`."""
+        row = {"state": "convention", "table": "valueWitness", "offset": 8,
+               "loads": self_loads(80),
+               "convention": {"role": "destroy", "origin": "selfArgument", "register": 1, "kept": [],
+                              "metadataFrom": {"root": "argument", "register": 20, "loads": [0, 80]}}}
+        case(name, "5.3 the arguments of self", why, {"grecv": [
+            At("isa", ldr(8, 20)), *masked, G["and_"](9, 8, 13), At("m", ldr(10, table, 80)), At("v", ldur(10, 10, -8)),
+            At("s", ldr(10, 10, 8)), ldr(1, passed, 80), site(blr(10), "blr", row), RET]})
+
+    mixed("v10-self-masked-table-plain-type", "the table from the masked class, the type from the plain one", 9, 8)
+    mixed("v10-self-plain-table-masked-type", "the table from the plain class, the type from the masked one", 8, 9)
+    case("v10-self-masked-on-one-path", "5.3 the arguments of self",
+         "where a masked and a plain class meet in one register, nothing is known of it", {"grecv": Full([
+             ldr(8, 20), *masked, G["mov"](9, 8), G["cbz"](2, "meet"), G["and_"](9, 8, 13), At("meet", ldr(1, 9, 80)),
+             At("v", ldur(10, 1, -8)), At("s", ldr(10, 10, 8)),
+             site(blr(10), "blr", indicated([("v", "load", -8), ("s", "slot", 8)])), RET])})
 
     # ------------------------------------------------------------------ a generic class and its subclass
 

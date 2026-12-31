@@ -635,7 +635,8 @@ classes is no class of S or has `resilientSuperclass` or `negativeImmediateMembe
 in a method that a signed 32-bit word outside the code and the pointer slots leads to (as condition 3 of §5.2), other
 than the implementation words of the method and override entries of the class descriptors.
 `load(c, a)` is metadata when `c` is `load(arg(x20), 0)` or `isa(arg(x20))`, with no mark but that of an isa, and `a` is
-an argument word. It is one value: the arguments of a class do not change. For `metadataFrom`, `isa` is a load at 0.
+an argument word. It is one value: the arguments of a class do not change, and the two forms of `c` are the same class, also
+when the pointer comes through one and the register that the witness takes through the other. For `metadataFrom`, `isa` is a load at 0.
 A final method has no entry in a vtable, so a function has a receiver only as the vtable or override table of a class
 descriptor names it.
 

@@ -2199,6 +2199,17 @@ class Reader:
             words = self.receiver_memo[found[0]] = self.argument_words(found[0])
         return t[2] in words
 
+    def shape_in(self, term, function):
+        """§5.3: the shape of a term in a function; an argument of self is one value, whether its class came from
+        `load(arg(x20), 0)` or from `isa(arg(x20))`."""
+        offsets, below = [], term
+        while below[0] == 'load':
+            if self.self_argument(below, function):
+                return ('selfArgument', below[2]), tuple(offsets)
+            offsets.append(below[2])
+            below = below[1]
+        return shape(term)
+
     def methods_led(self):
         """§5.3: the receiver functions that a relative word other than a method or override entry leads to."""
         entries = {int(element['address'], 16) + size
@@ -3348,7 +3359,7 @@ class Reader:
         for function, several in uses.items():
             for (term, came), kind, index, ends in several:
                 if mark_of(term) is None:
-                    self.uses.setdefault((function, shape(term)), []).append((term, came, kind, index, ends))
+                    self.uses.setdefault((function, self.shape_in(term, function)), []).append((term, came, kind, index, ends))
 
     def stable(self, term, came, function, place):
         """§5.3: whether the loads of `term` are out of metadata at this site, where they give one value
@@ -3387,7 +3398,7 @@ class Reader:
     def uses_of(self, m, came, function, place):
         """§5.3: the uses of the value of `m`."""
         called = shape(m)[0][0] == 'metadata'
-        for term, other, kind, index, ends in self.uses.get((function, shape(m)), ()):
+        for term, other, kind, index, ends in self.uses.get((function, self.shape_in(m, function)), ()):
             if called and other != came:  # two calls that give one term can give two types
                 continue
             if term != m and not (self.stable(m, came, function, place)
@@ -3582,7 +3593,7 @@ class Reader:
             return None, 'typeNotProven'
         held = regs.get(register)
         if held is None or mark_of(held) is not None or (held != m and not (
-                m[0] == 'load' and shape(held) == shape(m)
+                m[0] == 'load' and self.shape_in(held, function) == self.shape_in(m, function)
                 and (self.captured(m, function) or self.self_argument(m, function) or all(self.once(p, function) for p in words_of(m)))
                 and self.stable(m, calls_of(came_type), function, place)
                 and self.stable(held, calls_of(came_type), function, place))):
