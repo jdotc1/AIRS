@@ -99,6 +99,8 @@ def classify(word: int, address: int):
         if effect.rn is None and kind == 'load':  # literal
             immediate = (word >> 5) & 0x7FFFF
             number = (address + 4 * (immediate - ((immediate & 0x40000) << 1))) & MASK
+            if word >> 30 > (2 if word >> 26 & 1 else 1):  # LDRSW
+                number = None
         else:  # whether the base register is changed, by zero too
             family = (word >> 27) & 7
             number = bool(effect.step != 0
@@ -253,7 +255,8 @@ class Flow:
     def memory(self, state, effect, writes, number, place, facts):
         regs, kind, rn, offset = state.regs, effect.kind, effect.rn, effect.offset
         if rn is None:  # literal load
-            facts.uses.append((number, 'accessed', place, None))
+            if number is not None:
+                facts.uses.append((number, 'accessed', place, None))
             for r in writes:
                 regs.pop(r, None)
             return
@@ -364,7 +367,7 @@ class Flow:
                 return
         found = None
         number = None if target is None else self.function.get(target)
-        if target is not None and number is None:
+        if target is not None:
             symbol = self.symbol_of(target)
             if symbol in TYPE_LOOKUPS:
                 first, second = TYPE_LOOKUPS[symbol]
@@ -403,7 +406,7 @@ class Flow:
         limits = dict(zip(order, order[1:] + [end]))
         states: dict = {first: State({**dict(enumerate(ENTRY)), 31: ('s', 0)})}
         facts: dict = {}
-        pending, queued, closed = [first], {first}, set()
+        pending, queued, closed, fresh = [first], {first}, set(), [first]
         unreached = 0
         while True:
             while pending:
@@ -443,6 +446,7 @@ class Flow:
                     held = states.get(successor)
                     if held is None:
                         states[successor] = state.copy()
+                        fresh.append(successor)
                     elif not held.meet(state):
                         continue
                     if successor not in queued:
@@ -452,10 +456,10 @@ class Flow:
                 unreached += 1
             if unreached == len(order):
                 return [facts[block] for block in order]
-            closed = set(states)
+            closed.update(fresh)
             block = order[unreached]
             states[block] = State()
-            pending, queued = [block], {block}
+            pending, queued, fresh = [block], {block}, [block]
 
     def facts(self):
         """(uses as a set, {function: roles}, {(cell, reference): calls}) of the whole code."""
@@ -518,7 +522,8 @@ class Reader:
     def commands(self):
         data, image = self.image.data, self.image
         self.linkedit: dict = {}
-        self.places: list[Place] = []
+        self.ordered: list[Place] = []
+        self.place_starts: list[int] = []
         self.sections: list[tuple[int, int]] = []
         self.stubs: list[tuple[int, int, int]] = []
         self.code = self.names = self.captures = None
@@ -530,8 +535,6 @@ class Reader:
             elif command in (LC_FUNCTION_STARTS, LC_DATA_IN_CODE):
                 self.linkedit.setdefault(command, (position, size))
             position += size
-        self.ordered = sorted(self.places, key=lambda p: p.address)
-        self.place_starts = [p.address for p in self.ordered]
 
     def segment(self, segment, position, size):
         data = self.image.data
@@ -552,9 +555,13 @@ class Reader:
                     self.stubs.append((address, length, stride))
             place = None
             if (name in (TEXT_PLACES if text else OTHER_PLACES) and length and inside
-                    and not any(address < p.end and p.address < address + length for p in self.places)):
-                place = Place(segment.name, name, address, length, writable)
-                self.places.append(place)
+                    and address + length <= MASK):
+                index = bisect_right(self.place_starts, address)
+                if ((index == 0 or self.ordered[index - 1].end <= address)
+                        and (index == len(self.ordered) or address + length <= self.place_starts[index])):
+                    place = Place(segment.name, name, address, length, writable)
+                    self.ordered.insert(index, place)
+                    self.place_starts.insert(index, address)
             if text and name == b'__swift5_typeref' and not hasattr(self, 'seen_names'):
                 self.seen_names, self.names = True, place
             if text and name == b'__swift5_capture' and not hasattr(self, 'seen_captures'):
@@ -636,7 +643,8 @@ class Reader:
             if start <= target < start + size:
                 if stride not in (12, 16) or (target - start) % stride or target + stride > start + size:
                     return None
-                if not self.image.mapped(target, stride):
+                segment = self.image.segment_of(start, 1)
+                if segment is None or target + stride > segment.address + segment.mapped:
                     return None
                 words = struct.unpack('<%dI' % (stride // 4), self.image.read(target, stride))
                 slot = self.stub_slot(words, target)
@@ -684,7 +692,7 @@ class Reader:
             form, pages = struct.unpack_from('<H', blob, at + 6)[0], struct.unpack_from('<H', blob, at + 20)[0]
             if at + 22 + 2 * pages > len(blob) or form not in (2, 6, 12):
                 continue
-            for page in range(pages):
+            for page in range(min(pages, (segment.mapped + 0x3FFF) // 0x4000)):
                 start = struct.unpack_from('<H', blob, at + 22 + 2 * page)[0]
                 if start & 0x8000:
                     continue
@@ -995,7 +1003,7 @@ class Reader:
                 looked = lookups_of.get(address)
                 if address in dropped:
                     reason = 'overlap'
-                elif looked and not (not address % 8 and place.segment != b'__TEXT' and self.zero(address)):
+                elif looked and not self.cell_place(address):
                     reason = 'cellNotZero'
                 elif looked and len(looked) > 1:
                     reason = 'lookupsDisagree'

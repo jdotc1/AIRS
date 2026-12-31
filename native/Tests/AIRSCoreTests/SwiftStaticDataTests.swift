@@ -54,7 +54,8 @@ final class SwiftStaticDataTests: XCTestCase {
             // Proven records and unclaimed ranges together cover every data place exactly once.
             var spans = proven.map { ($0.address, $0.end ?? 0) } + document.unclaimed.map { ($0.address, $0.end) }
             spans.sort { $0.0 < $1.0 }
-            let places = SDPlaces(try SMImage(Self.image(name))).all.sorted { $0.address < $1.address }
+            var work = SMWork()
+            let places = try SDPlaces(SMImage(Self.image(name)), &work).all.sorted { $0.address < $1.address }
             var next = 0
             for place in places {
                 var at = place.address

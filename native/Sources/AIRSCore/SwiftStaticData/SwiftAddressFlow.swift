@@ -224,6 +224,7 @@ struct SDAddressFlow {
         states[0] = .entry
         mark(0)
         var frozen = [Bool](repeating: false, count: blocks)
+        var fresh = [0]
         var unreached = 1
         while true {
             while first < pending.count {
@@ -238,6 +239,7 @@ struct SDAddressFlow {
                     try work.add(32 + state.slots.count)
                     if states[to] == nil {
                         states[to] = state
+                        fresh.append(to)
                         mark(to)
                     } else if states[to]!.meet(state) {
                         mark(to)
@@ -246,8 +248,9 @@ struct SDAddressFlow {
             }
             while unreached < blocks, states[unreached] != nil { unreached += 1 }
             if unreached == blocks { break }
-            try work.add(blocks)
-            for at in 0..<blocks { frozen[at] = states[at] != nil }
+            try work.add(32 + fresh.count)
+            for at in fresh { frozen[at] = true }
+            fresh = [unreached]
             states[unreached] = State()
             mark(unreached)
         }

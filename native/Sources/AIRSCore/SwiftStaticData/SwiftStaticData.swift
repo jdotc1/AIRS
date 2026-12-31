@@ -56,14 +56,14 @@ public struct SwiftStaticData: Equatable, Sendable {
         public var unknown: [String: Int] = [:]
         public var references = 0
         public var unclaimed = 0
-        public var unclaimedBytes = 0
+        public var unclaimedBytes: UInt64 = 0
 
         var json: SMJSON {
             func table(_ values: [String: Int]) -> SMJSON { .object(values.mapValues { .integer(UInt64($0)) }) }
             var b = SMBuilder()
             b.put("proven", table(proven)); b.put("unknown", table(unknown))
             b.number("references", references); b.number("unclaimed", unclaimed)
-            b.number("unclaimedBytes", unclaimedBytes)
+            b.put("unclaimedBytes", .integer(unclaimedBytes))
             return b.json
         }
     }

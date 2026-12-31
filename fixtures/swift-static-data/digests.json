@@ -40,6 +40,13 @@
 "cell-made-not-zero":"83d4349b92df5976a12bfcc3745492ee2ca0926ba55f70b9208bf3639165bd20",
 "stub-made-to-lead-to-the-lookup":"9936f0eff9eff9571f69ac579445e72928f7db51529083b0d81ddc9ed7e17e41",
 "stub-of-another-form-leads-nowhere":"fe4b38a7ffa7a7638e1d55015ba621c0f0497ebc36376bae427c19a471351443",
+"stub-that-is-a-function":"a791c31622775a8f050d4c8afcb7f754cef5da554875944a37157e83a137a80b",
+"stub-section-that-starts-unmapped":"93f8b51cbe9aab6d03a3a70715da4dec9b8ddac1c5a714add6eafe8af7806e2f",
+"literal-of-LDR":"c433afd9f6e5a8f3bfb6aac285d724dcf893d78ebd56f3fcf83884108fd00f00",
+"literal-of-LDRSW":"4599b2f74592476911cbbdfc667205e65de45d3220391b6110b0e2588fb79f9f",
+"empty-segment-with-the-chains-of-the-next":"1dfe19f7c269888af7c8a5d8dbc88f8ba5959fe3a91447592e6780b12a75d4b2",
+"cell-that-its-section-cuts":"44c2542848579192611cd9eaf96a8bb53c3623387277f2f655ac78292a25fbae",
+"section-of-more-than-2^63-bytes":"6487287eef269e32463abfcbd898c65d5d3fb6e745e08e6d73958d68cfdc4a2f",
 "constant-segment-without-the-read-only-flag":"3c24f30fa83442c68fb4a5de877acde804a0a0e8df6d9860f99ead3997b62762"},
 "changed":[
 ["closures-arm64e",22672,"befaffff","943cc9cd86cb32ae7bcb2842003a23dd412e2d4d6345b7418c7f416ff55612a9"],
