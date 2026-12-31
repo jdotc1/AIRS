@@ -1,5 +1,6 @@
 """Reports of the whole-function model: what the audit writes and what the validator refuses."""
 from copy import deepcopy
+from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 from airs import ANALYSIS_MODEL_VERSION
 from airs.analysis_models import WHOLE_FUNCTION_MODELS
+from airs.compact import parse_compact_unwind
 from airs.engine import audit_path
 from airs.report import dumps, render_html, validate_report
 from airs.report_summary import summarize_report
@@ -41,10 +43,10 @@ class WholeFunctionReportTests(unittest.TestCase):
         cls.findings = {finding['function']['name']: finding for finding in cls.report['findings']}
 
     @staticmethod
-    def audit():
+    def audit(data=DATA):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'cases.dylib'
-            path.write_bytes(DATA)
+            path.write_bytes(data)
             return validate_report(audit_path(path))
 
     def test_values_in_words(self):
@@ -115,6 +117,42 @@ class WholeFunctionReportTests(unittest.TestCase):
         for control in CONTROLS['refused']:
             with self.subTest(control['name']), self.assertRaises(InputError):
                 validate_report(changed(CONTROLS['report'], control['path'], control['value']))
+
+    def test_counts_that_an_older_model_does_not_have_must_still_be_right(self):
+        report = deepcopy(CONTROLS['report'])
+        report['generator']['analysis_model_version'] = 'arm64-bounded-extract-class-v51'
+        validate_report(report)
+        for key in ('assumed_agreement_count', 'assumed_inconsistency_count', 'no_rule_count'):
+            validate_report(changed(report, ['summary', key], None))
+            with self.subTest(key), self.assertRaises(InputError):
+                validate_report(changed(report, ['summary', key], 0))
+
+    def test_a_section_without_bytes_leaves_its_functions_without_a_conclusion(self):
+        at = DATA.index(b'__eh_frame'.ljust(16, b'\0') + b'__TEXT')
+        data = DATA[:at + 64] + b'\1\0\0\0' + DATA[at + 68:]  # S_ZEROFILL
+        findings = {f['function']['name']: f for f in self.audit(data)['findings']}
+        self.assertEqual(findings.keys(), self.findings.keys())
+        for name, finding in findings.items():
+            if finding['mode'] == 'dwarf' and finding['verdict'] != self.findings[name]['verdict']:
+                self.assertEqual(finding['reason_codes'], ['no_record'], name)
+        self.assertIn('dwarf_evaluated', {f['coverage'] for f in self.findings.values()})
+        self.assertNotIn('dwarf_evaluated', {f['coverage'] for f in findings.values()})
+
+    def test_the_rule_that_describes_a_finding_was_read(self):
+        original = self.findings['_loop_with_calls']
+        start, checked = (int(text, 16) for text in (original['function']['address'], original['checked_pcs'][0]))
+
+        def split(encoding):
+            def parse(image, limits):
+                table = parse_compact_unwind(image, limits)
+                return replace(table, entries=tuple(part for e in table.entries for part in (
+                    (replace(e, end=checked, encoding=encoding), replace(e, start=checked)) if e.start == start else (e,))))
+            with patch('airs.engine.parse_compact_unwind', parse):
+                return next(f for f in self.audit()['findings'] if f['function']['name'] == '_loop_with_calls')
+        self.assertEqual(split(int(original['encoding'], 16))['verdict'], original['verdict'])
+        for encoding in (0x03000000, 0x04000021):
+            finding = split(encoding)
+            self.assertEqual((finding['verdict'], finding['checked_pcs']), ('unresolved', []), hex(encoding))
 
 
 if __name__ == '__main__':

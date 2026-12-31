@@ -137,10 +137,12 @@ public struct AuditReport: Codable, Sendable {
             throw ReportError.invalidContents("Unsupported or malformed image identity.")
         }
         let wholeFunction = AnalysisModels.wholeFunction[generator.analysisModelVersion]
-        if wholeFunction != nil {
-            guard summary.assumedAgreementCount == assumedCount(.agreement),
-                  summary.assumedInconsistencyCount == assumedCount(.inconsistency),
-                  summary.noRuleCount == findings.filter({ [["empty_unwind_rule"], ["missing_unwind_metadata"]].contains($0.reasonCodes) }).count else {
+        let withoutRule = findings.count { [["empty_unwind_rule"], ["missing_unwind_metadata"]].contains($0.reasonCodes) }
+        // Reports of other models need not have these counts, but no view may show wrong ones.
+        for (stated, counted) in [(summary.assumedAgreementCount, assumedCount(.agreement)),
+                                  (summary.assumedInconsistencyCount, assumedCount(.inconsistency)),
+                                  (summary.noRuleCount, withoutRule)] {
+            guard stated == counted || stated == nil && wholeFunction == nil else {
                 throw ReportError.invalidContents("The counts of assumptions and of functions without a rule do not match the findings.")
             }
         }
@@ -373,7 +375,7 @@ public struct ImageInfo: Codable, Sendable {
     }
 }
 
-public struct ReportSummary: Codable, Sendable {
+public struct ReportSummary: Codable, Equatable, Sendable {
     public let functionCount: Int
     public let agreementCount: Int
     public let inconsistencyCount: Int
@@ -384,6 +386,11 @@ public struct ReportSummary: Codable, Sendable {
     public let assumedAgreementCount: Int?
     public let assumedInconsistencyCount: Int?
     public let noRuleCount: Int?
+
+    /// Whether the counts that a model needs beyond the common ones are there.
+    public func isComplete(forModel model: String) -> Bool {
+        AnalysisModels.wholeFunction[model] == nil || ![assumedAgreementCount, assumedInconsistencyCount, noRuleCount].contains(nil)
+    }
 
     /// The verdicts in one line; what rests on an assumption is counted on its own.
     public var verdictLine: String {

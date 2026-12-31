@@ -137,8 +137,9 @@ models:
 - Evidence with the code `assumption` for each name, and `register_not_compared` for each
   register that was set aside.
 
-`src/airs/report.py` and `AuditReport.swift` check these when they read a report. Both are
-tested with the same file of wrong reports.
+`src/airs/report.py` and `AuditReport.swift` check the names and the counts when they read a
+report; they do not compare the evidence with them. Both are tested with the same file of
+wrong reports.
 
 ## Examples
 

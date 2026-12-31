@@ -19,10 +19,18 @@ v52 they hold with these changes:
 - **No rule.** A function that the metadata gives no rule stays unresolved and in the
   denominator. `no_rule_count` says how many there are.
 - **Callees.** Functions of the same image are followed too. Only code outside the image,
-  and code called through a pointer that was passed in or read from memory, is taken to keep the calling
-  convention without a name for it.
+  and code called through a pointer that was passed in or read from memory, is taken to
+  keep the calling convention without a name for it.
 - **Ranges.** A function under several metadata ranges is compared at each instruction
-  with the range that covers it.
+  with the range that covers it, also when the table has an issue such as repeated
+  entries. The rule of the range at its start, which the finding shows, must be readable
+  even if nothing is compared with it.
+- **Which functions.** The conditions here replace those of section 7. The image is
+  ordinary ARM64, the function starts are the image's own, and every instruction, branch
+  and call that is reached can be followed. At least one instruction is compared, and an
+  agreement has no unknown value there. A function need not have one shape, one rule or a
+  return: an agreement says nothing about what it gives back at its end. For an
+  inconsistency, it must give the register back at each return that it has.
 - **Rules read.** Compact frame rules with d8 to d15, frameless rules, and DWARF records
   as [UNWIND_REGISTER_RULES.md](UNWIND_REGISTER_RULES.md) lists them.
 - **Swift.** x20, x21 and x22 are set aside where Swift does not preserve them, and the

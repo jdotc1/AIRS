@@ -60,5 +60,11 @@ final class WholeFunctionReportTests: XCTestCase {
         let older = try decode(report)
         XCTAssertNil(older.summary.noRuleCount); XCTAssertNil(older.findings[0].assumptions)
         XCTAssertEqual(older.summary.verdictLine, "1 functions · 1 agreement · 0 inconsistency · 0 unresolved")
+        for key in ["assumed_agreement_count", "assumed_inconsistency_count", "no_rule_count"] {
+            var other = summary; other[key] = 0; report["summary"] = other
+            XCTAssertNoThrow(try decode(report), key)
+            other[key] = 1; report["summary"] = other
+            XCTAssertThrowsError(try decode(report), key)
+        }
     }
 }

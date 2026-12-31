@@ -240,8 +240,9 @@ def validate_report(report: object) -> dict:
     summary = _object(report.get("summary"), "summary")
     counts = Counter(f["verdict"] for f in findings)
     expected_counts = {"function_count": len(findings), "agreement_count": counts["agreement"], "inconsistency_count": counts["inconsistency"], "unresolved_count": counts["unresolved"], "metadata_entry_count": len(ranges), "checked_pc_count": sum(len(f["checked_pcs"]) for f in findings)}
-    if whole_function is not None:
-        expected_counts.update(assumption_counts(findings))
+    # Reports of other models need not have these counts, but no reader may meet wrong ones.
+    expected_counts.update((key, count) for key, count in assumption_counts(findings).items()
+                           if whole_function is not None or summary.get(key) is not None)
     for key, expected in expected_counts.items():
         if _integer(summary.get(key), f"summary.{key}") != expected:
             _bad(f"summary.{key} does not match report contents")
@@ -253,7 +254,7 @@ def validate_report(report: object) -> dict:
 
 def assumption_counts(findings: list) -> dict[str, int]:
     """How many conclusions rest on a named assumption, and how many functions have no unwind rule."""
-    assumed = Counter(f["verdict"] for f in findings if f["assumptions"])
+    assumed = Counter(f["verdict"] for f in findings if f.get("assumptions"))
     return {"assumed_agreement_count": assumed["agreement"], "assumed_inconsistency_count": assumed["inconsistency"],
             "no_rule_count": sum(f["reason_codes"] in (["empty_unwind_rule"], ["missing_unwind_metadata"]) for f in findings)}
 

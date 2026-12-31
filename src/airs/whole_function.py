@@ -7,7 +7,7 @@ from .arm64 import Value as Known
 from .audit import encoding_mode
 from .cfg import _with_refusal_instruction
 from .macho_stubs import attribute_import_stubs
-from .types import AuditResult, Evidence, FunctionRange, Limits, MachOImage, UnwindEntry, UnwindTable
+from .types import AuditResult, Evidence, FunctionRange, InputError, Limits, MachOImage, UnwindEntry, UnwindTable
 from .unwind_check import POINT_REACHED, SWIFT_ERROR, Check, Conclusion, ImageCheck, Mismatch
 from .unwind_flow import CALLEE_KEEPS, MARKED, RUN_TIME_SPACE, SLOTS_KEPT, Value
 from .unwind_rules import FrameTable, RuleRefusal
@@ -112,6 +112,8 @@ class WholeFunctionAudit:
                 frames = FrameTable(image.bytes_at(section.address, section.size), section.address)
             except RuleRefusal as refusal:
                 frames = refusal
+            except InputError as error:  # a zero-filled section has no bytes in the file
+                frames = RuleRefusal('no_record', str(error))
         self._checked = ImageCheck(image, table.entries, attribute_import_stubs(image), frames,
                                    limits.max_total_cfg_steps)
         if self._checked.exhausted:
