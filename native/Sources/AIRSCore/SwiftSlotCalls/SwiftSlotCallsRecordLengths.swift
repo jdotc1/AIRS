@@ -1,6 +1,6 @@
 /// Contract 5.2, condition 3: the length that the counts of a descriptor state, proven or not. It grows part by
 /// part, and a word that is needed next and is not mapped ends it. No count is looped over, and sums saturate.
-extension SCBuilding {
+extension SMImage {
     /// The first address after the record of this kind at `start`.
     func recordEnd(_ kind: UInt8, _ start: UInt64) -> UInt64 {
         switch kind {
@@ -11,11 +11,11 @@ extension SCBuilding {
     }
 
     private func read32(_ at: UInt64) -> UInt32? {
-        image.isMapped(at, 4) ? try? image.word(at) : nil
+        isMapped(at, 4) ? try? word(at) : nil
     }
 
     private func read16(_ at: UInt64) -> UInt16? {
-        image.isMapped(at, 2) ? try? image.half(at) : nil
+        isMapped(at, 2) ? try? half(at) : nil
     }
 
     private func protocolEnd(_ start: UInt64) -> UInt64 {
