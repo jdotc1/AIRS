@@ -138,8 +138,8 @@ tie one to a scene.
 ## 7. Declined and limits
 
 A body is declined as a whole, with `record`, `descriptor` when known and `reason`, and has no rows:
-`bodyType` (M reads no type or no conforming descriptor), `typeText` (a name longer than 4,096
-characters), `typeDepth` (more than 64 levels), `rowLimit` (more than 100,000 rows in the document),
+`bodyType` (M reads no type or no conforming descriptor), `typeText` (a name longer than 65,536
+characters), `typeDepth` (more than 64 levels), `rowLimit` (more than 1,000,000 rows in the document),
 `textLimit` (M §3.1).
 
 ## 8. Rows from code
@@ -230,7 +230,7 @@ address or box pointer; adding 0 copies any value); `ORR` of an immediate; `ORR`
 copy when one is the zero register, or of two constants); loads and stores of one register with an
 unsigned, unscaled, pre- or post-indexed offset, of 1, 2, 4, 8 or 16 bytes, general or SIMD; pairs
 with an offset, pre- or post-index (not `LDPSW`, not the no-allocate forms); loads and stores at a
-register offset; `FMOV` to a general register; `MOVI` and `MVNI` (only a zero from `MOVI` of the
+register offset; `FMOV` to a general register; every vector modified immediate, `ORR`, `BIC` and `FMOV` among them (only a zero from `MOVI` of the
 `cmode` 1110 is followed; any other leaves the register not known, and a store of it is a stored value
 that is not known); add, subtract and
 logical operations on registers, `AND` and `EOR` of an immediate, bit fields and selects (the result is

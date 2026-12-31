@@ -15,9 +15,9 @@ import swift_metadata_reference as M
 import swift_view_trees_code as C
 
 MODEL = 'swift-view-trees-v1'
-ROW_LIMIT = 100_000
+ROW_LIMIT = 1_000_000
 TYPE_DEPTH_LIMIT = 64
-TYPE_TEXT_LIMIT = 4096
+TYPE_TEXT_LIMIT = 65_536
 MODULES = ('SwiftUI', 'SwiftUICore')
 GENERIC_PARAMETER = re.compile(r'[A-Z][0-9]*')
 VIEW_METHOD = '<<opaque return type of $s7SwiftUI4ViewPAAE'

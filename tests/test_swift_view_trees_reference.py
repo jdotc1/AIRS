@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import sys
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -376,6 +377,12 @@ class ViewTreeReaderTests(unittest.TestCase):
     def test_no_action_or_closure_row_is_wrong(self):
         for name in NAMES:
             self.assertEqual(compare_code(name)["wrong"], [], name)
+
+    def test_the_limits_of_a_name_and_of_the_rows_decline_a_body(self):
+        data = (FIXTURES / "images" / "views-o.macho").read_bytes()
+        for constant, value, reason in (("TYPE_TEXT_LIMIT", 8, "typeText"), ("ROW_LIMIT", 3, "rowLimit")):
+            with self.subTest(constant), mock.patch.object(V, constant, value):
+                self.assertIn(reason, [one["reason"] for one in V.read_image(data)["declined"]])
 
     def test_a_row_under_a_wrong_root_is_wrong(self):
         document = V.read_image((FIXTURES / "images" / "shelf-o.macho").read_bytes())
