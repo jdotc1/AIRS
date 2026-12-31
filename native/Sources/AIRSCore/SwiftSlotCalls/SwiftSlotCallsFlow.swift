@@ -377,7 +377,6 @@ struct SCFlow {
         isAsync = asynchronous.contains(body.address(0))
         returnsAsync = isAsync || body.instructions.contains { !$0.isData && $0.word == 0xb244_03bd }
         exits = []
-        accesses = []
         blockWords = []
         for position in 0..<count where SCStack.isBlockWord(body, position, plain) {
             blockWords.insert(body.address(position))
@@ -511,8 +510,6 @@ struct SCFlow {
     /// as a whole.
     /// The words of the checks of the return address that are passed over, and the blocks as the backward
     /// searches see them, in the function at hand.
-    /// The accesses of the function at hand at addresses in its frame.
-    private(set) var accesses: [SCAccess] = []
     private var checks = Set<Int>()
     private var behind: [Bool] = []
 
@@ -1042,13 +1039,6 @@ struct SCFlow {
         let single = !effect.vector && effect.width == 8
         var stack: Int64?
         if case .stack(let value) = terms[base.term] { stack = value }
-        if records && !inCallee, let stack, let displacement = effect.offset {
-            // §5.4: what a save of x20 is judged by.
-            let count = Int(effect.registerCount)
-            accesses.append(SCAccess(address: address, load: !writes, vector: effect.vector, width: Int(effect.width),
-                                     size: Int(effect.size), registers: (0..<count).map { effect.register($0) },
-                                     offset: stack &+ Int64(displacement), framed: rn == 29 || rn == 31))
-        }
         var framed = stack != nil || rn == 29 || rn == 31
         if case .block = terms[base.term] { framed = true }
         // It stays when a later meet loses the address.

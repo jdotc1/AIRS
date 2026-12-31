@@ -11,19 +11,6 @@ enum SCExit {
     case unknown
 }
 
-/// A load or store of a function at an address in its frame that the flow knows.
-struct SCAccess {
-    let address: UInt64
-    let load: Bool
-    let vector: Bool
-    let width: Int
-    let size: Int
-    let registers: [Int]
-    let offset: Int64
-    /// Whether the base is `SP` or `x29`.
-    let framed: Bool
-}
-
 /// What a function gives back in x0 or x1.
 struct SCResult: Hashable {
     let function: UInt64
@@ -44,6 +31,14 @@ struct SCFed {
 }
 
 /// What the pair search asks about one function.
+/// The users of one write of x20, found once for all the sites that the write reaches.
+struct SCUsers {
+    /// Whether one of them is no call that a site can share the write with.
+    var other = false
+    /// The words of x0 and x20 of the calls among them that are not transparent.
+    var pairs = Set<SIMD2<Int32>>()
+}
+
 struct SCPairs {
     let body: SDBody
     let graph: SCGraph
@@ -162,6 +157,7 @@ extension SCBuilding {
         var calls: [UInt64: SCSite] = [:]
         for site in sites where !site.isJump || tails.contains(site.address) { calls[site.address] = site }
         var context: SCPairs?
+        var users: [Int: SCUsers] = [:]
         for position in sites.indices {
             let site = sites[position]
             guard calls[site.address] != nil, !site.x20Marked, plainButIA(site.target, flow),
@@ -174,15 +170,22 @@ extension SCBuilding {
                 }
                 context = SCPairs(body: body, graph: graph, before: before)
             }
-            guard try isSet(at, site, calls, context!, start, uses, &flow, program: program, stubs: stubs) else { continue }
+            guard try isSet(at, site, calls, context!, &users, start, uses, &flow, program: program, stubs: stubs)
+            else { continue }
             sites[position].pair = true
             sites[position].pairName = name
         }
     }
 
+    /// A load into x20 from the frame, at whatever address: it can give back what x20 held at the start.
+    private static func takesFromFrame(_ effect: ARM64Effect) -> Bool {
+        (effect.kind == .load || effect.kind == .update) && !effect.vector && effect.writes & (1 << 20) != 0
+            && (effect.rn == 29 || effect.rn == 31)
+    }
+
     /// Whether the word reads x20 by its operands. A call or jump does not count, and a refused word or a data
     /// word reads it.
-    private func readsContext(_ instruction: SDBody.Instruction) -> Bool {
+    private static func readsContext(_ instruction: SDBody.Instruction) -> Bool {
         guard !instruction.isData, let effect = instruction.effect else { return true }
         switch effect.kind {
         case .call, .callRegister, .branch, .branchRegister, .return, .trap: return false
@@ -190,14 +193,14 @@ extension SCBuilding {
         }
     }
 
-    private func writesContext(_ effect: ARM64Effect) -> Bool {
+    private static func writesContext(_ effect: ARM64Effect) -> Bool {
         effect.kind != .call && effect.kind != .callRegister && effect.writes & (1 << 20) != 0
     }
 
     /// Whether there is a write of x20 on every way to the site, and every user of each of those writes is a
     /// call of the same pair or a call that takes nothing in x20.
     private mutating func isSet(_ at: Int, _ site: SCSite, _ calls: [UInt64: SCSite], _ context: SCPairs,
-                                _ start: UInt64, _ uses: SCUses, _ flow: inout SCFlow, program: SDProgram,
+                                _ known: inout [Int: SCUsers], _ start: UInt64, _ uses: SCUses, _ flow: inout SCFlow, program: SDProgram,
                                 stubs: [UInt64: String]) throws -> Bool {
         let body = context.body, graph = context.graph
         var writes: [Int] = []
@@ -210,7 +213,7 @@ extension SCBuilding {
                 try resolver.work.add(1)
                 let instruction = body.instructions[position]
                 guard !instruction.isData, let effect = instruction.effect else { return false }
-                if writesContext(effect) {
+                if Self.writesContext(effect) {
                     writes.append(position)
                     found = true
                     break
@@ -226,50 +229,67 @@ extension SCBuilding {
             }
         }
         if writes.isEmpty { return false }
+        let pair = SIMD2(site.target.term, site.x20)
         for write in Set(writes) {
-            var entered = [Bool](repeating: false, count: graph.starts.count)
-            var paths = [(block: graph.block(at: write), from: write + 1)]
-            while let (block, from) = paths.popLast() {
-                var ended = false
-                var position = from
-                while position < graph.end(of: block) {
-                    try resolver.work.add(1)
-                    let instruction = body.instructions[position]
-                    guard !instruction.isData, let effect = instruction.effect else { return false }
-                    let address = body.address(position)
-                    let outside = effect.target.map { $0 == body.address(0) || body.index(of: $0) == nil } ?? true
-                    let user = switch effect.kind {
-                    case .call, .callRegister, .return: true
-                    case .branchRegister: tableJumps[address] == nil && !flow.openSwitches.contains(address)
-                    case .branch, .branchIf: outside || readsContext(instruction)
-                    default: readsContext(instruction)
-                    }
-                    if user {
-                        var allowed = false
-                        if let call = calls[address] {
-                            allowed = instruction.word >> 5 & 31 != 20 && call.target.term == site.target.term
-                                && call.x20 == site.x20
-                            // A call of an imported C function through its pointer, or of a value witness, which
-                            // has the C convention.
-                            if !allowed && effect.kind == .callRegister {
-                                allowed = try takesNothing(call, start, uses, &flow)
-                            }
-                        } else if effect.kind == .call, let target = effect.target {
-                            allowed = takesNothing(target, stubs)
-                        }
-                        if !allowed { return false }
-                    }
-                    if writesContext(effect) { ended = true; break }
-                    position += 1
-                }
-                if ended { continue }
-                for to in graph.successors[block] where !entered[to] {
-                    entered[to] = true
-                    paths.append((to, graph.starts[to]))
-                }
+            if known[write] == nil {
+                known[write] = try users(of: write, calls, context, start, uses, &flow, stubs: stubs)
             }
+            let found = known[write]!
+            if found.other || found.pairs.contains(where: { $0 != pair }) { return false }
         }
         return true
+    }
+
+    private mutating func users(of write: Int, _ calls: [UInt64: SCSite], _ context: SCPairs, _ start: UInt64,
+                                _ uses: SCUses, _ flow: inout SCFlow, stubs: [UInt64: String]) throws -> SCUsers {
+        let body = context.body, graph = context.graph
+        var found = SCUsers()
+        var entered = [Bool](repeating: false, count: graph.starts.count)
+        var paths = [(block: graph.block(at: write), from: write + 1)]
+        while let (block, from) = paths.popLast() {
+            var ended = false
+            var position = from
+            while position < graph.end(of: block) {
+                try resolver.work.add(1)
+                let instruction = body.instructions[position]
+                guard !instruction.isData, let effect = instruction.effect else {
+                    found.other = true
+                    return found
+                }
+                let address = body.address(position)
+                let outside = effect.target.map { $0 == body.address(0) || body.index(of: $0) == nil } ?? true
+                let user = switch effect.kind {
+                case .call, .callRegister, .return: true
+                case .branchRegister: tableJumps[address] == nil && !flow.openSwitches.contains(address)
+                case .branch, .branchIf: outside || Self.readsContext(instruction)
+                default: Self.readsContext(instruction)
+                }
+                if user {
+                    if let call = calls[address] {
+                        // A call of an imported C function through its pointer, or of a value witness, which
+                        // has the C convention, takes nothing. Another has to be a call of the pair.
+                        if try !(effect.kind == .callRegister && takesNothing(call, start, uses, &flow)) {
+                            if instruction.word >> 5 & 31 == 20 {
+                                found.other = true
+                                return found
+                            }
+                            found.pairs.insert(SIMD2(call.target.term, call.x20))
+                        }
+                    } else if !(effect.kind == .call && effect.target.map({ takesNothing($0, stubs) }) == true) {
+                        found.other = true
+                        return found
+                    }
+                }
+                if Self.writesContext(effect) { ended = true; break }
+                position += 1
+            }
+            if ended { continue }
+            for to in graph.successors[block] where !entered[to] {
+                entered[to] = true
+                paths.append((to, graph.starts[to]))
+            }
+        }
+        return found
     }
 
     /// The C functions that take nothing in x20. The list is closed: `swift_willThrow` takes x20, and so does a
@@ -309,7 +329,7 @@ extension SCBuilding {
 
     /// A word that reads x20 other than to store it in the frame.
     private func isContextUse(_ instruction: SDBody.Instruction, _ effect: ARM64Effect) -> Bool {
-        guard readsContext(instruction) else { return false }
+        guard Self.readsContext(instruction) else { return false }
         let word = instruction.word
         guard effect.kind == .store, !effect.vector, let base = effect.rn, base == 29 || base == 31,
               (0..<Int(effect.registerCount)).contains(where: { effect.register($0) == 20 }) else { return true }
@@ -317,33 +337,38 @@ extension SCBuilding {
         return word & 0x3b20_0c00 == 0x3820_0800 && word >> 16 & 31 == 20
     }
 
-    /// §5.4, takes a context: whether some way from the start of the function at `index` reaches a context use.
-    mutating func usesContext(_ index: Int, _ followed: Set<UInt64>,
-                              _ read: (Int) -> (body: SDBody, graph: SCGraph, sites: [SCSite]), _ program: SDProgram,
-                              _ flow: SCFlow, stubs: [UInt64: String]) throws -> Bool {
-        var seen: [Int: Set<Int>] = [index: [0]]
-        var waiting = [(function: index, block: 0)]
-        while let (function, block) = waiting.popLast() {
-            let (body, graph, sites) = read(function)
-            if body.instructions.isEmpty { continue }
+    /// §5.4, takes a context, as far as the function at `index` says it itself: whether some way from its start
+    /// reaches a context use in it, and else the functions whose starts its ways go on to by a `B`. Each function
+    /// is walked once.
+    mutating func contextWays(_ index: Int, _ followed: Set<UInt64>, _ body: SDBody, _ graph: SCGraph,
+                              _ sites: [SCSite], _ program: SDProgram, _ flow: SCFlow,
+                              stubs: [UInt64: String]) throws -> (use: Bool, goes: [Int]) {
+        if body.instructions.isEmpty { return (false, []) }
+        var targets: [UInt64: Int32] = [:]
+        for site in sites { targets[site.address] = site.target.term }
+        /// Whether a way goes on behind a call of the C function.
+        func returns(_ symbol: String) -> Bool {
+            Self.takingNothing.contains(symbol) && symbol != "__stack_chk_fail"
+        }
+        var goes: [Int] = []
+        var seen = [Bool](repeating: false, count: graph.starts.count)
+        var waiting = [0]
+        seen[0] = true
+        while let block = waiting.popLast() {
             var ended = false
             for position in graph.starts[block]..<graph.end(of: block) {
                 try resolver.work.add(1)
                 let instruction = body.instructions[position]
                 guard !instruction.isData, let effect = instruction.effect else { ended = true; break }
-                if isContextUse(instruction, effect) { return true }
+                if isContextUse(instruction, effect) { return (true, []) }
                 let address = body.address(position)
                 switch effect.kind {
                 case .call:
-                    if let target = effect.target, let symbol = stubs[target], Self.takingNothing.contains(symbol) {
-                        break
-                    }
+                    if let target = effect.target, let symbol = stubs[target], returns(symbol) { break }
                     ended = true
                 case .callRegister:
-                    if let site = sites.first(where: { $0.address == address }),
-                       case .imported(let symbol) = flow.terms[site.target.term], Self.takingNothing.contains(symbol) {
-                        break
-                    }
+                    if let target = targets[address], case .imported(let symbol) = flow.terms[target],
+                       returns(symbol) { break }
                     ended = true
                 case .return, .trap:
                     ended = true
@@ -353,71 +378,31 @@ extension SCBuilding {
                     // A `B` to the start of another function goes on there; its own start is seen already.
                     if let target = effect.target, body.index(of: target) == nil {
                         ended = true
-                        if followed.contains(target), let other = program.function(at: target),
-                           seen[other, default: []].insert(0).inserted {
-                            waiting.append((other, 0))
+                        if followed.contains(target), let other = program.function(at: target), other != index {
+                            goes.append(other)
                         }
                     }
                 default:
                     break
                 }
-                if ended || writesContext(effect) { ended = true; break }
+                if ended || Self.writesContext(effect) { ended = true; break }
             }
             if ended { continue }
-            for to in graph.successors[block] where seen[function, default: []].insert(to).inserted {
-                waiting.append((function, to))
+            for to in graph.successors[block] where !seen[to] {
+                seen[to] = true
+                waiting.append(to)
             }
         }
-        return false
-    }
-
-    /// The positions of the saves of x20 in the function, and their slots.
-    private func saves(_ body: SDBody, _ graph: SCGraph, _ accesses: [SCAccess]) -> (words: Set<Int>, slots: Set<Int64>) {
-        var found = Set<Int>()
-        var slots = Set<Int64>()
-        let first = graph.end(of: 0)
-        for access in accesses where !access.load && !access.vector && access.width == 8 && access.framed {
-            guard access.registers.count(where: { $0 == 20 }) == 1,
-                  let index = access.registers.firstIndex(of: 20), let at = graph.position(of: access.address),
-                  at < first, !(0..<at).contains(where: {
-                      let kind = body.instructions[$0].effect?.kind
-                      return kind == .call || kind == .callRegister
-                  }) else { continue }
-            let slot = access.offset &+ Int64(index * 8)
-            var back = false, other = false
-            for load in accesses where load.load && load.offset < slot &+ 8 && slot < load.offset &+ Int64(load.size) {
-                for (number, register) in load.registers.enumerated() {
-                    let from = load.offset &+ Int64(number * load.width)
-                    guard from < slot &+ 8 && slot < from &+ Int64(load.width) else { continue }
-                    if !load.vector && load.width == 8 && register == 20 && from == slot { back = true }
-                    else { other = true }
-                }
-            }
-            if back && !other { found.insert(at); slots.insert(slot) }
-        }
-        return (found, slots)
-    }
-
-    /// A load of 8 bytes into x20 from the slot of a save, or from the frame at an address that the flow does
-    /// not know: behind it x20 holds what it held at the start.
-    private func isReload(_ effect: ARM64Effect, _ access: SCAccess?, _ slots: Set<Int64>) -> Bool {
-        guard effect.kind == .load, !effect.vector, effect.width == 8,
-              let index = (0..<Int(effect.registerCount)).first(where: { effect.register($0) == 20 })
-        else { return false }
-        guard let access else { return effect.rn == 29 || effect.rn == 31 }
-        return slots.contains(access.offset &+ Int64(index * 8))
+        return (false, goes)
     }
 
     /// Whether a way from the start of the function reaches a context read of its own, and the functions that
     /// have to take no context for the others.
     mutating func contextNeeds(_ body: SDBody, _ start: UInt64, _ sites: [SCSite], _ uses: SCUses,
-                               _ accesses: [SCAccess], entered: Bool, _ flow: inout SCFlow,
+                               entered: Bool, _ flow: inout SCFlow,
                                stubs: [UInt64: String]) throws -> (read: Bool, calls: [UInt64]) {
         let graph = uses.graph
         if body.instructions.isEmpty { return (true, []) }
-        let saved = saves(body, graph, accesses)
-        var framed: [UInt64: SCAccess] = [:]
-        for access in accesses where access.load { framed[access.address] = access }
         var calls: [UInt64] = []
         /// Notes a `BL` or a branch that leaves; false when it is a context read.
         func leads(_ target: UInt64?) -> Bool {
@@ -427,52 +412,39 @@ extension SCBuilding {
             calls.append(target)
             return true
         }
-        // On a way x20 is given, as at the start, or replaced; a block is followed once in each state.
-        var seen = [[Bool]](repeating: [Bool](repeating: false, count: graph.starts.count), count: 2)
-        var waiting = [(block: 0, replaced: false)]
-        seen[0][0] = true
-        while var (block, replaced) = waiting.popLast() {
+        // Plain reachability: a way goes on behind every write of x20.
+        var seen = [Bool](repeating: false, count: graph.starts.count)
+        var waiting = [0]
+        seen[0] = true
+        while let block = waiting.popLast() {
             var ended = false
             for position in graph.starts[block]..<graph.end(of: block) {
                 try resolver.work.add(1)
                 let instruction = body.instructions[position]
                 guard !instruction.isData, let effect = instruction.effect else { return (true, []) }
                 let address = body.address(position)
-                if !replaced && readsContext(instruction) && !saved.words.contains(position) { return (true, []) }
+                if Self.readsContext(instruction) || Self.takesFromFrame(effect) { return (true, []) }
                 switch effect.kind {
                 case .call:
-                    if !replaced && !leads(effect.target) { return (true, []) }
+                    if !leads(effect.target) { return (true, []) }
                 case .callRegister:
-                    if replaced { break }
                     guard let site = sites.first(where: { $0.address == address }) else { return (true, []) }
                     if case .imported(let symbol) = flow.terms[site.target.term], Self.takingNothing.contains(symbol) {
                         break
                     }
                     guard !entered, try takesNothing(site, start, uses, &flow) else { return (true, []) }
                 case .branch, .branchIf:
-                    // With x20 replaced a way ends where it leaves.
-                    if replaced { break }
                     if let target = effect.target, target != body.address(0), body.index(of: target) == nil,
                        !leads(target) { return (true, []) }
                     if effect.target == nil { return (true, []) }
                 case .branchRegister:
-                    if flow.openSwitches.contains(address) || !replaced && tableJumps[address] == nil {
-                        return (true, [])
-                    }
+                    if flow.openSwitches.contains(address) || tableJumps[address] == nil { return (true, []) }
                 default:
                     break
                 }
                 if effect.kind == .return || effect.kind == .trap {
                     ended = true
                     break
-                }
-                if writesContext(effect) {
-                    replaced = !isReload(effect, framed[address], saved.slots)
-                    // Without a save nothing gives x20 back.
-                    if replaced && saved.words.isEmpty {
-                        ended = true
-                        break
-                    }
                 }
             }
             if ended { continue }
@@ -481,10 +453,9 @@ extension SCBuilding {
                ![.return, .branch, .branchRegister, .trap, .call].contains(last) {
                 return (true, [])
             }
-            let state = replaced ? 1 : 0
-            for to in graph.successors[block] where !seen[state][to] {
-                seen[state][to] = true
-                waiting.append((to, replaced))
+            for to in graph.successors[block] where !seen[to] {
+                seen[to] = true
+                waiting.append(to)
             }
         }
         return (false, calls)
@@ -523,7 +494,8 @@ extension SCBuilding {
             } else if found?.contains(where: contextTaking.contains) == true,
                       !["blraaz", "blrabz", "braaz", "brabz"].contains(site.form) {
                 call.call = "swift"; call.context = "x20"; call.contextBy = "targets"
-                if siblings(v, site.x20, flow) == nil { call.contextFrom = source(site.x20, flow) }
+                // A word with a mark is no sibling.
+                if site.x20Marked || siblings(v, site.x20, flow) == nil { call.contextFrom = source(site.x20, flow) }
             } else {
                 call.call = "unstated"
             }
@@ -605,7 +577,10 @@ enum SCOperands {
                 if word >> 22 & 3 == 2 { return opcode == 7 && first }
                 return mode == 0 && (opcode == 2 || opcode == 3 || opcode == 7) && first
             }
-            return (word & 0xbfe0_fc00 == 0x0e00_0c00 || word & 0xffe0_fc00 == 0x4e00_1c00) && first  // DUP, INS
+            // DUP and INS of an allocated lane: a lane of eight bytes fills two.
+            let lane = rm & 15
+            if word & 0xbfe0_fc00 == 0x0e00_0c00 { return lane != 0 && (lane != 8 || word >> 30 & 1 != 0) && first }
+            return word & 0xffe0_fc00 == 0x4e00_1c00 && lane != 0 && first
         case 10, 11:  // branches and system
             if word & 0x7c00_0000 == 0x3400_0000 { return own }  // CBZ, CBNZ, TBZ, TBNZ
             return word >> 20 == 0xd51 && own  // MSR
