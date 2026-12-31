@@ -443,3 +443,26 @@ def build(G):
            "context", [adrp(16, "slot.retain"), G["ldr_lo"](16, 16, "slot.retain"),
                        site(blr(16), "blr", other_entry()), cbz(0, "jump"), mov(0, 20), RET,
                        At("jump", site(br(3), "br", other_entry()))])
+
+    # ------------------------------------------------------------------ x20 given and replaced
+
+    # The reader is called with the new value of x20, which reads nothing of the caller's.
+    renewed = [str_(20, SP), mov(20, 5), bl("other")]
+    of_other("v7-replaced-reload-and-branch-to-a-reader", "behind the reload x20 is given again: not none",
+             "unstated", [*renewed, ldr(20, SP, 0), b("other")], READ)
+    of_other("v7-replaced-reload-and-return", "a use of the new value is no read of the given one", "none",
+             [*renewed, ldr(20, SP, 0), RET], READ)
+    made("v7-replaced-reload-and-branch-to-no-reader", "a B to a function without a context keeps none",
+         maker=returning("reads"), reads=[*renewed, ldr(20, SP, 0), b("quiet")], other=READ,
+         probe=called(members("none", ("reads",)), *RECEIVER))
+    of_other("v7-replaced-without-a-save-before-a-reader", "nothing gives x20 back: the way ends at the write",
+             "none", [mov(20, 5), b("other")], READ)
+    of_other("v7-reload-in-one-of-two-branches", "one way brings the given x20 to the common B: not none",
+             "unstated", [str_(20, SP), mov(20, 5), cbz(0, "join"), ldr(20, SP, 0), At("join", b("other"))], READ)
+    # A switch over all cases, with no check in front of its table: an open switch is a read, given or not.
+    opened = [str_(20, SP), mov(20, 5), adr(9, "anchor"), adrp(8, "jt"), lo(8, 8, "jt"), 0xB8A07800 | 8 << 5 | 10,
+              G["add"](10, 9, 10), site(br(10), "br", unknown("tableExtent")), At("anchor", ldr(20, SP, 0)),
+              At("c1", NOP)]
+    made("v7-open-switch-behind-a-write-of-x20", "the cases are not all known: not none", maker=returning("reads"),
+         reads=Full(opened + [NOP] * (SIZES["reads"] - len(opened) - 1) + [RET]),
+         probe=called(members("unstated", ("reads",)), *RECEIVER))

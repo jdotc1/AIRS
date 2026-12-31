@@ -364,5 +364,6 @@ What the compiler did not produce:
 
 `sources/Restored.swift`, images `restored-{o,arm64e}`, truth as for the passing images. Two closures save the
 context register, call a method of an object that they captured, and give the register back; the call of them
-follows. A function calls a method of a class and then a C function pointer twice, with that object still in the
+follows. `Journal.post` puts another object in the register for a call, gives the register back and jumps to a
+method that reads it. A function calls a method of a class and then a C function pointer twice, with that object still in the
 register: those two calls are `unstated`.

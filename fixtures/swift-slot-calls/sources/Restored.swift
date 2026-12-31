@@ -17,6 +17,19 @@ final class Ledger {
     }
 }
 
+// Another object takes the register for its method, then the register is given back and the own method is
+// reached by a jump.
+final class Journal {
+    let ledger: Ledger
+    var marks = 0
+    init(_ ledger: Ledger) { self.ledger = ledger }
+    @inline(never) @_optimize(none) final func mark(_ k: Int) { marks &+= k }
+    @inline(never) final func post(_ k: Int) {
+        ledger.record(tripled(k))
+        mark(k)
+    }
+}
+
 // The closure's context is in the register on entry; the object that it captured takes its place for `record`.
 @inline(never) func recorder(_ ledger: Ledger) -> (Int) -> Void {
     { k in
@@ -38,6 +51,9 @@ final class Ledger {
 // A method call that restores the register, and then C function pointers, which take no context.
 @inline(never) func report(_ done: @convention(c) (Int) -> Void, _ ledger: Ledger) {
     ledger.enter(5)
+    let journal = Journal(ledger)
+    journal.post(4)
+    tally &+= journal.marks
     done(6)
     done(7)
     tally &+= 1
