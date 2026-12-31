@@ -273,7 +273,6 @@ struct SCBuilding {
             var entered = false
             var spared: [UInt64] = []
             var exits: [SCExit] = []
-            var accesses: [SCAccess] = []
             /// Whether the function can give no function value: it has a `BR` form or can run past its end.
             var opaque = false
         }
@@ -285,7 +284,6 @@ struct SCBuilding {
             result.calls = flow.calls
             result.spared = flow.witnessSpared
             result.exits = flow.exits
-            result.accesses = flow.accesses
             result.opaque = result.sites.contains { $0.isJump }
                 || !(program.body(index).instructions.last.map {
                     !$0.isData && [.return, .branch, .trap].contains($0.effect?.kind)
@@ -383,18 +381,25 @@ struct SCBuilding {
             errors.formUnion(list.compactMap(\.function.function))
         }
         let followed = functionAddresses.subtracting(errors)
+        /// For each function, those whose ways go on to it by a `B`.
+        var comes: [Int: [Int]] = [:]
+        var takes: [Int] = []
         for index in program.starts.indices where followed.contains(program.starts[index]) {
-            if try usesContext(index, followed, { (program.body($0), reads[$0].uses.graph, reads[$0].sites) },
-                               program, flow, stubs: reader.stubSymbols) {
-                contextTaking.insert(program.starts[index])
-            }
+            let ways = try contextWays(index, followed, program.body(index), reads[index].uses.graph,
+                                       reads[index].sites, program, flow, stubs: reader.stubSymbols)
+            if ways.use { takes.append(index) }
+            for other in ways.goes { comes[other, default: []].append(index) }
+        }
+        while let index = takes.popLast() {
+            guard contextTaking.insert(program.starts[index]).inserted else { continue }
+            takes += comes[index] ?? []
         }
         // §5.4: which functions take no context. A function that leads to one that takes one takes one itself.
         var direct = Set<UInt64>(), callers: [UInt64: [UInt64]] = [:]
         for index in program.starts.indices {
             let start = program.starts[index]
             let needs = try contextNeeds(program.body(index), start, reads[index].sites, reads[index].uses,
-                                         reads[index].accesses, entered: entered.contains(index), &flow,
+                                         entered: entered.contains(index), &flow,
                                          stubs: reader.stubSymbols)
             if needs.read { direct.insert(start) }
             for target in needs.calls { callers[target, default: []].append(start) }
