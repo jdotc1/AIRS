@@ -636,3 +636,20 @@ case("stub-literal-behind-it", "3.2 the distance of the literal is signed",
      {"bind": Bd.symbol(GET) + Bd.type() + Bd.segment(*where("slot.back")) + Bd.do() + DONE},
      [word(OFFSET["stub.get"] + 4, "I", literal_load(AT["slot.back"], AT["stub.get"] + 4))])
 case("stub-without-the-nop", "3.2 any other entry", edits=[word(OFFSET["stub.back"], "I", H.RET)], back=False)
+
+
+def slot_of_get(symbol):
+    """The opcodes of one fixup of a bind stream at the slot of the first stub."""
+    return Bd.symbol(symbol) + Bd.type() + Bd.segment(*where("slot.get")) + Bd.do()
+
+
+OTHER = "_" + SYMBOLS[0]
+BACK = Bd.symbol(GET) + Bd.type() + Bd.segment(*where("slot.back")) + Bd.do()
+case("stub-slot-bound-lazily", "3.2, M 4.2 a linker rebases a lazy pointer to a helper and binds it lazily",
+     {"bind": BACK + DONE, "rebase": rebase(*ALL_P, *ALL_Q, "slot.get"), "lazy": slot_of_get(GET) + DONE})
+case("stub-slot-bound-lazily-to-another", "3.2, M 4.2 the lazy bind holds over the bind",
+     {"bind": BACK + slot_of_get(GET) + DONE, "lazy": slot_of_get(OTHER) + DONE}, get=False)
+case("stub-slot-bound-weakly", "3.2, M 4.2 the weak bind holds over the lazy bind",
+     {"bind": BACK + DONE, "lazy": slot_of_get(OTHER) + DONE, "weak": slot_of_get(GET) + DONE})
+case("stub-slot-bound-weakly-to-another", "3.2, M 4.2 the weak bind holds over the bind",
+     {"bind": BACK + slot_of_get(GET) + DONE, "weak": slot_of_get(OTHER) + DONE}, get=False)
