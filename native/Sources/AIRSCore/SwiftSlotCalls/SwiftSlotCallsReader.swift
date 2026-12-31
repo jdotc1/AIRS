@@ -874,7 +874,13 @@ struct SCBuilding {
                 open.append(f)
             }
         }
-        for f in try worded(Set(open), program, end, data) { notInternal[f] = 3 }
+        // Condition 3 also counts a word from the last address that the image states before it.
+        var relative = Set(stated.map(\.address))
+        if let exports { relative.formUnion(exports.keys) }
+        relative.formUnion(try symbolValues())
+        try resolver.work.add(values: relative.count)
+        let tableStarts = relative.sorted()
+        for f in try worded(Set(open), program, end, data, named: tableStarts) { notInternal[f] = 3 }
         if !entriesReadable { for f in open where notInternal[f] == nil { notInternal[f] = 4 } }
 
         guard let exports, entriesReadable else { return }
@@ -899,7 +905,7 @@ struct SCBuilding {
                   exports[f] == nil, !entries.contains(f), let found = targeted[f], !found.outside else { continue }
             candidates[f] = found.within
         }
-        for f in try worded(Set(candidates.keys), program, end, data) { candidates[f] = nil }
+        for f in try worded(Set(candidates.keys), program, end, data, named: tableStarts) { candidates[f] = nil }
         callers = candidates
 
         // §5.3, box destroyers: named by box records, and entered from nowhere that the image shows.
@@ -929,15 +935,37 @@ struct SCBuilding {
         }
     }
 
-    /// The addresses of the entries that the `LC_MAIN`s state; nil with an `LC_UNIXTHREAD` or an
-    /// `LC_ROUTINES_64`.
+    /// The values of the symbols of `LC_SYMTAB` that are in a section.
+    private mutating func symbolValues() throws -> [UInt64] {
+        var offset = 32
+        var values: [UInt64] = []
+        for _ in 0..<Int(image.u32(file: 16)) {
+            let command = image.u32(file: offset), size = Int(image.u32(file: offset + 4))
+            if command == 0x2, size >= 24 {
+                let table = Int(image.u32(file: offset + 8)), count = Int(image.u32(file: offset + 12))
+                if table <= image.bytes.count, count <= (image.bytes.count - table) / 16 {
+                    try resolver.work.add(count)
+                    for index in 0..<count {
+                        let at = table + 16 * index
+                        let type = image.bytes[at + 4]
+                        if type & 0xe0 == 0 && type & 0x0e == 0x0e { values.append(image.u64(file: at + 8)) }
+                    }
+                }
+            }
+            offset += size
+        }
+        return values
+    }
+
+    /// The addresses of the entries that the `LC_MAIN`s state; nil with an `LC_UNIXTHREAD`, an
+    /// `LC_ROUTINES_64` or a table of function variants, which names entries that no export says.
     private func entryPoints() -> Set<UInt64>? {
         var offset = 32
         var entries = Set<UInt64>()
         for _ in 0..<Int(image.u32(file: 16)) {
             let command = image.u32(file: offset), size = Int(image.u32(file: offset + 4))
             // LC_UNIXTHREAD and LC_ROUTINES_64 name code that is run without a branch.
-            if command == 0x5 || command == 0x1a { return nil }
+            if command == 0x5 || command == 0x1a || command == 0x37 || command == 0x38 { return nil }
             if command == 0x8000_0028, size >= 16 { entries.insert(image.imageBase &+ image.u64(file: offset + 8)) }
             offset += size
         }
@@ -945,13 +973,15 @@ struct SCBuilding {
     }
 
     /// The functions that a signed 32-bit word outside the code words leads to, from its own address or from
-    /// `imageBase`. A word that holds a byte of one of `slots`, or stands at one of `left`, is not asked.
+    /// `imageBase`, and from the last of `named`, ascending, that stands at or before the word in its section.
+    /// A word that holds a byte of one of `slots`, or stands at one of `left`, is not asked.
     mutating func worded(_ candidates: Set<UInt64>, _ program: SDProgram, _ end: UInt64,
                          _ data: [(start: UInt64, end: UInt64)],
-                         but slots: [UInt64] = [], except left: Set<UInt64> = []) throws -> Set<UInt64> {
+                         but slots: [UInt64] = [], except left: Set<UInt64> = [],
+                         named: [UInt64] = []) throws -> Set<UInt64> {
         var found = Set<UInt64>()
         if candidates.isEmpty { return found }
-        try signedWords(data, but: slots) { at, target in
+        try signedWords(data, but: slots, named: named) { at, target in
             if candidates.contains(target) && !left.contains(at) { found.insert(target) }
         }
         return found
@@ -959,7 +989,7 @@ struct SCBuilding {
 
     /// Every signed 32-bit word outside the code words, but those that hold a byte of one of `slots`, with what
     /// it leads to from its own address and from `imageBase`.
-    mutating func signedWords(_ data: [(start: UInt64, end: UInt64)], but slots: [UInt64],
+    mutating func signedWords(_ data: [(start: UInt64, end: UInt64)], but slots: [UInt64], named: [UInt64] = [],
                               _ found: (_ at: UInt64, _ target: UInt64) -> Void) throws {
         /// Whether the four bytes hold a byte of a pointer slot.
         func isPointer(_ address: UInt64) -> Bool {
@@ -980,7 +1010,7 @@ struct SCBuilding {
             guard section.size >= 4, let region = image.region(section.address) else { continue }
             let length = Int(min(section.size, UInt64(region.available)))
             if length < 4 { continue }
-            try resolver.work.add(length)
+            try resolver.work.add(named.isEmpty ? length : 2 * length)
             let first = everywhere ? 0 : Int((4 - section.address % 4) % 4)
             for position in stride(from: first, through: length - 4, by: everywhere ? 1 : 4) {
                 let value = UInt64(bitPattern: Int64(Int32(bitPattern: image.u32(file: region.offset + position))))
@@ -988,6 +1018,12 @@ struct SCBuilding {
                 for target in [at &+ value, image.imageBase &+ value] where !isPointer(at) {
                     found(at, target)
                 }
+                var low = 0, high = named.count
+                while low < high {
+                    let middle = (low + high) / 2
+                    if named[middle] <= at { low = middle + 1 } else { high = middle }
+                }
+                if low > 0, named[low - 1] >= section.address, !isPointer(at) { found(at, named[low - 1] &+ value) }
             }
         }
     }
