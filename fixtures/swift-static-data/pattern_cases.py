@@ -486,6 +486,19 @@ case("root-type-without-the-tag", "5.4 a tagged name", [aim("kpClass", "rootType
 case("value-type-null", "5.4 a tagged name", [at_field("kpClass", "valueType", 0)], lose("kpClass"))
 case("objc-string-outside-the-image", "5.4 a C string", [at_field("kpIdentity", "objcKeyPath", 0x7FFFFF00)],
      lose("kpIdentity"))
+
+
+def string_in_code(model):
+    model["proven"]["kpIdentity"]["references"] = [
+        H.reference(offset, "objcKeyPath", "allocator.empty", address=hex(AT["allocator.empty"]), targetKind="code")
+        if keys["role"] == "objcKeyPath" else (offset, keys, target)
+        for offset, keys, target in model["proven"]["kpIdentity"]["references"]]
+
+
+AT["allocator.empty"] = AT["allocator"] + 4 * (len(H.ENTER) + 2)
+case("objc-string-in-the-code", "6.2 targetKind of a code address",
+     [H.put("allocator", H.add(0, 0, 0), 4 * (len(H.ENTER) + 2)), aim("kpIdentity", "objcKeyPath", "allocator.empty")],
+     string_in_code)
 case("size-not-a-multiple-of-four", "5.4 header", [at_field("kpClass", "header", size_of("kpClass") + 2)],
      lose("kpClass"))
 case("header-bit-24", "5.4 only bit 31 may be set", [at_field("kpClass", "header", size_of("kpClass") | 1 << 24)],

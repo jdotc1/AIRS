@@ -46,7 +46,8 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
 A **data place** is a section of the segment `__TEXT` named `__const`, `__constg_swiftt`,
 `__swift5_typeref` or `__swift5_capture`, or a section named `__const`, `__data`, `__bss` or `__common`
 of any other segment. Every section that fits is one, in load-command order, except one that has no
-bytes, whose range is not inside its segment's memory range, or that overlaps an earlier data place.
+bytes, whose range is not inside its segment's memory range or ends at 2^64, or that overlaps an
+earlier data place.
 
 The **code** is the first section `__text` of `__TEXT`. A **code address** is a multiple of 4 inside
 it. The **names** are the first section `__swift5_typeref` of `__TEXT` and the **captures** the first
@@ -87,8 +88,9 @@ the size of the entry, 12 or 16, and its words are those of one of these:
 - 12: `ADRP Xa`; `LDR X16, [Xa, #i]`; `BR X16`
 - 16: `ADRP Xa`; `ADD Xa, Xa, #i`; `LDR X16, [Xa]`; `BRAA X16, Xa`
 
-The stub leads to the symbol in the pointer slot that they name (M §4.1). Any other entry, and a slot
-that does not resolve to a symbol, leads to nothing.
+The stub leads to the symbol in the pointer slot that they name (M §4.1). Any other entry, one that is
+not wholly mapped by the segment that maps the first byte of the section, and a slot that does not
+resolve to a symbol, lead to nothing.
 
 ## 4. Address flow
 
@@ -165,7 +167,7 @@ A call that the flow goes through is still a call of that function, and so is ea
 its own address (§4.5).
 
 A call of a stub that leads to one of these symbols then leaves `type(r)` in `x0`, when the registers
-hold `name(r)` and `length(r)`:
+hold `name(r)` and `length(r)`, also when a function starts at the stub:
 
 | Symbol | Name in | Length in |
 | --- | --- | --- |
@@ -415,7 +417,7 @@ refer to it.
 | Reason | When |
 | --- | --- |
 | `overlap` | a record that starts at this address was recognized and dropped by §5.7 |
-| `cellNotZero` | a lookup has it as the cell, but it is not eight zero bytes at a multiple of 8 outside `__TEXT` |
+| `cellNotZero` | a lookup has it as the cell, but it is not eight zero bytes at a multiple of 8 in one data place outside `__TEXT` |
 | `lookupsDisagree` | its lookups have different references |
 | `lookupReference` | its lookups have one reference that is not a proven `typeNameReference` |
 | `notRecognized` | any other |

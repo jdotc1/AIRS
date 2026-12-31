@@ -105,6 +105,8 @@ def classify(word: int, address: int):
         if effect.rn is None and kind == 'load':  # literal
             immediate = (word >> 5) & 0x7FFFF
             number = (address + 4 * (immediate - ((immediate & 0x40000) << 1))) & MASK
+            if word >> 30 > (2 if word >> 26 & 1 else 1):  # LDRSW
+                number = None
         else:  # whether the base register is changed, by zero too
             family = (word >> 27) & 7
             number = bool(effect.step != 0
@@ -259,7 +261,8 @@ class Flow:
     def memory(self, state, effect, writes, number, place, facts):
         regs, kind, rn, offset = state.regs, effect.kind, effect.rn, effect.offset
         if rn is None:  # literal load
-            facts.uses.append((number, 'accessed', place, None))
+            if number is not None:
+                facts.uses.append((number, 'accessed', place, None))
             for r in writes:
                 regs.pop(r, None)
             return
@@ -370,7 +373,7 @@ class Flow:
                 return
         found = None
         number = None if target is None else self.function.get(target)
-        if target is not None and number is None:
+        if target is not None:
             symbol = self.symbol_of(target)
             if symbol in TYPE_LOOKUPS:
                 first, second = TYPE_LOOKUPS[symbol]
@@ -409,7 +412,7 @@ class Flow:
         limits = dict(zip(order, order[1:] + [end]))
         states: dict = {first: State({**dict(enumerate(ENTRY)), 31: ('s', 0)})}
         facts: dict = {}
-        pending, queued, closed = [first], {first}, set()
+        pending, queued, closed, fresh = [first], {first}, set(), [first]
         unreached = 0
         while True:
             while pending:
@@ -449,6 +452,7 @@ class Flow:
                     held = states.get(successor)
                     if held is None:
                         states[successor] = state.copy()
+                        fresh.append(successor)
                     elif not held.meet(state):
                         continue
                     if successor not in queued:
@@ -458,10 +462,10 @@ class Flow:
                 unreached += 1
             if unreached == len(order):
                 return [facts[block] for block in order]
-            closed = set(states)
+            closed.update(fresh)
             block = order[unreached]
             states[block] = State()
-            pending, queued = [block], {block}
+            pending, queued, fresh = [block], {block}, [block]
 
     def facts(self):
         """(uses as a set, {function: roles}, {(cell, reference): calls}, {metadata: calls that
@@ -543,12 +547,14 @@ class Reader:
         self.uses: dict[int, set] = {}
         self.queue: list[int] = []
         self.candidates: dict = {}  # (address, kind): entry
+        self.tried_environments: set[int] = set()  # tried as one
 
     # §2 Places, and what §3 needs of the load commands.
     def commands(self):
         data, image = self.image.data, self.image
         self.linkedit: dict = {}
-        self.places: list[Place] = []
+        self.ordered: list[Place] = []
+        self.place_starts: list[int] = []
         self.sections: list[tuple[int, int]] = []
         self.stubs: list[tuple[int, int, int]] = []
         self.code = self.names = self.captures = None
@@ -560,8 +566,6 @@ class Reader:
             elif command in (LC_FUNCTION_STARTS, LC_DATA_IN_CODE):
                 self.linkedit.setdefault(command, (position, size))
             position += size
-        self.ordered = sorted(self.places, key=lambda p: p.address)
-        self.place_starts = [p.address for p in self.ordered]
 
     def segment(self, segment, position, size):
         data = self.image.data
@@ -582,9 +586,13 @@ class Reader:
                     self.stubs.append((address, length, stride))
             place = None
             if (name in (TEXT_PLACES if text else OTHER_PLACES) and length and inside
-                    and not any(address < p.end and p.address < address + length for p in self.places)):
-                place = Place(segment.name, name, address, length, writable)
-                self.places.append(place)
+                    and address + length <= MASK):
+                index = bisect_right(self.place_starts, address)
+                if ((index == 0 or self.ordered[index - 1].end <= address)
+                        and (index == len(self.ordered) or address + length <= self.place_starts[index])):
+                    place = Place(segment.name, name, address, length, writable)
+                    self.ordered.insert(index, place)
+                    self.place_starts.insert(index, address)
             if text and name == b'__swift5_typeref' and not hasattr(self, 'seen_names'):
                 self.seen_names, self.names = True, place
             if text and name == b'__swift5_capture' and not hasattr(self, 'seen_captures'):
@@ -666,7 +674,8 @@ class Reader:
             if start <= target < start + size:
                 if stride not in (12, 16) or (target - start) % stride or target + stride > start + size:
                     return None
-                if not self.image.mapped(target, stride):
+                segment = self.image.segment_of(start, 1)
+                if segment is None or target + stride > segment.address + segment.mapped:
                     return None
                 words = struct.unpack('<%dI' % (stride // 4), self.image.read(target, stride))
                 slot = self.stub_slot(words, target)
@@ -714,7 +723,7 @@ class Reader:
             form, pages = struct.unpack_from('<H', blob, at + 6)[0], struct.unpack_from('<H', blob, at + 20)[0]
             if at + 22 + 2 * pages > len(blob) or form not in (2, 6, 12):
                 continue
-            for page in range(pages):
+            for page in range(min(pages, (segment.mapped + 0x3FFF) // 0x4000)):
                 start = struct.unpack_from('<H', blob, at + 22 + 2 * page)[0]
                 if start & 0x8000:
                     continue
@@ -800,8 +809,7 @@ class Reader:
     def name_reference(self, record, at, role, target, end):
         """A direct reference from a record to a name."""
         address = record['address']
-        record['references'].append(dict(offset=at - address, role=role, address=hexadecimal(target),
-                                         targetKind='data'))
+        record['references'].append(self.direct_row(at - address, role, target))
         self.reach(target, 'record', address)
         self.type_name_at(target, end, address)
 
@@ -917,8 +925,7 @@ class Reader:
         record['provenBy'].add(start)
         for at, role, (target, end) in references:
             if role == 'metadataSource':
-                record['references'].append(dict(offset=at - address, role=role,
-                                                 address=hexadecimal(target), targetKind='data'))
+                record['references'].append(self.direct_row(at - address, role, target))
                 self.reach(target, 'record', address)
                 text = self.image.read(target, end - 1 - target).decode('ascii')
                 found, _ = self.candidate(target, 'metadataSource', end, text=text)
@@ -989,26 +996,24 @@ class Reader:
             found = self.tagged_name(at)
             if found is None:
                 return False
-            rows.append(dict(offset=at - address, role=role, address=hexadecimal(found[0]), tag=1,
-                             targetKind='data'))
+            rows.append(dict(self.direct_row(at - address, role, found[0]), tag=1))
             names.append(found)
             return True
 
         if token is not None:
             if not self.cell_place(token):
                 return
-            rows.append(dict(offset=0, role='onceToken', address=hexadecimal(token), targetKind='data'))
+            rows.append(self.direct_row(0, 'onceToken', token))
         if environment is not None:
             if environment % 4 or self.names is None or not self.names.address <= environment < self.names.end:
                 return
-            rows.append(dict(offset=4, role='genericEnvironment', address=hexadecimal(environment),
-                             targetKind='data'))
+            rows.append(self.direct_row(4, 'genericEnvironment', environment))
         if text is not None:
             try:
                 self.m.c_string(text)
             except Declined:
                 return
-            rows.append(dict(offset=16, role='objcKeyPath', address=hexadecimal(text), targetKind='data'))
+            rows.append(self.direct_row(16, 'objcKeyPath', text))
         if not name(address + 8, 'rootType') or not name(address + 12, 'valueType'):
             return
         proof = set(names)
@@ -1053,8 +1058,7 @@ class Reader:
                     if not self.argument_witnesses(table):
                         return None
                     witnesses.append(table)
-                    rows.append(dict(offset=at + 4 - address, role='argumentWitnesses',
-                                     address=hexadecimal(table), targetKind='data'))
+                    rows.append(self.direct_row(at + 4 - address, 'argumentWitnesses', table))
                 at += 12
             return at
 
@@ -1140,6 +1144,10 @@ class Reader:
             if 'address' in row:
                 self.reach(int(row['address'], 16), 'record', record['address'])
 
+    def direct_row(self, offset, role, target):
+        return dict(offset=offset, role=role, address=hexadecimal(target),
+                    targetKind='code' if self.in_code(target) else 'data')
+
     def pointer_row(self, slot, offset, role, found):
         return dict(found, offset=offset, role=role, width=8, form='bind' if 'symbol' in found else 'absolute')
 
@@ -1161,6 +1169,14 @@ class Reader:
 
     # §5.5
     def generic_environment(self, address: int, source: int):
+        found = self.candidates.get((address, 'genericEnvironment'))
+        if found is not None:
+            found['provenBy'].add(source)
+        elif address not in self.tried_environments:
+            self.tried_environments.add(address)
+            self.read_environment(address, source)
+
+    def read_environment(self, address: int, source: int):
         image, names = self.image, self.names
 
         def holds(size):
@@ -1197,8 +1213,7 @@ class Reader:
                 target = self.named_word(word)
                 if target is None:
                     return False
-                added.append(dict(offset=word - address, role=role, address=hexadecimal(target[0]),
-                                  targetKind='data'))
+                added.append(self.direct_row(word - address, role, target[0]))
                 found.append(target)
             if not kind:
                 protocol = None if image.u32(at + 8) & 2 else self.indirectable(at + 8)
@@ -1223,14 +1238,13 @@ class Reader:
                 break
             read, at = read + 1, at + 12
         size = at - address
-        record, new = self.candidate(address, 'genericEnvironment', address + size, parameters=parameters,
-                                     requirements=read)
+        record, _ = self.candidate(address, 'genericEnvironment', address + size, parameters=parameters,
+                                   requirements=read)
         record['provenBy'].add(source)
-        if new:
-            record['references'].extend(rows)
-            self.follow(record)
-            for target, end in found:
-                self.type_name_at(target, end, address)
+        record['references'].extend(rows)
+        self.follow(record)
+        for target, end in found:
+            self.type_name_at(target, end, address)
 
     # §5.6
     def box(self, address: int):
@@ -1366,7 +1380,7 @@ class Reader:
                 looked = lookups_of.get(address)
                 if address in dropped:
                     reason = 'overlap'
-                elif looked and not (not address % 8 and place.segment != b'__TEXT' and self.zero(address)):
+                elif looked and not self.cell_place(address):
                     reason = 'cellNotZero'
                 elif looked and len(looked) > 1:
                     reason = 'lookupsDisagree'
