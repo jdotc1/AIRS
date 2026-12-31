@@ -348,6 +348,7 @@
        "name": "onAppear",
        "literals": [],
        "action": {
+        "captured": [],
         "form": "closure",
         "address": "0x10000163c",
         "forwarder": null,
@@ -468,6 +469,12 @@
       ]
      ],
      "action": {
+      "captured": [
+       {
+        "name": "self",
+        "type": "Action"
+       }
+      ],
       "form": "closure",
       "address": null,
       "forwarder": "0x100002e28",
@@ -488,6 +495,12 @@
      "type": "Button",
      "passes": [],
      "action": {
+      "captured": [
+       {
+        "name": "self",
+        "type": "Action"
+       }
+      ],
       "form": "closure",
       "address": null,
       "forwarder": "0x100002ee0",

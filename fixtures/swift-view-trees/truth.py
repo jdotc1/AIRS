@@ -57,6 +57,20 @@ def literals(expression) -> list:
     return found
 
 
+def given_by(expression: dict) -> dict:
+    """What the source gives a captured name: a literal, a property of `self`, or nothing that is known."""
+    kind = expression.get("_kind")
+    if kind in LITERALS:
+        return {"literal": expression["value"]}
+    if kind == "member_ref_expr" and unwrap(expression.get("base", {})).get("decl", {}).get("base_name") == "self":
+        return {"field": expression.get("decl", {}).get("base_name")}
+    inner = expression.get("sub_expr")
+    if isinstance(inner, dict):
+        return given_by(inner)
+    arguments = expression.get("args", {}).get("args", []) if kind == "call_expr" else []
+    return given_by(arguments[0]["expr"]) if len(arguments) == 1 and "builtin" in json.dumps(expression)[:400].lower() else {}
+
+
 class Program:
     def __init__(self, module: str, tree: dict, symbols: str):
         self.module, self.tree = module, tree
@@ -70,6 +84,7 @@ class Program:
         self.types: dict = {}  # USR: simplified name, filled as they are met
         self.shown_types: dict = {}
         self.parameters: list = []  # the generic parameters of the struct being walked
+        self.locals: dict = {}
         self.generic: dict = {}  # view name: its generic parameters, as the source declares them
 
     def declared(self, usr: str) -> str:
@@ -124,12 +139,20 @@ class Program:
 
     def closure(self, expression, owner: str, path: tuple) -> dict:
         """One closure or function reference given as an argument."""
+        bound: dict = {}  # what a capture list binds: name: what it was given
         if expression["_kind"] == "capture_list":
+            for binding in expression.get("captures", []):
+                for entry in binding.get("pattern_entries", []):
+                    name = next(n["base_name"]["name"] for n in nodes(entry["pattern"]) if n["_kind"] == "decl_name")
+                    bound[name] = given_by(entry.get("processed_init", entry.get("original_init", {})))
             expression = expression["closure_body"]
         if expression["_kind"] == "closure_expr":
             here = path + (int(expression["discriminator"]),)
             captures = [one["decl"]["base_name"] for one in expression.get("captures", [])]
-            return {"form": "closure", "address": self.address(owner, here),
+            typed = [{"name": one["decl"]["base_name"], "type": self.shown(one["decl"]["type_usr"]),
+                      **bound.get(one["decl"]["base_name"], self.locals.get(one["decl"]["base_name"], {}))}
+                     for one in expression.get("captures", []) if one["decl"].get("type_usr")]
+            return {"captured": typed,"form": "closure", "address": self.address(owner, here),
                     "forwarder": self.address(owner, here, "partial apply for "), "captures": captures,
                     "path": here, "body": expression["body"]}
         function = expression["decl"]["base_name"]
@@ -368,6 +391,16 @@ class Program:
                     views.append({"type": f"{self.module}.{name_of(struct)}", "witness": self.witness(name_of(struct)), "body": None,
                                   "content": []})
                 continue
+            self.locals = {}  # the `let`s of the body that are given a literal
+            elements = self.body(struct).get("elements", [])
+            lets = {name_of(one) for one in elements if one["_kind"] == "var_decl" and one.get("let")}
+            for one in elements:
+                if one["_kind"] == "pattern_binding_decl":
+                    for entry in one["pattern_entries"]:
+                        value = given_by(entry.get("original_init", {}))
+                        let = [n for n in nodes(entry.get("pattern", {})) if n["_kind"] == "decl_name"]
+                        if value and let and let[0]["base_name"]["name"] in lets:
+                            self.locals[let[0]["base_name"]["name"]] = value
             name, brace = name_of(struct), self.body(struct)
             record = {"type": f"{self.module}.{name}", "witness": self.witness(name),
                       "body": self.address(name, ())}

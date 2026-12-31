@@ -188,6 +188,53 @@
       ],
       "size": 90592,
       "sha256": "d6a2085fc4f0b688692fd1b63b97355171167e5d57cc29e83e85ce68e165a69a"
+    },
+    {
+      "name": "kept-onone",
+      "source": "sources/Kept.swift",
+      "module": "Kept",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 76256,
+      "sha256": "a705b4719a1bb3337f74e578c8ad1ad2d87e9446e5693d2044d4ace859580d4a"
+    },
+    {
+      "name": "kept-o",
+      "source": "sources/Kept.swift",
+      "module": "Kept",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 57472,
+      "sha256": "ada4d777d5a56ba19e423ef97a1b2427664959645012bc30e46fdea2c30b3034"
+    },
+    {
+      "name": "kept-osize",
+      "source": "sources/Kept.swift",
+      "module": "Kept",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 57504,
+      "sha256": "1e2f661d8841b02e96dad46dc743d857072f1491c20f8ea2d1c01381e9f8e3b4"
+    },
+    {
+      "name": "kept-arm64e",
+      "source": "sources/Kept.swift",
+      "module": "Kept",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 73936,
+      "sha256": "0d2493cfed0f02812bdfc7d63e5d2db4a8015364d0d74376bd96555bb2aee42f"
     }
   ]
 }

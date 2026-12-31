@@ -481,6 +481,7 @@
           ]
          ],
          "action": {
+          "captured": [],
           "form": "closure",
           "address": "0x1000034f8",
           "forwarder": null,

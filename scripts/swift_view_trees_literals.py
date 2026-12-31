@@ -11,6 +11,7 @@ not changed: this module only follows the words that form constants. Nothing is 
 """
 from __future__ import annotations
 
+import bisect
 import importlib.util
 from pathlib import Path
 import sys
@@ -173,8 +174,9 @@ class Literals:
 
     def _number(self, call):
         index = (call - self.base) // 4
-        number = next((n for n in range(len(self.flow.starts))
-                       if self.flow.starts[n] <= index < self.flow.ends[n]), None)
+        number = bisect.bisect_right(self.flow.starts, index) - 1
+        if number < 0 or index >= self.flow.ends[number]:
+            number = None
         if number is not None and number not in self.done:
             self.flow.seen = {}
             self.done[number] = self._refusal(number), None

@@ -182,6 +182,12 @@
         ]
        ],
        "action": {
+        "captured": [
+         {
+          "name": "height",
+          "type": "Int"
+         }
+        ],
         "form": "closure",
         "address": null,
         "forwarder": "0x1000024b8",

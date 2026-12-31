@@ -1,0 +1,480 @@
+{
+ "model": "swift-view-trees-v1",
+ "image": "kept-arm64e",
+ "module": "Kept",
+ "app": {
+  "type": "Kept.KeptApp",
+  "witness": "0x1000021b0",
+  "body": null,
+  "scenes": [
+   {
+    "index": 0,
+    "kind": "WindowGroup",
+    "title": null,
+    "id": null,
+    "closure": null,
+    "modifiers": [],
+    "content": [
+     {
+      "kind": "view",
+      "name": "Card",
+      "literals": [
+       "5",
+       "oil"
+      ],
+      "labels": {
+       "code": "5",
+       "title": "oil"
+      },
+      "captures": [],
+      "modifiers": [],
+      "type": "Card",
+      "passes": [
+       [
+        "Card",
+        "title",
+        "oil"
+       ]
+      ]
+     }
+    ],
+    "passes": []
+   }
+  ],
+  "dropped": []
+ },
+ "views": [
+  {
+   "type": "Kept.Card",
+   "witness": "0x1000021a4",
+   "body": "0x100001098",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": null,
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "limit"
+       ],
+       "labels": {},
+       "captures": [
+        "limit"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "limit"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "limit",
+          "type": "Int",
+          "literal": "42"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": null,
+        "captures": [
+         "limit"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "flag"
+       ],
+       "labels": {},
+       "captures": [
+        "flag"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "flag"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "flag",
+          "type": "Bool",
+          "literal": "true"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": null,
+        "captures": [
+         "flag"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "name"
+       ],
+       "labels": {},
+       "captures": [
+        "name"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "name"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "name",
+          "type": "String",
+          "literal": "lamp oil"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x1000031fc",
+        "captures": [
+         "name"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "made"
+       ],
+       "labels": {},
+       "captures": [
+        "made"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "made"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "made",
+          "type": "Tally"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x100003298",
+        "captures": [
+         "made"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "tally"
+       ],
+       "labels": {},
+       "captures": [
+        "tally"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "tally"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "tally",
+          "type": "Tally",
+          "field": "tally"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x1000037ac",
+        "captures": [
+         "tally"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "code"
+       ],
+       "labels": {},
+       "captures": [
+        "code"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "code"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "code",
+          "type": "Int",
+          "field": "code"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x1000032b0",
+        "captures": [
+         "code"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "on"
+       ],
+       "labels": {},
+       "captures": [
+        "$on"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "on"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "$on",
+          "type": "Binding<Bool>",
+          "field": "$on"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x100003378",
+        "captures": [
+         "$on"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "pair"
+       ],
+       "labels": {},
+       "captures": [
+        "code",
+        "title"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "pair"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "code",
+          "type": "Int",
+          "field": "code"
+         },
+         {
+          "name": "title",
+          "type": "String",
+          "field": "title"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x100003440",
+        "captures": [
+         "code",
+         "title"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "count"
+       ],
+       "labels": {},
+       "captures": [
+        "count"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "count"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "count",
+          "type": "Int"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x1000034f0",
+        "captures": [
+         "count"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "both"
+       ],
+       "labels": {},
+       "captures": [
+        "limit",
+        "name",
+        "tally"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "both"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "limit",
+          "type": "Int",
+          "literal": "42"
+         },
+         {
+          "name": "name",
+          "type": "String",
+          "literal": "lamp oil"
+         },
+         {
+          "name": "tally",
+          "type": "Tally",
+          "field": "tally"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x100003574",
+        "captures": [
+         "limit",
+         "name",
+         "tally"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "wick"
+       ],
+       "labels": {},
+       "captures": [
+        "wick",
+        "flag"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "wick"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "wick",
+          "type": "String",
+          "literal": "a wick longer than fifteen bytes"
+         },
+         {
+          "name": "flag",
+          "type": "Bool",
+          "literal": "false"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x100003670",
+        "captures": [
+         "wick",
+         "flag"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "unplaced": []
+}
