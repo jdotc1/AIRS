@@ -621,8 +621,8 @@ def rows(model):
 
 
 def document(model):
-    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v2",
-            "flowModel": "swift-address-flow-v2", "metadataModel": "swift-runtime-metadata-v1",
+    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v4",
+            "flowModel": "swift-address-flow-v3", "metadataModel": "swift-runtime-metadata-v1",
             "pointerModel": "swift-metadata-pointer-v1", **rows(model)}
 
 
@@ -975,16 +975,23 @@ def patterns():
     return load("swift_static_pattern_cases", HERE / "pattern_cases.py")
 
 
+def shapes():
+    """The images and cases of shape_cases.py, which takes its helpers the same way."""
+    return load("swift_static_shape_cases", HERE / "shape_cases.py")
+
+
 def files():
-    second = patterns()
-    images = {NAME: document(BASE), second.NAME: second.document()}
+    second, others = patterns(), shapes()
+    images = {NAME: document(BASE), second.NAME: second.document(),
+              **{name: made() for name, _, made in others.IMAGES}}
     lines = ['{"kind":"airs.swift-static-data-cases","schemaVersion":1,', '"images":{']
     lines += [f"{json.dumps(name)}:{json.dumps(made, sort_keys=True, separators=(',', ':'))}," for name, made in images.items()]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"cases":[')
-    lines += [json.dumps(case_, sort_keys=True, separators=(",", ":")) + "," for case_ in CASES + second.CASES]
+    lines += [json.dumps(case_, sort_keys=True, separators=(",", ":")) + "," for case_ in CASES + second.CASES + others.CASES]
     lines[-1] = lines[-1][:-1] + "]}"
     return {f"images/{NAME}.macho": DATA, f"images/{second.NAME}.macho": second.DATA,
+            **{f"images/{name}.macho": data for name, data, _ in others.IMAGES},
             "cases.json": ("\n".join(lines) + "\n").encode()}
 
 
@@ -1027,7 +1034,7 @@ def digests():
     lines += [f"{json.dumps(name)}:{json.dumps(M.outcome(reader, images[name])[0])}," for name in names]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"cases":{')
-    for case_ in CASES + patterns().CASES:
+    for case_ in CASES + patterns().CASES + shapes().CASES:
         result = M.outcome(reader, M.changed(images[case_["image"]], case_["edits"]))[0]
         lines.append(f"{json.dumps(case_['name'])}:{json.dumps(result)},")
     lines[-1] = lines[-1][:-1] + "},"

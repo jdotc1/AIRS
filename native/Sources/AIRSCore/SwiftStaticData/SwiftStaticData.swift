@@ -112,6 +112,10 @@ public struct SwiftStaticData: Equatable, Sendable {
         public var signatures: [Signature] = []
         public var parameters: Int?
         public var requirements: Int?
+        public var traits: [String] = []
+        public var packs: Int?
+        public var witnesses: Int?
+        public var instantiation: Instantiation?
         public var name: SwiftMetadataTypeRef?
         public var text: String?
 
@@ -127,6 +131,8 @@ public struct SwiftStaticData: Equatable, Sendable {
             if let flags { b.put("flags", .string("0x" + String(flags, radix: 16))) }
             b.list("signatures", signatures) { $0.json }
             b.number("parameters", parameters); b.number("requirements", requirements)
+            b.strings("traits", traits); b.number("packs", packs); b.number("witnesses", witnesses)
+            if let instantiation { b.put("instantiation", instantiation.json) }
             if let name { b.put("name", name.json) }
             b.text("text", text)
             return b.json
@@ -157,6 +163,18 @@ public struct SwiftStaticData: Equatable, Sendable {
             var b = SMBuilder()
             b.number("parameters", parameters); b.number("requirements", requirements)
             b.number("keyArguments", keyArguments)
+            return b.json
+        }
+    }
+
+    /// The witness table that the runtime builds for a conformance with a generic witness table.
+    public struct Instantiation: Equatable, Sendable {
+        public var words: Int
+        public var privateWords: Int
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.number("words", words); b.number("privateWords", privateWords)
             return b.json
         }
     }
