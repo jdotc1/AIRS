@@ -1,12 +1,13 @@
 # SwiftUI view trees: images and truth
 
-Two small programs of our own, and what the compiler says about their views. The images are data:
+Three small programs of our own, and what the compiler says about their views. The images are data:
 nothing here loads or runs them.
 
 | Program | Module | Holds |
 | --- | --- | --- |
 | `sources/Views.swift` | `Views` | ten small views, one `App` with one `WindowGroup` |
 | `sources/Shelf.swift` | `Shelf` | one `App` with a `WindowGroup` and a `Window`, a child view, modifiers in a set order, buttons with a closure and with a function, two equal siblings, `if`/`else`, `ForEach` |
+| `sources/Words.swift` | `Words` | literal strings: empty, of 15 and of 16 bytes, not ASCII in both forms, one of two chosen by a condition |
 
 `images/` holds the stripped copies, for macOS 27: `arm64` at `-Onone`, `-O` and `-Osize`, and
 `arm64e` at `-O`. `manifest.json` states the compiler, the options and the digest of each.
@@ -35,3 +36,8 @@ A node is a `view`, a `call` (a method or property of the view itself, whose res
   applies its captured values, when the twin has one.
 - Literals are those of the source, as text. They say nothing about what an image holds.
 - The tree is the source's. It does not say what is shown at run time.
+
+## Text rows
+
+`scripts/swift_view_trees_literals.py` reads the literal strings at calls. A text row states that the code passes
+this `String` at this call. It does not state that the `String` is shown, or that the call runs.

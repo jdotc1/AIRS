@@ -94,6 +94,53 @@
       ],
       "size": 61088,
       "sha256": "4aed604453a9ed6339403073c688c9080389012d24fd61a5d4e56de3e5cde339"
+    },
+    {
+      "name": "words-onone",
+      "source": "sources/Words.swift",
+      "module": "Words",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 57072,
+      "sha256": "7bb67fdb0624a7dbee2f39b7f8641bf8e88588d59c1da605d2baa716429af719"
+    },
+    {
+      "name": "words-o",
+      "source": "sources/Words.swift",
+      "module": "Words",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 55824,
+      "sha256": "191a15ffcd6f88d892079d0f0cc2a30f6f25869fef15e22f03072ce76f16fb3c"
+    },
+    {
+      "name": "words-osize",
+      "source": "sources/Words.swift",
+      "module": "Words",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 55840,
+      "sha256": "67c4ad3830fa28bae6b37325a02d60acec12376643de397f0033d12eb7176a34"
+    },
+    {
+      "name": "words-arm64e",
+      "source": "sources/Words.swift",
+      "module": "Words",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 55776,
+      "sha256": "229f495522f04c81b6974b32c9e685a31e65193fc52ba114462293e50254836e"
     }
   ]
 }

@@ -18,7 +18,7 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 JOBS = 3
-PROGRAMS = {"views": "Views", "shelf": "Shelf"}
+PROGRAMS = {"views": "Views", "shelf": "Shelf", "words": "Words"}
 LEVELS = {"onone": ("arm64", "-Onone"), "o": ("arm64", "-O"), "osize": ("arm64", "-Osize"),
           "arm64e": ("arm64e", "-O")}
 

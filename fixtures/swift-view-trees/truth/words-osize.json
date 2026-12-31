@@ -1,0 +1,141 @@
+{
+ "model": "swift-view-trees-v1",
+ "image": "words-osize",
+ "module": "Words",
+ "app": {
+  "type": "Words.WordsApp",
+  "witness": "0x100001824",
+  "body": "0x10000171c",
+  "scenes": [
+   {
+    "index": 0,
+    "kind": "WindowGroup",
+    "title": null,
+    "id": null,
+    "closure": "0x100001814",
+    "modifiers": [],
+    "content": [
+     {
+      "kind": "view",
+      "name": "Words",
+      "literals": [
+       "true"
+      ],
+      "labels": {
+       "flag": "true"
+      },
+      "captures": [],
+      "modifiers": []
+     }
+    ]
+   }
+  ]
+ },
+ "views": [
+  {
+   "type": "Words.Words",
+   "witness": "0x100001714",
+   "body": "0x100000dd0",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "closure": "0x100000e24",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        ""
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "fifteen bytes!!"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "sixteen bytes!!!"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "\u0141\u00f3d\u017a caf\u00e9"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "na\u00efve fa\u00e7ade \u00fcber cr\u00e8me br\u00fbl\u00e9e"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      },
+      {
+       "kind": "view",
+       "name": "Label",
+       "literals": [
+        "quill and ink",
+        "pencil"
+       ],
+       "labels": {
+        "systemImage": "pencil"
+       },
+       "captures": [],
+       "modifiers": []
+      },
+      {
+       "kind": "view",
+       "name": "Toggle",
+       "literals": [
+        "Keep the lamp lit overnight",
+        "true"
+       ],
+       "labels": {
+        "isOn": "true"
+       },
+       "captures": [],
+       "modifiers": []
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "left hand side",
+        "right hand side"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
