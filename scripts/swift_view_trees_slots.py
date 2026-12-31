@@ -40,7 +40,7 @@ RUNTIME = {
 RETAINS = ('swift_retain', 'objc_retain', 'swift_unknownObjectRetain', 'swift_bridgeObjectRetain')
 RELEASES = ('swift_release', 'objc_release', 'swift_unknownObjectRelease', 'swift_bridgeObjectRelease')
 METADATA_CALLS = re.compile(r'swift_get(TupleTypeMetadata[23]?|OpaqueTypeMetadata2|ForeignTypeMetadata|'
-                            r'SingletonMetadata|TypeByMangledNameInContext(InMetadataState)?2)$|\$s.*Ma$')
+                            r'SingletonMetadata|GenericMetadata|TypeByMangledNameInContext(InMetadataState)?2)$|\$s.*Ma$')
 # Value witnesses beside copy, take and destroy, by their offset: the registers they take.
 WITNESSES = {0x30: (0, 1, 2), 0x38: (0, 1, 2, 3)}
 # `__swift_instantiateConcreteTypeFromMangledName` with a {name, length} reference, word for word;
@@ -70,6 +70,16 @@ def address(region, constant=0, loaded=()):
 
 def shift(value, amount):
     return address(value[1], value[2] + amount, value[3])
+
+
+def is_tuple(text):
+    """Whether a spelled name is one bracket from its first character to its last."""
+    depth = 0
+    for i, c in enumerate(text):
+        depth += (c == '(') - (c == ')')
+        if not depth:
+            return c == ')' and i == len(text) - 1
+    return False
 
 
 class Image:
@@ -152,7 +162,7 @@ class Image:
                     try:
                         text = node.text()
                         parts = None
-                        if text.startswith('(') and text.endswith(')') and ' -> ' not in text:
+                        if is_tuple(text):
                             parts = [part.text() for part in node.parts if not isinstance(part, str)]
                         found = (text, parts)
                     except Exception:  # M declines a name it cannot spell
@@ -619,14 +629,14 @@ class FunctionFlow:
         if kind == 'constant':
             value = ('c', effect.value)
         elif kind == 'move':
-            value = None if effect.rm == 31 else regs.get(effect.rm)
-        elif kind == 'add':
+            value = None if effect.rm == 31 or not word >> 31 else regs.get(effect.rm)
+        elif kind == 'add' and word >> 31:
             source = regs.get(effect.rn)
             if source and source[0] == 'a':
                 value = shift(source, A._signed(effect.value & ((1 << 64) - 1), 64))
             elif source and source[0] == 'c':
                 value = ('c', source[1] + effect.value)
-        elif kind in ('add_shifted', 'add_extended') and effect.operation == 'add' and not effect.value:
+        elif kind in ('add_shifted', 'add_extended') and effect.operation == 'add' and not effect.value and word >> 31:
             one = regs.get(effect.rn)
             two = regs.get(effect.rm)
             for base, offset in ((one, two), (two, one)):
@@ -652,7 +662,8 @@ class FunctionFlow:
             for i, register in enumerate(effect.registers):
                 value = None
                 if at is not None:
-                    value = state.cells.get(shift(at, i * effect.width))
+                    if effect.width == 8 and not effect.vector:
+                        value = state.cells.get(shift(at, i * effect.width))
                 elif base is not None and effect.offset is not None and not effect.vector:
                     offset = effect.offset + i * effect.width
                     if base[0] == 'meta' and offset == -8 and effect.width == 8:
