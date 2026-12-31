@@ -2355,7 +2355,7 @@ class Reader:
                     continue
                 target = (op[3] - flow.base) // 4
                 into = flow.number_of(op[3])
-                if into is not None and into != number and target != flow.starts[into]:
+                if into is not None and (into != number or op[0] == D.BL) and target != flow.starts[into]:
                     found.setdefault(into, []).append(('middle', index, None))
         for number in self.handler_functions(flow):
             found.setdefault(number, []).append(('handler', None, None))

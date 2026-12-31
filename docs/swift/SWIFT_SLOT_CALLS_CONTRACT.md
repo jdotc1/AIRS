@@ -75,7 +75,7 @@ same kind with equal parts, the addresses of their loads included.
 way, at any word, when one of these holds:
 
 - it has a `BR` form that is neither a table jump, nor an open switch, nor a tail call: it can be a jump through a table that nothing proves;
-- a `B`, `BL` or conditional branch of another function leads into it, but not to its start;
+- a `B` or conditional branch of another function, or a `BL` of any function, its own included, leads into it, but not to its start;
 - the target of a `BLR` or `BR` form of any function, its own included, has the term `address(a)`, or `code` of it, with `a` in it, but not its start;
 - the unwind data names a handler table for it, whose landing pads the unwinder enters. These are the functions
   that hold a function offset of the handler index of the first `__TEXT,__unwind_info`: the entries of 8 bytes,

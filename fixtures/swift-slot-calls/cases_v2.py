@@ -426,6 +426,8 @@ def build(G):
          [push, adr(8, "other", 8), site(blr(8), "blr", inner_word), pop, RET],
          {("probe", 2): inner_word, ("other", 3): shut},
          Full([ldr(8, 0), ldr(8, 8, 8), NOP, site(blr(8), "blr", shut), *[NOP] * 11, RET]))
+    flow("v12-bl-to-an-address-inside", entry, "a BL of the function itself enters it in its middle",
+         [push, bl("probe", 12), ldr(8, 0), NOP, site(blr(8), "blr", shut), pop, RET], {("probe", 4): shut})
     leaving = {**other, "tailCall": True}
     for name, why, body, row in (
             ("behind-a-call", "x30 still points behind the BL", [bl("other"), adr(9, "other")], shut),

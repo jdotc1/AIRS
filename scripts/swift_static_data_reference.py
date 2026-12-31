@@ -443,7 +443,7 @@ class Flow:
         self.shorts: dict = {}
         self.summaries: dict = {}
         self.givers = None  # §4.4: the functions that hand out their return address
-        self.entries = None  # §4.4: {number of a function: the words at which another one enters it}
+        self.entries = None  # §4.4: {number of a function: the words that are entered another way}
         self.refused = 0
         for index in range(self.starts[0] if self.starts else len(words), len(words)):
             self.ops[index] = self.decode(index)
@@ -1088,14 +1088,15 @@ class Flow:
         return False
 
     def entered_words(self, number):
-        """§4.4: the words behind the start of a function to which a `B`, `BL` or conditional branch of another leads."""
+        """§4.4: the words behind the start of a function to which a `BL` of any function or a `B` or conditional branch of
+        another leads."""
         if self.entries is None:
             self.entries = {}
             for source, first in enumerate(self.starts):
                 for op in self.ops[first:self.ends[source]]:
                     if op[0] in (B, BL, COND):
                         into, target = self.number_of(op[3]), (op[3] - self.base) // 4
-                        if into is not None and into != source and target != self.starts[into]:
+                        if into is not None and (into != source or op[0] == BL) and target != self.starts[into]:
                             self.entries.setdefault(into, set()).add(target)
         return self.entries.get(number, frozenset())
 
@@ -1132,8 +1133,8 @@ class Flow:
         return next((self.base + 4 * i for i in sorted(self.behind_calls(number)) if self.link_read(i)), None)
 
     def behind_calls(self, number):
-        """§4.4: the words of a function before which x30 can hold what one of its own calls put there. Where another
-        function enters it, nothing is known of x30."""
+        """§4.4: the words of a function before which x30 can hold what one of its own calls put there. Where it is
+        entered another way, nothing is known of x30."""
         calls = [i for i in range(self.starts[number], self.ends[number]) if self.ops[i][0] in (BL, BLR)]
         entered = self.entered_words(number)
         ways = self.link_ways(number, True) if calls or entered else {}
@@ -1197,8 +1198,8 @@ class Flow:
 
     def follow(self, number: int, edges=None, alone=False, first_look=False, loose=()) -> list[Facts]:
         """The facts from the states that stand at the end. `edges` lead from a `BR` to words,
-        where blocks begin, too; from a `BR` in `loose` they are entries with nothing known, as the words are at which
-        another function enters this one; `alone` says that nothing passes from one word to the next.
+        where blocks begin, too; from a `BR` in `loose` they are entries with nothing known, as the words are
+        that a `BL` or another function enters; `alone` says that nothing passes from one word to the next.
         `first_look` keeps what a block that nothing reaches passes on from those reached before."""
         edges = edges or {}
         first, end = self.starts[number], self.ends[number]

@@ -560,6 +560,8 @@ for name, target, opcode, change in (
         ("b-to-the-b-hi", "sw.bhi", 0x14000000, [extent()]), ("b-before-the-check", "sw.cmp", 0x14000000, [])):
     case(f"another-function-enters-by-{name}", "4.4: a block begins there, with nothing known",
          [word("reach.a", H.jump(opcode, AT[target], AT["reach.a"]))], *change)
+case("own-bl-behind-the-check", "4.4: a BL of the function itself enters it there, with nothing known",
+     [word("sw.p", H.bl("sw.t"))], extent())
 case("another-function-enters-by-b-cond-behind-the-check", "4.4: a block begins there, with nothing known",
      [word("reach.a", b_if(EQ, "sw.t"))], extent())
 case("call-between-check-and-move", "4.6: a BL writes every register", [call_leaf("sw.a")], extent())
