@@ -623,8 +623,8 @@ def rows(model):
 
 
 def document(model):
-    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v4",
-            "flowModel": "swift-address-flow-v3", "metadataModel": "swift-runtime-metadata-v1",
+    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v5",
+            "flowModel": "swift-address-flow-v4", "metadataModel": "swift-runtime-metadata-v1",
             "pointerModel": "swift-metadata-pointer-v2", **rows(model)}
 
 
@@ -995,19 +995,25 @@ def pointers():
     return load("swift_static_opcode_cases", HERE / "pointer_cases.py")
 
 
+def tables():
+    """The image and cases of table_cases.py, which takes its helpers the same way."""
+    return load("swift_static_jump_table_cases", HERE / "table_cases.py")
+
+
 def files():
-    second, others, third, fourth = patterns(), shapes(), objects(), pointers()
+    second, others, third, fourth, fifth = patterns(), shapes(), objects(), pointers(), tables()
     images = {NAME: document(BASE), second.NAME: second.document(),
-              **{name: made() for name, _, made in [*others.IMAGES, *third.IMAGES]}, fourth.NAME: fourth.document()}
+              **{name: made() for name, _, made in [*others.IMAGES, *third.IMAGES, *fifth.IMAGES]},
+              fourth.NAME: fourth.document()}
     lines = ['{"kind":"airs.swift-static-data-cases","schemaVersion":1,', '"images":{']
     lines += [f"{json.dumps(name)}:{json.dumps(made, sort_keys=True, separators=(',', ':'))}," for name, made in images.items()]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"cases":[')
     lines += [json.dumps(case_, sort_keys=True, separators=(",", ":")) + ","
-              for case_ in CASES + second.CASES + others.CASES + third.CASES + fourth.H.CASES]
+              for case_ in CASES + second.CASES + others.CASES + third.CASES + fourth.H.CASES + fifth.CASES]
     lines[-1] = lines[-1][:-1] + "]}"
     return {f"images/{NAME}.macho": DATA, f"images/{second.NAME}.macho": second.DATA,
-            **{f"images/{name}.macho": data for name, data, _ in [*others.IMAGES, *third.IMAGES]},
+            **{f"images/{name}.macho": data for name, data, _ in [*others.IMAGES, *third.IMAGES, *fifth.IMAGES]},
             f"images/{fourth.NAME}.macho": fourth.DATA,
             "cases.json": ("\n".join(lines) + "\n").encode()}
 
@@ -1059,7 +1065,7 @@ def digests():
     reader = reader_of_the_static_data()
     names = sorted(path.stem for path in (HERE / "images").glob("*.macho"))
     images = {name: (HERE / "images" / f"{name}.macho").read_bytes() for name in names}
-    cases = CASES + patterns().CASES + shapes().CASES + objects().CASES + pointers().H.CASES
+    cases = CASES + patterns().CASES + shapes().CASES + objects().CASES + pointers().H.CASES + tables().CASES
 
     def outcome(data):
         return lambda: M.outcome(reader, data)[0]

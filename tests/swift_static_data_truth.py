@@ -15,7 +15,11 @@ Each record of the truth whose kind the model recognizes gets one answer:
 - unreached: no record at all, so the bytes are in an unclaimed range.
 
 A proven record that starts where the truth has no record of a recognized kind
-is wrong, too. An unknown record at any other address is right to be unknown:
+is wrong, too. A record with another end than the truth's is wrong, also when
+what it holds agrees. Tables of jumps and pointers to async functions are
+scored only against a truth file that states them (`covers`); elsewhere their
+proven records are counted in `elsewhere`. A pointer to a coroutine stands in
+the truth under a kind of its own, so one taken for an async function is wrong. An unknown record at any other address is right to be unknown:
 `elsewhere` counts those.
 
 Not checked, because the truth does not say it: the ways in which a record is
@@ -37,11 +41,16 @@ EXPECTED = FIXTURES / "expected"
 KINDS = ("typeNameReference", "typeNameCell", "captureDescriptor", "boxMetadata", "keyPathPattern",
          "keyPathOnceToken", "keyPathArgumentWitnesses", "genericEnvironment", "typeName", "metadataSource",
          "existentialShape", "nonUniqueExistentialShape", "existentialShapeCache", "objcProtocolReference",
-         "conformanceDescriptor", "staticArray", "staticArrayHeader", "staticObjectHeader", "typeLayout")
+         "conformanceDescriptor", "staticArray", "staticArrayHeader", "staticObjectHeader", "typeLayout",
+         "jumpTable", "asyncFunctionPointer")
+# Kinds that an older truth file does not state.
+COVERED = ("jumpTable", "asyncFunctionPointer")
 # What a truth record, and the third member of one of its references, can say besides targets and counts.
 RECORD_FIELDS = ("components", "parameters", "requirements", "addressPoint", "firstCapture", "count", "stride",
-                 "element", "flags", "extraInhabitants")
-REFERENCE_FIELDS = ("targetKind", "tag", "declined")
+                 "element", "flags", "extraInhabitants", "anchor", "shift", "signed", "clamped", "contextSize")
+# Fields that a document writes only when true, so one that the truth leaves out must be absent.
+FLAGS = ("signed", "clamped")
+REFERENCE_FIELDS = ("targetKind", "tag", "declined", "role", "form", "width")
 # The roles whose word has bit 0 set when it leads to a pointer slot. The truth keeps the bit, and bit 1,
 # which a `requirementProtocol` sets for an Objective-C protocol (`tag` 2, or 3 through a slot).
 INDIRECTABLE = ("fieldOffset", "propertyDescriptor", "requirementProtocol", "protocol", "retroactiveContext",
@@ -75,7 +84,9 @@ def wanted(truth: dict) -> dict[int, dict]:
             continue
         address = int(entry["address"], 16)
         # With -Osize a record can stand inside a symbol for several merged ones.
-        section = symbols[bisect.bisect_right(symbols, address, key=lambda item: item[0]) - 1][1]
+        index = bisect.bisect_right(symbols, address, key=lambda item: item[0]) - 1
+        # The symbols are those of the data: what lies before them is a table in the code.
+        section = symbols[index][1] if index >= 0 else "__TEXT,__text"
         found[address] = {"kind": kind, "end": address + entry["size"], "section": section,
                           "references": {offset: target for offset, target, *_ in entry["references"]},
                           "details": {offset: more[0] for offset, _, *more in entry["references"] if more},
@@ -116,6 +127,9 @@ def differences(record: dict, references: dict[int, dict], want: dict, slots: di
     for key, value in want["fields"].items():
         if record.get(key) != value:
             found.append(f"{key} is {record.get(key)}, not {value}")
+    if want["kind"] == "jumpTable":
+        found += [f"{key} is {record[key]}, and the truth does not say so" for key in FLAGS
+                  if key in record and key not in want["fields"]]
     for offset, detail in want["details"].items():
         item = references.get(offset, {})
         found += [f"{key} of the reference at {offset} is {item.get(key)}, not {detail[key]}"
@@ -158,6 +172,10 @@ def score(document: dict, truth: dict) -> dict:
                 counts[entry["kind"]]["unknown"] += 1
                 seen.add(address)
             continue
+        if entry is None and record["kind"] in COVERED and record["kind"] not in truth.get("covers", ()) \
+                and address not in {int(item["address"], 16) for item in truth["records"]}:
+            elsewhere[f"{record['kind']} without truth"] += 1
+            continue
         found = differences(record, references.get(record["address"], {}), entry, slots) if entry else ["the truth has no such record"]
         kind = entry["kind"] if entry else record["kind"]
         counts.setdefault(kind, Counter())["wrong" if found else "right"] += 1
@@ -194,6 +212,7 @@ def table(names: list[str]) -> str:
 # does not say it.
 NAMED = (
     (re.compile(r"Tu\)?$"), "async function pointer"),
+    (re.compile(r"Twc\)?$"), "coroutine function pointer"),
     (re.compile(r"Tv\d*_r$"), "static array object"),
     (re.compile(r"Tv\d*_$"), "static object"),
     (re.compile(r"TL$"), "protocol requirements base"),
@@ -209,6 +228,7 @@ NAMED = (
     (re.compile(r"vpZ?(\.\d+)?$"), "global variable"),
     (re.compile(r"_Wz$"), "once token of a global variable"),
     (re.compile(r"^__MergedGlobals\.\d+$"), "merged globals"),
+    (re.compile(r"^__swift_coro_\w+_allocator$"), "coroutine allocator"),
 )
 OLDER = "-macos11"  # any setting, for a system whose images state their pointers as opcodes
 SETTINGS = (("-Onone", "-onone"), ("-O", "-o"), ("-Osize", "-osize"), ("-O, arm64e", "-arm64e"),

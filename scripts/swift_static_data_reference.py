@@ -29,14 +29,16 @@ def _load(name: str, path: Path):
 _ROOT = Path(__file__).resolve().parents[1]
 M = _load('swift_metadata_reference', _ROOT / 'scripts/swift_metadata_reference.py')
 A = _load('arm64_effects', _ROOT / 'src/airs/arm64_effects.py')
+# F, the function map contract: the async records of declarations (§5.13).
+F = _load('swift_function_map_reference', _ROOT / 'scripts/swift_function_map_reference.py')
 
 Refusal, Declined = M.Refusal, M.Declined
 compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v4'
-FLOW_MODEL = 'swift-address-flow-v3'
+MODEL = 'swift-static-data-v5'
+FLOW_MODEL = 'swift-address-flow-v4'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
 SYMBOL_STUBS = 8
@@ -61,6 +63,16 @@ LAYOUT_ARRAYS = dict.fromkeys(('swift_initStructMetadata', 'swift_initClassMetad
                                'swift_initEnumMetadataMultiPayload'), MASK)  # the bits of x2 that count
 LAYOUT_ARRAYS['swift_getTupleTypeLayout'] = 0xFFFF
 WITNESS_TABLE_LAYOUT = 64  # §6.4
+# §4.5: what takes an async function pointer in x3, and what takes its context size in x0.
+TASK_STARTS = ('swift_task_create', 'swift_asyncLet_begin')
+TASK_ALLOCATION = 'swift_task_alloc'
+# §4.6: the loads with a register offset that read a table, by their fixed bits:
+# (width, signed).
+TABLE_LOADS = {0x38600800: (1, False), 0x78600800: (2, False), 0xB8600800: (4, False),
+               0x38A00800: (1, True), 0x78A00800: (2, True), 0xB8A00800: (4, True)}
+UXTW, LSL, SXTW = 2, 3, 6
+CSEL_LS_ZERO = 0x9A9F9000  # `CSEL X, X, XZR, LS`, without its two registers
+TABLE_ENTRIES = 4096  # §5.12
 # §5.10: the two imports of a complete array, the class of an initialized one, and
 # the stride of each element type that has one.
 STATIC_ARRAY = '$ss20__StaticArrayStorageCN'
@@ -96,7 +108,8 @@ BRANCHES = frozenset((B, COND, BR, RET, TRAP, BL, BLR))
 
 # A value is (tag, number): 'p' page, 'a' address, 's' stack, 'e' entry, 'w' word,
 # 'n' name, 'l' length, 't' type, 'c' constant; bound(s, a) is ('b', s, a) and
-# result(f, a) is ('r', f, a). None, or no entry, is nothing known.
+# result(f, a) is ('r', f, a); size(v) is ('z', v); signed(v) is ('g', v). None, or no
+# entry, is nothing known.
 ENTRY = tuple(('e', r) for r in range(8))
 
 
@@ -106,7 +119,9 @@ def classify(word: int, address: int):
     if effect is None:
         # §4.2: signing, authenticating and stripping write one register only.
         if word >> 16 == 0xDAC1 and word >> 10 & 63 <= 17:
-            return OTHER, None, (word & 31,) if word & 31 != 31 else (), 0
+            # The number says `PACDA`, which keeps an address as a signed one.
+            return (OTHER, None, (word & 31,) if word & 31 != 31 else (),
+                    int(word & 0xFFFFFC00 == 0xDAC10800))
         return REFUSED, None, (), 0
     kind = effect.kind
     writes = effect.writes + (31,) if effect.writes_sp else effect.writes
@@ -165,6 +180,33 @@ def classify(word: int, address: int):
     return what, effect, writes, number
 
 
+def loads_word(word: int) -> bool:
+    """§4.2: `LDR` of a `W` register from a base register with a constant offset."""
+    return word & 0xFFC00000 == 0xB9400000 or word & 0xFFE00400 == 0xB8400400
+
+
+def loads_word_pair(word: int) -> bool:
+    """§4.2: `LDP` of two `W` registers: with an offset, before or after."""
+    return word & 0xFFC00000 in (0x29400000, 0x29C00000, 0x28C00000)
+
+
+def clears_high_half(word: int, register: int) -> bool:
+    """§4.6 point 7: a data-processing word of 32 bits, or an unsigned load of at most a
+    `W` register, whose destination is `register`."""
+    if word & 31 != register:
+        return False
+    group = word >> 25 & 15
+    if group in (8, 9):
+        return not word >> 31 and word >> 24 & 31 != 16  # ADR writes 64 bits
+    if group in (5, 13):
+        return not word >> 31
+    return (word >> 30 < 3 and (word & 0x3FC00000 == 0x39400000  # unsigned offset
+                                or word & 0x3FE00C00 == 0x38600800  # register offset
+                                or word & 0x3FE00400 == 0x38400400  # before or after
+                                and word >> 5 & 31 != register)
+            or word & 0xFF000000 == 0x18000000)  # literal
+
+
 class State:
     __slots__ = ('regs', 'slots', 'low')
 
@@ -203,12 +245,15 @@ class State:
 class Facts:
     """§4.5, of one block: uses (address, by, from, register), roles, calls,
     initializations (object, from, result in x0 or None), type layouts (address,
-    from, register) and imported layouts (from, register, slot, symbol)."""
-    __slots__ = ('uses', 'roles', 'calls', 'initializations', 'layouts', 'imported')
+    from, register), imported layouts (from, register, slot, symbol) and, of §4.6,
+    table branches (table, branch, entries or None, clamped, width, signed, shift,
+    anchor)."""
+    __slots__ = ('uses', 'roles', 'calls', 'initializations', 'layouts', 'imported', 'tables')
 
     def __init__(self):
         self.uses, self.roles, self.calls = [], [], []
         self.initializations, self.layouts, self.imported = [], [], []
+        self.tables = []
 
 
 class Flow:
@@ -222,6 +267,9 @@ class Flow:
         # Filled by facts(): {object: (calls, references)}, {address: calls
         # that take a layout there}, {(from, register, slot, symbol)}.
         self.initializations, self.layouts, self.imported = {}, {}, set()
+        # And {table: {(branch, entries or None, clamped, width, signed, shift, anchor,
+        # function)}}.
+        self.tables = {}
         self.starts = [(start - base) // 4 for start in starts]
         self.ends = self.starts[1:] + [len(words)]
         self.function = {start: index for index, start in enumerate(starts)}
@@ -253,8 +301,11 @@ class Flow:
         what, effect, writes, number = op
         regs = state.regs
         if what == OTHER:
+            signing = regs.get(writes[0]) if number and writes else None
             for r in writes:
                 regs.pop(r, None)
+            if signing and signing[0] == 'a':
+                state.set(writes[0], ('g', signing[1]))
         elif what == MEMORY:
             self.memory(state, effect, writes, number, place, facts)
         elif what == ADD:
@@ -335,6 +386,11 @@ class Flow:
                 symbol = self.bound_of(slot)
                 if symbol is not None:
                     results = [(effect.registers[0], ('b', slot, 0))]
+        if kind == 'load' and (tag == 'p' or tag == 'a') and offset is not None:
+            word = self.words[(place - self.base) // 4]
+            if loads_word(word) or loads_word_pair(word):
+                results = [(r, ('z', (base[1] + offset + 4 * i) & MASK))
+                           for i, r in enumerate(effect.registers)]
         stored = None
         if eights and kind == 'store':
             stored = [None if r == 31 else regs.get(r) for r in effect.registers]
@@ -432,6 +488,14 @@ class Flow:
         number = None if target is None else self.function.get(target)
         if target is not None:
             symbol = self.symbol_of(target)
+            if symbol in TASK_STARTS:
+                pointer = regs.get(3)
+                if pointer and pointer[0] in ('a', 'g'):
+                    facts.uses.append((pointer[1], 'asyncFunction', place, 3))
+            elif symbol == TASK_ALLOCATION:
+                size = regs.get(0)
+                if size and size[0] == 'z':
+                    facts.uses.append(((size[1] - 4) & MASK, 'asyncFunction', place, 0))
             if symbol == INITIALIZATION:
                 self.initialization(regs, place, facts)
             elif symbol in LAYOUTS or symbol in LAYOUT_ARRAYS:
@@ -486,6 +550,121 @@ class Flow:
                 if name.endswith('WV'):
                     facts.imported.append((place, register, value[1], name))
 
+    # §4.6 Table branches
+    def last_write(self, register, before, block):
+        """The index of the nearest word of the block before `before` that writes the register,
+        or None. A call, a refused word and a data word write every register."""
+        for index in range(before - 1, block - 1, -1):
+            op = self.ops[index]
+            if op[0] in (BL, BLR, REFUSED, DATA) or register in op[2]:
+                return index
+        return None
+
+    def table_shapes(self, block, limit):
+        """Points 1, 3 and 4: the ways in which the block can end in a table branch, as
+        (add, load, anchor register), the order given first."""
+        branch = limit - 1
+        word = self.words[branch]
+        target = word >> 5 & 31
+        if word & 0xFFFFFC1F != 0xD61F0000 or target == 31:
+            return []
+        add = self.last_write(target, branch, block)
+        if add is None or self.ops[add][0] == DATA:  # a data word is no ADD
+            return []
+        word = self.words[add]
+        shift = word >> 10 & 63
+        if word & 0xFFE00000 != 0x8B000000 or word & 31 != target or shift > 3:
+            return []
+        first, second = word >> 5 & 31, word >> 16 & 31
+        if first == 31 or second == 31:  # the zero register, not the stack pointer
+            return []
+        found = []
+        for anchor, entry in ((first, second), (second, first))[:1 if shift else 2]:
+            load = self.last_write(entry, add, block)
+            if load is None:
+                continue
+            word = self.words[load]
+            form = TABLE_LOADS.get(word & 0xFFE00C00)
+            if form is None or self.ops[load][0] == DATA or word & 31 != entry:
+                continue
+            if word >> 5 & 31 == 31 or word >> 16 & 31 == 31:  # base and index
+                continue
+            option, scaled = word >> 13 & 7, word >> 12 & 1
+            if option not in (UXTW, LSL, SXTW) or form[0] > 1 and not scaled:
+                continue
+            found.append((add, load, anchor))
+        return found
+
+    def clamped(self, block, load):
+        """The number of entries of a clamped table, or None."""
+        words = self.words
+        word = words[load]
+        index = word >> 16 & 31
+        if word >> 13 & 7 != LSL:  # the load takes all of the register
+            return None
+        select = self.last_write(index, load, block)
+        if select is None or select - 1 < block or words[select] != CSEL_LS_ZERO | index << 5 | index:
+            return None
+        compare = words[select - 1]
+        if select - 1 in self.data or compare & 0xFFC003FF != 0xF100001F | index << 5:
+            return None
+        return (compare >> 10 & 0xFFF) + 1
+
+    def checked(self, block, load, first, leaders, order, targets):
+        """Points 5 to 7: the number of entries, or None."""
+        words = self.words
+        branch = block - 1
+        # The comparison stands in the block of the branch: the branch does not begin one.
+        if (branch - 1 < first or branch in self.data or branch - 1 in self.data or branch in leaders
+                or block in targets):
+            return None
+        condition = words[branch]
+        if condition & 0xFF000010 != 0x54000000 or condition & 15 not in (2, 8):
+            return None
+        compare = words[branch - 1]
+        register = compare >> 5 & 31
+        if compare & 0x7FC0001F != 0x7100001F or register == 31:
+            return None
+        limit = compare >> 10 & 0xFFF
+        word = words[load]
+        index, option = word >> 16 & 31, word >> 13 & 7
+        narrow_move = False
+        written = self.last_write(index, load, block)
+        if written is None:
+            if index != register:
+                return None
+        else:
+            move = words[written]
+            if (move & 0x7FE0FFE0 != 0x2A0003E0 or move & 31 != index or move >> 16 & 31 != register
+                    or written in self.data or self.last_write(register, written, block) is not None):
+                return None
+            narrow_move = not move >> 31
+        if not (compare >> 31 or option == UXTW or narrow_move):
+            head = order[bisect_right(order, branch) - 1]
+            written = self.last_write(register, branch - 1, head)
+            if (written is None or self.ops[written][0] in (BL, BLR, REFUSED, DATA)  # writes all
+                    or not clears_high_half(words[written], register)):
+                return None
+        return limit + 1 if condition & 15 == 8 else limit
+
+    def table_branch(self, block, limit, shapes, held, first, leaders, order, targets, found):
+        """Point 2 and the base of point 3, from the states of the walk; then the facts."""
+        for add, load, anchor_register in shapes:
+            word = self.words[load]
+            register = word >> 5 & 31
+            anchor, table = held.get((add, anchor_register)), held.get((load, register))
+            if not (anchor and anchor[0] == 'a' and table and table[0] == 'a'):
+                continue
+            width, signed = TABLE_LOADS[word & 0xFFE00C00]
+            count = self.clamped(block, load)
+            clamp = count is not None
+            if not clamp:
+                count = self.checked(block, load, first, leaders, order, targets)
+            found.uses.append((table[1], 'table', self.base + 4 * load, register))
+            found.tables.append((table[1], self.base + 4 * (limit - 1), count, clamp, width, signed,
+                                 self.words[add] >> 10 & 63, anchor[1]))
+            return
+
     # §4.4 Order
     def run(self, number: int) -> list[Facts]:
         """The facts of each block of one function, from the states that stand at the end."""
@@ -494,13 +673,14 @@ class Flow:
             return []
         ops, base = self.ops, self.base
         low_address, high_address = base + 4 * first, base + 4 * end
-        leaders = {first}
+        leaders, targets = {first}, set()  # targets: where a direct branch of the function leads
         for index in range(first, end):
             what = ops[index][0]
             if what in ENDS:
                 leaders.add(index + 1)
                 if (what == B or what == COND) and low_address <= ops[index][3] < high_address:
                     leaders.add((ops[index][3] - base) // 4)
+                    targets.add((ops[index][3] - base) // 4)
         leaders.discard(end)
         order = sorted(leaders)
         limits = dict(zip(order, order[1:] + [end]))
@@ -516,9 +696,17 @@ class Flow:
                 facts[block] = found
                 limit = limits[block]
                 what = OTHER
+                shapes = self.table_shapes(block, limit) if ops[limit - 1][0] == BR else ()
+                watched, held = {}, {}
+                for add, load, anchor in shapes:
+                    watched.setdefault(add, set()).add(anchor)
+                    watched.setdefault(load, set()).add(self.words[load] >> 5 & 31)
                 for index in range(block, limit):
                     op = ops[index]
                     what = op[0]
+                    for register in watched.get(index, ()):
+                        # 31 holds the stack pointer, which is never `address`.
+                        held[index, register] = state.regs.get(register)
                     if what in BRANCHES or what == DATA:
                         place = base + 4 * index
                         target = op[3]
@@ -533,6 +721,8 @@ class Flow:
                                 self.call(state.copy(), target, place, found)
                     else:
                         self.step(state, op, base + 4 * index, found)
+                if shapes:
+                    self.table_branch(block, limit, shapes, held, first, leaders, order, targets, found)
                 passed = []
                 if what == B or what == COND:
                     target = ops[limit - 1][3]
@@ -574,6 +764,8 @@ class Flow:
                 for value, place, _ in found.layouts:
                     self.layouts.setdefault(value, set()).add(place)
                 self.imported.update(found.imported)
+                for table, *branch in found.tables:
+                    self.tables.setdefault(table, set()).add((*branch, number))
                 if found.roles:
                     roles.setdefault(address, set()).update(found.roles)
                 for place, target, held in found.calls:
@@ -649,6 +841,7 @@ class Reader:
     def __init__(self, data: bytes):
         # M reads first: an image that it refuses is refused here with the same code.
         self.m = M.Reader(data, pointers=2)
+        self.data = data
         self.metadata = self.m.document()
         self.image, self.fixups = self.m.image, self.m.fixups
         self.commands()
@@ -664,6 +857,14 @@ class Reader:
         self.bound: dict = {}  # slot: the symbol it resolves to, or None
         self.initializations: dict = {}  # object: (calls, references)
         self.layouts: dict = {}  # address: the calls that take a layout there
+        self.tables: dict = {}  # address: the table branches that use it
+        self.unbounded: set = set()  # tables whose end nothing states or confirms
+        self.function_starts: dict = {}  # address of the start of each function: its number
+        self.function_ends: list = []  # (word index of the start, of the end) of each
+        self.asynchronous: set = set()  # where an async function pointer is tried
+        self.function_map = None  # §5.13: what the document says when F refuses
+        self.ops: list = []  # the decoded words of the code
+        self.branched = None  # where a direct branch or call of the code leads, ascending
 
     # §2 Places, and what §3 needs of the load commands.
     def commands(self):
@@ -697,7 +898,7 @@ class Reader:
             text = segment.name == b'__TEXT'
             if text:
                 if name == b'__text' and self.code is None:
-                    self.code = (address, length)
+                    self.code, self.code_writable = (address, length), writable
                 if flags & 0xFF == SYMBOL_STUBS:
                     self.stubs.append((address, length, stride))
             place = None
@@ -1865,6 +2066,197 @@ class Reader:
                                    flags=hexadecimal(flags), extraInhabitants=inhabitants)
         record['provenBy'].update(calls)
 
+    # §5.12 Jump tables, once no more addresses are reached
+    def jump_tables(self):
+        reached = sorted(self.uses)
+        self.tried: list = []  # (address, end, targets, the record's fields)
+        for address in sorted(self.tables):
+            self.jump_table(address, reached)
+        ranges: list = []  # the tables in the code, those that overlap joined
+        for address, end, _, _ in self.tried:
+            if self.place(address) is None:
+                if ranges and address < ranges[-1][1]:
+                    ranges[-1][1] = max(ranges[-1][1], end)
+                else:
+                    ranges.append([address, end])
+        entered, leading = set(), set()
+        for address, _, targets, _ in self.tried:
+            for target in targets:
+                index = bisect_right(ranges, [target, MASK]) - 1
+                if index >= 0 and target < ranges[index][1]:
+                    entered.add(index)
+                    leading.add(address)
+        for address, end, targets, (branches, width, more) in self.tried:
+            index = bisect_right(ranges, [address, MASK]) - 1
+            within = self.place(address) is None and index in entered
+            if not within and address not in leading:
+                self.table_record(address, end, targets, branches, width, more)
+
+    def end_confirmed(self, place, address: int, size: int, width: int, reached) -> bool:
+        """§5.12: the last entry is not 0, and less than 16 bytes, all 0, lie between the
+        end and what is reached next."""
+        end = address + size
+        if not any(self.image.read(end - width, width)):
+            return False
+        index = bisect_left(reached, end)
+        following = min(reached[index], place.end) if index < len(reached) else place.end
+        gap = following - end
+        return gap < 16 and (not gap or self.image.mapped(end, gap) and not any(self.image.read(end, gap)))
+
+    def jump_table(self, address: int, reached):
+        """A table in a data place; one in the code is `code_table`."""
+        branches = self.tables[address]
+        place = self.place(address)
+        if place is None:
+            if self.code and self.code[0] <= address < self.code[0] + self.code[1]:
+                self.code_table(address, branches, reached)
+            return
+        if any(branch[1] is None for branch in branches):
+            self.unbounded.add(address)
+            return
+        clamped = any(branch[2] for branch in branches)
+        forms = {(branch[1], *branch[3:]) for branch in branches}
+        # Uses that disagree and a table outside __TEXT: no end is looked at.
+        if len(forms) != 1 or place.segment != b'__TEXT':
+            return
+        count, width, signed, shift, anchor, function = next(iter(forms))
+        size = count * width
+        # The extent is looked at first: it decides the reason, whatever else fails.
+        if (self.reached_inside(reached, address, address + size)
+                or not clamped and not (count and address + size <= place.end
+                                        and self.image.mapped(address + size - width, width)
+                                        and self.end_confirmed(place, address, size, width, reached))):
+            self.unbounded.add(address)
+            return
+        place = self.place(address, size)
+        if place is None or place.segment != b'__TEXT':
+            return
+        more = {'clamped': True} if clamped else {}
+        self.try_table(address, count, width, signed, shift, anchor, function, branches, more)
+
+    def code_table(self, address: int, branches, reached):
+        """§5.12: a table in the code. Its end is the next function start, when it is a
+        start itself, and otherwise what a clamp says, inside the function that uses it."""
+        forms = {branch[3:] for branch in branches}
+        if len(forms) != 1:
+            return
+        width, signed, shift, anchor, function = next(iter(forms))
+        start = self.code[0]
+        clamps = {branch[1] for branch in branches if branch[2]}
+        more = {'clamped': True} if clamps else {}
+        number = self.function_starts.get(address)
+        if number is not None and number != function:
+            count = (start + 4 * self.function_ends[number][1] - address) // 4
+            if width != 4 or clamps - {count} or any(branch[1] is not None and branch[1] < count for branch in branches):
+                return
+            # Without a clamp, a last entry that is 0 may be what fills the space up to the next start.
+            if not clamps and count and self.image.mapped(address, 4 * count) \
+                    and not any(self.image.read(address + 4 * count - 4, 4)):
+                return
+            more['bounded'] = True
+        elif all(branch[2] for branch in branches) and len(clamps) == 1:
+            count = next(iter(clamps))
+            first, end = self.function_ends[function]
+            if address < start + 4 * first or address + count * width > start + 4 * end:
+                return
+        else:
+            return
+        end = address + count * width
+        if self.reached_inside(reached, address, end) or self.branches_into(address, end):
+            return
+        self.try_table(address, count, width, signed, shift, anchor, function, branches, more)
+
+    @staticmethod
+    def reached_inside(reached, address: int, end: int) -> bool:
+        index = bisect_right(reached, address)
+        return index < len(reached) and reached[index] < end
+
+    def try_table(self, address, count, width, signed, shift, anchor, function, branches, more):
+        """Keeps the table when the number of entries, its place and every entry fit."""
+        size = count * width
+        if not 1 <= count <= TABLE_ENTRIES or address % width or not self.image.mapped(address, size):
+            return
+        first, end = self.function_ends[function]
+        table = self.image.read(address, size)
+        targets = []
+        for at in range(0, size, width):
+            self.m.work(1)
+            entry = int.from_bytes(table[at:at + width], 'little', signed=signed)
+            target = (anchor + (entry << shift)) & MASK
+            index = (target - self.code[0]) // 4
+            if (target % 4 or not first <= index < end or index in self.data_words
+                    or address <= target < address + size):
+                return
+            targets.append(target)
+        self.link(count)
+        if signed:
+            more['signed'] = True
+        more.update(count=count, stride=width, anchor=hexadecimal(anchor), shift=shift)
+        self.tried.append((address, address + size, targets, (branches, width, more)))
+
+    def table_record(self, address, end, targets, branches, width, more):
+        record, _ = self.candidate(address, 'jumpTable', end, **more)
+        record['provenBy'].update(branch[0] for branch in branches)
+        record['references'].extend(
+            dict(offset=i * width, role='case', address=hexadecimal(target), targetKind='code',
+                 width=width, form='scaled') for i, target in enumerate(targets))
+        self.follow(record)
+
+    def branches_into(self, address: int, end: int) -> bool:
+        """Whether a `B`, `BL` or conditional branch in a word outside the range leads into
+        it or to its start."""
+        if self.branched is None:
+            start = self.code[0]
+            self.branched = []
+            for index, op in enumerate(self.ops):
+                if op is None and index not in self.data_words:  # before the first function
+                    op = classify(self.words[index], start + 4 * index)
+                if op and op[0] in (B, COND, BL):
+                    self.branched.append((op[3], start + 4 * index))
+            self.branched.sort()
+        for index in range(bisect_left(self.branched, (address,)), len(self.branched)):
+            target, source = self.branched[index]
+            if target >= end:
+                return False
+            if not address <= source < end:
+                return True
+        return False
+
+    # §5.13 Async function pointers
+    def declarations(self):
+        """Reaches each async record that F gives a declaration that is `async`."""
+        try:
+            document = F.read_image(self.data)
+        except F.Refusal as refusal:
+            self.function_map = {'declined': refusal.code}
+            return
+        # (the list, the distance from an entry to the word or slot that leads to the record)
+        held = [(entry.get(key, ()), distance)
+                for table, keys in (('types', (('methods', 4), ('overrides', 8))),
+                                    ('protocols', (('defaults', 4),)),
+                                    ('conformances', (('witnesses', 0), ('resilientWitnesses', 4))))
+                for entry in document[table] for key, distance in keys]
+        for entries, distance in held:
+            for entry in entries:
+                if entry.get('async') and not entry.get('calleeAllocated') and 'asyncRecord' in entry:
+                    address = int(entry['asyncRecord'], 16)
+                    self.asynchronous.add(address)
+                    self.reach(address, 'declaration', int(entry['address'], 16) + distance)
+
+    def async_function_pointer(self, address: int):
+        if not self.constant(address, 8):
+            return
+        function = self.image.direct(address)
+        size = self.image.u32(address + 4)
+        if function is None or function not in self.function_starts or size % 16 or not 16 <= size < 1 << 31:
+            return
+        record, _ = self.candidate(address, 'asyncFunctionPointer', address + 8, contextSize=size)
+        record['provenBy'].update(source for by, source, _ in self.uses[address]
+                                  if by in ('asyncFunction', 'declaration'))
+        record['references'].append(dict(offset=0, role='function', address=hexadecimal(function),
+                                         targetKind='code'))
+        self.follow(record)
+
     def recognize(self, lookups_of):
         """The records that are tried at each reached address."""
         while self.queue or self.tries:
@@ -1883,6 +2275,8 @@ class Reader:
                 self.static_object(address, *self.initializations[address])
             if address in self.layouts:
                 self.type_layout(address, self.layouts[address])
+            if address in self.asynchronous:
+                self.async_function_pointer(address)
             self.key_path_pattern(address)
             self.box(address)
             self.box(address - 16)
@@ -1901,7 +2295,7 @@ class Reader:
                     record['provenBy'].add(reference)
 
     def proven(self):
-        """§5.12: (the proven records by address, addresses of those dropped)."""
+        """§5.14: (the proven records by address, addresses of those dropped)."""
         ordered = sorted(self.candidates.values(), key=lambda r: (r['address'], r['end']))
         kept, dropped = {}, set()
         cluster, limit = [], 0
@@ -1937,6 +2331,8 @@ class Reader:
         flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol, self.bound_symbol)
         used, roles, lookups, self.allocated = flow.facts()
         self.initializations, self.layouts = flow.initializations, flow.layouts
+        self.tables, self.data_words, self.ops, self.words = flow.tables, data, flow.ops, flow.words
+        self.function_starts, self.function_ends = flow.function, list(zip(flow.starts, flow.ends))
         if declined:
             code = {'declined': declined}
         else:
@@ -1946,6 +2342,9 @@ class Reader:
                     'lookupFunctions': len(roles)}
         for address, by, source, register in used:
             self.reach(address, by, source, register)
+            if by == 'asyncFunction':
+                self.asynchronous.add(address)
+        self.declarations()
         lookups_of: dict = {}
         for (cell, reference), places in lookups.items():
             lookups_of.setdefault(cell, {})[reference] = places
@@ -1954,13 +2353,14 @@ class Reader:
         self.metadata_names()
         self.conformances()
         self.recognize(lookups_of)
+        self.jump_tables()
         kept, dropped = self.proven()
 
         uses_of: dict[int, list] = {}
         elsewhere = {'code': 0, 'other': 0}
         kept_starts = sorted(kept)
         for address, held in self.uses.items():
-            if self.place(address) is None:
+            if self.place(address) is None and address not in kept:  # kept: a table in the code
                 inside = self.code and self.code[0] <= address < self.code[0] + self.code[1]
                 elsewhere['code' if inside else 'other'] += 1
                 continue
@@ -1979,8 +2379,9 @@ class Reader:
                              'offset': offset or None}, ('register',) if register is not None else ())
                     for offset, by, source, register in
                     sorted(uses_of.get(address, ()), key=lambda u: (u[0], u[1], u[2], -1 if u[3] is None else u[3]))]
-            entry = {'address': hexadecimal(address), 'section': place.text, 'uses': uses}
-            if place.writable:
+            entry = {'address': hexadecimal(address), 'section': place.text if place else '__TEXT,__text',
+                     'uses': uses}
+            if place.writable if place else self.code_writable:
                 entry['writable'] = True
             if found is None:
                 looked = lookups_of.get(address)
@@ -1990,6 +2391,10 @@ class Reader:
                     reason = 'cellNotZero'
                 elif looked and len(looked) > 1:
                     reason = 'lookupsDisagree'
+                elif address in self.unbounded:
+                    reason = 'tableExtent'
+                elif address in self.tables:
+                    reason = 'tableUse'
                 elif looked and kept.get(next(iter(looked)), {}).get('kind') != 'typeNameReference':
                     reason = 'lookupReference'
                 elif self.fixups.failure:
@@ -2008,8 +2413,9 @@ class Reader:
                     entry['addressPoint'] = hexadecimal(found['addressPoint'])
                 for key in ('captures', 'sources', 'bindings', 'firstCapture', 'components', 'flags',
                             'signatures', 'parameters', 'requirements', 'traits', 'packs', 'witnesses',
-                            'instantiation', 'count', 'stride', 'element', 'size', 'extraInhabitants', 'name',
-                            'text'):
+                            'instantiation', 'count', 'stride', 'element', 'size', 'extraInhabitants', 'anchor',
+                            'shift', 'signed', 'clamped',
+                            'bounded', 'contextSize', 'name', 'text'):
                     if key in found:
                         entry[key] = found[key]
                 counts['proven'][kind] = counts['proven'].get(kind, 0) + 1
@@ -2024,6 +2430,8 @@ class Reader:
 
         unclaimed, unclaimed_bytes = [], 0
         index = 0
+        # A table in the code stands in no data place.
+        kept_starts = [address for address in kept_starts if self.place(address) is not None]
         for place in self.ordered:
             position = place.address
             while index < len(kept_starts) and kept_starts[index] < place.end:
@@ -2054,6 +2462,8 @@ class Reader:
                     'image': self.metadata['image'], 'code': code, 'captures': captures,
                     'elsewhere': elsewhere, 'counts': counts, 'records': records,
                     'references': references, 'unclaimed': ranges}
+        if self.function_map is not None:  # §5.13
+            document['functionMap'] = self.function_map
         if flow.imported:  # §6.4
             document['importedLayouts'] = [
                 {'from': hexadecimal(source), 'register': register, 'slot': hexadecimal(slot), 'symbol': symbol,

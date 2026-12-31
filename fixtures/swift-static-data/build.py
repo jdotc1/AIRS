@@ -5,7 +5,7 @@ The sources are compiled, linked and stripped, and are never executed or loaded.
 For each image the output folder receives the linked twin (NAME.full), the
 stripped copy (NAME.macho), the compiler IR (NAME.ll), the linker map
 (NAME.map), for an optimized image the module as it stands after the backend
-merges globals (NAME.merged.txt), for the shapes the assembly (NAME.s), for the optimized images the SIL (NAME.sil), and one manifest.json. With --install the
+merges globals (NAME.merged.txt), for the shapes and the jumps the assembly (NAME.s), for the optimized images the SIL (NAME.sil), and one manifest.json. With --install the
 stripped copies and the manifest replace the committed ones beside this script.
 With --only as well, the other committed images and their records stay.
 
@@ -63,7 +63,8 @@ ONONE = ("-Onone",)
 OPTIMIZED = ("-O", "-whole-module-optimization")
 SIZE = ("-Osize", "-whole-module-optimization")
 SOURCES = (("keypaths", "KeyPaths"), ("closures", "Closures"), ("typenames", "TypeNames"), ("shapes", "Shapes"),
-           ("conformances", "Conformances"))
+           ("conformances", "Conformances"),
+           ("jumps", "Jumps"))
 IMAGES = tuple(
     Image(f"{stem}-{suffix}", f"{module}.swift", module, options)
     for stem, module in SOURCES
@@ -74,6 +75,7 @@ IMAGES = tuple(
     Image("shapes-library", "Shapes.swift", "Shapes", (*OPTIMIZED, "-enable-library-evolution")),
     Image("conformances-library", "Conformances.swift", "Conformances", (*OPTIMIZED, "-enable-library-evolution")),
     Image("conformances-arm64e", "Conformances.swift", "Conformances", OPTIMIZED, ARM64E),
+    Image("jumps-arm64e", "Jumps.swift", "Jumps", OPTIMIZED, ARM64E),
 ) + tuple(
     image
     for stem, module in (("arrays", "StaticArrays"), ("layouts", "TypeLayouts"))
@@ -100,6 +102,8 @@ IMAGES += tuple(
                          ("shapes", "Shapes"), ("conformances", "Conformances"), ("arrays", "StaticArrays"),
                          ("layouts", "TypeLayouts"))
 ) + (
+    # Without the async part, which needs a newer system.
+    older("jumps-macos11", "Jumps.swift", "Jumps", (*OPTIMIZED, "-D", "NO_ASYNC")),
     older("closures-macos11-onone", "Closures.swift", "Closures", ONONE),
     older("closures-macos11-osize", "Closures.swift", "Closures", SIZE),
     older("conformances-macos11-onone", "Conformances.swift", "Conformances", ONONE),
@@ -122,10 +126,14 @@ def run(arguments: list[str], log: Path | None = None) -> subprocess.CompletedPr
     return result
 
 
+# Coroutine accessors are an experimental feature, and their records end in Twc.
+FEATURES = {"Jumps.swift": ("-enable-experimental-feature", "CoroutineAccessors")}
+
+
 def compile_arguments(image: Image, output: Path) -> list[str]:
     """Flags shared by the link and IR runs of one image."""
     return ["xcrun", "swiftc", "-swift-version", "6", "-target", image.target,
-            "-parse-as-library", "-module-name", image.module, *image.options,
+            "-parse-as-library", "-module-name", image.module, *image.options, *FEATURES.get(image.source, ()),
             "-module-cache-path", str(output / "module-cache"),
             "-file-prefix-map", f"{HERE}=."]
 
@@ -206,8 +214,9 @@ def build_one(image: Image, output: Path, toolchain: str) -> None:
                 raise BuildError(f"{image.name}: the dump filtered to {name} holds no merged module; see {dump}")
             printed.write_text(merged)
             key.write_text(made_of)
-    if image.source == "Shapes.swift":
-        # The assembly alone says which symbol of the map an unnamed global of the IR became.
+    if image.source in ("Shapes.swift", "Jumps.swift"):
+        # The assembly alone says which symbol of the map an unnamed global of the IR became,
+        # and what the tables of jumps hold.
         run([*common, "-emit-assembly", source, "-o", str(output / f"{image.name}.s")])
 
     if "-Onone" not in image.options:

@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftStaticData: Equatable, Sendable {
     public static let kind = "airs.swift-static-data"
     public static let schemaVersion = 1
-    public static let model = "swift-static-data-v4"
-    public static let flowModel = "swift-address-flow-v3"
+    public static let model = "swift-static-data-v5"
+    public static let flowModel = "swift-address-flow-v4"
     public static let pointerModel = "swift-metadata-pointer-v2"
 
     /// What was read of the code; only `declined` when it was not read.
@@ -122,6 +122,12 @@ public struct SwiftStaticData: Equatable, Sendable {
         public var element: String?
         public var size: UInt64?
         public var extraInhabitants: Int?
+        public var anchor: UInt64?
+        public var shift: Int?
+        public var signed = false
+        public var clamped = false
+        public var bounded = false
+        public var contextSize: Int?
         public var name: SwiftMetadataTypeRef?
         public var text: String?
 
@@ -144,6 +150,8 @@ public struct SwiftStaticData: Equatable, Sendable {
             b.text("element", element)
             if let size { b.put("size", .integer(size)) }
             b.number("extraInhabitants", extraInhabitants)
+            b.address("anchor", anchor); b.number("shift", shift); b.flag("signed", signed)
+            b.flag("clamped", clamped); b.flag("bounded", bounded); b.number("contextSize", contextSize)
             if let name { b.put("name", name.json) }
             b.text("text", text)
             return b.json
@@ -262,6 +270,8 @@ public struct SwiftStaticData: Equatable, Sendable {
     }
 
     public var image: SwiftMetadataImageInfo
+    /// The code of the refusal, only when the function map refuses the image.
+    public var functionMapDeclined: String?
     public var code = Code()
     public var captures = Captures()
     public var elsewhere = Elsewhere()
@@ -275,11 +285,12 @@ public struct SwiftStaticData: Equatable, Sendable {
 
     /// Every key of the document but the four lists.
     private var head: [(key: String, value: SMJSON)] {
-        [("kind", .string(Self.kind)), ("schemaVersion", .integer(UInt64(Self.schemaVersion))),
+        let functionMap = functionMapDeclined.map { [("functionMap", SMJSON.fields([("declined", .string($0))]))] } ?? []
+        return [("kind", .string(Self.kind)), ("schemaVersion", .integer(UInt64(Self.schemaVersion))),
          ("model", .string(Self.model)), ("flowModel", .string(Self.flowModel)),
          ("metadataModel", .string(SwiftMetadataDocument.model)),
-         ("pointerModel", .string(Self.pointerModel)), ("image", image.json),
-         ("code", code.json), ("captures", captures.json), ("elsewhere", elsewhere.json), ("counts", counts.json)]
+         ("pointerModel", .string(Self.pointerModel)), ("image", image.json)]
+            + functionMap.map { (key: $0.0, value: $0.1) } + [("code", code.json), ("captures", captures.json), ("elsewhere", elsewhere.json), ("counts", counts.json)]
     }
 
     var json: SMJSON {

@@ -8,6 +8,13 @@ printed module gives the offset of each record inside it. The uniquing cache of 
 shape has no name in the IR; the compiler's assembly (NAME.s) says which symbol
 of the map it is.
 
+A table of jumps has no IR: the assembly (NAME.s) gives its entries, their width, the function that uses
+it and whether a compare and branch bounds the index before it. Each instruction line is one word of the
+linked twin, so a label of the assembly is an address of the twin; the references to the table, the
+anchor and every entry are compared with the twin's bytes, and a difference stops the script. An async or
+a coroutine function pointer is a constant of the IR of its own type, compared with its bytes too.
+`covers` names the kinds of these that a truth file states: without NAME.s it cannot state the tables.
+
 A static array or object is a constant of the IR whose symbol ends in `Tv_r` (complete in the image) or
 `Tv_` (initialized at run time, behind a once token). The SIL (NAME.sil) names its type, and the IR the
 name of the type that each initialization passes: together they say which record the contract calls for.
@@ -433,8 +440,209 @@ def imported_layouts(text: str, module: Module, linked: "Linked") -> list[dict]:
     return sorted(rows, key=lambda row: row["function"])
 
 
+FUNCTION_POINTERS = {"%swift.async_func_pointer ": "asyncFunctionPointer",
+                     "%swift.coro_func_pointer ": "coroutineFunctionPointer"}
+JUMP_LABEL = re.compile(r"lJTI\d+_\d+")
+BRANCH = re.compile(r"(?:b|b\.\w+|cbn?z|tbn?z)\s+(?:[^,]+,\s*)*(L\w+)")
+
+
+class Twin:
+    """The bytes of the linked twin, by address."""
+
+    def __init__(self, path: Path) -> None:
+        self.data = path.read_bytes()
+        self.segments = []
+        offset = 32
+        for _ in range(int.from_bytes(self.data[16:20], "little")):
+            command, size = (int.from_bytes(self.data[offset + at:offset + at + 4], "little") for at in (0, 4))
+            if command == 0x19:  # LC_SEGMENT_64
+                address, _, start, length = (int.from_bytes(self.data[offset + at:offset + at + 8], "little")
+                                             for at in (24, 32, 40, 48))
+                self.segments.append((address, length, start))
+            offset += size
+
+    def number(self, address: int, width: int, signed: bool = False) -> int:
+        for start, length, at in self.segments:
+            if start <= address and address + width <= start + length:
+                return int.from_bytes(self.data[at + address - start:at + address - start + width], "little", signed=signed)
+        raise TruthError(f"{address:#x} is not in the file")
+
+
+def formed(twin: Twin, address: int, page_at: int | None = None) -> int | None:
+    """What the ADR at `address` gives, or the ADD there of the ADRP at `page_at`."""
+    def far(word: int) -> int:
+        value = (word >> 5 & 0x7FFFF) << 2 | word >> 29 & 3
+        return value - (1 << 21) if value >> 20 else value
+
+    word = twin.number(address, 4)
+    if word & 0x9F000000 == 0x10000000:
+        return address + far(word)
+    if page_at is not None and word & 0xFFC00000 == 0x91000000:
+        page = twin.number(page_at, 4)
+        if page & 0x9F000000 == 0x90000000:
+            return (page_at & ~0xFFF) + (far(page) << 12) + (word >> 10 & 0xFFF)
+    return None
+
+
+def assembly(path: Path) -> tuple[list[dict], dict[str, list[str]]]:
+    """The functions (instructions and the places of their labels) and the tables of jumps of the assembly."""
+    functions_found, tables = [], {}
+    current = table = None
+    for line in path.read_text(errors="replace").split("\n"):
+        if match := re.match(r'^("[^"]*"|[^\s:;"]+):', line):
+            label = match[1].strip('"')
+            table = None
+            if JUMP_LABEL.fullmatch(label):
+                table = tables.setdefault(label, [])
+            elif current is not None and label.startswith("L"):
+                current["labels"][label] = len(current["words"])
+            elif current is None and label.startswith("_"):
+                current = {"symbol": label, "words": [], "labels": {}, "aligned": False}
+        elif line.strip() == "; -- End function":
+            # Not every function has call frame information; each has this line.
+            if current is not None:
+                functions_found.append(current)
+                current = None
+        elif line.startswith("\t"):
+            text = " ".join(line.split(";")[0].split())
+            if not text:
+                continue
+            if table is not None and text.split()[0] in (".byte", ".short", ".long"):
+                table.append(text)
+            elif text == ".cfi_endproc" and current is not None:
+                current["closed"] = True  # what follows aligns the tables
+            elif current is not None and current["words"] and not current.get("closed") and text.startswith(".p2align"):
+                current["aligned"] = True  # padding would move every later label
+            elif current is not None and not text.startswith("."):
+                current["words"].append(text)
+    return functions_found, tables
+
+
+def bound_of(function: dict, load: int, index: int, targets: set[int]) -> tuple[int | None, int | None]:
+    """(entries that a compare and branch before the load allows, entries that a conditional select allows)."""
+    words = function["words"]
+    checked = clamped = None
+    at = load
+    while at > 0 and at not in targets:
+        at -= 1
+        text = words[at]
+        if match := re.fullmatch(r"b\.(hi|hs) \S+", text):
+            compare = re.fullmatch(rf"cmp [wx]{index}, #(\d+)", words[at - 1])
+            if compare:
+                checked = int(compare[1]) + (match[1] == "hi")
+            break
+        if re.match(r"(b|br\w*|ret\w*|bl\w*|cbn?z|tbn?z|b\.\w+)\b", text):
+            break
+        if match := re.fullmatch(rf"csel x{index}, x{index}, xzr, ls", text):
+            compare = re.fullmatch(rf"cmp x{index}, #(\d+)", words[at - 1])
+            if not compare:
+                raise TruthError(f"a select of the index without its compare: {function['symbol']}")
+            clamped = int(compare[1]) + 1
+        elif match := re.fullmatch(rf"mov [wx]{index}, [wx](\d+)", text):
+            index = int(match[1])
+        elif re.match(rf"(?!cmp |str|stp|stur)\S+ [wx]{index}\b", text):
+            break
+    return checked, clamped
+
+
+def jump_tables(build: Path, name: str, linked: "Linked", twin: Twin) -> list[dict]:
+    functions_found, tables = assembly(build / f"{name}.s")
+    found: dict[str, dict] = {}
+    for function in functions_found:
+        words, labels = function["words"], function["labels"]
+        uses = [(at, match[1], match[2]) for at, text in enumerate(words)
+                if (match := re.fullmatch(r"adrp (x\d+), (lJTI\w+)@PAGE", text))]
+        if not uses:
+            continue
+        symbol = function["symbol"]
+        start = linked.names.get(symbol)
+        if start is None or function["aligned"] or not 0 <= linked.size[start] - 4 * len(words) <= 15:
+            raise TruthError(f"{name}: the words of {symbol} are not those of the linked function")
+        targets = {labels[match[1]] for text in words if (match := BRANCH.fullmatch(text)) and match[1] in labels}
+        targets |= {labels[label] for entries in tables.values() for entry in entries
+                    for label in re.findall(r"L\w+", entry)[:1] if label in labels}
+
+        def following(at: int, pattern: str) -> tuple[int, re.Match]:
+            for later in range(at + 1, len(words)):
+                if match := re.fullmatch(pattern, words[later]):
+                    return later, match
+            raise TruthError(f"{name}: no {pattern} behind a table of {symbol}")
+
+        for page, register, label in uses:
+            add, match = following(page, rf"add (x\d+), {register}, {label}@PAGEOFF")
+            base = match[1]
+            load, match = following(add, rf"(ldr[bh]?|ldrs[bhw]) [wx](\d+), \[{base}, [wx](\d+)(?:, \w+(?: #\d)?)?\]")
+            mnemonic, loaded, index = match[1], match[2], int(match[3])
+            signed = mnemonic.startswith("ldrs")
+            width = 1 if mnemonic.endswith("b") else 2 if mnemonic.endswith("h") else 4
+            jump, match = following(load, rf"add (x\d+), (x\d+), (x\d+)(?:, lsl #(\d))?")
+            if f"x{loaded}" not in match.groups()[1:3]:
+                raise TruthError(f"{name}: the add behind a table of {symbol} does not use what it loads")
+            anchor_register = match[2] if match[3] == f"x{loaded}" else match[3]
+            shift = int(match[4] or 0)
+            if words[jump + 1] != f"br {match[1]}":
+                raise TruthError(f"{name}: no branch behind a table of {symbol}")
+            adr = next((at for at in range(jump - 1, -1, -1)
+                        if words[at].startswith(f"adr {anchor_register}, ")), None)
+            if adr is None:
+                raise TruthError(f"{name}: a table of {symbol} has no anchor")
+            anchor_label = words[adr].split()[-1]
+            anchor = start + 4 * labels[anchor_label]
+            address = linked.names.get(label)
+            entries = tables.get(label)
+            if address is None or not entries:
+                raise TruthError(f"{name}: {label} is not in the map or the assembly")
+            if formed(twin, start + 4 * adr) != anchor or formed(twin, start + 4 * add, start + 4 * page) != address:
+                raise TruthError(f"{name}: the linked words of {symbol} do not form the anchor or {label}")
+            references = []
+            for number, entry in enumerate(entries):
+                directive, expression = entry.split(" ", 1)
+                part = re.fullmatch(r"\((L\w+)-(L\w+)\)>>2|(L\w+)-(L\w+)", expression)
+                target, origin = (part[1] or part[3], part[2] or part[4]) if part else (None, None)
+                if {".byte": 1, ".short": 2, ".long": 4}[directive] != width or origin != anchor_label \
+                        or shift != (2 if part[1] else 0):
+                    raise TruthError(f"{name}: the entry {entry} of {label} is not understood")
+                value = twin.number(address + number * width, width, signed)
+                if anchor + (value << shift) != start + 4 * labels[target]:
+                    raise TruthError(f"{name}: entry {number} of {label} differs from the image")
+                references.append([number * width, hex(start + 4 * labels[target]),
+                                   {"form": "scaled", "role": "case", "targetKind": "code", "width": width}])
+            count = len(entries)
+            if not 0 <= linked.size[address] - count * width <= 15:
+                raise TruthError(f"{name}: {label} has another size in the map")
+            checked, clamped = bound_of(function, load, index, targets)
+            # The number of entries is the table's. A bound can be wider, when the compiler leaves cases out.
+            if any(limit is not None and limit < count for limit in (checked, clamped)):
+                raise TruthError(f"{name}: {label} has {count} entries and its bound is {checked} or {clamped}")
+            record = {"address": hex(address), "kind": "jumpTable", "size": count * width, "count": count,
+                      "stride": width, "anchor": hex(anchor), "shift": shift, "function": hex(start),
+                      "functionSymbol": symbol, "checked": checked is not None and clamped is None,
+                      "references": references}
+            if signed:
+                record["signed"] = True
+            if clamped is not None:
+                record["clamped"] = True  # a conditional select forces an index out of range to 0
+            if (limit := clamped if clamped is not None else checked) is not None:
+                record["bound"] = limit  # the entries that the clamp or the check allows
+            if label in found:
+                other = found[label]
+                if any(other.get(key) != record.get(key) for key in record.keys() - {"checked", "bound", "clamped"}):
+                    raise TruthError(f"{name}: two uses of {label} differ")
+                record["checked"] = record["checked"] and other["checked"]
+                if other.get("clamped"):
+                    record["clamped"] = True
+            found[label] = record
+    stated = {symbol for _, symbol in linked.symbols if JUMP_LABEL.fullmatch(symbol)}
+    if stated != set(found) or set(tables) != set(found):
+        raise TruthError(f"{name}: tables without a use: {sorted(stated ^ set(found))}")
+    return list(found.values())
+
+
 def record_kind(name: str, section: str | None, body: str) -> str | None:
     bare = name.removeprefix("\x01")
+    for start, kind in FUNCTION_POINTERS.items():
+        if body.startswith(start):
+            return kind
     if OBJECT.fullmatch(bare):
         return "staticObject"  # which of the three kinds is decided from its contents
     if TYPE_LAYOUT.fullmatch(bare):
@@ -469,7 +677,7 @@ def record_kind(name: str, section: str | None, body: str) -> str | None:
 MAP_RECORDS = re.compile(r"l_keypath(_once|_witnesses)?(\.\d+)?|l__swift5_reflection_descriptor(\.\d+)?|"
                          r"l_metadata(\.\d+)?|_\$s.*M[RdD]|_?_generic environment .*|_symbolic .*|_get_witness_table .*|"
                          r"_\$s.*X[Gg](Mq)?|l_OBJC_PROTOCOL_SYMREF_\$.*|_\$s.*Mc|"
-                         r"_\$s.*Tv\d*_r?|l_type_layout_\d.*")
+                         r"_\$s.*Tv\d*_r?|l_type_layout_\d.*|_\$s.*Tu|_\$s.*Twc")
 DEMANGLED = ("value witness table", "nominal type descriptor", "protocol conformance descriptor",
              "protocol descriptor", "lazy protocol witness table", "protocol witness table", "full type metadata",
              "type metadata accessor", "type metadata", "metaclass", "reflection metadata", "async function pointer",
@@ -515,6 +723,7 @@ def image_truth(build: Path, name: str) -> dict:
     merged = Module(merged_text) if merged_text else None
     gaps: dict[tuple[str, str], list[str]] = defaultdict(list)
     caches = unnamed_caches(build / f"{name}.s")
+    twin = Twin(build / f"{name}.full")
     text = (build / f"{name}.ll").read_text(errors="replace")
     started = initializations(text)
     silTypes = sil_types(build / f"{name}.sil")
@@ -598,7 +807,19 @@ def image_truth(build: Path, name: str) -> dict:
         if kind_name == "captureDescriptor":
             words = {offset - base: value for offset, _, value in fields if base <= offset < base + 12}
             record["counts"] = [words[0], words[4], words[8]]
+        if kind_name in FUNCTION_POINTERS.values():
+            function_pointer(record, fields[:], self_symbol, address, size, base)
         records[(address, kind_name)] = record
+
+    def function_pointer(record, fields, symbol: str, address: int, size: int, base: int) -> None:
+        """An async or coroutine function pointer: the function, the context size and, of a coroutine, its type."""
+        words = {offset - base: value for offset, _, value in fields if base <= offset < base + size}
+        target, context = record["references"][0][1], words[4]
+        if twin.number(address, 4, True) != int(target, 16) - address or twin.number(address + 4, 4) != context \
+                or (size == 16 and twin.number(address + 8, 8) != words[8] % (1 << 64)):
+            raise TruthError(f"{name}: {symbol}+{base} differs from the image")
+        record.update(contextSize=context, function=target)
+        record["references"][0].append({"form": "relative", "role": "function", "targetKind": "code", "width": 4})
 
     def static_object(module: Module, symbol: str, kind, fields, address: int, self_symbol: str, base: int) -> None:
         """The record of the constant of type `kind` at `base` bytes into the global `self_symbol`, at `address`."""
@@ -762,6 +983,12 @@ def image_truth(build: Path, name: str) -> dict:
                     "address": hex(linked.names[label]), "kind": "existentialShapeCache", "size": 8, "references": []}
         add(plain, kind_name, address, size, symbol, 0, fields)
 
+    covers = ["asyncFunctionPointer", "coroutineFunctionPointer"]
+    if (build / f"{name}.s").exists():
+        covers.append("jumpTable")
+        for record in jump_tables(build, name, linked, twin):
+            records[(int(record["address"], 16), "jumpTable")] = record
+
     # A cell belongs to the reference that an instruction passes with it.
     pairs: dict[str, set[str]] = defaultdict(set)
     for line in (build / f"{name}.ll").read_text(errors="replace").splitlines():
@@ -797,6 +1024,7 @@ def image_truth(build: Path, name: str) -> dict:
     layouts = imported_layouts(text, plain, linked)
     return {
         "image": name,
+        "covers": covers,
         **({"importedLayouts": layouts} if layouts else {}),
         "records": [records[key] for key in sorted(records)],
         "symbols": symbol_table(linked, kinds),

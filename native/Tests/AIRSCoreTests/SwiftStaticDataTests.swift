@@ -55,7 +55,9 @@ final class SwiftStaticDataTests: XCTestCase {
             XCTAssertEqual(document.references.count, document.counts.references, name)
             XCTAssertEqual(document.unclaimed.count, document.counts.unclaimed, name)
             // Proven records and unclaimed ranges together cover every data place exactly once.
-            var spans = proven.map { ($0.address, $0.end ?? 0) } + document.unclaimed.map { ($0.address, $0.end) }
+            // A table in the code lies in no data place.
+            var spans = proven.filter { $0.section != "__TEXT,__text" }.map { ($0.address, $0.end ?? 0) }
+                + document.unclaimed.map { ($0.address, $0.end) }
             spans.sort { $0.0 < $1.0 }
             var work = SMWork()
             let places = try SDPlaces(SMImage(Self.image(name)), &work).all.sorted { $0.address < $1.address }

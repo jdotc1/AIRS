@@ -53,9 +53,12 @@ class FixtureTests(unittest.TestCase):
                 self.assertEqual(counts['references'], len(document['references']))
                 self.assertEqual(counts['unclaimed'], len(document['unclaimed']))
                 spans = [(int(r['address'], 16), int(r['end'], 16)) for r in proven]
+                in_code = [span for span in spans if reader.place(span[0]) is None]  # jump tables
+                self.assertEqual(in_code, [(int(r['address'], 16), int(r['end'], 16)) for r in proven
+                                           if r['section'] == '__TEXT,__text' and r['kind'] == 'jumpTable'])
                 gaps = [(int(r['address'], 16), int(r['end'], 16)) for r in document['unclaimed']]
                 self.assertEqual(counts['unclaimedBytes'], sum(end - start for start, end in gaps))
-                covered = sorted(spans + gaps)
+                covered = sorted([span for span in spans if span not in in_code] + gaps)
                 for place in reader.ordered:
                     inside = [(start, end) for start, end in covered if place.address <= start < place.end]
                     position = place.address
@@ -69,7 +72,7 @@ class FixtureTests(unittest.TestCase):
                 outside = 0
                 for address in reader.uses:
                     if reader.place(address) is None:
-                        outside += 1
+                        outside += not any(s <= address < e for s, e in in_code)
                     else:
                         self.assertTrue(address in starts or any(s <= address < e for s, e in spans))
                 self.assertEqual(sum(document['elsewhere'].values()), outside)

@@ -43,7 +43,7 @@ def files() -> dict[str, bytes]:
 
     names = [entry["name"] for entry in json.loads((HERE / "manifest.json").read_text())["images"]]
     samples = ("closures-o", "keypaths-o", "shapes-o", "conformances-o", "arrays-macos14", "layouts-o",
-               "closures-macos11")
+               "closures-macos11", "jumps-o")
     made = cases.side_by_side([lambda name=name: reader.canonical(document(name)) for name in names]
                               + [lambda name=name: reader.lines(document(name)) for name in samples])
     written = dict(zip([f"expected/{name}.json" for name in names] + [f"lines/{name}.jsonl" for name in samples], made))

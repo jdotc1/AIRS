@@ -41,6 +41,8 @@ struct SDCodeReader {
     var extendedTable = false
     /// The stubs that lead to a function that allocates an object with the metadata in x0.
     private var allocators = Set<UInt64>()
+    private var taskStarts = Set<UInt64>()
+    private var taskAllocations = Set<UInt64>()
     private static let allocations: Set<String> = ["swift_allocObject", "swift_initStackObject"]
 
     init(_ resolver: inout SMResolver) throws {
@@ -59,7 +61,13 @@ struct SDCodeReader {
             code.declined = declined
             return code
         }
-        return try SDAddressFlow.read(program(), &resolver.work)
+        var code = try SDAddressFlow.read(program(), &resolver.work)
+        code.starts = starts
+        code.codeAddress = codeAddress
+        code.codeOffset = codeOffset
+        code.codeEnd = codeEnd
+        code.dataWords = dataWords
+        return code
     }
 
     /// The functions and stubs that the flow reads; no functions when the code is declined.
@@ -72,7 +80,8 @@ struct SDCodeReader {
             return SDBody(start: start, count: Int((end - start) / 4),
                           word: { image.u32(file: codeOffset + first + $0 * 4) },
                           isData: { !dataWords.isEmpty && dataWords[first / 4 + $0] }, extended: extended)
-        }, stubs: stubs, allocators: allocators, initializers: initializers, layouts: layouts, symbols: symbols)
+        }, stubs: stubs, allocators: allocators, initializers: initializers, layouts: layouts, taskStarts: taskStarts,
+           taskAllocations: taskAllocations, symbols: symbols)
     }
 
     /// Where the last function ends.
@@ -203,6 +212,8 @@ struct SDCodeReader {
                     if let arguments = Self.lookups[name] { stubs[address] = arguments }
                     if Self.allocations.contains(name) { allocators.insert(address) }
                     if name == "swift_initStaticObject" { initializers.insert(address) }
+                    if name == "swift_task_create" || name == "swift_asyncLet_begin" { taskStarts.insert(address) }
+                    if name == "swift_task_alloc" { taskAllocations.insert(address) }
                     if let arguments = Self.layoutCalls[name] { layouts[address] = arguments }
                 }
             } catch is SMDeclined {

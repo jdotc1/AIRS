@@ -14,6 +14,7 @@ inspected as data. Nothing here is loaded or executed.
 | `arrays-onone`, `-o`, `-osize`, `arrays-library`, `arrays-arm64e`, `arrays-macos14` | `StaticArrays.swift` | Arrays and objects that the compiler lays out in the image: complete ones, ones that code completes the first time, and their headers; one for macOS 14, where fewer of them are complete |
 | `layouts-onone`, `-o`, `-osize`, `layouts-library`, `layouts-arm64e` | `TypeLayouts.swift` | Generic and resilient types whose metadata code completes with type layouts |
 | `typenames-macos11`, `closures-macos11`, `-macos11-onone`, `-macos11-osize`, `-macos11-executable`, `keypaths-macos11`, `shapes-macos11`, `conformances-macos11`, `-macos11-onone`, `arrays-macos11`, `layouts-macos11` | the same sources, and `ClosuresMain.swift` | Built for macOS 11, for which the linker states pointers as rebase and bind opcodes and not as chained fixups; one is an executable, so that its base address is not 0 |
+| `jumps-onone`, `-o`, `-osize`, `jumps-arm64e`, `jumps-macos11` | `Jumps.swift` | Switches that become tables of jumps, with entries of 1, 2 and 4 bytes: checked, clamped and neither, one behind a check that is wider than the table; and async functions, closures and methods, with coroutine accessors. The image for macOS 11 is built without the async part |
 | `synthetic-*` | `cases.py`, `pattern_cases.py`, `shape_cases.py`, `object_cases.py`, `pointer_cases.py` (assembled, no compiler) | Base images for the cases of `cases.json` |
 
 `manifest.json` records each compiled image's source, flags, size, SHA-256 and toolchain.
@@ -34,25 +35,27 @@ kind that the compiler did not write in that setting.
 
 | Kind | `-Onone` | `-O` | `-Osize` | `-O, arm64e` | `-O, library evolution` | `-O, macOS 14` | `macOS 11` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `typeNameReference` | 176 / 0 / 0 / 0 | 191 / 0 / 0 / 0 | 191 / 0 / 0 / 0 | 92 / 0 / 0 / 0 | 148 / 0 / 0 / 0 | 74 / 0 / 0 / 0 | 248 / 0 / 0 / 0 |
-| `typeNameCell` | 176 / 0 / 0 / 0 | 191 / 0 / 0 / 0 | 191 / 0 / 0 / 0 | 92 / 0 / 0 / 0 | 148 / 0 / 0 / 0 | 74 / 0 / 0 / 0 | 248 / 0 / 0 / 0 |
-| `captureDescriptor` | 34 / 0 / 0 / 0 | 30 / 0 / 0 / 0 | 30 / 0 / 0 / 0 | 27 / 0 / 0 / 0 | 1 / 0 / 0 / 0 |  | 116 / 0 / 0 / 0 |
-| `boxMetadata` | 34 / 0 / 0 / 0 | 30 / 0 / 0 / 0 | 30 / 0 / 0 / 0 | 27 / 0 / 0 / 0 | 1 / 0 / 0 / 0 |  | 116 / 0 / 0 / 0 |
+| `typeNameReference` | 183 / 0 / 0 / 0 | 194 / 0 / 0 / 0 | 194 / 0 / 0 / 0 | 95 / 0 / 0 / 0 | 148 / 0 / 0 / 0 | 74 / 0 / 0 / 0 | 249 / 0 / 0 / 0 |
+| `typeNameCell` | 183 / 0 / 0 / 0 | 194 / 0 / 0 / 0 | 194 / 0 / 0 / 0 | 95 / 0 / 0 / 0 | 148 / 0 / 0 / 0 | 74 / 0 / 0 / 0 | 249 / 0 / 0 / 0 |
+| `captureDescriptor` | 44 / 0 / 0 / 0 | 38 / 0 / 0 / 0 | 38 / 0 / 0 / 0 | 35 / 0 / 0 / 0 | 1 / 0 / 0 / 0 |  | 116 / 0 / 0 / 0 |
+| `boxMetadata` | 44 / 0 / 0 / 0 | 38 / 0 / 0 / 0 | 38 / 0 / 0 / 0 | 35 / 0 / 0 / 0 | 1 / 0 / 0 / 0 |  | 116 / 0 / 0 / 0 |
 | `keyPathPattern` | 35 / 0 / 0 / 0 | 35 / 0 / 0 / 0 | 35 / 0 / 0 / 0 |  | 35 / 0 / 0 / 0 |  | 35 / 0 / 0 / 0 |
 | `keyPathOnceToken` | 24 / 0 / 0 / 0 | 24 / 0 / 0 / 0 | 24 / 0 / 0 / 0 |  | 24 / 0 / 0 / 0 |  | 24 / 0 / 0 / 0 |
 | `keyPathArgumentWitnesses` | 7 / 0 / 0 / 0 | 7 / 0 / 0 / 0 | 7 / 0 / 0 / 0 |  | 7 / 0 / 0 / 0 |  | 7 / 0 / 0 / 0 |
 | `genericEnvironment` | 4 / 0 / 0 / 0 | 4 / 0 / 0 / 0 | 4 / 0 / 0 / 0 |  | 4 / 0 / 0 / 0 |  | 4 / 0 / 0 / 0 |
-| `typeName` | 481 / 0 / 0 / 6 | 498 / 0 / 0 / 6 | 498 / 0 / 0 / 6 | 244 / 0 / 0 / 2 | 410 / 0 / 0 / 5 | 86 / 0 / 0 / 0 | 708 / 0 / 0 / 11 |
-| `metadataSource` | 2 / 0 / 0 / 0 | 2 / 0 / 0 / 0 | 2 / 0 / 0 / 0 | 2 / 0 / 0 / 0 |  |  | 8 / 0 / 0 / 0 |
+| `typeName` | 500 / 0 / 0 / 6 | 511 / 0 / 0 / 6 | 511 / 0 / 0 / 6 | 257 / 0 / 0 / 2 | 410 / 0 / 0 / 5 | 86 / 0 / 0 / 0 | 713 / 0 / 0 / 11 |
+| `metadataSource` | 3 / 0 / 0 / 0 | 2 / 0 / 0 / 0 | 2 / 0 / 0 / 0 | 2 / 0 / 0 / 0 |  |  | 8 / 0 / 0 / 0 |
 | `existentialShape` | 2 / 0 / 0 / 0 | 2 / 0 / 0 / 0 | 2 / 0 / 0 / 0 |  | 2 / 0 / 0 / 0 |  | 2 / 0 / 0 / 0 |
 | `nonUniqueExistentialShape` | 21 / 0 / 0 / 0 | 21 / 0 / 0 / 0 | 21 / 0 / 0 / 0 |  | 21 / 0 / 0 / 0 |  | 17 / 0 / 2 / 0 |
 | `existentialShapeCache` | 21 / 0 / 0 / 0 | 21 / 0 / 0 / 0 | 21 / 0 / 0 / 0 |  | 21 / 0 / 0 / 0 |  | 17 / 0 / 0 / 2 |
 | `objcProtocolReference` | 3 / 0 / 0 / 0 | 3 / 0 / 0 / 0 | 3 / 0 / 0 / 0 |  | 3 / 0 / 0 / 0 |  |  |
-| `conformanceDescriptor` | 68 / 0 / 0 / 0 | 67 / 0 / 0 / 0 | 67 / 0 / 0 / 0 | 60 / 0 / 0 / 0 | 62 / 0 / 0 / 0 |  | 130 / 0 / 0 / 0 |
+| `conformanceDescriptor` | 73 / 0 / 0 / 0 | 72 / 0 / 0 / 0 | 72 / 0 / 0 / 0 | 65 / 0 / 0 / 0 | 62 / 0 / 0 / 0 |  | 133 / 0 / 0 / 0 |
 | `staticArray` |  |  |  |  |  | 41 / 0 / 0 / 0 | 44 / 0 / 0 / 0 |
 | `staticArrayHeader` |  | 70 / 0 / 0 / 0 | 60 / 0 / 0 / 0 | 66 / 0 / 0 / 0 | 58 / 0 / 0 / 0 | 23 / 0 / 0 / 0 | 27 / 0 / 0 / 0 |
 | `staticObjectHeader` |  | 3 / 0 / 0 / 0 | 3 / 0 / 0 / 0 | 3 / 0 / 0 / 0 | 3 / 0 / 0 / 0 | 3 / 0 / 0 / 0 | 3 / 0 / 0 / 0 |
 | `typeLayout` | 10 / 0 / 0 / 0 | 10 / 0 / 0 / 0 | 10 / 0 / 0 / 0 | 8 / 0 / 0 / 0 | 10 / 0 / 0 / 0 |  | 9 / 0 / 0 / 0 |
+| `jumpTable` | 5 / 0 / 0 / 0 | 6 / 0 / 3 / 0 | 7 / 0 / 6 / 0 | 9 / 0 / 0 / 0 |  |  | 6 / 0 / 3 / 0 |
+| `asyncFunctionPointer` | 24 / 0 / 8 / 4 | 22 / 0 / 6 / 5 | 22 / 0 / 6 / 5 | 22 / 0 / 6 / 5 |  |  |  |
 
 What the compiler put at the addresses that are reached but not recognized. "Inside" is an address behind
 the start: of metadata for boxes and closure contexts, which code refers to 16 bytes in; of the pointer of
@@ -64,39 +67,43 @@ unclaimed ranges.
 
 | What stands there | `-Onone` | `-O` | `-Osize` | `-O, arm64e` | `-O, library evolution` | `-O, macOS 14` | `macOS 11` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| nominal type descriptor | 85 | 84 | 84 | 59 | 77 | 7 | 122 |
-| type metadata | 50 | 47 | 47 | 30 | 40 | 6 | 87 |
-| private data of a generic witness table | 45 | 45 | 45 | 39 | 41 | 0 | 84 |
-| data of a linked library | 0 | 0 | 0 | 0 | 0 | 0 | 264 |
-| protocol witness table | 30 | 29 | 29 | 27 | 28 | 0 | 59 |
-| lazy protocol witness table | 45 | 26 | 26 | 20 | 21 | 0 | 54 |
-| value witness table | 28 | 28 | 28 | 16 | 31 | 4 | 38 |
-| async function pointer | 21 | 13 | 13 | 13 | 0 | 0 | 66 |
-| protocol descriptor | 21 | 20 | 20 | 8 | 18 | 0 | 30 |
-| global variable | 15 | 15 | 15 | 15 | 7 | 15 | 15 |
+| nominal type descriptor | 90 | 88 | 88 | 63 | 77 | 7 | 123 |
+| type metadata | 55 | 51 | 51 | 34 | 40 | 6 | 88 |
+| private data of a generic witness table | 49 | 49 | 49 | 43 | 41 | 0 | 87 |
+| data of a linked library | 0 | 0 | 0 | 0 | 0 | 0 | 288 |
+| protocol witness table | 31 | 30 | 30 | 28 | 28 | 0 | 59 |
+| lazy protocol witness table | 50 | 28 | 28 | 22 | 21 | 0 | 55 |
+| value witness table | 29 | 29 | 29 | 17 | 31 | 4 | 39 |
+| protocol descriptor | 22 | 21 | 21 | 9 | 18 | 0 | 30 |
+| global variable | 16 | 16 | 16 | 16 | 7 | 15 | 16 |
 | vector literal | 0 | 16 | 18 | 12 | 14 | 7 | 22 |
-| async function pointer, inside | 9 | 9 | 9 | 9 | 0 | 0 | 38 |
-| jump table | 0 | 0 | 71 | 0 | 0 | 0 | 0 |
-| once token of a global variable | 15 | 8 | 3 | 8 | 6 | 15 | 15 |
-| field offset | 12 | 12 | 12 | 5 | 11 | 2 | 15 |
-| full type metadata | 46 | 0 | 0 | 0 | 0 | 0 | 19 |
-| metaclass | 9 | 9 | 9 | 6 | 8 | 1 | 15 |
+| jump table | 0 | 3 | 72 | 0 | 0 | 0 | 3 |
+| once token of a global variable | 16 | 9 | 4 | 9 | 6 | 15 | 16 |
+| field offset | 13 | 13 | 13 | 6 | 11 | 2 | 15 |
+| async function pointer | 14 | 12 | 7 | 12 | 0 | 0 | 27 |
+| full type metadata | 51 | 0 | 0 | 0 | 0 | 0 | 19 |
+| metaclass | 10 | 10 | 10 | 7 | 8 | 1 | 15 |
 | full type metadata, inside | 4 | 6 | 6 | 5 | 6 | 0 | 10 |
 | name of an associated conformance, inside | 3 | 3 | 3 | 2 | 3 | 0 | 5 |
 | string literal | 3 | 3 | 3 | 2 | 3 | 0 | 5 |
 | method descriptor | 3 | 3 | 3 | 0 | 4 | 0 | 3 |
 | module descriptor | 2 | 2 | 2 | 2 | 2 | 0 | 4 |
 | static array object, inside | 0 | 4 | 2 | 4 | 4 | 0 | 0 |
+| coroutine function pointer, inside | 2 | 2 | 2 | 2 | 0 | 0 | 0 |
 | Objective-C class | 1 | 1 | 1 | 1 | 1 | 0 | 2 |
 | associated type descriptor | 1 | 1 | 1 | 0 | 1 | 0 | 1 |
 | protocol requirements base | 1 | 1 | 1 | 0 | 1 | 0 | 1 |
 | Objective-C protocol | 1 | 1 | 1 | 0 | 1 | 0 | 0 |
+| asyncFunctionPointer, inside | 0 | 0 | 4 | 0 | 0 | 0 | 0 |
+| coroutine allocator | 1 | 1 | 1 | 1 | 0 | 0 | 0 |
 | merged globals, inside | 0 | 0 | 4 | 0 | 0 | 0 | 0 |
 | opaque type descriptor | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
+| coroutine function pointer | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | nonUniqueExistentialShape | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
 | protocol witness table, inside | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
+| asyncFunctionPointer | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | merged globals | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| all | 452 | 387 | 458 | 283 | 328 | 57 | 978 |
+| all | 472 | 404 | 473 | 297 | 328 | 57 | 937 |
 
 ## Regenerate
 
@@ -123,12 +130,19 @@ python3 ../../tests/swift_static_data_truth.py
 `swift-demangle` on the unstripped twin. It decodes no record from image bytes, and it stops when the
 IR and the map disagree about a place, a section or a size.
 
+A `jumpTable` comes from the compiler's assembly: its entries, their width, its function, `checked` (a
+compare and branch of the index before it) or `clamped` (a conditional select of the index), and `bound`,
+what that allows. `count` is that of the assembly's table. The script compares the references to the
+table, the anchor and every entry with the bytes of the linked twin, and the two function pointer kinds
+with their bytes there.
+
 | Key | Contents |
 | --- | --- |
 | `records` | Address, kind, size and references (offset and target) of each record; for a cell the reference that its lookup uses, for a capture descriptor its three counts, for a name its length |
 | `symbols` | Every data symbol of the map: address, name, kind and section |
 | `slots` | What the loader writes at each address that has a fixup: an address or an imported symbol |
 | `gaps` | What the script could not account for. Empty for every image |
+| `covers` | Which of `jumpTable`, `asyncFunctionPointer` and `coroutineFunctionPointer` the file states. Without it, proven records of the first two are not scored |
 
 A target is the address of the symbol that the IR names plus the IR's addend, so a flag in the low
 bits of a word stays visible, or the name of an imported symbol.
