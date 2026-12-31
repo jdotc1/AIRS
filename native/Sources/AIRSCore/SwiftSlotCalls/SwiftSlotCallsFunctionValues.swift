@@ -185,8 +185,7 @@ extension SCBuilding {
     private func readsContext(_ instruction: SDBody.Instruction) -> Bool {
         guard !instruction.isData, let effect = instruction.effect else { return true }
         switch effect.kind {
-        case .call, .callRegister, .branch, .branchRegister, .trap: return false
-        case .return: return instruction.word >> 5 & 31 == 20
+        case .call, .callRegister, .branch, .branchRegister, .return, .trap: return false
         default: return SCOperands.reads(instruction.word, 20)
         }
     }
@@ -555,7 +554,8 @@ enum SCOperands {
             }
         case 5, 13:  // with registers
             if word >> 28 & 1 == 0 { return first || second }
-            if word >> 24 & 1 != 0 { return first || second || third == register }
+            // The field of Ra is no operand of SMULH and UMULH.
+            if word >> 24 & 1 != 0 { return first || second || word >> 21 & 3 != 2 && third == register }
             switch word >> 21 & 7 {
             case 2: return first || word >> 11 & 1 == 0 && second  // CCMN, CCMP
             case 6 where word >> 30 & 1 != 0: return first || word >> 16 == 0xdac1 && own  // one source
