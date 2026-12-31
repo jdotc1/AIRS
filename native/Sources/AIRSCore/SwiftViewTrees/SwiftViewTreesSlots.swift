@@ -178,6 +178,9 @@ struct SwiftViewTreeSlots {
     private var exits: [Exit] = []
     private var regions = Set<UInt64>()
     private var final = false
+    /// What the bodies that are being read have saved: each place and the address that stands there.
+    private var saved: [(place: Address, value: Address)] = []
+    private var saving = false
 
     private init(program: SDProgram, stubs: [UInt64: String], types: [SwiftMetadataType]) {
         self.program = program
@@ -442,10 +445,26 @@ struct SwiftViewTreeSlots {
         if region == .result && !ownWrite { state.dirty = true }
     }
 
+    /// An address and every saved address that whoever has it can reach: those at or above it in its region.
+    private func reached(_ address: Address) -> [Address] {
+        var found = [address], seen: Set<Address> = [address], next = 0
+        while next < found.count {
+            for one in saved
+            where one.place.region == found[next].region && found[next].constant <= one.place.constant
+                && seen.insert(one.value).inserted {
+                found.append(one.value)
+            }
+            next += 1
+        }
+        return found
+    }
+
     /// An address went to where the flow does not follow it: every value of its region is gone.
-    private mutating func outlive(_ region: Region, _ state: inout State) {
-        for address in state.live.keys where address.region == region { lose(address, "usedByCall", &state) }
-        if region == .result { state.dirty = true }
+    private mutating func outlive(_ address: Address, _ state: inout State) {
+        for one in reached(address) {
+            for held in state.live.keys where held.region == one.region { lose(held, "usedByCall", &state) }
+            if one.region == .result { state.dirty = true }
+        }
     }
 
     /// The cells of a region at or above an address that a call may write read as nothing from here on. A cell
@@ -463,8 +482,10 @@ struct SwiftViewTreeSlots {
     /// An address went where no word of the model follows it.
     private mutating func escape(_ value: Value?, _ state: inout State) {
         guard case .address(let address) = value else { return }
-        state.unsafe.insert(address.region)
-        for held in state.live.keys where held.region == address.region { lose(held, "usedByCall", &state) }
+        for one in reached(address) {
+            state.unsafe.insert(one.region)
+            for held in state.live.keys where held.region == one.region { lose(held, "usedByCall", &state) }
+        }
     }
 
     private func element(_ address: Address, _ state: State) -> (base: Address, element: Int)? {
@@ -555,8 +576,21 @@ struct SwiftViewTreeSlots {
                 let cell = top.moved(Int64(slot * 8))
                 if case .address(let address) = state.cells[cell] { found.append((address, false)) }
                 for address in state.remembered[cell] ?? [] { found.append((address, false)) }
+                for one in saved where one.place == cell { found.append((one.value, false)) }
             }
         }
+        try receipt(found, &state, &resolver)
+    }
+
+    /// The saved addresses that whoever is given `address` is given too, for a word that receives no other.
+    private mutating func given(_ value: Value?, _ state: inout State, _ resolver: inout SMResolver) throws {
+        guard case .address(let address) = value else { return }
+        try receipt(reached(address).dropFirst().map { ($0, false) }, &state, &resolver)
+    }
+
+    private mutating func receipt(_ received: [(address: Address, own: Bool)], _ state: inout State,
+                               _ resolver: inout SMResolver) throws {
+        var found = received
         var lowest: [Region: Int64] = [:]
         var all = Set<Address>()
         var own = Set<Region>(), other = Set<Region>()
@@ -567,6 +601,10 @@ struct SwiftViewTreeSlots {
             try resolver.work.add(values: 1 + state.cells.count)
             if mine { own.insert(address.region) } else { other.insert(address.region) }
             all.insert(address)
+            for one in saved where one.place.region == address.region && address.constant <= one.place.constant
+                && !all.contains(one.value) {
+                found.append((one.value, false))
+            }
             if let known = lowest[address.region], known <= address.constant { continue }
             lowest[address.region] = address.constant
             if address.region == .frame {
@@ -642,12 +680,24 @@ struct SwiftViewTreeSlots {
                 let body = program.body(index)
                 try resolver.work.add(body.instructions.count)
                 state.registers[30] = nil
+                let saves = Self.saves(body), mark = saved.count
+                defer {
+                    // What a body saved is followed only while it is read.
+                    for one in saved[mark...] {
+                        state.cells[one.place] = nil
+                        state.remembered[one.place] = nil
+                    }
+                    saved.removeSubrange(mark...)
+                }
                 for (position, inner) in body.instructions.enumerated() {
                     switch inner.effect?.kind {
                     case .return: return
                     case .call, .callRegister, .branch:
                         try call(inner, at: body.address(position), site: site, level: level + 1, &state, &resolver)
-                    default: try step(inner, at: body.address(position), &state, &resolver)
+                    default:
+                        saving = saves.contains(position)
+                        try step(inner, at: body.address(position), &state, &resolver)
+                        saving = false
                     }
                 }
                 return
@@ -721,6 +771,8 @@ struct SwiftViewTreeSlots {
             if let value = heldAt(20, state), case .address(let destination) = state.registers[8],
                case .address(let source) = state.registers[20] {
                 state.live[source] = nil
+                try given(state.registers[8], &state, &resolver)
+                try given(state.registers[20], &state, &resolver)
                 try receive([0, 1, 2, 3, 4, 5, 6, 7], stack: true, result: nil, &state, &resolver)
                 forget(&state)
                 var moved = value
@@ -791,6 +843,10 @@ struct SwiftViewTreeSlots {
             return forget(&state)
         }
         let first = state.registers[0], second = state.registers[1], third = state.registers[2]
+        if [0x8, 0x10, 0x18, 0x20, 0x28].contains(slot) {
+            try given(first, &state, &resolver)
+            if slot != 0x8, case .address = first { try given(second, &state, &resolver) }
+        }
         switch slot {
         case 0x8:
             if case .address(let value) = first {
@@ -957,7 +1013,7 @@ struct SwiftViewTreeSlots {
             if rd != 31 { state.registers[rd] = result } else if extended && !flags { state.stack = result }
             return
         }
-        if word & 0x3a00_0000 == 0x3800_0000 || word & 0x3a00_0000 == 0x2800_0000 {
+        if Self.isAccess(word) {
             return try memory(word, at: address, &state, &resolver)
         }
         guard let effect = instruction.effect else {
@@ -996,47 +1052,108 @@ struct SwiftViewTreeSlots {
         return []
     }
 
-    /// Loads and stores of one register or a pair; any other form is not modelled.
-    private mutating func memory(_ word: UInt32, at site: UInt64, _ state: inout State, _ resolver: inout SMResolver) throws {
-        let rt = Int(word & 31), rn = Int(word >> 5 & 31), second = Int(word >> 10 & 31)
-        let vector = word >> 26 & 1 == 1, pair = word & 0x3a00_0000 == 0x2800_0000
-        let base = rn == 31 ? state.stack : state.registers[rn]
-        var width: Int64 = 0, offset: Int64 = 0, writeback: Int64?, registers = [rt]
-        var load = false, extends = false, indexed = false, modelled = true
+    private struct Access {
+        var width: Int64 = 0, offset: Int64 = 0, writeback: Int64?, registers: [Int] = []
+        var load = false, extends = false, indexed = false, modelled = true, vector = false
+    }
+
+    /// The form of a word that loads or stores one register or a pair.
+    private static func access(_ word: UInt32) -> Access {
+        let rt = Int(word & 31), second = Int(word >> 10 & 31)
+        let pair = word & 0x3a00_0000 == 0x2800_0000
+        var found = Access(registers: [rt], vector: word >> 26 & 1 == 1)
         if pair {
             let operation = word >> 30, mode = word >> 23 & 3
-            modelled = mode != 0 && operation != 3 && (vector || operation != 1)
-            width = vector ? 4 << Int64(operation) : (operation == 0 ? 4 : 8)
-            let immediate = Self.signed(word >> 15, 7) * width
-            offset = mode == 1 ? 0 : immediate
-            if mode != 2 { writeback = immediate }
-            load = word >> 22 & 1 == 1
-            registers = [rt, second]
+            found.modelled = mode != 0 && operation != 3 && (found.vector || operation != 1)
+            found.width = found.vector ? 4 << Int64(operation) : (operation == 0 ? 4 : 8)
+            let immediate = signed(word >> 15, 7) * found.width
+            found.offset = mode == 1 ? 0 : immediate
+            if mode != 2 { found.writeback = immediate }
+            found.load = word >> 22 & 1 == 1
+            found.registers = [rt, second]
         } else {
             let size = word >> 30, operation = word >> 22 & 3
-            width = 1 << Int64(size)
-            if vector {
-                if operation >= 2 { modelled = size == 0; width = 16 }
-                load = operation & 1 == 1
+            found.width = 1 << Int64(size)
+            if found.vector {
+                if operation >= 2 { found.modelled = size == 0; found.width = 16 }
+                found.load = operation & 1 == 1
             } else {
-                modelled = !(size == 3 && operation >= 2) && !(size == 2 && operation == 3)
-                load = operation != 0
-                extends = operation >= 2
+                found.modelled = !(size == 3 && operation >= 2) && !(size == 2 && operation == 3)
+                found.load = operation != 0
+                found.extends = operation >= 2
             }
             if word >> 24 & 1 == 1 {
-                offset = Int64(word >> 10 & 0xfff) * width
+                found.offset = Int64(word >> 10 & 0xfff) * found.width
             } else {
-                let mode = word >> 10 & 3, immediate = Self.signed(word >> 12, 9)
+                let mode = word >> 10 & 3, immediate = signed(word >> 12, 9)
                 if word >> 21 & 1 == 1 {
-                    indexed = true
-                    modelled = modelled && mode == 2
+                    found.indexed = true
+                    found.modelled = found.modelled && mode == 2
                 } else {
-                    modelled = modelled && mode != 2
-                    offset = mode == 1 ? 0 : immediate
-                    if mode == 1 || mode == 3 { writeback = immediate }
+                    found.modelled = found.modelled && mode != 2
+                    found.offset = mode == 1 ? 0 : immediate
+                    if mode == 1 || mode == 3 { found.writeback = immediate }
                 }
             }
         }
+        return found
+    }
+
+    private static func isAccess(_ word: UInt32) -> Bool {
+        word & 0x3a00_0000 == 0x3800_0000 || word & 0x3a00_0000 == 0x2800_0000
+    }
+
+    /// The stores of a body that is read through that save registers which the body loads again (case 6).
+    private static func saves(_ body: SDBody) -> Set<Int> {
+        var depth: Int64 = 0
+        var accesses: [(position: Int, place: Int64, width: Int64, register: Int, load: Bool, general: Bool)] = []
+        var candidates: [Int] = []
+        for (position, instruction) in body.instructions.enumerated() {
+            let word = instruction.word
+            let onStack = word >> 5 & 31 == 31
+            if isAccess(word) {
+                let found = access(word)
+                if onStack && found.modelled && !found.indexed {
+                    let general = !found.vector && found.width == 8 && !found.extends
+                    for (index, register) in found.registers.enumerated() {
+                        accesses.append((position, depth + found.offset + Int64(index) * found.width, found.width,
+                                         register, found.load, general))
+                    }
+                    if !found.load && general && found.registers.allSatisfy({ (19...30).contains($0) })
+                        && depth + found.offset + Int64(found.registers.count) * 8 <= 0 {
+                        candidates.append(position)
+                    }
+                    depth += found.writeback ?? 0
+                } else if instruction.effect?.writesSP == true {
+                    return []
+                }
+            } else if word & 0xff80_03ff == 0x9100_03ff || word & 0xff80_03ff == 0xd100_03ff {  // ADD, SUB sp, sp
+                let immediate = Int64(word >> 10 & 0xfff) << (word >> 22 & 1 == 1 ? 12 : 0)
+                depth += word >> 30 & 1 == 1 ? -immediate : immediate
+            } else if instruction.effect?.writesSP == true {
+                return []
+            }
+        }
+        return Set(candidates.filter { position in
+            accesses.filter { $0.position == position }.allSatisfy { saved in
+                let next = accesses.first {
+                    $0.position > position && $0.place < saved.place + 8 && saved.place < $0.place + $0.width
+                }
+                return next.map { $0.load && $0.general && $0.place == saved.place && $0.register == saved.register }
+                    ?? false
+            }
+        })
+    }
+
+    /// Loads and stores of one register or a pair; any other form is not modelled.
+    private mutating func memory(_ word: UInt32, at site: UInt64, _ state: inout State,
+                                 _ resolver: inout SMResolver) throws {
+        let rt = Int(word & 31), rn = Int(word >> 5 & 31), second = Int(word >> 10 & 31)
+        let form = Self.access(word)
+        let (width, offset, writeback, registers) = (form.width, form.offset, form.writeback, form.registers)
+        let (load, extends, indexed, modelled, vector) = (form.load, form.extends, form.indexed, form.modelled,
+                                                          form.vector)
+        let base = rn == 31 ? state.stack : state.registers[rn]
         guard modelled else {
             escape(state.stack, &state)
             for register in 0..<31 {
@@ -1072,11 +1189,19 @@ struct SwiftViewTreeSlots {
                 if !vector && register != 31 { state.registers[register] = value }
             } else if case .address(let address) = base, !indexed {
                 let destination = address.moved(at)
+                // Another store to a saved place loses what stands there.
+                if !saving {
+                    for one in saved where destination.overlaps(width, one.place) { outlive(one.value, &state) }
+                }
                 try write(destination, width, &state, &resolver)
                 if let value = held[position], width == 8 {
                     state.cells[destination] = value
-                    if case .address(let stored) = value, destination.region != .frame {
-                        outlive(stored.region, &state)
+                    if case .address(let stored) = value {
+                        if saving {
+                            saved.append((destination, stored))
+                        } else if destination.region != .frame {
+                            outlive(stored, &state)
+                        }
                     }
                 }
             } else {
@@ -1088,7 +1213,7 @@ struct SwiftViewTreeSlots {
                     state.cells = state.cells.filter { $0.key.region != address.region }
                 }
                 if case .address(let stored) = held[position] {
-                    outlive(stored.region, &state)
+                    outlive(stored, &state)
                 }
             }
         }

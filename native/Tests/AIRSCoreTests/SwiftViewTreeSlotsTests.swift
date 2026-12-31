@@ -69,10 +69,11 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         .drop { $0 == " " }.description
 
     /// What each place states: `slot 1 (T, T) T`, `result`, or the reason, then the path.
-    private func outcomes(_ function: Function) throws -> [String] {
+    private func outcomes(_ function: Function, through: [UInt32] = []) throws -> [String] {
         // A second accessor, of a struct with one generic parameter: it takes x0 and x1. It is not straight.
         let generic: [UInt32] = [0xb400_0040, Self.ret, Self.ret]
-        let functions: [(UInt64, [UInt32])] = [(0x1000, function.words), (0x2000, [Self.ret]), (0x3000, generic)]
+        let functions: [(UInt64, [UInt32])] = [(0x1000, function.words), (0x2000, [Self.ret]), (0x3000, generic),
+                                              (0x4000, through + [Self.ret])]
         let program = SDProgram(starts: functions.map(\.0), body: { index in
             let (start, words) = functions[index]
             return SDBody(start: start, count: words.count, word: { words[$0] }, isData: { _ in false })
@@ -209,6 +210,26 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         var f = Function.tuple()
         f.emit(0x8a09_02a9); f.element(); f.consume(); f.emit(Self.ret)
         XCTAssertEqual(try outcomes(f), ["usedByCall"])
+    }
+
+    func testWhatABodyThatIsReadThroughSaves() throws {
+        func bl(_ position: Int, _ to: UInt64) -> UInt32 {
+            0x9400_0000 | UInt32(truncatingIfNeeded: (Int64(to) - 0x4000 - Int64(position) * 4) / 4) & 0x3ff_ffff
+        }
+        // sub sp, #0x40; stp x20, x19, [sp, #place]; a call; ldp; add sp, #0x40.
+        func body(_ place: Int, _ callee: UInt64, reload: Bool = true) -> [UInt32] {
+            let save = 0xa900_4ff4 | UInt32(place / 8) << 15
+            return [0xd101_03ff, save, bl(2, callee), reload ? save | 1 << 22 : 0xd503_201f, 0x9101_03ff]
+        }
+        // F keeps the address of its tuple in x19 and calls with sp in a buffer of its own.
+        var f = Function.tuple()
+        f.element(); f.emit(Self.mov(19, 21), 0xcb29_63e9, 0x9100_013f, Self.mov(0, 31)); f.call(0x4000)
+        f.consume(); f.emit(Self.ret)
+        XCTAssertEqual(try outcomes(f, through: body(0x30, 0x5008)), ["slot 0 T"])
+        // Not loaded again: the store is one to a cell outside the frame.
+        XCTAssertEqual(try outcomes(f, through: body(0x30, 0x5008, reload: false)), ["usedByCall"])
+        // In the 8 cells at the sp of a callee on no list the address is received.
+        XCTAssertEqual(try outcomes(f, through: body(0, 0x500c)), ["usedByCall"])
     }
 
     func testAnElementThatTheTupleHasNot() throws {
