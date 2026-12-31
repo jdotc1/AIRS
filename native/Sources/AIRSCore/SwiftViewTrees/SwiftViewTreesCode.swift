@@ -205,6 +205,11 @@ struct SwiftViewTreeCode {
                 }
             }
         }
+        // §8.10.
+        if let metadata {
+            try SwiftViewTreeSlots.apply(to: &result, from: 0, program: program, stubs: reader.stubSymbols,
+                                         types: metadata.types, &resolver)
+        }
         // §8.5: the other strings, by root, function, call and register.
         for (position, root) in roots.enumerated() {
             var order = 0

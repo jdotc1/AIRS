@@ -1,0 +1,1013 @@
+/// Contract 8.10: where the value of an initializer's result goes, as far as one flow over the function that holds
+/// the call shows it. Nothing is executed. What the contract does not name gives nothing known.
+struct SwiftViewTreeSlots {
+    /// The helper that reads a concrete type from a mangled name: its first words, `nil` where it calls the runtime.
+    private static let helpers: [[UInt32?]] = [
+        """
+        d100c3ff a9027bfd 910083fd f90007e0 f9000be1 f9400008 f81f83a8 92400108 f1000508 54000160 14000001 f85f83a8 \
+        aa0803e0 f90003e0 b40000c8 14000001 f94003e0 a9427bfd 9100c3ff d65f03c0 f9400be8 f9400109 9360fd21 8b29c100 \
+        d2800003 aa0303e2 BL f94007e9 aa0003e8 f9000128 f90003e0 17fffff1
+        """,
+        """
+        a9be4ff4 a9017bfd 910043fd aa0003f3 f9400000 92400008 f100001f fa401900 54000120 f9400029 9360fd28 8b29c020 \
+        aa0803e1 d2800002 d2800003 BL f9000260 a9417bfd a8c24ff4 d65f03c0
+        """,
+        """
+        a9be4ff4 a9017bfd 910043fd aa0003f3 f9400000 b4000040 36000120 f9400029 9360fd28 8b29c020 aa0803e1 d2800002 \
+        d2800003 BL f9000260 a9417bfd a8c24ff4 d65f03c0
+        """,
+        """
+        d503237f a9be4ff4 a9017bfd 910043fd aa0003f3 f9400000 92400008 f100001f fa401900 54000120 f9400029 9360fd28 \
+        8b29c020 aa0803e1 d2800002 d2800003 BL f9000260 a9417bfd a8c24ff4 d65f0fff
+        """,
+    ].map { $0.split(separator: " ").map { UInt32($0, radix: 16) } }
+
+    /// The runtime functions that a list names, with the registers from x0 that each takes.
+    private static let runtime: [String: Int] = [
+        "swift_getTupleTypeMetadata": 6, "swift_getTupleTypeMetadata2": 5, "swift_getTupleTypeMetadata3": 6,
+        "swift_getOpaqueTypeMetadata2": 4, "swift_getOpaqueTypeConformance2": 3, "swift_getWitnessTable": 3,
+        "swift_getForeignTypeMetadata": 2, "swift_getSingletonMetadata": 2, "swift_getAssociatedTypeWitness": 5,
+        "swift_getTypeByMangledNameInContext2": 4, "swift_getTypeByMangledNameInContextInMetadataState2": 5,
+        "swift_getKeyPath": 2, "swift_getObjectType": 1, "swift_getEnumCaseMultiPayload": 2,
+        "swift_storeEnumTagMultiPayload": 3, "swift_allocObject": 3, "swift_deallocObject": 3,
+        "swift_setDeallocating": 1, "swift_initStackObject": 2, "swift_allocBox": 1, "swift_projectBox": 1,
+        "swift_beginAccess": 4, "swift_endAccess": 1, "swift_once": 3, "swift_slowAlloc": 2, "swift_slowDealloc": 3,
+        "memcpy": 3, "memmove": 3, "memset": 3, "bzero": 2,
+    ]
+    /// The imported functions, besides the tuple ones and accessors, that give metadata in x0.
+    private static let givesMetadata: Set = [
+        "swift_getOpaqueTypeMetadata2", "swift_getForeignTypeMetadata", "swift_getSingletonMetadata",
+        "swift_getGenericMetadata", "swift_getTypeByMangledNameInContext2",
+        "swift_getTypeByMangledNameInContextInMetadataState2",
+    ]
+    private static let releases: Set = ["swift_release", "objc_release", "swift_unknownObjectRelease",
+                                        "swift_bridgeObjectRelease"]
+    private static let retains: Set = ["swift_retain", "objc_retain", "swift_unknownObjectRetain",
+                                       "swift_bridgeObjectRetain"]
+    private static let modifiers = Set(SwiftViewTreeModifiers.table.split(separator: "\n").map {
+        String($0.drop { $0 == " " })
+    })
+    private static let initializers = Set(SwiftViewTreeInitializers.table.split(separator: "\n").compactMap {
+        $0.split(separator: " ").first.map(String.init)
+    })
+
+    /// The metadata of one type: its name when it is read, else the call that gives it.
+    private enum Key: Hashable {
+        case name(String)
+        case call(UInt64)
+    }
+
+    private enum Region: Hashable {
+        case result
+        case frame
+        case dynamic(UInt64)
+    }
+
+    /// A 32-bit word loaded at constant `at` from metadata.
+    private struct Loaded: Hashable {
+        let metadata: Key
+        let at: Int64
+    }
+
+    private struct Address: Hashable {
+        var region: Region
+        var constant: Int64
+        var offsets: [Loaded] = []
+
+        func moved(_ by: Int64) -> Address {
+            var next = self
+            next.constant &+= by
+            return next
+        }
+
+        func adding(_ offset: Loaded) -> Address {
+            var next = self
+            next.offsets.append(offset)
+            next.offsets.sort { ($0.at, String(describing: $0.metadata)) < ($1.at, String(describing: $1.metadata)) }
+            return next
+        }
+
+        func without(_ position: Int) -> Address {
+            var next = self
+            next.offsets.remove(at: position)
+            return next
+        }
+
+        /// Whether `width` bytes from here overlap the first 8 bytes at `other`.
+        func overlaps(_ width: Int64, _ other: Address) -> Bool {
+            region == other.region && offsets == other.offsets && constant < other.constant &+ 8
+                && other.constant < constant &+ width
+        }
+    }
+
+    private enum Value: Hashable {
+        case address(Address)
+        case constant(UInt64)
+        case metadata(Key)
+        case table(Key)
+        case witness(Key, Int64)
+        case offset(Loaded)
+    }
+
+    private struct Live: Equatable {
+        let place: UInt64
+        var path: [String] = []
+        var moved: UInt64
+    }
+
+    private struct Base: Equatable {
+        let metadata: Key
+        let call: UInt64
+    }
+
+    private struct State: Equatable {
+        var registers = [Value?](repeating: nil, count: 31)
+        var stack: Value? = .address(Address(region: .frame, constant: 0))
+        var cells: [Address: Value] = [:]
+        var live: [Address: Live] = [:]
+        var bases: [Address: Base] = [:]
+        var spent: Set<Address> = []
+        var written: Set<Address> = []
+        var dirty = false
+        /// The call that last gave each metadata.
+        var calls: [Key: UInt64] = [:]
+
+        init() { registers[8] = .address(Address(region: .result, constant: 0)) }
+    }
+
+    /// What a consumption notes for a place.
+    private struct Point {
+        let at: UInt64
+        let base: Base
+        let element: Int
+        let path: [String]
+        let moved: UInt64
+    }
+
+    private struct Exit {
+        let value: Live?
+    }
+
+    /// What one row states.
+    private enum Outcome {
+        case slot(SMJSON, [String])
+        case result(SMJSON, [String])
+        case unknown(String)
+    }
+
+    private struct Declined: Error { let reason: String }
+
+    private let program: SDProgram
+    private let stubs: [UInt64: String]
+    /// The types that an accessor of the image gives, for those that are not generic.
+    private var accessors: [UInt64: String] = [:]
+
+    // What one function's flow gathers.
+    private var function: UInt64 = 0
+    private var places = Set<UInt64>()
+    private var proofs: [UInt64: (proof: String, elements: [String]?)] = [:]
+    private var loads: [Loaded: UInt64] = [:]
+    private var reasons: [UInt64: Set<String>] = [:]
+    private var points: [UInt64: [Point]] = [:]
+    private var exits: [Exit] = []
+    private var regions = Set<UInt64>()
+    private var final = false
+
+    private init(program: SDProgram, stubs: [UInt64: String], types: [SwiftMetadataType]) {
+        self.program = program
+        self.stubs = stubs
+        var shared = Set<UInt64>()
+        for type in types where type.flags & 0x80 == 0 {
+            guard let accessor = type.accessor else { continue }
+            if accessors.updateValue(type.name, forKey: accessor) != nil { shared.insert(accessor) }
+        }
+        for accessor in shared { accessors[accessor] = nil }
+    }
+
+    // MARK: The rows
+
+    /// Gives every `action` and `closure` row from `mark` on one of `slot`, `result` and `slotUnknown`.
+    static func apply(to result: inout SwiftViewTrees, from mark: Int, program: SDProgram, stubs: [UInt64: String],
+                      types: [SwiftMetadataType], _ resolver: inout SMResolver) throws {
+        var rows: [UInt64: [(row: Int, place: UInt64)]] = [:]
+        for index in mark..<result.rows.count {
+            try resolver.work.add(1)
+            let row = result.rows[index]
+            guard row.kind == "action" || row.kind == "closure" else { continue }
+            func address(_ prefix: String) -> UInt64? {
+                row.evidence.first { $0.hasPrefix(prefix) }.flatMap { UInt64($0.dropFirst(prefix.count), radix: 16) }
+            }
+            guard let call = address("call:0x"), let function = address("function:0x") else { continue }
+            if address("through:0x") != nil {
+                result.rows[index].flow = ("slotUnknown", .string("sharedTail"))
+                continue
+            }
+            rows[function, default: []].append((index, call))
+        }
+        var flow = SwiftViewTreeSlots(program: program, stubs: stubs, types: types)
+        for function in rows.keys.sorted() {
+            // An initializer that the table does not list is not known to write its result to x8.
+            var places: [UInt64: Bool] = [:]
+            for entry in rows[function] ?? [] {
+                let symbol = result.rows[entry.row].evidence.first { $0.hasPrefix("symbol:") }
+                places[entry.place] = symbol.map { initializers.contains(String($0.dropFirst(7))) } ?? false
+            }
+            let outcomes = try flow.read(function, places, &resolver)
+            for entry in rows[function] ?? [] {
+                var row = result.rows[entry.row]
+                var evidence: [String] = []
+                switch outcomes[entry.place] ?? .unknown("notATupleElement") {
+                case .slot(let value, let found): row.flow = ("slot", value); evidence = found
+                case .result(let value, let found): row.flow = ("result", value); evidence = found
+                case .unknown(let reason): row.flow = ("slotUnknown", .string(reason))
+                }
+                row.evidence.insert(contentsOf: evidence,
+                                    at: row.evidence.firstIndex(of: "sharedFunction") ?? row.evidence.count)
+                result.rows[entry.row] = row
+            }
+        }
+    }
+
+    // MARK: The graph
+
+    private mutating func read(_ start: UInt64, _ listed: [UInt64: Bool],
+                               _ resolver: inout SMResolver) throws -> [UInt64: Outcome] {
+        function = start
+        places = Set(listed.filter(\.value).keys)
+        (proofs, loads, reasons, points, exits, regions, final) = ([:], [:], [:], [:], [], [], false)
+        for (place, known) in listed where !known { reasons[place] = ["resultNotFollowed"] }
+        do {
+            try run(&resolver)
+        } catch let declined as Declined {
+            return listed.mapValues { _ in .unknown(declined.reason) }
+        }
+        var outcomes: [UInt64: Outcome] = [:]
+        for place in listed.keys {
+            try resolver.work.add(1 + (points[place]?.count ?? 0) + exits.count)
+            outcomes[place] = outcome(place)
+        }
+        return outcomes
+    }
+
+    private mutating func run(_ resolver: inout SMResolver) throws {
+        guard let index = program.function(at: function) else { throw Declined(reason: "functionNotRead") }
+        let body = program.body(index)
+        let count = body.instructions.count
+        if count > 16_384 { throw Declined(reason: "flowLimit") }
+        if count == 0 { return }
+        try resolver.work.add(count)
+
+        func inside(_ position: Int) -> Int? {
+            body.instructions[position].effect?.target.flatMap { body.index(of: $0) }
+        }
+        var reached = [Bool](repeating: false, count: count)
+        var pending = [0]
+        while let position = pending.popLast() {
+            if position >= count || reached[position] { continue }
+            try resolver.work.add(1)
+            reached[position] = true
+            let instruction = body.instructions[position]
+            if instruction.isData { continue }
+            switch instruction.effect?.kind {
+            case .branch: if let target = inside(position) { pending.append(target) }
+            case .branchIf: pending.append(position + 1); if let target = inside(position) { pending.append(target) }
+            case .branchRegister: throw Declined(reason: "functionNotRead")
+            case .return, .trap: break
+            default: pending.append(position + 1)
+            }
+        }
+        for (position, instruction) in body.instructions.enumerated() where !reached[position] {
+            let word = instruction.word
+            if !instruction.isData && word != 0xd503_201f && word & 0xffe0_001f != 0xd420_0000 {
+                throw Declined(reason: "functionNotRead")
+            }
+        }
+
+        var leaders: Set<Int> = [0]
+        for (position, instruction) in body.instructions.enumerated() {
+            if instruction.isData { leaders.insert(position + 1); continue }
+            switch instruction.effect?.kind {
+            case .branch, .branchIf:
+                leaders.insert(position + 1)
+                if let target = inside(position) { leaders.insert(target) }
+            case .return, .trap: leaders.insert(position + 1)
+            default: break
+            }
+        }
+        let starts = leaders.filter { $0 < count }.sorted()
+        var ends: [Int: Int] = [:]
+        for (place, start) in starts.enumerated() { ends[start] = place + 1 < starts.count ? starts[place + 1] : count }
+
+        var states: [Int: State] = [0: State()]
+        var queue = [0], next = 0, listed: Set<Int> = [0]
+        var evaluated: [Int: Int] = [:]
+        while next < queue.count {
+            let block = queue[next]
+            next += 1
+            listed.remove(block)
+            evaluated[block, default: 0] += 1
+            if evaluated[block, default: 0] > 16 { throw Declined(reason: "flowLimit") }
+            var state = states[block]!
+            for successor in try evaluate(body, block..<ends[block]!, &state, &resolver) {
+                var merged = state
+                if let held = states[successor] {
+                    try resolver.work.add(values: 1 + held.cells.count + held.live.count + held.written.count)
+                    merged = meet(held, state)
+                    if merged == held { continue }
+                }
+                states[successor] = merged
+                if listed.insert(successor).inserted { queue.append(successor) }
+            }
+        }
+        final = true
+        for block in starts {
+            guard var state = states[block] else { continue }
+            _ = try evaluate(body, block..<ends[block]!, &state, &resolver)
+        }
+    }
+
+    /// One block; the positions that the state goes on to.
+    private mutating func evaluate(_ body: SDBody, _ range: Range<Int>, _ state: inout State,
+                                   _ resolver: inout SMResolver) throws -> [Int] {
+        for position in range {
+            try resolver.work.add(values: 1 + state.live.count + state.bases.count)
+            let instruction = body.instructions[position]
+            if instruction.isData { return [] }
+            let address = body.address(position)
+            let kind = instruction.effect?.kind
+            let target = instruction.effect?.target
+            let inner = target.flatMap { body.index(of: $0) }
+            switch kind {
+            case .call, .callRegister:
+                try call(instruction, at: address, site: address, level: 0, &state, &resolver)
+            case .branch:
+                if let inner { return [inner] }
+                let held = state.registers[8] == .address(Address(region: .result, constant: 0))
+                try call(instruction, at: address, site: address, level: 0, &state, &resolver)
+                try leave(at: address, held, &state, &resolver)
+                return []
+            case .branchIf:
+                return (inner.map { [$0] } ?? [])
+                    + (position + 1 < body.instructions.count ? [position + 1] : [])
+            case .return:
+                try leave(at: address, true, &state, &resolver)
+                return []
+            case .branchRegister, .trap: return []
+            default: try step(instruction, at: address, &state, &resolver)
+            }
+        }
+        return range.upperBound < body.instructions.count ? [range.upperBound] : []
+    }
+
+    private mutating func leave(at word: UInt64, _ tuples: Bool, _ state: inout State,
+                                _ resolver: inout SMResolver) throws {
+        if tuples {
+            for base in state.bases.keys where base.region == .result {
+                try consume(base, at: word, &state, &resolver)
+            }
+        }
+        guard final else { return }
+        let start = Address(region: .result, constant: 0)
+        exits.append(Exit(value: state.bases[start] == nil && !state.dirty ? state.live[start] : nil))
+    }
+
+    private mutating func meet(_ held: State, _ other: State) -> State {
+        var merged = held
+        for register in 0..<31 where held.registers[register] != other.registers[register] {
+            merged.registers[register] = nil
+        }
+        if held.stack != other.stack { merged.stack = nil }
+        merged.cells = held.cells.filter { other.cells[$0.key] == $0.value }
+        merged.live = [:]
+        for (address, value) in held.live {
+            if let second = other.live[address], second.place == value.place, second.path == value.path {
+                var kept = value
+                kept.moved = min(value.moved, second.moved)
+                merged.live[address] = kept
+            } else {
+                note(value.place, "unlikeOnPaths")
+            }
+        }
+        for (address, value) in other.live where merged.live[address]?.place != value.place {
+            note(value.place, "unlikeOnPaths")
+        }
+        for (address, base) in other.bases {
+            if let known = merged.bases[address] {
+                if known.metadata != base.metadata { merged.spent.insert(address) }
+                if base.call < known.call { merged.bases[address] = base }
+            } else {
+                merged.bases[address] = base
+            }
+        }
+        merged.spent.formUnion(other.spent)
+        merged.written.formUnion(other.written)
+        merged.dirty = held.dirty || other.dirty
+        merged.calls.merge(other.calls) { min($0, $1) }
+        return merged
+    }
+
+    // MARK: Values that move
+
+    private mutating func note(_ place: UInt64, _ reason: String) { reasons[place, default: []].insert(reason) }
+
+    private mutating func lose(_ address: Address, _ reason: String?, _ state: inout State) {
+        guard let value = state.live.removeValue(forKey: address) else { return }
+        if let reason { note(value.place, reason) }
+    }
+
+    /// Every live value and cell of a region is gone: a callee can read or write them.
+    private mutating func use(_ region: Region, from constant: Int64, ownWrite: Bool, _ state: inout State) {
+        for address in state.live.keys where address.region == region { lose(address, "usedByCall", &state) }
+        state.cells = state.cells.filter {
+            $0.key.region != region || (region == .frame && $0.key.constant < constant)
+        }
+        if region == .result && !ownWrite { state.dirty = true }
+    }
+
+    private func element(_ address: Address, _ state: State) -> (base: Address, element: Int)? {
+        if state.bases[address] != nil { return (address, 0) }
+        for (position, offset) in address.offsets.enumerated()
+        where offset.at >= 0x30 && (offset.at - 0x20) % 16 == 0 {
+            let base = address.without(position)
+            if state.bases[base]?.metadata == offset.metadata { return (base, Int((offset.at - 0x20) / 16)) }
+        }
+        return nil
+    }
+
+    /// `width` bytes are written at `address`.
+    private mutating func write(_ address: Address, _ width: Int64, _ state: inout State,
+                                _ resolver: inout SMResolver) throws {
+        try resolver.work.add(values: 1 + state.live.count + state.cells.count + state.bases.count)
+        for held in state.live.keys where address.overlaps(width, held) { lose(held, "writtenOver", &state) }
+        state.cells = state.cells.filter { !address.overlaps(width, $0.key) }
+        if address.region == .result { state.dirty = true }
+        for base in state.bases.keys where base.region == address.region {
+            var first = base
+            if address.offsets != base.offsets {
+                let extra = address.offsets.filter { !base.offsets.contains($0) }
+                guard address.offsets.count == base.offsets.count + 1, extra.count == 1,
+                      extra[0].metadata == state.bases[base]?.metadata, extra[0].at >= 0x30,
+                      (extra[0].at - 0x20) % 16 == 0 else { continue }
+                first = base.adding(extra[0])
+            }
+            guard address.constant <= first.constant && first.constant < address.constant &+ width else { continue }
+            if !state.written.insert(first).inserted { state.spent.insert(base) }
+        }
+    }
+
+    private mutating func arrive(_ value: Live, at address: Address, _ state: inout State,
+                                 _ resolver: inout SMResolver) throws {
+        let dirty = state.dirty
+        try write(address, 8, &state, &resolver)
+        state.dirty = dirty
+        state.live[address] = value
+        if state.live.count > 1024 { throw Declined(reason: "flowLimit") }
+    }
+
+    private mutating func consume(_ base: Address, at word: UInt64, _ state: inout State,
+                                  _ resolver: inout SMResolver) throws {
+        guard let known = state.bases[base] else { return }
+        try resolver.work.add(values: 1 + state.live.count)
+        let spent = state.spent.contains(base)
+        for (address, value) in state.live {
+            guard let found = element(address, state), found.base == base else { continue }
+            state.live[address] = nil
+            if final && !spent {
+                points[value.place, default: []].append(Point(at: word, base: known, element: found.element,
+                                                              path: value.path, moved: value.moved))
+            }
+        }
+        state.spent.insert(base)
+    }
+
+    // MARK: Calls
+
+    /// The addresses in `registers`, and for a callee on no list those in the 8 cells at `sp`.
+    private mutating func receive(_ registers: [Int], stack: Bool, result: Int?, _ state: inout State,
+                                  _ resolver: inout SMResolver) throws {
+        var found: [(address: Address, own: Bool)] = registers.compactMap { register in
+            if case .address(let address) = state.registers[register] { return (address, register == result) }
+            return nil
+        }
+        if stack, case .address(let top) = state.stack {
+            for slot in 0..<8 {
+                if case .address(let address) = state.cells[top.moved(Int64(slot * 8))] { found.append((address, false)) }
+            }
+        }
+        var lowest: [Region: Int64] = [:]
+        var own = Set<Region>(), other = Set<Region>()
+        var next = 0
+        while next < found.count {
+            let (address, mine) = found[next]
+            next += 1
+            try resolver.work.add(values: 1 + state.cells.count)
+            if mine { own.insert(address.region) } else { other.insert(address.region) }
+            if let known = lowest[address.region], known <= address.constant { continue }
+            lowest[address.region] = address.constant
+            if address.region == .frame {
+                for (cell, value) in state.cells
+                where cell.region == .frame && cell.constant >= address.constant {
+                    if case .address(let held) = value { found.append((held, false)) }
+                }
+            }
+        }
+        for (region, constant) in lowest {
+            use(region, from: constant, ownWrite: own.contains(region) && !other.contains(region), &state)
+        }
+    }
+
+    /// Consumes the tuples that a listed callee is given with their metadata.
+    private mutating func take(_ registers: Int, at site: UInt64, _ state: inout State,
+                               _ resolver: inout SMResolver) throws {
+        let given = state.registers[0..<registers]
+        for value in given {
+            guard case .address(let address) = value, let base = state.bases[address],
+                  given.contains(.metadata(base.metadata)) else { continue }
+            try consume(address, at: site, &state, &resolver)
+        }
+    }
+
+    private mutating func listed(_ registers: Int, at site: UInt64, _ state: inout State,
+                                 _ resolver: inout SMResolver) throws {
+        try take(registers, at: site, &state, &resolver)
+        try receive(Array(0..<registers), stack: false, result: nil, &state, &resolver)
+    }
+
+    private mutating func unlisted(_ state: inout State, _ resolver: inout SMResolver) throws {
+        try receive([0, 1, 2, 3, 4, 5, 6, 7, 8, 20], stack: true, result: nil, &state, &resolver)
+    }
+
+    private func forget(_ state: inout State) {
+        for register in 0...18 { state.registers[register] = nil }
+        state.registers[30] = nil
+    }
+
+    private mutating func metadata(_ key: Key, at site: UInt64, proof: String, elements: [String]?,
+                                   _ state: inout State) {
+        state.registers[0] = .metadata(key)
+        state.calls[key] = site
+        proofs[site] = (proof, elements)
+    }
+
+    /// The call by the word at `address`; `site` is the call of F that it stands under.
+    private mutating func call(_ instruction: SDBody.Instruction, at address: UInt64, site: UInt64, level: Int,
+                               _ state: inout State, _ resolver: inout SMResolver) throws {
+        try resolver.work.add(1)
+        if instruction.effect?.kind == .callRegister {
+            return try indirect(instruction, at: address, site: site, &state, &resolver)
+        }
+        let target = instruction.effect?.target
+        if level == 0 && places.contains(address) { return try place(address, &state, &resolver) }
+        if let target, let symbol = stubs[target] {
+            return try imported(String(symbol.drop { $0 == "_" }), at: site, &state, &resolver)
+        }
+        if let target, let index = program.function(at: target) {
+            if try isHelper(program.body(index), &resolver) { return try helper(at: site, &state, &resolver) }
+            if let name = accessors[target] {
+                try listed(1, at: site, &state, &resolver)
+                forget(&state)
+                return metadata(.name(name), at: site, proof: "accessor", elements: nil, &state)
+            }
+            if level < 3, straight(program.body(index)) {
+                let body = program.body(index)
+                try resolver.work.add(body.instructions.count)
+                state.registers[30] = nil
+                for (position, inner) in body.instructions.enumerated() {
+                    switch inner.effect?.kind {
+                    case .return: return
+                    case .call, .callRegister, .branch:
+                        try call(inner, at: body.address(position), site: site, level: level + 1, &state, &resolver)
+                    default: try step(inner, at: body.address(position), &state, &resolver)
+                    }
+                }
+                return
+            }
+        }
+        try unlisted(&state, &resolver)
+        forget(&state)
+    }
+
+    /// One straight run that ends in `RET` or in a `B` out of the function.
+    private func straight(_ body: SDBody) -> Bool {
+        guard let last = body.instructions.last, !last.isData,
+              last.effect?.kind == .return
+                  || last.effect?.kind == .branch && last.effect?.target.flatMap({ body.index(of: $0) }) == nil
+        else { return false }
+        return body.instructions.dropLast().allSatisfy {
+            guard !$0.isData else { return false }
+            switch $0.effect?.kind {
+            case .branch, .branchIf, .branchRegister, .return, .trap: return false
+            default: return true
+            }
+        }
+    }
+
+    private func isHelper(_ body: SDBody, _ resolver: inout SMResolver) throws -> Bool {
+        try resolver.work.add(64)
+        return Self.helpers.contains { words in
+            body.instructions.count >= words.count && words.enumerated().allSatisfy { position, word in
+                let instruction = body.instructions[position]
+                if instruction.isData { return false }
+                if let word { return instruction.word == word }
+                guard instruction.word & 0xfc00_0000 == 0x9400_0000, let target = instruction.effect?.target
+                else { return false }
+                return stubs[target]?.drop { $0 == "_" }.hasPrefix("swift_getTypeByMangledNameInContext") ?? false
+            }
+        }
+    }
+
+    private mutating func helper(at site: UInt64, _ state: inout State, _ resolver: inout SMResolver) throws {
+        var text: String?
+        if case .constant(let held) = state.registers[1] { text = try name(held, &resolver) }
+        if case .address = state.registers[1] { text = nil }
+        try listed(2, at: site, &state, &resolver)
+        forget(&state)
+        var elements: [String]?
+        if let text, text.hasPrefix("("), case .tuple(let parts) = SwiftTypeText.parsed(text).type {
+            elements = parts.map { ($0.label.map { $0 + ": " } ?? "") + $0.type.text }
+        }
+        metadata(text.map(Key.name) ?? .call(site), at: site, proof: "mangledName", elements: elements, &state)
+    }
+
+    /// The name that the signed 32-bit word at `address` leads to.
+    private func name(_ address: UInt64, _ resolver: inout SMResolver) throws -> String? {
+        guard let word = program.number(address, 4) else { return nil }
+        let name = address &+ UInt64(bitPattern: Int64(Int32(bitPattern: UInt32(truncatingIfNeeded: word))))
+        do {
+            return try resolver.typeRef(name).text
+        } catch is SMDeclined {
+            return nil
+        }
+    }
+
+    private func text(_ key: Key) -> String? {
+        if case .name(let text) = key { return text }
+        return nil
+    }
+
+    private mutating func imported(_ name: String, at site: UInt64, _ state: inout State,
+                                   _ resolver: inout SMResolver) throws {
+        if Self.modifiers.contains(name) {
+            if let value = heldAt(20, state), case .address(let destination) = state.registers[8],
+               case .address(let source) = state.registers[20] {
+                state.live[source] = nil
+                try receive([0, 1, 2, 3, 4, 5, 6, 7], stack: true, result: nil, &state, &resolver)
+                forget(&state)
+                var moved = value
+                moved.path.append("modifier:" + name)
+                moved.moved = site
+                return try arrive(moved, at: destination, &state, &resolver)
+            }
+            try unlisted(&state, &resolver)
+            return forget(&state)
+        }
+        if Self.releases.contains(name) { return forget(&state) }
+        if Self.retains.contains(name) {
+            let kept = state.registers[0]
+            forget(&state)
+            state.registers[0] = kept
+            return
+        }
+        // The element names of a tuple of 2 or 3 are read before the registers are gone.
+        var elements: [String]?
+        let count = name == "swift_getTupleTypeMetadata2" ? 2 : name == "swift_getTupleTypeMetadata3" ? 3 : 0
+        if count > 0 {
+            let names = (1...count).compactMap { register -> String? in
+                if case .metadata(let key) = state.registers[register] { return text(key) }
+                return nil
+            }
+            if names.count == count { elements = names }
+        }
+        if let registers = Self.runtime[name] {
+            try listed(registers, at: site, &state, &resolver)
+        } else {
+            try unlisted(&state, &resolver)
+        }
+        forget(&state)
+        if name == "swift_getTupleTypeMetadata" || count > 0 {
+            let key = elements.map { Key.name("(" + $0.joined(separator: ", ") + ")") } ?? .call(site)
+            metadata(key, at: site, proof: "tupleCall", elements: elements ?? [], &state)
+        } else if Self.givesMetadata.contains(name) || name.hasPrefix("$s") && name.hasSuffix("Ma") {
+            metadata(.call(site), at: site, proof: "call", elements: nil, &state)
+        }
+    }
+
+    private func heldAt(_ register: Int, _ state: State) -> Live? {
+        if case .address(let address) = state.registers[register] { return state.live[address] }
+        return nil
+    }
+
+    /// The call that gives the place's value.
+    private mutating func place(_ address: UInt64, _ state: inout State, _ resolver: inout SMResolver) throws {
+        for (held, value) in state.live where value.place == address { state.live[held] = nil }
+        let result = state.registers[8]
+        try receive([0, 1, 2, 3, 4, 5, 6, 7, 8, 20], stack: true, result: 8, &state, &resolver)
+        forget(&state)
+        guard case .address(let start) = result else { return note(address, "resultNotFollowed") }
+        try arrive(Live(place: address, moved: address), at: start, &state, &resolver)
+    }
+
+    /// `BLR` and its authenticated forms: the value witnesses, else a callee on no list.
+    private mutating func indirect(_ instruction: SDBody.Instruction, at address: UInt64, site: UInt64,
+                                   _ state: inout State, _ resolver: inout SMResolver) throws {
+        let register = Int(instruction.word >> 5 & 31)
+        guard register < 31, case .witness(let metadata, let slot) = state.registers[register] else {
+            try unlisted(&state, &resolver)
+            return forget(&state)
+        }
+        let first = state.registers[0], second = state.registers[1], third = state.registers[2]
+        switch slot {
+        case 0x8:
+            if case .address(let value) = first {
+                lose(value, nil, &state)
+                if state.bases[value]?.metadata == metadata && second == .metadata(metadata) {
+                    for held in state.live.keys where element(held, state)?.base == value { lose(held, nil, &state) }
+                    state.spent.insert(value)
+                }
+            }
+            forget(&state)
+        case 0x10, 0x18, 0x20, 0x28:
+            var tuple = false
+            if case .address(let source) = second, let base = state.bases[source],
+               case .metadata(let given) = third {
+                tuple = given == base.metadata
+                    || text(base.metadata).map { text(given) == "SwiftUI.TupleView<" + $0 + ">" } ?? false
+                if tuple { try consume(source, at: site, &state, &resolver) }
+            }
+            if !tuple {
+                var value: Live?
+                if case .address(let source) = second {
+                    value = state.live[source]
+                    if slot >= 0x20 {
+                        state.live[source] = nil
+                        if state.bases[source] != nil { state.spent.insert(source) }
+                    }
+                }
+                if case .address(let destination) = first {
+                    if var value {
+                        value.moved = address
+                        try arrive(value, at: destination, &state, &resolver)
+                    } else {
+                        try write(destination, 8, &state, &resolver)
+                    }
+                } else if let value {
+                    note(value.place, "notATupleElement")
+                }
+            }
+            forget(&state)
+            state.registers[0] = first
+        case 0x30, 0x38:
+            try listed(slot == 0x30 ? 3 : 4, at: site, &state, &resolver)
+            forget(&state)
+        default:
+            try unlisted(&state, &resolver)
+            forget(&state)
+        }
+    }
+
+    // MARK: Words
+
+    private static func signed(_ value: UInt32, _ bits: UInt32) -> Int64 {
+        let number = Int64(value & ((1 << bits) - 1))
+        return number >= 1 << (bits - 1) ? number - (1 << bits) : number
+    }
+
+    /// One word that is no branch and no call.
+    private mutating func step(_ instruction: SDBody.Instruction, at address: UInt64, _ state: inout State,
+                               _ resolver: inout SMResolver) throws {
+        let word = instruction.word
+        if word & 0xffff_f01f == 0xd503_201f { return }  // hints
+        if word & 0xffff_c000 == 0xdac1_0000 && word >> 10 & 63 <= 17 { return }  // signing, authentication
+        let rd = Int(word & 31), rn = Int(word >> 5 & 31), rm = Int(word >> 16 & 31)
+        let wide = word >> 31 == 1
+        func read(_ register: Int) -> Value? { register == 31 ? nil : state.registers[register] }
+        func write(_ value: Value?) { if rd != 31 { state.registers[rd] = value } }
+
+        if word & 0x1f80_0000 == 0x1280_0000 {  // MOVN, MOVZ, MOVK
+            let shift = UInt64(word >> 21 & 3) * 16
+            let immediate = UInt64(word >> 5 & 0xffff) << shift
+            let mask: UInt64 = wide ? .max : 0xffff_ffff
+            switch word >> 29 & 3 {
+            case 0: write(.constant(~immediate & mask))
+            case 2: write(.constant(immediate))
+            case 3:
+                if case .constant(let held) = read(rd) {
+                    write(.constant((held & ~(0xffff << shift) | immediate) & mask))
+                } else {
+                    write(nil)
+                }
+            default: write(nil)
+            }
+            return
+        }
+        if word & 0x1f00_0000 == 0x1000_0000 {  // ADR, ADRP
+            let immediate = UInt64((word >> 5 & 0x7ffff) << 2 | (word >> 29 & 3))
+            let signed = immediate >= 1 << 20 ? immediate &- 1 << 21 : immediate
+            return write(.constant(wide ? (address & ~0xfff) &+ signed &<< 12 : address &+ signed))
+        }
+        if word & 0x1f80_0000 == 0x1100_0000 {  // ADD, SUB with an immediate
+            let immediate = UInt64(word >> 10 & 0xfff) << (word >> 22 & 1 == 1 ? 12 : 0)
+            let subtract = word >> 30 & 1 == 1, flags = word >> 29 & 1 == 1
+            var result: Value?
+            if wide {
+                switch rn == 31 ? state.stack : state.registers[rn] {
+                case .address(let held):
+                    result = .address(held.moved(subtract ? -Int64(immediate) : Int64(immediate)))
+                case .constant(let held) where !subtract: result = .constant(held &+ immediate)
+                default: break
+                }
+            }
+            if rd != 31 { state.registers[rd] = result } else if !flags { state.stack = result }
+            return
+        }
+        if word & 0x7fe0_ffe0 == 0x2a00_03e0 {  // MOV
+            return write(wide ? read(rm) : nil)
+        }
+        if word & 0xffe0_fc00 == 0x8b00_0000 {  // ADD of two registers
+            var sum: Value?
+            for (first, second) in [(read(rn), read(rm)), (read(rm), read(rn))] {
+                guard case .address(let held) = first, case .offset(let offset) = second else { continue }
+                sum = .address(held.adding(offset))
+                if let call = state.calls[offset.metadata], proofs[call]?.elements != nil, offset.at >= 0x30,
+                   (offset.at - 0x20) % 16 == 0 {
+                    if state.bases[held] == nil {
+                        state.bases[held] = Base(metadata: offset.metadata, call: call)
+                        // What already stands at the base was written there as element 0.
+                        if state.live[held] != nil { state.written.insert(held) }
+                    }
+                }
+            }
+            return write(sum)
+        }
+        let shifted = word & 0xdfe0_fc00 == 0xcb00_0000, extended = word & 0xdfe0_fc00 == 0xcb20_6000
+        if shifted || extended {  // SUB, SUBS of two registers
+            let source = extended && rn == 31 ? state.stack : read(rn)
+            let flags = word >> 29 & 1 == 1
+            var result: Value?
+            if case .address(let held) = source, held.region != .result {
+                let region = Region.dynamic(address)
+                regions.insert(address)
+                if regions.count > 1024 { throw Declined(reason: "flowLimit") }
+                try resolver.work.add(values: 1 + state.live.count + state.cells.count + state.written.count)
+                for place in state.live.keys where place.region == region { state.live[place] = nil }
+                state.cells = state.cells.filter { $0.key.region != region }
+                state.bases = state.bases.filter { $0.key.region != region }
+                state.spent = state.spent.filter { $0.region != region }
+                state.written = state.written.filter { $0.region != region }
+                result = .address(Address(region: region, constant: 0))
+            }
+            if rd != 31 { state.registers[rd] = result } else if extended && !flags { state.stack = result }
+            return
+        }
+        if word & 0x3a00_0000 == 0x3800_0000 || word & 0x3a00_0000 == 0x2800_0000 {
+            return try memory(word, at: address, &state, &resolver)
+        }
+        guard let effect = instruction.effect else {
+            for register in 0..<31 { state.registers[register] = nil }
+            return
+        }
+        for register in 0..<31 where effect.writes >> register & 1 != 0 { state.registers[register] = nil }
+        if effect.writesSP { state.stack = nil }
+    }
+
+    /// Loads and stores of one register or a pair; any other form is not modelled.
+    private mutating func memory(_ word: UInt32, at site: UInt64, _ state: inout State, _ resolver: inout SMResolver) throws {
+        let rt = Int(word & 31), rn = Int(word >> 5 & 31), second = Int(word >> 10 & 31)
+        let vector = word >> 26 & 1 == 1, pair = word & 0x3a00_0000 == 0x2800_0000
+        let base = rn == 31 ? state.stack : state.registers[rn]
+        var width: Int64 = 0, offset: Int64 = 0, writeback: Int64?, registers = [rt]
+        var load = false, extends = false, indexed = false, modelled = true
+        if pair {
+            let operation = word >> 30, mode = word >> 23 & 3
+            modelled = mode != 0 && operation != 3 && (vector || operation != 1)
+            width = vector ? 4 << Int64(operation) : (operation == 0 ? 4 : 8)
+            let immediate = Self.signed(word >> 15, 7) * width
+            offset = mode == 1 ? 0 : immediate
+            if mode != 2 { writeback = immediate }
+            load = word >> 22 & 1 == 1
+            registers = [rt, second]
+        } else {
+            let size = word >> 30, operation = word >> 22 & 3
+            width = 1 << Int64(size)
+            if vector {
+                if operation >= 2 { modelled = size == 0; width = 16 }
+                load = operation & 1 == 1
+            } else {
+                modelled = !(size == 3 && operation >= 2) && !(size == 2 && operation == 3)
+                load = operation != 0
+                extends = operation >= 2
+            }
+            if word >> 24 & 1 == 1 {
+                offset = Int64(word >> 10 & 0xfff) * width
+            } else {
+                let mode = word >> 10 & 3, immediate = Self.signed(word >> 12, 9)
+                if word >> 21 & 1 == 1 {
+                    indexed = true
+                    modelled = modelled && mode == 2
+                } else {
+                    modelled = modelled && mode != 2
+                    offset = mode == 1 ? 0 : immediate
+                    if mode == 1 || mode == 3 { writeback = immediate }
+                }
+            }
+        }
+        guard modelled else {
+            for register in 0..<31 { state.registers[register] = nil }
+            return
+        }
+        // What is stored is taken before the base is written back.
+        let held: [Value?] = registers.map { vector || $0 == 31 ? nil : state.registers[$0] }
+        for (position, register) in registers.enumerated() {
+            let at = offset + Int64(position) * width
+            if load {
+                var value: Value?
+                switch base {
+                case .address(let address) where !indexed && width == 8 && !vector:
+                    value = state.cells[address.moved(at)]
+                case .metadata(let key) where !indexed && !vector:
+                    if at == -8 && width == 8 { value = .table(key) }
+                    if at > 0 && width == 4 {
+                        let loaded = Loaded(metadata: key, at: at)
+                        value = .offset(loaded)
+                        loads[loaded] = min(loads[loaded] ?? site, site)
+                    }
+                case .table(let key) where !indexed && !vector && width == 8:
+                    value = .witness(key, at)
+                default: break
+                }
+                if extends && !(width == 4 && { if case .offset = value { return true }; return false }()) {
+                    value = nil
+                }
+                if !vector && register != 31 { state.registers[register] = value }
+            } else if case .address(let address) = base, !indexed {
+                let destination = address.moved(at)
+                try write(destination, width, &state, &resolver)
+                if let value = held[position], width == 8 {
+                    state.cells[destination] = value
+                    if case .address(let stored) = value, destination.region != .frame {
+                        use(stored.region, from: stored.constant, ownWrite: false, &state)
+                    }
+                }
+            } else {
+                // Through a base or an index that is not known.
+                if case .address(let address) = base {
+                    for place in state.live.keys where place.region == address.region {
+                        lose(place, "writtenOver", &state)
+                    }
+                    state.cells = state.cells.filter { $0.key.region != address.region }
+                }
+                if case .address(let stored) = held[position] {
+                    use(stored.region, from: stored.constant, ownWrite: false, &state)
+                }
+            }
+        }
+        if let writeback, rn == 31 || !load || !registers.contains(rn) {
+            var next: Value?
+            if case .address(let address) = base { next = .address(address.moved(writeback)) }
+            if rn == 31 { state.stack = next } else { state.registers[rn] = next }
+        }
+    }
+
+    // MARK: What a row states
+
+    private func outcome(_ place: UInt64) -> Outcome {
+        let found = (points[place] ?? []).sorted { $0.at < $1.at }
+        if let first = found.first {
+            guard found.allSatisfy({
+                $0.base.metadata == first.base.metadata && $0.element == first.element && $0.path == first.path
+            }) else { return .unknown("severalElements") }
+            let given = proofs[first.base.call]
+            var tuple: [String: SMJSON] = [
+                "proof": .string(given?.proof ?? "call"), "metadata": .string(Self.hex(first.base.call)),
+            ]
+            var slot: [String: SMJSON] = [
+                "function": .string(Self.hex(function)), "element": .integer(UInt64(first.element)),
+                "instance": .array(Set(found.map(\.at)).sorted().map { .string(Self.hex($0)) }),
+                "path": .array(first.path.map { .string($0) }),
+            ]
+            if let names = given?.elements, names.indices.contains(first.element) {
+                tuple["type"] = .string("(" + names.joined(separator: ", ") + ")")
+                slot["elementType"] = .string(names[first.element])
+            }
+            slot["tuple"] = .object(tuple)
+            var evidence = ["slot:" + Self.hex(first.moved)]
+            if first.element > 0,
+               let load = loads[Loaded(metadata: first.base.metadata, at: 0x20 + 16 * Int64(first.element))] {
+                evidence.append("offset:" + Self.hex(load))
+            }
+            return .slot(.object(slot), evidence)
+        }
+        if let first = exits.first?.value, first.place == place,
+           exits.allSatisfy({ $0.value?.place == place && $0.value?.path == first.path }) {
+            let value: [String: SMJSON] = [
+                "function": .string(Self.hex(function)), "path": .array(first.path.map { .string($0) }),
+            ]
+            return .result(.object(value), ["slot:" + Self.hex(first.moved)])
+        }
+        let noted = reasons[place] ?? []
+        return .unknown(["resultNotFollowed", "usedByCall", "writtenOver", "unlikeOnPaths"]
+            .first { noted.contains($0) } ?? "notATupleElement")
+    }
+
+    private static func hex(_ value: UInt64) -> String { "0x" + String(value, radix: 16) }
+}
