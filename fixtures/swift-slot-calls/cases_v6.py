@@ -24,7 +24,9 @@ def build(G):
     encoded, uleb, B, trie, export = G["encoded"], G["uleb"], G["B"], G["trie"], G["export"]
 
     SYMBOLS = {"retain": "_swift_retain", "errRelease": "_swift_errorRelease", "block": "__Block_copy",
-               "ext": "_other", "dyn": "_swift_getDynamicType", "create": "_swift_task_create"}
+               "ext": "_other", "dyn": "_swift_getDynamicType", "create": "_swift_task_create",
+               "chkstk": "___chkstk_darwin", "willThrow": "_swift_willThrow", "releaseX20": "_swift_release_x20",
+               "accessor": "_$s4Main5ThingVMa"}
 
     def ldp(t, u, n, offset=0):
         return 0xA9400000 | offset // 8 << 15 | u << 10 | n << 5 | t
@@ -439,3 +441,82 @@ def build(G):
          edits=[a.u32("handled", a.offset("maker"))])
     made("maker-that-only-calls-itself", "no exit gives anything", probe=makes(unmade()),
          maker=full("maker", [b("maker")]))
+
+    # ------------------------------------------------------------------ transparent calls
+
+    def between(row, *words, first=()):
+        """A call of the word at x0 with x1 in x20, and `words` between the write and the call."""
+        return [mov(19, 0), *first, mov(20, 1), *words, site(blr(19), "blr", row), RESTORE, RET]
+
+    kept = opened("notInternal", 5)
+    lost = unknown("noTable")
+    through_slot = [adrp(16, "slot.chkstk"), At("t", G["ldr_lo"](16, 16, "slot.chkstk"))]
+    for name, why, words, row in (
+            ("blr-of-a-listed-import-between", "a BLR whose term is the import of ___chkstk_darwin",
+             [*through_slot, site(blr(16), "blr", {"state": "notSlot", "reason": "importPointer",
+                                                    "symbol": "__chkstk_darwin"})], kept),
+            ("listed-stub-between", "___chkstk_darwin by its stub", [bl("stub.chkstk")], kept),
+            ("type-metadata-accessor-between", "a stub of $s…Ma", [bl("stub.accessor")], kept),
+            ("swift-willthrow-between", "swift_willThrow takes x20", [bl("stub.willThrow")], lost),
+            ("release-named-after-x20-between", "not in the list", [bl("stub.releaseX20")], lost),
+            ("unlisted-import-between", "an import that is not in the list", [bl("stub.ext")], lost),
+            ("another-runtime-function-between", "gives metadata, but is no accessor and is not listed",
+             [bl("stub.dyn")], lost)):
+        made(name, why, probe=between(row, *words))
+
+    def witness(metadata, row):
+        """A call of the word at 8 of the value witness table of the metadata in x22."""
+        first = [mov(21, 1), *metadata]
+        return [mov(19, 0), *first, mov(20, 21), At("v", ldur(8, 22, -8)), At("s", ldr(9, 8, 8)), mov(1, 22),
+                site(blr(9), "blr", row[0]), site(blr(19), "blr", row[1]), RESTORE, RET]
+
+    of_table = [("v", "valueWitnessTable", -8), ("s", "slot", 8)]
+    proven_witness = {
+        "state": "proven", "table": "valueWitness", "basis": "metadata", "offset": 8, "targets": [], "closed": False,
+        "openReason": "baseUnknown", "baseReason": "notStated", "loads": of_table,
+        "convention": {"role": "destroy", "origin": "metadata", "register": 1, "kept": [],
+                       "metadataFrom": {"root": "result", "symbol": "swift_getDynamicType", "loads": []}}}
+    indicated_witness = {"state": "indicated", "table": "valueWitness", "basis": "metadataPassed", "offset": 8,
+                         "conventionReason": "typeNotProven", "loads": [("v", "load", -8), ("s", "slot", 8)]}
+    made("value-witness-call-between", "a BLR whose row has a convention",
+         probe=witness([bl("stub.dyn"), mov(22, 0)], (proven_witness, kept)))
+    made("indicated-witness-call-between", "its row has no convention", probe=witness(
+        [mov(22, 2)], (indicated_witness, lost)))
+
+    # ------------------------------------------------------------------ functions that take no context
+
+    def around(row):
+        return [mov(19, 0), mov(20, 1), bl("maker"), site(blr(19), "blr", row), RESTORE, RET]
+
+    SAVE, BACK = str_(20, SP), ldr(20, SP, 0)
+    for name, why, callee, other, row in (
+            ("callee-that-saves-x20", "stored and loaded back", [SAVE, mov(20, 5), BACK, RET], None, kept),
+            ("callee-that-reads-its-save", "the slot is loaded into x0 too", [SAVE, mov(20, 5), ldr(0, SP, 0), BACK, RET],
+             None, lost),
+            ("callee-that-stores-x20-only", "no load back: no save", [SAVE, RET], None, lost),
+            ("callee-that-reads-on-one-way", "one way of two", [cbz(0, "read"), RET, At("read", mov(0, 20)), RET],
+             None, lost),
+            ("callee-that-reads-what-it-wrote", "the way ends at the write of x20",
+             [SAVE, mov(20, 5), mov(0, 20), BACK, RET], None, kept),
+            ("callees-that-call-each-other", "solved together", [cbz(0, "out"), bl("other"), At("out", RET)],
+             [cbz(0, "back"), bl("maker"), At("back", RET)], kept),
+            ("callees-of-a-circle-that-reads", "the other one reads x20", [cbz(0, "out"), bl("other"), At("out", RET)],
+             [cbz(0, "back"), bl("maker"), At("back", mov(0, 20)), RET], lost),
+            ("callee-that-jumps-to-a-reader", "a tail branch", [b("other")], [mov(0, 20), RET], lost),
+            ("callee-that-jumps-to-no-reader", "a tail branch", [b("other")], [RET], kept),
+            ("callee-that-ends-in-a-call", "the end of the function is no RET, B or trap",
+             full("maker", [bl("stub.ext")], bl("stub.chkstk")), None, lost)):
+        bodies = {"probe": around(row), "maker": callee}
+        if other is not None:
+            bodies["other"] = other
+        made(name, why, **bodies)
+
+    def value_of(target):
+        return [bl("maker"), site(blr(0), "blr", function(
+            "unstated", None, closed=True, targets=[target[0]], basis="returned",
+            **target[1])), RESTORE, RET]
+
+    made("unstated-target-without-context", "no target reads x20: context none", probe=value_of(("g1", {"context": "none"})),
+         maker=full("maker", [adr(0, "g1"), RET]))
+    made("unstated-target-with-context", "the target reads x20", probe=value_of(("c2", {})),
+         maker=full("maker", [adr(0, "c2"), RET]), c2=[mov(0, 20)])
