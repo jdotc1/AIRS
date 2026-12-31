@@ -18,8 +18,12 @@ public struct SwiftStaticDataReader: Sendable {
         let info = metadata.image
         let slots = try SDSlot.all(&reading.resolver)
         var symbols: [UInt64: String] = [:]
-        for slot in slots { if case .symbol(let name)? = slot.target { symbols[slot.address] = name } }
-        let code = try SDCode.read(&reading.resolver, symbols: symbols)
+        var targets: [UInt64: UInt64] = [:]
+        for slot in slots {
+            if case .symbol(let name)? = slot.target { symbols[slot.address] = name }
+            if case .local(let target)? = slot.target { targets[slot.address] = target }
+        }
+        let code = try SDCode.read(&reading.resolver, symbols: symbols, slotTargets: targets)
         // The function map is read by itself, with its own limits and its own pointers.
         var functions = known
         var refused: String?
@@ -272,6 +276,7 @@ private struct SDBuilding {
             }
             if places.holding(table) == nil {
                 guard let text = places.code, table >= text.address, table < text.end, alike,
+                      !found.contains(where: \.lost),
                       var proven = try codeTable(table, found, code: code, next: Self.first(in: addresses, after: table))
                 else { continue }
                 if targets == nil { targets = try branchTargets(code) }

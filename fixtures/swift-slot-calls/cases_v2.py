@@ -270,22 +270,29 @@ def build(G):
 
     kept = unknown("untypedTable", [("l", "slot", 0)], errorCleared=True)
     probe = [At("l", ldr(19, 1)), 0xF100041F, 0x9A800000 | XZR << 16 | 9 << 12, adr(9, "anchor"), adrp(8, "jt"),
-             lo(8, 8, "jt"), 0xB8A07800 | 8 << 5 | 10, add(10, 9, 10), mov(21, XZR), jumping(["anchor", "c1"]),
+             lo(8, 8, "jt"), 0xB8A07800 | 8 << 5 | 10, add(9, 9, 10), mov(21, XZR), over(jumping(["anchor", "c1"])),
              At("anchor", site(blr(19), "blr", kept)), RET, At("c1", site(blr(19), "blr", kept)), RET]
     rows = {("probe", 9): {"state": "jumpTable", "jumpTable": "jt", "targets": ["anchor", "c1"]},
             ("probe", 10): kept, ("probe", 12): kept}
     flow("table-jump-passes-the-state", "3 table jumps, 8", "each case has the term of x19; the row of the BR has no "
          "error keys though x21 is zero", probe, rows, edits=[entries(probe, ["anchor", "c1"])])
+    # The same with an ADD that leaves the anchor in x9: the static data flow (§4.4 there) reads no table in it.
+    stays = [add(10, 9, 10) if word == add(9, 9, 10) else word for word in probe]
+    stays[9:13] = [site(br(10), "br", other_entry()), At("anchor", site(blr(19), "blr", other_entry())), RET,
+                   At("c1", site(blr(19), "blr", other_entry()))]
+    flow("table-jump-that-keeps-its-anchor", "3 table jumps", "the anchor is still in x9 behind the BR: the table is "
+         "not read", stays, {("probe", 9): other_entry(), ("probe", 10): other_entry(), ("probe", 12): other_entry()},
+         edits=[entries(stays, ["anchor", "c1"])])
 
     lost = unknown("untracked")
-    probe = switch(NOP, [At("a", ldr(19, 1)), b("join"), At("c1", ldr(19, 2)), At("join", site(blr(19), "blr", lost)),
-                         RET], jumping(["anchor", "c1"]))
+    probe = onto(switch(NOP, [At("a", ldr(19, 1)), b("join"), At("c1", ldr(19, 2)),
+                              At("join", site(blr(19), "blr", lost)), RET], over(jumping(["anchor", "c1"]))))
     flow("cases-that-disagree", "3 meet", "two cases give x19 different terms", probe,
          {("probe", 8): {"state": "jumpTable", "jumpTable": "jt", "targets": ["anchor", "c1"]},
           ("probe", 13): lost}, edits=[entries(probe, ["anchor", "c1"])])
 
     probe = [site(blr(1), "blr", lost), 0xF100041F, 0x9A800000 | XZR << 16 | 9 << 12, adr(9, "anchor"),
-             adrp(8, "jt"), lo(8, 8, "jt"), 0xB8A07800 | 8 << 5 | 10, add(10, 9, 10), jumping(["probe", "anchor"]),
+             adrp(8, "jt"), lo(8, 8, "jt"), 0xB8A07800 | 8 << 5 | 10, add(9, 9, 10), over(jumping(["probe", "anchor"])),
              At("anchor", RET)]
     flow("case-that-is-the-start", "3 table jumps", "the start block meets the entry with the state at the BR", probe,
          {("probe", 0): lost, ("probe", 8): {"state": "jumpTable", "jumpTable": "jt", "targets": ["probe", "anchor"]}},

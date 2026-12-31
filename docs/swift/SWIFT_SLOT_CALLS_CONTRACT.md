@@ -43,7 +43,8 @@ and `RETAB` are no sites. A *term* is what the flow of §3 knows about a registe
 ## 2. Instructions
 
 The words and their effects are those of D §3, with these added, which D's table refuses. `d`, `n`, `m` are
-register numbers; the word is the base value with `n` × 32, `m` or `n` × 65536, and `d` added.
+register numbers; the word is the base value with `n` × 32, `m` or `n` × 65536, and `d` added. From `swift-static-data-v9` D reads the
+`BLR`, `BR` and `RET` forms among them itself (D §4.2), with the same effect as here.
 
 | Words | Base value |
 | --- | --- |

@@ -305,8 +305,8 @@ def build(G):
              probe=called(members("unstated", ("reads",)), *RECEIVER), **{function: READ})
     # cmp x0, #1; csel x0, x0, xzr, ls; then the entry of `jt` behind the anchor.
     switch = [0xF100001F | 1 << 10, 0x9A800000 | 31 << 16 | 9 << 12, adr(9, "anchor"), adrp(8, "jt"),
-              lo(8, 8, "jt"), 0xB8A07800 | 8 << 5 | 10, G["add"](10, 9, 10),
-              site(br(10), "br", {"state": "jumpTable", "jumpTable": "jt", "targets": ["anchor", "c1"]}),
+              lo(8, 8, "jt"), 0xB8A07800 | 8 << 5 | 10, G["add"](9, 9, 10),
+              site(br(9), "br", {"state": "jumpTable", "jumpTable": "jt", "targets": ["anchor", "c1"]}),
               At("anchor", RET), At("c1", mov(0, 20)), RET]
     member("v7-read-in-a-case-of-a-table-jump", "the edges of a table jump are followed", "context", switch)
     member("v7-read-behind-the-stack-check-that-fails", "___stack_chk_fail does not return", "unstated",

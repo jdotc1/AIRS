@@ -146,7 +146,7 @@ FUNCTIONS = {
               ("agree.d", bl("helper")), RET],
     "differ": [cbz(3, "differ.L"), ("differ.a", address(1, "refA")), b("differ.M"),
                ("differ.L", ("differ.b", address(1, "refB"))), ("differ.M", ("differ.c", address(0, "cellK"))),
-               bl("helper"), RET],
+               ("differ.d", bl("helper")), RET],
     "table": [BR16, ("table.a", address(0, "cellN")), ("table.b", address(1, "refA")), ("table.c", bl("helper")), RET],
     "loop": [("loop.a", address(20, "refA")), ("loop.L", mov(1, 20)), ("loop.b", address(0, "cellL")),
              ("loop.c", bl("helper")), ("loop.n", NOP), cbnz(0, "loop.L"), RET],
@@ -478,6 +478,9 @@ def base_model():
     formed("differ.a", "refA", 1)
     formed("differ.b", "refB", 1)
     formed("differ.c", "cellK", 0)
+    # §4.5: each path into the one call of `differ` is a lookup, and the two have different references.
+    looked("differ.d", "cellK", "refA")
+    looked("differ.d", "cellK", "refB")
     plain("table.a", "table.b", "table.c", "cellN", "refA")
     cell("cellN", "refA", ["table.c"])
     formed("loop.a", "refA", 20)
@@ -511,7 +514,7 @@ def base_model():
 
     words = sum(len(words) for words in FUNCTIONS.values())
     return {"proven": proven, "facts": facts,
-            "reasons": {"cellX": "lookupsDisagree", "cellY": "cellNotZero", "cellZ": "lookupReference"},
+            "reasons": {"cellK": "lookupsDisagree", "cellX": "lookupsDisagree", "cellY": "cellNotZero", "cellZ": "lookupReference"},
             "code": {"functions": len(FUNCTIONS), "words": words, "data": 1, "refused": 0,
                      "lookupFunctions": 4},
             "captures": {"records": 3, "stopped": hex(AT["fourth"])}}
@@ -623,8 +626,8 @@ def rows(model):
 
 
 def document(model):
-    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v8",
-            "flowModel": "swift-address-flow-v6", "metadataModel": "swift-runtime-metadata-v1",
+    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v9",
+            "flowModel": "swift-address-flow-v7", "metadataModel": "swift-runtime-metadata-v1",
             "pointerModel": "swift-metadata-pointer-v2", **rows(model)}
 
 
@@ -816,28 +819,36 @@ case("refused-word-forgets", "4.2 a refused word", [put("refused.w", REFUSED)], 
 # §4.3 and §4.4
 case("slot-overwritten", "4.2 a store forgets the slot", [put("spill.n", str_(31, 31, 8))],
      no_lookup("cellT", "spill.c"))
-case("join-made-to-disagree", "4.4 a value stays only if both agree",
-     [put("agree.L", address(1, "refB"))],
-     lambda m: (no_lookup("cellJ", "agree.d")(m), without(m, "agree.b"), m["facts"].append(("refB", "formed", "agree.b", 1))))
+def agree_disagrees(model):
+    model["proven"].pop("cellJ")
+    without(model, "agree.b")
+    model["facts"] += [("refB", "formed", "agree.b", 1), ("refB", "reference", "agree.d", 1)]
+    model["reasons"]["cellJ"] = "lookupsDisagree"
+
+
+case("join-made-to-disagree", "4.4 and 4.5 a value stays only if both agree, and each path is a lookup",
+     [put("agree.L", address(1, "refB"))], agree_disagrees)
 
 
 def join_agrees(model):
+    drop(model, calls=("differ.d",))
     without(model, "differ.b")
+    del model["reasons"]["cellK"]
     model["facts"] += [("refA", "formed", "differ.b", 1), ("cellK", "cell", "differ.d", 0),
                        ("refA", "reference", "differ.d", 1)]
     model["proven"]["cellK"] = record("typeNameCell", 8, proof=["differ.d", "refA"], lookup=hex(AT["refA"]))
 
 
-AT["differ.d"] = AT["differ.c"] + 4
 case("join-made-to-agree", "4.4", [put("differ.L", address(1, "refA"))], join_agrees)
 
 
 def loop_changes_it(model):
-    drop(model, "cellL", calls=("loop.c",))
-    model["facts"].append(("refB", "formed", "loop.n", 20))
+    model["proven"].pop("cellL")
+    model["facts"] += [("refB", "formed", "loop.n", 20), ("refB", "reference", "loop.c", 1)]
+    model["reasons"]["cellL"] = "lookupsDisagree"
 
 
-case("loop-that-changes-the-register", "4.4 the states of a loop are met", [put("loop.n", address(20, "refB"))],
+case("loop-that-changes-the-register", "4.4 and 4.5 the states of a loop are met, and each path into the call is a lookup", [put("loop.n", address(20, "refB"))],
      loop_changes_it)
 
 
@@ -882,7 +893,7 @@ def stub_breaks(model):
     for label in ("cellA", "cellB", "cellQ", "cellS", "cellJ", "cellN", "cellL", "cellT", "cellR", "cellRO"):
         model["proven"].pop(label)
     calls = {"main.c", "main.f", "usePass.c", "passTwice.b", "pass.b", "useGive.b", "agree.d", "table.c", "loop.c",
-             "spill.c", "refused.c", "twice.c", "twice.f", "nonzero.c", "short.c", "constant.c"}
+             "spill.c", "refused.c", "twice.c", "twice.f", "nonzero.c", "short.c", "constant.c", "differ.d"}
     drop(model, calls=calls)
     model["reasons"] = {}
     model["code"]["lookupFunctions"] = 1
@@ -1015,24 +1026,41 @@ def moved_addresses():
     return load("swift_static_moved_address_cases", HERE / "moved_cases.py")
 
 
+def signed_forms():
+    """The image and cases of signed_cases.py, which takes its helpers the same way."""
+    return load("swift_static_signed_cases", HERE / "signed_cases.py")
+
+
+def shared_calls():
+    """The image and cases of path_cases.py, which takes its helpers the same way."""
+    return load("swift_static_path_cases", HERE / "path_cases.py")
+
+
+def computed_jumps():
+    """The image and cases of computed_cases.py, which takes its helpers the same way."""
+    return load("swift_static_computed_cases", HERE / "computed_cases.py")
+
+
 def files():
     second, others, third, fourth, fifth, sixth = patterns(), shapes(), objects(), pointers(), tables(), strings()
-    seventh, eighth = references(), moved_addresses()
+    seventh, eighth, ninth, tenth = references(), moved_addresses(), signed_forms(), shared_calls()
+    eleventh = computed_jumps()
     images = {NAME: document(BASE), second.NAME: second.document(),
               **{name: made() for name, _, made in [*others.IMAGES, *third.IMAGES, *fifth.IMAGES, *sixth.IMAGES, *seventh.IMAGES]},
-              fourth.NAME: fourth.document(), eighth.NAME: eighth.document()}
+              fourth.NAME: fourth.document(), eighth.NAME: eighth.document(), ninth.NAME: ninth.document(), tenth.NAME: tenth.document(),
+              eleventh.NAME: eleventh.document()}
     lines = ['{"kind":"airs.swift-static-data-cases","schemaVersion":1,', '"images":{']
     lines += [f"{json.dumps(name)}:{json.dumps(made, sort_keys=True, separators=(',', ':'))}," for name, made in images.items()]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"cases":[')
     lines += [json.dumps(case_, sort_keys=True, separators=(",", ":")) + ","
               for case_ in CASES + second.CASES + others.CASES + third.CASES + fourth.H.CASES + fifth.CASES
-              + sixth.H.CASES + seventh.H.CASES + eighth.H.CASES]
+              + sixth.H.CASES + seventh.H.CASES + eighth.H.CASES + ninth.H.CASES + tenth.H.CASES + eleventh.H.CASES]
     lines[-1] = lines[-1][:-1] + "]}"
     return {f"images/{NAME}.macho": DATA, f"images/{second.NAME}.macho": second.DATA,
             **{f"images/{name}.macho": data for name, data, _ in [*others.IMAGES, *third.IMAGES, *fifth.IMAGES]},
             **{f"images/{name}.macho": built[0] for name, built in [*sixth.BUILT.items(), *seventh.BUILT.items()]},
-            f"images/{fourth.NAME}.macho": fourth.DATA, f"images/{eighth.NAME}.macho": eighth.DATA,
+            f"images/{fourth.NAME}.macho": fourth.DATA, f"images/{eighth.NAME}.macho": eighth.DATA, f"images/{ninth.NAME}.macho": ninth.DATA, f"images/{tenth.NAME}.macho": tenth.DATA, f"images/{eleventh.NAME}.macho": eleventh.DATA,
             "cases.json": ("\n".join(lines) + "\n").encode()}
 
 
@@ -1084,7 +1112,8 @@ def digests():
     names = sorted(path.stem for path in (HERE / "images").glob("*.macho"))
     images = {name: (HERE / "images" / f"{name}.macho").read_bytes() for name in names}
     cases = (CASES + patterns().CASES + shapes().CASES + objects().CASES + pointers().H.CASES + tables().CASES
-             + strings().H.CASES + references().H.CASES + moved_addresses().H.CASES)
+             + strings().H.CASES + references().H.CASES + moved_addresses().H.CASES + signed_forms().H.CASES + shared_calls().H.CASES
+             + computed_jumps().H.CASES)
 
     def outcome(data):
         return lambda: M.outcome(reader, data)[0]

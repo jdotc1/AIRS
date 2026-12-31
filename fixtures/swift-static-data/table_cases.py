@@ -458,6 +458,8 @@ def code_count(name, value):
 case("image-as-built", "all")
 
 # ---- §4.6 point 1: the ADD
+case("behind-a-signed-branch", "4.6: the BR has no signature; a sum of anchor and entry is not signed",
+     [word("sw.br", 0xD61F081F | 10 << 5)], no_table())
 case("operands-swapped-at-shift-0", "4.6 point 1: with s 0 the operands stand in either order",
      [word("sw.add", add_lsl(10, 11, 10, 0)), entries("tbl", (0, 4, 8, 12))], stated("tbl", shift=0))
 case("operands-given-at-shift-0", "5.12 shift 0",
@@ -510,7 +512,7 @@ for option, name in ((LSL, "lsl"), (SXTW, "sxtw")):
 for name, value in (("ldrb", 0x39400020), ("ldrh", 0x79400020), ("ldr-w", ldr_w(0, 1)), ("and-w", 0x12001C00)):
     case(f"checked-32-cleared-by-{name}", "4.6 point 7", direct(LSL) + [word("sw.p", value)])
 case("checked-32-after-adr", "4.6 point 7: a data-processing word that is no ADR",
-     direct(LSL) + [adr_at("sw.p", 0, "sw.c1")], extent(), fact("sw.c1", "formed", "sw.p", 0))
+     direct(LSL) + [adr_at("sw.p", 0, "leaf")], extent(), fact("leaf", "formed", "sw.p", 0))
 case("checked-32-after-ldr-x", "4.6 point 7: an LDR of an X register clears nothing",
      direct(LSL) + [word("sw.p", H.ldr(0, 1))], extent())
 case("checked-32-after-a-64-bit-add", "4.6 point 7: bit 31 is set", direct(LSL) + [word("sw.p", add_one(0))], extent())

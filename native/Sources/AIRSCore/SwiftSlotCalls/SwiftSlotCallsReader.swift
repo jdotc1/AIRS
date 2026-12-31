@@ -241,7 +241,7 @@ struct SCBuilding {
 
         var reader = try SDCodeReader(&resolver)
         reader.symbols = symbols
-        reader.extendedTable = true
+        for pointer in pointers { reader.slotTargets[pointer.slot] = pointer.target }
         reader.literalUses = false
         let program = reader.program()
         let end = reader.functionsEnd
