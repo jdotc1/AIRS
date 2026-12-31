@@ -187,13 +187,15 @@ struct SCFlow {
     /// stack block (§5.3).
     /// A use in a callee that the flow walks through stands at the BL that begins the walk, and counts behind
     /// a site only when no other call stands before it in the walk.
-    private(set) var used: [(position: Int, term: Int32, behind: Bool)] = []
-    private(set) var sized: [(position: Int, table: Int32, behind: Bool)] = []
+    private(set) var used: [(position: Int, value: SCValue, behind: Bool)] = []
+    private(set) var sized: [(position: Int, table: SCValue, behind: Bool)] = []
     private(set) var graph = SCGraph()
     /// Whether the words that are followed are those of a callee, and the functions that are the mangled
     /// name helper.
     private var inCallee = false
     private var walkedCall = false
+    /// The number of calls that the walk of callees has followed, which tells them apart.
+    private var walkCalls: UInt64 = 0
     private let helpers: Set<UInt64>
     private var isAsync = false
     private var quiet = Set<UInt64>()
@@ -602,8 +604,9 @@ struct SCFlow {
         var registers: [Int] = []
         if let symbol { registers = Self.metadataArguments[symbol] ?? [] }
         else if let target = effect.target, let count = generics[target], count > 0 { registers = Array(1...count) }
-        for register in registers where state.registers[register].term != 0 {
-            used.append((position, state.registers[register].term, !(inCallee && walkedCall)))
+        // A register whose term has itself a mark shows no use.
+        for register in registers where state.registers[register].term != 0 && state.registers[register].marks[0] == 0 {
+            used.append((position, state.registers[register], !(inCallee && walkedCall)))
         }
     }
 
@@ -732,7 +735,9 @@ struct SCFlow {
                 // As it is: LSL #0, or UXTX without a shift.
                 if records, case .aligned(let table) = terms[second],
                    extended ? word & 0xfc00 == 0x6000 : word & 0x00c0_fc00 == 0 {
-                    sized.append((position(of: inCallee ? callPlace : address), table, !(inCallee && walkedCall)))
+                    var of = SCValue(term: table)
+                    for lane in 0..<7 { of.from[lane] = state.registers[rm].from[lane + 1] }
+                    sized.append((position(of: inCallee ? callPlace : address), of, !(inCallee && walkedCall)))
                 }
             }
         }
@@ -759,7 +764,10 @@ struct SCFlow {
             // AND Xd, Xn, #~15 of the size word of a table with 15 added.
             if word & 0xffff_fc00 == 0x927c_ec00, case .plus(let inner, 15) = terms[general(rn)],
                case .load(let table, 64, _) = terms[inner] {
-                give(rd, terms.number(.aligned(table)))
+                // Keeps the sources of the table and of what is below it: each one lane further up.
+                var size = SCValue(term: terms.number(.aligned(table)))
+                for lane in 1..<7 { size.from[lane] = state.registers[rn].from[lane + 1] }
+                add(rd, size)
             }
             // ADD Xd, Xn, Wm, SXTW.
             if word & 0xffe0_fc00 == 0x8b20_c000, rm != 31 {
@@ -1037,6 +1045,8 @@ struct SCFlow {
 
     /// Whether `target` is in the callee table, and the term that it leaves in x0 with x0 as it is.
     private mutating func returned(_ target: UInt64, _ x0: Int32) -> (listed: Bool, value: SCValue) {
+        // Inside a walk the calls still are two sources where the one source of a pointer is asked for.
+        let place = inCallee ? callPlace | walkCalls << 48 | SCSource.walked : callPlace
         func given(_ term: SCTerm, _ source: SCSource) -> (listed: Bool, value: SCValue) {
             var value = SCValue(term: terms.number(term))
             if value.term != 0 { value.from[0] = sourceNumber(source) }
@@ -1059,19 +1069,19 @@ struct SCFlow {
                  "swift_getDynamicType", "swift_getForeignTypeMetadata", "swift_getTypeByMangledNameInContext",
                  "swift_getTypeByMangledNameInContext2",
                  "swift_getTypeByMangledNameInContextInMetadataState2":
-                return given(.metadata(.unnamed), .symbol(symbol, at: callPlace))
+                return given(.metadata(.unnamed), .symbol(symbol, at: place))
             case "swift_getWitnessTable", "swift_getAssociatedConformanceWitness":
-                return given(.witness, .symbol(symbol, at: callPlace))
+                return given(.witness, .symbol(symbol, at: place))
             default:
                 if symbol.utf8.starts(with: "$s".utf8), symbol.utf8.suffix(2).elementsEqual("Ma".utf8) {
-                    return given(.metadata(.symbol(symbol)), .symbol(symbol, at: callPlace))
+                    return given(.metadata(.symbol(symbol)), .symbol(symbol, at: place))
                 }
                 return (false, SCValue())
             }
         }
-        if helpers.contains(target) { return given(.metadata(.unnamed), .function(target, at: callPlace)) }
+        if helpers.contains(target) { return given(.metadata(.unnamed), .function(target, at: place)) }
         if let type = accessors[target] {
-            if let type { return given(.metadata(type), .function(target, at: callPlace)) }
+            if let type { return given(.metadata(type), .function(target, at: place)) }
             return (true, SCValue())
         }
         return (false, SCValue())
@@ -1095,7 +1105,10 @@ struct SCFlow {
                 blockWords.insert(body.address(position))
             }
             let outer = inCallee
-            if !outer { walkedCall = false }
+            if !outer {
+                walkedCall = false
+                walkCalls = 0
+            }
             inCallee = true
             defer { inCallee = outer }
             for (position, instruction) in body.instructions.enumerated() {
@@ -1105,6 +1118,7 @@ struct SCFlow {
                 guard let effect = instruction.effect else { continue }
                 if effect.kind == .call || effect.kind == .callRegister { walkedCall = true }
                 if effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch {
+                    walkCalls += 1
                     try call(effect.target, symbol: symbol, depth: depth + 1, &state, &resolver)
                 }
             }

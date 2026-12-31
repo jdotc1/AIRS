@@ -1,5 +1,12 @@
 /// §5.3: the convention of a value witness call.
 
+/// A term with the number of the source of the metadata or witness table that it is loaded from, 0 for none or
+/// for no one source. What two calls gave is one term and two values.
+private struct SCPlaced: Hashable {
+    let term: Int32
+    let source: Int32
+}
+
 /// One entry of `kept`: a value, by its place among `target`, `table` and `type`, and a load of it.
 private struct SCKept: Hashable {
     let load: UInt64
@@ -40,11 +47,20 @@ extension SCBuilding {
         }
 
         let own = valueWitnesses[start]
-        var values: [Int32: String?] = [:]
+        var values: [SCPlaced: String?] = [:]
         var proofs: [String: Bool] = [:]
-        /// Whether the words of what `term` points to do not change: metadata or a witness table.
-        func holds(_ term: Int32) throws -> Bool {
-            switch flow.terms[term] {
+        /// `term` with the source of its root, which stands `lane` lanes down in `from` plus one for each load.
+        func placed(_ term: Int32, _ from: SIMD8<Int32>, _ lane: Int) -> SCPlaced {
+            var root = term, lane = lane
+            while case .load(let base, _, _) = flow.terms[root] {
+                root = base
+                lane += 1
+            }
+            return SCPlaced(term: term, source: lane < 8 ? from[lane] : 0)
+        }
+        /// Whether the words of what the term points to do not change: metadata or a witness table.
+        func holds(_ of: SCPlaced) throws -> Bool {
+            switch flow.terms[of.term] {
             case .metadata, .witness: return true
             case .address(let address): return tables.protocolWitness[address] != nil
             case .arg(let register):
@@ -56,30 +72,39 @@ extension SCBuilding {
                 }
             default: break
             }
-            if try genericArgument(term, own, flow) != nil { return true }
+            if try genericArgument(of.term, own, flow) != nil { return true }
             // A term that a use proves to be metadata, on every path to the site or behind it.
-            guard let wanted = try value(term) else { return false }
+            guard let wanted = try value(of) else { return false }
             return try proven(wanted)
         }
-        /// The value of a term: the same for the same argument, for one load that is once, and for loads with
-        /// the same offsets from the same value out of metadata or a witness table. nil when it is none of these.
-        func value(_ term: Int32) throws -> String? {
-            if let known = values[term] { return known }
+        /// The value of a term: the same for the same argument, for one load that is once, for what one call
+        /// gave, and for loads with the same offsets from the same value out of metadata or a witness table. nil
+        /// when it is none of these.
+        func value(_ of: SCPlaced) throws -> String? {
+            if let known = values[of] { return known }
             // No term is out of what it is built on, so a chain that comes back to itself proves nothing.
-            values[term] = .some(nil)
+            values[of] = .some(nil)
             var result: String?
-            switch flow.terms[term] {
+            switch flow.terms[of.term] {
             case .arg(let register): result = "a\(register)"
             case .stackArg(let slot): result = "s\(slot)"
-            case .metadata, .witness: result = "t\(term)"
+            // By the source: the address, or the one call by its place.
+            case .metadata, .witness:
+                guard of.source != 0 else { break }
+                switch flow.sources[Int(of.source) - 1] {
+                case .address: result = "m\(of.source)"
+                case .symbol(_, let place), .function(_, let place):
+                    if place & SCSource.walked == 0 { result = "m\(of.source)" }
+                }
             case .address(let address): result = "w\(address)"
             case .word(let at, let index): if uses.graph.isOnce(at) { result = "d\(at) \(index)" }
             case .load(let base, let offset, let at):
-                if let inner = try value(base), try holds(base) { result = "\(inner) \(offset)" }
-                else if uses.graph.isOnce(at) { result = "t\(term)" }
+                let below = SCPlaced(term: base, source: of.source)
+                if let inner = try value(below), try holds(below) { result = "\(inner) \(offset)" }
+                else if uses.graph.isOnce(at) { result = "t\(of.term)" }
             default: break
             }
-            values[term] = .some(result)
+            values[of] = .some(result)
             return result
         }
         /// Whether every path to the site, or every path from it, goes through a use of the value.
@@ -87,7 +112,7 @@ extension SCBuilding {
             if let known = proofs[wanted] { return known }
             proofs[wanted] = false
             var positions: [Int] = [], behind: [Int] = []
-            for use in uses.used where try value(use.term) == wanted {
+            for use in uses.used where try value(placed(use.value.term, use.value.from, 0)) == wanted {
                 positions.append(use.position)
                 if use.behind { behind.append(use.position) }
             }
@@ -104,9 +129,9 @@ extension SCBuilding {
             return result
         }
         /// The value of the metadata in front of which `table` stands.
-        func sizedType(_ table: Int32) throws -> String? {
-            guard case .load(let of, -8, _) = flow.terms[table] else { return nil }
-            return try value(of)
+        func sizedType(_ table: SCValue) throws -> String? {
+            guard case .load(let of, -8, _) = flow.terms[table.term] else { return nil }
+            return try value(placed(of, table.from, 1))
         }
 
         var origin: String?
@@ -120,11 +145,14 @@ extension SCBuilding {
             }
         }
         var sized = false
-        let wanted = try value(metadata)
+        // The table stands one lane down in the target, and the metadata two.
+        let wanted = try value(placed(metadata, site.target.from, 2))
         if let wanted, try proven(wanted) {
             for block in uses.sized where try sizedType(block.table) == wanted { sized = true }
             if origin == nil {
-                for use in uses.used where try value(use.term) == wanted { origin = "typeParameter" }
+                for use in uses.used where try value(placed(use.value.term, use.value.from, 0)) == wanted {
+                    origin = "typeParameter"
+                }
             }
         }
         if origin == nil && sized { origin = "stackSize" }
@@ -132,7 +160,9 @@ extension SCBuilding {
         if origin == nil && arm64e && wanted != nil { origin = "signedTable" }
         guard let origin else { call.conventionReason = "typeNotProven"; return }
 
-        guard site.last.count == 3, site.last[role.register - 1].term == metadata else {
+        // A register whose term has itself a mark holds no `m`.
+        guard site.last.count == 3, site.last[role.register - 1].term == metadata,
+              site.last[role.register - 1].marks[0] == 0 else {
             call.conventionReason = "typeNotPassed"
             return
         }
