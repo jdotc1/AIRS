@@ -1,6 +1,6 @@
 # SwiftUI view trees: images and truth
 
-Six small programs of our own, and what the compiler says about their views. The images are data:
+Eight small programs of our own, and what the compiler says about their views. The images are data:
 nothing here loads or runs them.
 
 | Program | Module | Holds |
@@ -11,6 +11,8 @@ nothing here loads or runs them.
 | `sources/Forms.swift` | `Forms` | a scene that is dropped beside the returned ones, a scene held in a property, a content closure given by reference, two modifiers joined into one, an AppKit view, a shape, a sheet and a toolbar, a body with two types by availability, a switch of five cases, a generic view at two types, three scenes of one kind |
 | `sources/Kept.swift` | `Kept` | buttons whose actions capture an integer, a `Bool`, a `String`, an object, a property, a binding, two of them together and a changed `var` |
 | `sources/Paths.swift` | `Paths` | values that depend on the path to a call (one of two actions, one of two titles), a title stored before another button is made, `String` titles, a type nested in a generic type, an own `VStack`, a protocol's default body |
+| `sources/Slots.swift` | `Slots` | places among neighbours: equal buttons, other views between, a branch, two tuples of one type, a value used twice, thrown away, swapped, copied and overwritten, `ForEach`, a closure called twice, one element alone, and literals that are not what a node shows |
+| `sources/Stored.swift` | `Stored` | actions held by stored properties (optional, nested, generic, twin types, constant offsets), a wrapper closure, calls that end alike, a call in a loop, two actions by two paths |
 
 `images/` holds the stripped copies, for macOS 27: `arm64` at `-Onone`, `-O` and `-Osize`, and
 `arm64e` at `-O`. `manifest.json` states the compiler, the options and the digest of each.
@@ -66,6 +68,23 @@ into any caller.
 
 An `action` states `captured`: each captured name and type, in the compiler's order, with `literal` where the
 source gives one to a `let` or a capture list, or `field` where it gives a property of `self`.
+
+## Truth of `Slots` and `Stored`
+
+`build.py --programs slots stored` builds these two and keeps the other records, and
+`truth.py --modules Slots Stored` writes only their truth. Their model is `swift-view-trees-v2`, and a view also states:
+
+- `groups`: each block of a builder, or tuple that the source writes, as `group` (its path in `content`), `function`
+  (the function that holds the block, or null), `count`, `repeated` under a `ForEach`, and `elements` in the order of the
+  source, every one counted. A group of one element makes no tuple. `local`: the element is made where a `let` or `var`
+  stands and is only read here. `kind` `either` lists the two values that can stand at the place.
+- `action` with `form` `stored`: the `type` and `field` that the source reads, `optional`, and `through`, the
+  properties of `self` that lead to that type. `form` `either` lists the closures that two branches give.
+- `given`: the closures that a view's stored properties are given; `handed`: what is built and given to a function
+  of the program; `discarded`, `looped`: calls that stand in no block.
+
+The truth is the source's. It does not say which tuple instance or buffer the code uses, which call is inlined,
+merged or given a shared tail, what a container does with its closure, or which of two values is shown.
 
 `scripts/swift_view_trees_captures.py` states what the code stores into the box of a closure's captures.
 

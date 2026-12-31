@@ -282,6 +282,100 @@
       ],
       "size": 74592,
       "sha256": "c1bc6e7889ee5e8368df346aabed6b104d3b7edb5c8ed810e58bb8bd6a573ed4"
+    },
+    {
+      "name": "slots-onone",
+      "source": "sources/Slots.swift",
+      "module": "Slots",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 149392,
+      "sha256": "3d5c8f58f8708bfea6aeb9d9e31cfc707bd281bdd99d131bf735974e90dff1d5"
+    },
+    {
+      "name": "slots-o",
+      "source": "sources/Slots.swift",
+      "module": "Slots",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 96560,
+      "sha256": "45e3be5168cb3316721c9bf4bf4601bddbef2d55b3c11b4acd00d491081b9b0c"
+    },
+    {
+      "name": "slots-osize",
+      "source": "sources/Slots.swift",
+      "module": "Slots",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 96720,
+      "sha256": "11bb82ba4b8ef4de4d03a3ef8d401353547804d44f18a324a933bb66ab864f24"
+    },
+    {
+      "name": "slots-arm64e",
+      "source": "sources/Slots.swift",
+      "module": "Slots",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 96480,
+      "sha256": "f12aee7ce1d5e61154ce693f163fa717b84df2b5e27cddd1b1a5cb47cd7d6f32"
+    },
+    {
+      "name": "stored-onone",
+      "source": "sources/Stored.swift",
+      "module": "Stored",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 131408,
+      "sha256": "782097837626a06686afb6cd35891b029d096352b5b2f2caa6408edf42b41441"
+    },
+    {
+      "name": "stored-o",
+      "source": "sources/Stored.swift",
+      "module": "Stored",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 94672,
+      "sha256": "2e0c961542ea92c44385f0cb5eff6ee38e8b909939777bb73c9e1a03add53954"
+    },
+    {
+      "name": "stored-osize",
+      "source": "sources/Stored.swift",
+      "module": "Stored",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 78288,
+      "sha256": "13fc6f04c91304b0a0c49cb12454333f7b6a2137656034b5727437fd32625fb1"
+    },
+    {
+      "name": "stored-arm64e",
+      "source": "sources/Stored.swift",
+      "module": "Stored",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 94624,
+      "sha256": "0bbf820f3656ba411b48745581dc5946203b14e68a35fe4f7f037b22f86d2bc3"
     }
   ]
 }

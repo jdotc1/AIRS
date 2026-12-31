@@ -124,6 +124,8 @@ struct SDProgram {
     /// For the view trees: the stubs whose calls are kept in `SDCode.watched`, and those of `swift_allocObject`,
     /// whose result is then `box`. Both are empty for every other reader.
     var watched = Set<UInt64>()
+    /// Whether the watched calls inside the functions that the flow goes through are kept in `SDCode.placed`.
+    var watchesPlaces = false
     var boxAllocators = Set<UInt64>()
     /// The stubs that initialize the static object in x1.
     var initializers = Set<UInt64>()
@@ -1248,12 +1250,8 @@ struct SDAddressFlow {
         try work.add(body.instructions.count)
         var written: UInt32 = 0, saved: UInt32 = 0
         var storesAtSP = false, writesSP = false
-        var short = !body.instructions.isEmpty && body.instructions.count <= 16
-        var callCount = 0
-        for (position, instruction) in body.instructions.enumerated() {
-            let last = position == body.instructions.count - 1
-            if instruction.isData { short = false; continue }
-            guard let effect = instruction.effect else { short = false; continue }
+        for instruction in body.instructions where !instruction.isData {
+            guard let effect = instruction.effect else { continue }
             written |= effect.writes
             if effect.writesSP { writesSP = true }
             if effect.kind == .store || effect.kind == .update {
@@ -1262,26 +1260,36 @@ struct SDAddressFlow {
                     for index in 0..<Int(effect.registerCount) { saved |= 1 << UInt32(effect.register(index)) }
                 }
             }
-            switch effect.kind {
-            case .call, .callRegister: callCount += 1
-            case .return: if !last { short = false }
-            case .branch:
-                if !last || effect.target.flatMap({ body.index(of: $0) }).map({ $0 != 0 }) ?? false { short = false }
-            case .branchIf, .branchRegister, .trap: short = false
-            default: break
-            }
-            if last, effect.kind != .return, effect.kind != .branch { short = false }
         }
-        if body.instructions.last?.isData == true || callCount > 1 { short = false }
         let result = Callee(lost: written & ~saved & 0x1ff8_0000, losesSlots: storesAtSP && !writesSP,
-                            short: short ? body : nil)
+                            short: Self.isShort(body) ? body : nil)
         callees[index] = result
         return result
     }
 
+    /// §4.3, rule 1: a function that the flow goes through.
+    static func isShort(_ body: SDBody) -> Bool {
+        guard !body.instructions.isEmpty, body.instructions.count <= 16 else { return false }
+        var calls = 0
+        for (position, instruction) in body.instructions.enumerated() {
+            let last = position == body.instructions.count - 1
+            guard !instruction.isData, let effect = instruction.effect else { return false }
+            switch effect.kind {
+            case .call, .callRegister: calls += 1
+            case .return: if !last { return false }
+            case .branch:
+                if !last || effect.target.flatMap({ body.index(of: $0) }).map({ $0 != 0 }) ?? false { return false }
+            case .branchIf, .branchRegister, .trap: return false
+            default: break
+            }
+            if last, effect.kind != .return, effect.kind != .branch { return false }
+        }
+        return calls <= 1
+    }
+
     /// The call of `target` by the instruction at `site` (contract §4.3).
     private mutating func call(_ target: UInt64?, site: UInt64, depth: Int, _ state: inout State,
-                               _ work: inout SMWork) throws {
+                               _ work: inout SMWork, from: UInt64? = nil) throws {
         let index = target.flatMap { program.function(at: $0) }
         var known: Callee?
         if let index {
@@ -1310,7 +1318,7 @@ struct SDAddressFlow {
                 step(instruction, address, &state)
                 guard let effect = instruction.effect else { continue }
                 if effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch {
-                    try call(effect.target, site: address, depth: depth + 1, &state, &work)
+                    try call(effect.target, site: address, depth: depth + 1, &state, &work, from: from ?? site)
                 }
             }
             return
@@ -1341,6 +1349,10 @@ struct SDAddressFlow {
         if records, depth == 0, let target, program.watched.contains(target) {
             code.watched[site] = SDCode.Watched(target: target, function: program.starts[current],
                                                 registers: (0..<8).map { state.registers[$0] })
+        }
+        if records, program.watchesPlaces, let from, let target, program.watched.contains(target) {
+            code.placed[SDCode.Place(site: from, inner: site)] = SDCode.Watched(
+                target: target, function: program.starts[current], registers: (0..<8).map { state.registers[$0] })
         }
         if let target, program.boxAllocators.contains(target), state.registers[0].tag == .address {
             found = SDValue(tag: .box, bits: state.registers[0].bits)

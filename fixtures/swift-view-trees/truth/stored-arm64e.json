@@ -1,0 +1,1858 @@
+{
+ "model": "swift-view-trees-v2",
+ "image": "stored-arm64e",
+ "module": "Stored",
+ "app": {
+  "type": "Stored.StoredApp",
+  "witness": "0x100004368",
+  "body": null,
+  "scenes": [
+   {
+    "index": 0,
+    "kind": "WindowGroup",
+    "title": null,
+    "id": null,
+    "closure": "0x1000042a4",
+    "modifiers": [],
+    "content": [
+     {
+      "kind": "view",
+      "name": "StoredHome",
+      "literals": [],
+      "labels": {},
+      "captures": [],
+      "modifiers": [],
+      "type": "StoredHome",
+      "passes": []
+     }
+    ],
+    "passes": []
+   }
+  ],
+  "dropped": []
+ },
+ "views": [
+  {
+   "type": "Stored.Row",
+   "witness": "0x100001728",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100000ef8",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Uses second"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Uses second"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Row",
+        "field": "second",
+        "optional": false
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Uses first"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Uses first"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Row",
+        "field": "first",
+        "optional": false
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Uses command"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Uses command"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Command",
+        "field": "perform",
+        "optional": false,
+        "through": [
+         "command"
+        ]
+       }
+      },
+      {
+       "kind": "if",
+       "then": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Uses maybe"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Uses maybe"
+          ]
+         ],
+         "action": {
+          "form": "stored",
+          "type": "Stored.Row",
+          "field": "maybe",
+          "optional": true
+         }
+        }
+       ],
+       "else": []
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Wraps first"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Wraps first"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "Row"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x100007edc",
+        "captures": [
+         "self"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100000ef8",
+     "count": 5,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Uses second"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Uses second"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Row",
+        "field": "second",
+        "optional": false
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Uses first"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Uses first"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Row",
+        "field": "first",
+        "optional": false
+       }
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Uses command"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Uses command"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Command",
+        "field": "perform",
+        "optional": false,
+        "through": [
+         "command"
+        ]
+       }
+      },
+      {
+       "index": 3,
+       "kind": "if"
+      },
+      {
+       "index": 4,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Wraps first"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Wraps first"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x100007edc"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/3/then",
+     "function": "0x100000ef8",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Uses maybe"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Uses maybe"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Row",
+        "field": "maybe",
+        "optional": true
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Stored.Panel",
+   "witness": "0x100001ce0",
+   "body": "0x100001750",
+   "parameters": [
+    "Head"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x10000186c",
+     "children": [
+      {
+       "kind": "view",
+       "name": "head",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Head"
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Cancel panel"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Cancel panel"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Panel",
+        "field": "cancel",
+        "optional": false
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Confirm panel"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Confirm panel"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Panel",
+        "field": "confirm",
+        "optional": false
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100001750",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x10000186c",
+     "count": 3,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "head",
+       "type": "Head"
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Cancel panel"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Cancel panel"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Panel",
+        "field": "cancel",
+        "optional": false
+       }
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Confirm panel"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Confirm panel"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Panel",
+        "field": "confirm",
+        "optional": false
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Stored.LeftTwin",
+   "witness": "0x100001ce4",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100001cfc",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Twin halt"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twin halt"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.LeftTwin",
+        "field": "halt",
+        "optional": false
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Twin go"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twin go"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.LeftTwin",
+        "field": "go",
+        "optional": false
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100001cfc",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Twin halt"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twin halt"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.LeftTwin",
+        "field": "halt",
+        "optional": false
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Twin go"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twin go"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.LeftTwin",
+        "field": "go",
+        "optional": false
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Stored.RightTwin",
+   "witness": "0x100002080",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": null,
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Twin halt"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twin halt"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.RightTwin",
+        "field": "rest",
+        "optional": false
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Twin go"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twin go"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.RightTwin",
+        "field": "run",
+        "optional": false
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": null,
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Twin halt"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twin halt"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.RightTwin",
+        "field": "rest",
+        "optional": false
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Twin go"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twin go"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.RightTwin",
+        "field": "run",
+        "optional": false
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Stored.Fixed",
+   "witness": "0x1000024e8",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x1000020fc",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Holds"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Holds"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Fixed",
+        "field": "hold",
+        "optional": false
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Taps ",
+        ""
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Fixed",
+        "field": "tap",
+        "optional": false
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x1000020fc",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Holds"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Holds"
+        ]
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Fixed",
+        "field": "hold",
+        "optional": false
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Taps ",
+        ""
+       ],
+       "action": {
+        "form": "stored",
+        "type": "Stored.Fixed",
+        "field": "tap",
+        "optional": false
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Stored.Alike",
+   "witness": "0x100002ba8",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x10000253c",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Alike one"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Alike one"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100002b88",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Alike two"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Alike two"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100002b90",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Alike three"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Alike three"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100002b98",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Same code"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Same code"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100002ba0",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Same code again"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Same code again"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100008400",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x10000253c",
+     "count": 5,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Alike one"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Alike one"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002b88",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Alike two"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Alike two"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002b90",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Alike three"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Alike three"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002b98",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 3,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Same code"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Same code"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002ba0",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 4,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Same code again"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Same code again"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100008400",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Stored.AlsoAlike",
+   "witness": "0x100002ee0",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100002bd0",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Also one"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Also one"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100002ed0",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Also two"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Also two"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100002ed8",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100002bd0",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Also one"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Also one"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002ed0",
+        "forwarder": null
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Also two"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Also two"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x100002ed8",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Stored.Looped",
+   "witness": "0x1000034d4",
+   "body": "0x100002f68",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": null,
+     "children": [
+      {
+       "kind": "view",
+       "name": "ForEach",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "ForEach",
+       "passes": [],
+       "closure": null,
+       "children": [
+        {
+         "kind": "view",
+         "name": "subscript",
+         "literals": [],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Button"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "looped": [
+    {
+     "kind": "view",
+     "name": "Button",
+     "literals": [
+      "In a loop"
+     ],
+     "labels": {},
+     "captures": [
+      "index"
+     ],
+     "modifiers": [],
+     "type": "Button",
+     "passes": [
+      [
+       "Button",
+       "",
+       "In a loop"
+      ]
+     ],
+     "action": {
+      "captured": [
+       {
+        "name": "index",
+        "type": "Int"
+       }
+      ],
+      "form": "closure",
+      "address": null,
+      "forwarder": "0x1000077b8",
+      "captures": [
+       "index"
+      ]
+     }
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x100002f68",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "ForEach",
+       "type": "ForEach"
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": null,
+     "count": 1,
+     "repeated": true,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "subscript",
+       "type": "Button"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Stored.TwoPaths",
+   "witness": "0x1000037f4",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x1000034ec",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Either of two"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Either of two"
+        ]
+       ],
+       "action": {
+        "form": "either",
+        "addresses": [
+         "0x1000034dc",
+         "0x1000034e4"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Only one"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Only one"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x1000037ec",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x1000034ec",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Either of two"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Either of two"
+        ]
+       ],
+       "action": {
+        "form": "either",
+        "addresses": [
+         "0x1000034dc",
+         "0x1000034e4"
+        ]
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Only one"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Only one"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": "0x1000037ec",
+        "forwarder": null
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Stored.StoredHome",
+   "witness": "0x100004210",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100003890",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Row",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Row",
+       "passes": [],
+       "given": {
+        "first": "0x100004194",
+        "second": "0x10000419c",
+        "maybe": "0x1000041a4"
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Panel",
+       "literals": [
+        "Panel head"
+       ],
+       "labels": {
+        "head": "Panel head"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "Panel",
+       "generics": [
+        "Text"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "Panel head"
+        ]
+       ],
+       "given": {
+        "confirm": "0x1000041b4",
+        "cancel": "0x1000041bc"
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Panel",
+       "literals": [
+        "bell"
+       ],
+       "labels": {
+        "head": "bell"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "Panel",
+       "generics": [
+        "Image"
+       ],
+       "passes": [
+        [
+         "Image",
+         "systemName",
+         "bell"
+        ]
+       ],
+       "given": {
+        "confirm": "0x1000041c4",
+        "cancel": "0x1000041cc"
+       }
+      },
+      {
+       "kind": "view",
+       "name": "LeftTwin",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "LeftTwin",
+       "passes": [],
+       "given": {
+        "go": "0x1000041d4",
+        "halt": "0x1000041dc"
+       }
+      },
+      {
+       "kind": "view",
+       "name": "RightTwin",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "RightTwin",
+       "passes": [],
+       "given": {
+        "run": "0x1000041e4",
+        "rest": "0x1000041ec"
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Fixed",
+       "literals": [
+        "2"
+       ],
+       "labels": {
+        "count": "2"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "Fixed",
+       "passes": [],
+       "given": {
+        "tap": "0x1000041f4",
+        "hold": "0x1000041fc"
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Alike",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Alike",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "AlsoAlike",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "AlsoAlike",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Looped",
+       "literals": [
+        "2"
+       ],
+       "labels": {
+        "count": "2"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "Looped",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "TwoPaths",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "TwoPaths",
+       "passes": []
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100003890",
+     "count": 10,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Row",
+       "type": "Row",
+       "given": {
+        "first": "0x100004194",
+        "second": "0x10000419c",
+        "maybe": "0x1000041a4"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Panel",
+       "type": "Panel",
+       "literals": [
+        "Panel head"
+       ],
+       "given": {
+        "confirm": "0x1000041b4",
+        "cancel": "0x1000041bc"
+       },
+       "passes": [
+        [
+         "Text",
+         "",
+         "Panel head"
+        ]
+       ]
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Panel",
+       "type": "Panel",
+       "literals": [
+        "bell"
+       ],
+       "given": {
+        "confirm": "0x1000041c4",
+        "cancel": "0x1000041cc"
+       },
+       "passes": [
+        [
+         "Image",
+         "systemName",
+         "bell"
+        ]
+       ]
+      },
+      {
+       "index": 3,
+       "kind": "view",
+       "name": "LeftTwin",
+       "type": "LeftTwin",
+       "given": {
+        "go": "0x1000041d4",
+        "halt": "0x1000041dc"
+       }
+      },
+      {
+       "index": 4,
+       "kind": "view",
+       "name": "RightTwin",
+       "type": "RightTwin",
+       "given": {
+        "run": "0x1000041e4",
+        "rest": "0x1000041ec"
+       }
+      },
+      {
+       "index": 5,
+       "kind": "view",
+       "name": "Fixed",
+       "type": "Fixed",
+       "literals": [
+        "2"
+       ],
+       "given": {
+        "tap": "0x1000041f4",
+        "hold": "0x1000041fc"
+       }
+      },
+      {
+       "index": 6,
+       "kind": "view",
+       "name": "Alike",
+       "type": "Alike"
+      },
+      {
+       "index": 7,
+       "kind": "view",
+       "name": "AlsoAlike",
+       "type": "AlsoAlike"
+      },
+      {
+       "index": 8,
+       "kind": "view",
+       "name": "Looped",
+       "type": "Looped",
+       "literals": [
+        "2"
+       ]
+      },
+      {
+       "index": 9,
+       "kind": "view",
+       "name": "TwoPaths",
+       "type": "TwoPaths"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "unplaced": []
+}
