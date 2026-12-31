@@ -305,7 +305,7 @@ the `CSEL` is in the same block and is a 64-bit `CMP Xm, #n`, unshifted. The com
 7. the whole index is checked: the `CMP` is a 64-bit one; or it is a 32-bit one, and the load takes `Wm` with `UXTW`, or the move of
    point 6 is one of `W` registers, or the last write of `Ri` before the `CMP` in its block is an `LDRB`, `LDRH` or `LDR` of a `W` register or a
    data-processing word (bits 28 to 25 are 1000, 1001, 0101 or 1101) with bit 31 clear that is no `ADR`: all of these clear the high half. The
-   loads are those with an unsigned, register, pre- or post-indexed offset, and the literal `LDR`. Other words that do so, such as `LDUR` or
+   loads are those with an unsigned, register, pre- or post-indexed offset (not one that writes the same register back), and the literal `LDR`. Other words that do so, such as `LDUR` or
    `LDRSB` of a `W` register, are not looked for.
 
 It then has `n` + 1 entries after a `B.HI` and `n` after a `B.HS`, if its end is confirmed (§5.12). A `BR` whose place is reached by two walks
@@ -715,13 +715,17 @@ starts and where the next thing starts. A table in the code is tried only when `
 uses it, or when every use of it is clamped. Its number of entries is then
 
 - when `t` is a start: the bytes from `t` to the end of that range (§3.1), divided by 4. The `width` must be 4, and when a use is clamped,
-  the clamp must give the same number. A check need not: it can be wider. A use with neither is allowed here. The table has `bounded`;
+  the clamp must give the same number. A check can be wider, not narrower. A use with neither is allowed here. When no use is clamped, the last
+  entry must not be 0: it can be what fills the space up to the next start. The table has `bounded`;
 - otherwise that of the clamp, and the table must lie inside the function that uses it.
 
 It is proven when, too, all its uses have the same `width`, `signed`, `shift` and `anchor` and belong to one function, the second and third rule and the rule about addresses inside
 it hold, and no `B`, `BL` or conditional branch in a word outside it leads into it or to its start. Its end needs no confirmation. Otherwise it has no
 row, and its start counts in `elsewhere.code`, as any use of an address in the code. The flow does not know the table: its words are read as
 instructions, in a block or a function that no path enters.
+
+At last the tables that hold so far, in data and in the code, are looked at together. When an entry of one leads into a table in the code, neither
+of the two is proven; tables in the code that overlap count as one here.
 
 When a table is not proven, the reason is `tableExtent` if a use is neither clamped nor checked, or an address inside it is
 reached, or its end is not confirmed, and `tableUse` otherwise. A table without entries has no last entry, so its end is not confirmed. When

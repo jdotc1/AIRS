@@ -39,7 +39,8 @@ airs-entitlements swift-functions --input Example.app --arch arm64e --output exa
 ## Swift static data
 
 `swift-static-data` reads the records of one ARM64 slice that code and pointers reach by
-address: type name references, cells and strings, and capture descriptors. It prints one
+address: type name references, cells and strings, capture descriptors, key path patterns,
+static arrays and other static objects, jump tables and async function pointers. It prints one
 canonical `airs.swift-static-data` JSON document
 ([reader contract](swift/SWIFT_STATIC_DATA_CONTRACT.md)), or with `--lines` the same content
 as one JSON object on each line. Otherwise it takes the arguments of `swift-metadata`, reads

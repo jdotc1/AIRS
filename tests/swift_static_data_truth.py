@@ -84,7 +84,9 @@ def wanted(truth: dict) -> dict[int, dict]:
             continue
         address = int(entry["address"], 16)
         # With -Osize a record can stand inside a symbol for several merged ones.
-        section = symbols[bisect.bisect_right(symbols, address, key=lambda item: item[0]) - 1][1]
+        index = bisect.bisect_right(symbols, address, key=lambda item: item[0]) - 1
+        # The symbols are those of the data: what lies before them is a table in the code.
+        section = symbols[index][1] if index >= 0 else "__TEXT,__text"
         found[address] = {"kind": kind, "end": address + entry["size"], "section": section,
                           "references": {offset: target for offset, target, *_ in entry["references"]},
                           "details": {offset: more[0] for offset, _, *more in entry["references"] if more},
@@ -226,6 +228,7 @@ NAMED = (
     (re.compile(r"vpZ?(\.\d+)?$"), "global variable"),
     (re.compile(r"_Wz$"), "once token of a global variable"),
     (re.compile(r"^__MergedGlobals\.\d+$"), "merged globals"),
+    (re.compile(r"^__swift_coro_\w+_allocator$"), "coroutine allocator"),
 )
 OLDER = "-macos11"  # any setting, for a system whose images state their pointers as opcodes
 SETTINGS = (("-Onone", "-onone"), ("-O", "-o"), ("-Osize", "-osize"), ("-O, arm64e", "-arm64e"),

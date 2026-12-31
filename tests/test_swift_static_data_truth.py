@@ -16,6 +16,11 @@ def document(name):
     return json.loads((FIXTURES / 'expected' / f'{name}.json').read_text())
 
 
+def not_covered(record, truth):
+    """Whether the truth of the image does not list the records of this kind."""
+    return record.get('kind') in T.COVERED and record['kind'] not in truth.get('covers', ())
+
+
 class StaticDataTruthTests(unittest.TestCase):
     def test_no_answer_is_wrong(self):
         for name in T.image_names():
@@ -48,7 +53,7 @@ class StaticDataTruthTests(unittest.TestCase):
         for name in ('closures-onone', 'typenames-osize'):
             truth, original = T.load_truth(name), document(name)
             for index, record in enumerate(original['records']):
-                if record['state'] != 'proven':
+                if record['state'] != 'proven' or not_covered(record, truth):
                     continue
                 for key, value in (('address', hex(int(record['address'], 16) + 4)), ('end', hex(int(record['end'], 16) + 4)),
                                    ('kind', 'other'), ('section', '__TEXT,__text')):
@@ -59,7 +64,10 @@ class StaticDataTruthTests(unittest.TestCase):
     def test_a_changed_reference_is_wrong(self):
         for name in ('closures-onone', 'typenames-osize'):
             truth, original = T.load_truth(name), document(name)
+            left_out = {r['address'] for r in original['records'] if not_covered(r, truth)}
             for index, item in enumerate(original['references']):
+                if item['record'] in left_out:
+                    continue
                 for key in ('offset', 'address', 'symbol', 'slot'):
                     if key not in item:
                         continue

@@ -240,7 +240,45 @@ private struct SDBuilding {
             candidate!.provenBy = found.map(\.branch).sorted()
             candidates.append(candidate!)
         }
-        for candidate in candidates { try recognize(candidate) }
+        for candidate in try separated(candidates) { try recognize(candidate) }
+    }
+
+    /// The tables but for those with a case that leads into a table in the code, and those tables. Tables in
+    /// the code that overlap count as one here.
+    private mutating func separated(_ candidates: [SDCandidate]) throws -> [SDCandidate] {
+        var ranges: [(low: UInt64, high: UInt64)] = []
+        for candidate in candidates where places.holding(candidate.address) == nil {
+            if let last = ranges.last, candidate.address < last.high {
+                ranges[ranges.count - 1].high = max(last.high, candidate.end)
+            } else {
+                ranges.append((candidate.address, candidate.end))
+            }
+        }
+        if ranges.isEmpty { return candidates }
+        func range(_ address: UInt64) -> Int? {
+            var low = 0, high = ranges.count
+            while low < high {
+                let middle = (low + high) / 2
+                if ranges[middle].low <= address { low = middle + 1 } else { high = middle }
+            }
+            return low > 0 && address < ranges[low - 1].high ? low - 1 : nil
+        }
+        var entered = Set<Int>(), leading = Set<UInt64>()
+        for candidate in candidates {
+            for link in candidate.links {
+                if let target = link.target, let index = range(target) {
+                    entered.insert(index)
+                    leading.insert(candidate.address)
+                }
+            }
+        }
+        return candidates.filter { candidate in
+            let inData = places.holding(candidate.address) != nil
+            let kept = !leading.contains(candidate.address)
+                && (inData || !(range(candidate.address).map(entered.contains) ?? false))
+            if !kept, inData { tableReasons[candidate.address] = "tableUse" }
+            return kept
+        }
     }
 
     /// Whether a table in the code starts where the function starts list a range that is not its function's.
@@ -263,8 +301,12 @@ private struct SDBuilding {
             let end = Self.first(in: code.starts, after: table) ?? code.codeEnd
             guard first.width == 4, end >= table, (end - table) / 4 <= 4096 else { return nil }
             count = Int((end - table) / 4)
-            // A clamp gives the same number; a check can be wider.
-            guard found.allSatisfy({ !$0.clamped || $0.entries == count }) else { return nil }
+            // A clamp gives the same number; a check can be wider, but not narrower.
+            guard found.allSatisfy({ $0.clamped ? $0.entries == count : $0.entries ?? count >= count })
+            else { return nil }
+            // Without a clamp, a last entry that is 0 may be what fills the space up to the next start.
+            if !found.contains(where: \.clamped), count > 0, image.isMapped(table, 4 * count),
+               try image.word(end - 4) == 0 { return nil }
         } else {
             guard let clamp = first.entries, found.allSatisfy({ $0.clamped && $0.entries == clamp }),
                   (1...4096).contains(clamp) else { return nil }
