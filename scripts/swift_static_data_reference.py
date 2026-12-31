@@ -37,8 +37,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v7'
-FLOW_MODEL = 'swift-address-flow-v5'
+MODEL = 'swift-static-data-v8'
+FLOW_MODEL = 'swift-address-flow-v6'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
 CSTRING_LITERALS, SYMBOL_STUBS = 2, 8
@@ -226,6 +226,42 @@ def clears_high_half(word: int, register: int) -> bool:
             or word & 0xFF000000 == 0x18000000)  # literal
 
 
+def computes(word):
+    """§4.2, addresses that move: the sources of a 64-bit word that computes another value, else nothing."""
+    if not word >> 31:
+        return ()
+    if word >> 26 & 7 == 4:  # with an immediate
+        form, flags = word >> 23 & 7, word >> 29 & 3
+        if form in (0, 1, 5) or form == 2 and not flags & 1:  # ADR, MOVZ and their like, ADD, SUB
+            return ()
+        zero = form in (6, 7) or form == 2 or form == 4 and flags == 3  # 31 is not SP as the result
+        if zero and word & 31 == 31:
+            return ()
+        sources = [word >> 5 & 31] if form in (2, 3) or word >> 5 & 31 != 31 else []
+        if form == 7 and word >> 16 & 31 != 31:  # EXTR
+            sources.append(word >> 16 & 31)
+        return sources
+    if word & 31 == 31 and word >> 21 & 0xFF != 0x59:
+        return ()
+    if word & 31 == 31 and word >> 29 & 1:  # ADDS, SUBS with an extended register: 31 is no SP
+        return ()
+    if word >> 25 & 7 != 5 or word >> 16 == 0xDAC1 or word >> 21 & 0xFF == 0xD2:
+        return ()
+    if word & 0xFFE0FFE0 == 0xAA0003E0:  # MOV of a register
+        return ()
+    first, second, third = word >> 5 & 31, word >> 16 & 31, word >> 10 & 31
+    extended = word >> 21 & 0xFF == 0x59  # ADD, SUB with an extended register: 31 is SP
+    sources = [first] if first != 31 or extended else []
+    if word >> 21 & 0xFF != 0xD6 or word >> 30 & 1 == 0:  # not a word with one source
+        sources += [second] if second != 31 else []
+    if word >> 24 & 31 == 0x1B and third != 31:  # MADD, MSUB and their like
+        sources.append(third)
+    return sources
+
+
+BELOW = -(1 << 62)  # §4.2: `low` below every slot
+
+
 class State:
     __slots__ = ('regs', 'slots', 'low')
 
@@ -250,6 +286,12 @@ class State:
                 del self.slots[d]
 
     def meet(self, other) -> bool:
+        # §4.2, addresses that move: an address of the frame on one path and not the same on the other.
+        moved = self.low != BELOW and any(
+            term[0] == 's' and (key not in (29, 31) or mine is self.slots or mine is other.slots)
+            and theirs.get(key) != term
+            for one, two in ((self.regs, other.regs), (self.slots, other.slots))
+            for mine, theirs in ((one, two), (two, one)) for key, term in mine.items())
         changed = False
         for mine, theirs in ((self.regs, other.regs), (self.slots, other.slots)):
             lost = [k for k, v in mine.items() if theirs.get(k) != v]
@@ -258,6 +300,8 @@ class State:
             changed = changed or bool(lost)
         if other.low is not None and (self.low is None or other.low < self.low):
             self.low, changed = other.low, True
+        if moved:
+            self.low, changed = BELOW, True
         return changed
 
 
@@ -324,6 +368,10 @@ class Flow:
     def step(self, state: State, op, place: int, facts: Facts):
         what, effect, writes, number = op
         regs = state.regs
+        if what != REFUSED:  # a refused word leaves `low` as it is
+            for r in computes(self.words[(place - self.base) // 4]):
+                if r in regs and regs[r][0] == 's':
+                    state.low = BELOW
         if what == OTHER:
             signing = regs.get(writes[0]) if number and writes else None
             for r in writes:
@@ -423,6 +471,9 @@ class Flow:
             return
         base = regs.get(rn)
         tag = base[0] if base else ''
+        # §4.2, addresses that move: a register offset of a store, or a base changed by a register.
+        if tag == 's' and (offset is None and kind != 'load' or number and effect.step is None):
+            state.low = BELOW
         if offset is not None and (tag == 'p' or tag == 'a'):
             facts.uses.append(((base[1] + offset) & MASK, 'accessed', place, rn))
         at = base[1] + offset if tag == 's' and offset is not None else None

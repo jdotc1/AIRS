@@ -44,7 +44,7 @@ FLOW_MODEL = 'swift-slot-flow-v5'
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
 ROUND, BLOCK = 107, 108  # AND #~15; SUB or SUBS with a register
-BELOW = -(1 << 62)  # `low` below every slot
+BELOW = D.BELOW  # `low` below every slot
 STACK_PROBES = ('__chkstk_darwin', '___chkstk_darwin')
 # Runtime functions that take type metadata, and the registers in which they take it.
 METADATA_ARGUMENTS = {
@@ -274,39 +274,6 @@ def words_of(term):
             yield from words_of(part)
 
 
-def computes(word):
-    """§3, addresses that move: the sources of a 64-bit word that computes another value, else nothing."""
-    if not word >> 31:
-        return ()
-    if word >> 26 & 7 == 4:  # with an immediate
-        form, flags = word >> 23 & 7, word >> 29 & 3
-        if form in (0, 1, 5) or form == 2 and not flags & 1:  # ADR, MOVZ and their like, ADD, SUB
-            return ()
-        zero = form in (6, 7) or form == 2 or form == 4 and flags == 3  # 31 is not SP as the result
-        if zero and word & 31 == 31:
-            return ()
-        sources = [word >> 5 & 31] if form in (2, 3) or word >> 5 & 31 != 31 else []
-        if form == 7 and word >> 16 & 31 != 31:  # EXTR
-            sources.append(word >> 16 & 31)
-        return sources
-    if word & 31 == 31 and word >> 21 & 0xFF != 0x59:
-        return ()
-    if word & 31 == 31 and word >> 29 & 1:  # ADDS, SUBS with an extended register: 31 is no SP
-        return ()
-    if word >> 25 & 7 != 5 or word >> 16 == 0xDAC1 or word >> 21 & 0xFF == 0xD2:
-        return ()
-    if word & 0xFFE0FFE0 == 0xAA0003E0:  # MOV of a register
-        return ()
-    first, second, third = word >> 5 & 31, word >> 16 & 31, word >> 10 & 31
-    extended = word >> 21 & 0xFF == 0x59  # ADD, SUB with an extended register: 31 is SP
-    sources = [first] if first != 31 or extended else []
-    if word >> 21 & 0xFF != 0xD6 or word >> 30 & 1 == 0:  # not a word with one source
-        sources += [second] if second != 31 else []
-    if word >> 24 & 31 == 0x1B and third != 31:  # MADD, MSUB and their like
-        sources.append(third)
-    return sources
-
-
 class State(D.State):
     # via: {register or ('slot', d): frozenset of what the value came through}
     __slots__ = ('via',)
@@ -319,14 +286,7 @@ class State(D.State):
         return State(self.regs.copy(), self.slots.copy(), self.low, self.via.copy())
 
     def meet(self, other) -> bool:
-        moved = self.low != BELOW and any(
-            term[0] == 's' and (key not in (29, 31) or mine is self.slots or mine is other.slots)
-            and theirs.get(key) != term
-            for one, two in ((self.regs, other.regs), (self.slots, other.slots))
-            for mine, theirs in ((one, two), (two, one)) for key, term in mine.items())
         changed = super().meet(other)
-        if moved:
-            self.low, changed = BELOW, True
         for key, found in other.via.items():
             held = self.via.get(key, frozenset())
             if not found <= held:
@@ -484,7 +444,7 @@ class Flow(D.Flow):
 
         block = self.block_word(state, what, effect, number, place)
         if not block:
-            for r in computes(self.words[(place - self.base) // 4]):
+            for r in D.computes(self.words[(place - self.base) // 4]):
                 if r in regs and regs[r][0] == 's':
                     state.low = BELOW
 

@@ -61,7 +61,7 @@ in the flow, for the short functions and for the words of a callee (D §4.3), an
 ## 3. Flow (`swift-slot-flow-v5`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
-two differences. One is stated under *Addresses that move*. The other: a block that nothing reaches starts with nothing known and then passes its state on like any
+two differences. One is that a block word and the word that rewrites a base are no address that moves (*Addresses that move*). The other: a block that nothing reaches starts with nothing known and then passes its state on like any
 other, also to a block that had one. The lowest block without a state is taken when none is pending.
 The terms replace D's values. `page`, `address` and `stack` are D's. Two terms are equal when they are of the
 same kind with equal parts, the addresses of their loads included.

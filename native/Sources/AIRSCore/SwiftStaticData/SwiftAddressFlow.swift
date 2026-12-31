@@ -1,4 +1,4 @@
-/// Address flow `swift-address-flow-v5`: the values that registers and stack slots hold (contract §4).
+/// Address flow `swift-address-flow-v6`: the values that registers and stack slots hold (contract §4).
 
 /// A known value, or nothing known. `bits` is an address (for `size` the one the four bytes are read at), a
 /// stack offset, a register number, a number, or
@@ -156,6 +156,8 @@ struct SDAddressFlow {
         var slots: [Slot] = []
         /// The largest number stands for none.
         var low = Int64.max
+        /// `low` below every slot.
+        static let below = Int64.min / 2
 
         static var entry: State {
             var state = State()
@@ -173,9 +175,20 @@ struct SDAddressFlow {
             if low != .max { slots.removeAll { $0.offset > low &- 8 } }
         }
 
+        /// An address of the frame that moves between the two states (§4.2).
+        private func moves(to other: State) -> Bool {
+            func differ(_ mine: SDValue, _ theirs: SDValue) -> Bool {
+                mine != theirs && (mine.tag == .stack || theirs.tag == .stack)
+            }
+            return (0..<31).contains { $0 != 29 && differ(registers[$0], other.registers[$0]) }
+                || slots.contains { differ($0.value, other.slot($0.offset)) }
+                || other.slots.contains { differ($0.value, slot($0.offset)) }
+        }
+
         /// Keeps what both states say. True when this state changed.
         mutating func meet(_ other: State) -> Bool {
             var changed = false
+            if low != Self.below, moves(to: other) { low = Self.below; changed = true }
             for register in 0..<32 where registers[register].tag != .unknown && registers[register] != other.registers[register] {
                 registers[register] = .unknown
                 changed = true
@@ -578,6 +591,12 @@ struct SDAddressFlow {
     private mutating func step(_ instruction: SDBody.Instruction, _ address: UInt64, _ state: inout State) {
         guard let effect = instruction.effect else { state.forgetAll(); return }
         let word = instruction.word
+        // A word that computes from an address in the frame moves it (§4.2).
+        var sources = Self.computes(word)
+        while sources != 0 {
+            if state.registers[sources.trailingZeroBitCount].tag == .stack { state.low = State.below }
+            sources &= sources - 1
+        }
         var results = Results()
         // Register 31 as a source that is the zero register.
         func general(_ register: Int) -> SDValue { register == 31 ? .unknown : state.registers[register] }
@@ -721,6 +740,11 @@ struct SDAddressFlow {
         let at = effect.offset.map { base.bits &+ UInt64(bitPattern: Int64($0)) }
         if base.tag == .page || base.tag == .address, let at { use(at, .accessed, address, rn) }
 
+        // A register offset of a store, or a base changed by a register (§4.2, addresses that move).
+        if base.tag == .stack, writes && effect.offset == nil || effect.step == nil && Self.writesBase(word) {
+            state.low = State.below
+        }
+
         if writes {
             if effect.kind == .store, single, effect.registerCount == 1, base.tag == .entry, effect.offset == 0,
                effect.firstRegister != 31, records {
@@ -786,6 +810,34 @@ struct SDAddressFlow {
     private static func isWordPairLoad(_ word: UInt32) -> Bool {
         let form = word & 0xffc0_0000
         return form == 0x2940_0000 || form == 0x28c0_0000 || form == 0x29c0_0000
+    }
+
+    /// §4.2, addresses that move: the sources of a 64-bit word that computes another value from registers, as bits.
+    static func computes(_ word: UInt32) -> UInt32 {
+        guard word >> 31 != 0 else { return 0 }
+        let noResult = word & 31 == 31
+        func bit(_ shift: UInt32, _ counts31: Bool = false) -> UInt32 {
+            let register = word >> shift & 31
+            return register != 31 || counts31 ? 1 << register : 0
+        }
+        if word >> 26 & 7 == 4 {  // with an immediate
+            switch word >> 23 & 7 {
+            case 2: return word >> 29 & 1 != 0 && !noResult ? bit(5, true) : 0  // ADDS, SUBS
+            case 3: return bit(5, true)  // ADDG, SUBG: a result of 31 is SP
+            case 4: return noResult && word >> 29 & 3 == 3 ? 0 : bit(5)  // logical, 31 is SP but for ANDS
+            case 6: return noResult ? 0 : bit(5)
+            case 7: return noResult ? 0 : bit(5) | bit(16)
+            default: return 0
+            }
+        }
+        let form = word >> 21 & 0xff
+        if noResult, form != 0x59 || word >> 29 & 1 != 0 { return 0 }  // ADD and SUB can give SP
+        guard word >> 25 & 7 == 5, word >> 16 != 0xdac1, form != 0xd2 else { return 0 }
+        if word & 0xffe0_ffe0 == 0xaa00_03e0 { return 0 }  // MOV of a register
+        var sources = bit(5, form == 0x59)  // ADD and SUB with an extended register: 31 is SP
+        if form != 0xd6 || word >> 30 & 1 == 0 { sources |= bit(16) }
+        if word >> 24 & 31 == 0x1b { sources |= bit(10) }  // MADD, MSUB and their like
+        return sources
     }
 
     /// A pre-index or post-index form: the base register is changed, if only by zero.
