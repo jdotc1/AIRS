@@ -751,8 +751,8 @@ def document(rows, outside=1):
                 counts[key][call[key]] = counts[key].get(call[key], 0) + 1
         if "closed" in call:
             counts["closed" if call["closed"] else "open"] += 1
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v3",
-            "flowModel": "swift-slot-flow-v3", "slotModel": "swift-dispatch-slots-v2",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v4",
+            "flowModel": "swift-slot-flow-v4", "slotModel": "swift-dispatch-slots-v3",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
 

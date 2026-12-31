@@ -97,6 +97,16 @@ on it. These are mostly tail calls that the machine outliner moved, merged
 functions, and calls in functions whose code the second backend run did not
 reproduce.
 
+## Twins with opcode fixups
+
+`*-macos11` images are built for `arm64-apple-macos11.0`, for which the linker states pointers as
+rebase and bind opcodes (`LC_DYLD_INFO_ONLY`). `classes-o-opcodes`, `protocols-o-opcodes` and
+`callers-o-opcodes` are the present target linked with `-no_fixup_chains`; the linker then also
+binds lazily, so addresses move although the instructions are the same.
+`../../tests/swift_slot_pairs.py` compares the truth of each twin with that of its chained build.
+The only rows that a `*-macos11` image has beyond its chained build are gaps in the concurrency
+code that the older target links into the image.
+
 ## Counts
 
 Rows through a slot by table, how many of them are closed, exact and async, the
@@ -150,7 +160,7 @@ the form of a value witness call; they are scored by themselves, never as proven
 | Setting | Table | Right | Wrong | Unknown | Not found | Closed right | Closed wrong | Untied |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
-| onone | protocolWitness | 19 | 0 | 24 | 0 | 18 | 0 | 0 |
+| onone | protocolWitness | 20 | 0 | 23 | 0 | 19 | 0 | 0 |
 | onone | valueWitness | 57 | 0 | 16 | 0 | 0 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | onone | indicated | 27 | 0 | 0 | 0 | 0 | 0 | 4 |
@@ -160,7 +170,7 @@ the form of a value witness call; they are scored by themselves, never as proven
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | o | indicated | 21 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
-| osize | protocolWitness | 4 | 0 | 14 | 0 | 3 | 0 | 0 |
+| osize | protocolWitness | 5 | 0 | 13 | 0 | 4 | 0 | 0 |
 | osize | valueWitness | 7 | 0 | 12 | 0 | 0 | 0 | 0 |
 | osize | jumpTable | 1 | 0 | 16 | 0 | 0 | 0 | 0 |
 | osize | indicated | 13 | 0 | 0 | 0 | 0 | 0 | 2 |
@@ -172,6 +182,16 @@ the form of a value witness call; they are scored by themselves, never as proven
 | library | protocolWitness | 1 | 0 | 26 | 0 | 0 | 0 | 0 |
 | library | valueWitness | 7 | 0 | 8 | 0 | 0 | 0 | 0 |
 | library | indicated | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
+| macos11 | class | 17 | 0 | 52 | 0 | 16 | 0 | 0 |
+| macos11 | protocolWitness | 33 | 0 | 28 | 0 | 32 | 0 | 0 |
+| macos11 | valueWitness | 53 | 0 | 17 | 0 | 0 | 0 | 0 |
+| macos11 | jumpTable | 4 | 0 | 1 | 0 | 0 | 0 | 0 |
+| macos11 | indicated | 24 | 0 | 0 | 0 | 0 | 0 | 14 |
+| opcodes | class | 8 | 0 | 25 | 0 | 8 | 0 | 0 |
+| opcodes | protocolWitness | 15 | 0 | 24 | 0 | 14 | 0 | 0 |
+| opcodes | valueWitness | 15 | 0 | 8 | 0 | 0 | 0 | 0 |
+| opcodes | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| opcodes | indicated | 11 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 ## Hand-made cases
 

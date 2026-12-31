@@ -32,7 +32,8 @@ TRUTH = FIXTURES / "truth"
 EXPECTED = FIXTURES / "expected"
 KINDS = ("class", "runtimeClass", "protocolWitness", "runtimeWitness", "valueWitness")
 ANSWERS = ("right", "wrong", "unknown", "missing")
-SETTINGS = (("-Onone", "-onone"), ("-O", "-o"), ("-Osize", "-osize"), ("-O, arm64e", "-arm64e"),
+SETTINGS = (("-Onone, macOS 11", "-onone-macos11"), ("-O, macOS 11", "-o-macos11"),
+            ("-Osize, macOS 11", "-osize-macos11"), ("-O, opcodes", "-o-opcodes"), ("-Onone", "-onone"), ("-O", "-o"), ("-Osize", "-osize"), ("-O, arm64e", "-arm64e"),
             ("-O, library evolution", "-library"))
 METHOD_KINDS = ("method", "init", "getter", "setter", "modifyCoroutine", "readCoroutine")
 REQUIREMENT_KINDS = ("baseProtocol", "method", "init", "getter", "setter", "readCoroutine",

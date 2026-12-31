@@ -49,10 +49,18 @@ the image does not state.
 | `classes-arm64e` | `-O, arm64e` | `runtimeClass` | 12 | 0 | 0 | 0 |
 | `classes-o` | `-O` | `class` | 214 | 0 | 0 | 0 |
 | `classes-o` | `-O` | `runtimeClass` | 12 | 0 | 0 | 0 |
+| `classes-o-macos11` | `-O, macOS 11` | `class` | 214 | 0 | 0 | 0 |
+| `classes-o-macos11` | `-O, macOS 11` | `runtimeClass` | 12 | 0 | 0 | 0 |
+| `classes-o-opcodes` | `-O, opcodes` | `class` | 214 | 0 | 0 | 0 |
+| `classes-o-opcodes` | `-O, opcodes` | `runtimeClass` | 12 | 0 | 0 | 0 |
 | `classes-onone` | `-Onone` | `class` | 214 | 0 | 0 | 0 |
 | `classes-onone` | `-Onone` | `runtimeClass` | 12 | 0 | 0 | 0 |
+| `classes-onone-macos11` | `-Onone, macOS 11` | `class` | 214 | 0 | 0 | 0 |
+| `classes-onone-macos11` | `-Onone, macOS 11` | `runtimeClass` | 12 | 0 | 0 | 0 |
 | `classes-osize` | `-Osize` | `class` | 214 | 0 | 0 | 0 |
 | `classes-osize` | `-Osize` | `runtimeClass` | 12 | 0 | 0 | 0 |
+| `classes-osize-macos11` | `-Osize, macOS 11` | `class` | 214 | 0 | 0 | 0 |
+| `classes-osize-macos11` | `-Osize, macOS 11` | `runtimeClass` | 12 | 0 | 0 | 0 |
 | `protocols-library` | `-O, library evolution` | `class` | 15 | 0 | 0 | 0 |
 | `protocols-library` | `-O, library evolution` | `protocolWitness` | 40 | 0 | 0 | 0 |
 | `protocols-library` | `-O, library evolution` | `runtimeWitness` | 0 | 0 | 15 | 0 |
@@ -61,20 +69,54 @@ the image does not state.
 | `protocols-o` | `-O` | `protocolWitness` | 40 | 0 | 0 | 0 |
 | `protocols-o` | `-O` | `runtimeWitness` | 0 | 0 | 15 | 0 |
 | `protocols-o` | `-O` | `valueWitness` | 47 | 0 | 0 | 0 |
+| `protocols-o-macos11` | `-O, macOS 11` | `class` | 15 | 0 | 0 | 0 |
+| `protocols-o-macos11` | `-O, macOS 11` | `protocolWitness` | 40 | 0 | 0 | 0 |
+| `protocols-o-macos11` | `-O, macOS 11` | `runtimeWitness` | 0 | 0 | 15 | 0 |
+| `protocols-o-macos11` | `-O, macOS 11` | `valueWitness` | 47 | 0 | 0 | 0 |
+| `protocols-o-opcodes` | `-O, opcodes` | `class` | 15 | 0 | 0 | 0 |
+| `protocols-o-opcodes` | `-O, opcodes` | `protocolWitness` | 40 | 0 | 0 | 0 |
+| `protocols-o-opcodes` | `-O, opcodes` | `runtimeWitness` | 0 | 0 | 15 | 0 |
+| `protocols-o-opcodes` | `-O, opcodes` | `valueWitness` | 47 | 0 | 0 | 0 |
 | `protocols-onone` | `-Onone` | `class` | 15 | 0 | 0 | 0 |
 | `protocols-onone` | `-Onone` | `protocolWitness` | 40 | 0 | 0 | 0 |
 | `protocols-onone` | `-Onone` | `runtimeWitness` | 0 | 0 | 15 | 0 |
 | `protocols-onone` | `-Onone` | `valueWitness` | 47 | 0 | 0 | 0 |
+| `protocols-onone-macos11` | `-Onone, macOS 11` | `class` | 15 | 0 | 0 | 0 |
+| `protocols-onone-macos11` | `-Onone, macOS 11` | `protocolWitness` | 40 | 0 | 0 | 0 |
+| `protocols-onone-macos11` | `-Onone, macOS 11` | `runtimeWitness` | 0 | 0 | 15 | 0 |
+| `protocols-onone-macos11` | `-Onone, macOS 11` | `valueWitness` | 47 | 0 | 0 | 0 |
 | `protocols-osize` | `-Osize` | `class` | 15 | 0 | 0 | 0 |
 | `protocols-osize` | `-Osize` | `protocolWitness` | 40 | 0 | 0 | 0 |
 | `protocols-osize` | `-Osize` | `runtimeWitness` | 0 | 0 | 15 | 0 |
 | `protocols-osize` | `-Osize` | `valueWitness` | 47 | 0 | 0 | 0 |
+| `protocols-osize-macos11` | `-Osize, macOS 11` | `class` | 15 | 0 | 0 | 0 |
+| `protocols-osize-macos11` | `-Osize, macOS 11` | `protocolWitness` | 40 | 0 | 0 | 0 |
+| `protocols-osize-macos11` | `-Osize, macOS 11` | `runtimeWitness` | 0 | 0 | 15 | 0 |
+| `protocols-osize-macos11` | `-Osize, macOS 11` | `valueWitness` | 47 | 0 | 0 | 0 |
 | `values-o` | `-O` | `class` | 15 | 0 | 0 | 0 |
 | `values-o` | `-O` | `runtimeWitness` | 0 | 0 | 4 | 0 |
 | `values-o` | `-O` | `valueWitness` | 208 | 0 | 0 | 0 |
+| `values-o-macos11` | `-O, macOS 11` | `class` | 15 | 0 | 0 | 0 |
+| `values-o-macos11` | `-O, macOS 11` | `runtimeWitness` | 0 | 0 | 4 | 0 |
+| `values-o-macos11` | `-O, macOS 11` | `valueWitness` | 208 | 0 | 0 | 0 |
 | `values-onone` | `-Onone` | `class` | 15 | 0 | 0 | 0 |
 | `values-onone` | `-Onone` | `runtimeWitness` | 0 | 0 | 4 | 0 |
 | `values-onone` | `-Onone` | `valueWitness` | 208 | 0 | 0 | 0 |
+| `values-onone-macos11` | `-Onone, macOS 11` | `class` | 15 | 0 | 0 | 0 |
+| `values-onone-macos11` | `-Onone, macOS 11` | `runtimeWitness` | 0 | 0 | 4 | 0 |
+| `values-onone-macos11` | `-Onone, macOS 11` | `valueWitness` | 208 | 0 | 0 | 0 |
 | `values-osize` | `-Osize` | `class` | 15 | 0 | 0 | 0 |
 | `values-osize` | `-Osize` | `runtimeWitness` | 0 | 0 | 4 | 0 |
 | `values-osize` | `-Osize` | `valueWitness` | 208 | 0 | 0 | 0 |
+| `values-osize-macos11` | `-Osize, macOS 11` | `class` | 15 | 0 | 0 | 0 |
+| `values-osize-macos11` | `-Osize, macOS 11` | `runtimeWitness` | 0 | 0 | 4 | 0 |
+| `values-osize-macos11` | `-Osize, macOS 11` | `valueWitness` | 208 | 0 | 0 | 0 |
+
+## Twins with opcode fixups
+
+`classes`, `protocols` and `values` at each of the three settings are built again for
+`arm64-apple-macos11.0` (`*-macos11`), for which the linker states pointers as rebase and bind
+opcodes (`LC_DYLD_INFO_ONLY`). `classes-o-opcodes` and `protocols-o-opcodes` are the present target
+linked with `-no_fixup_chains`; the linker then also binds lazily, so addresses move although the
+instructions are the same. `../../tests/swift_slot_pairs.py` compares the truth of each twin with
+that of its chained build.

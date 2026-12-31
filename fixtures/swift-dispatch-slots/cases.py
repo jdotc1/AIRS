@@ -153,8 +153,92 @@ class Assembled:
         raise KeyError(f"not a slot of a chain: {place}")
 
 
-def new_parts():
-    image = B.Image()
+ROOM = 0x1000  # bytes of __LINKEDIT for each stream of opcodes
+
+
+def uleb(value: int) -> bytes:
+    made = bytearray()
+    while value >= 0x80:
+        made.append(value & 0x7F | 0x80)
+        value >>= 7
+    return bytes([*made, value])
+
+
+class Opcodes(B.Image):
+    """The same sections for a linker that states its pointers as opcodes (M 4.2): a bound slot holds zeros."""
+
+    def __init__(self) -> None:
+        super().__init__(pointer_format=None)
+        self.stated: dict = {}  # address: None for a rebase, or the bound symbol
+
+    def _commands_size(self, used):
+        return super()._commands_size(used) + 48
+
+    def _header(self, used, extent, placed, commands_size, fixups_size):
+        header = bytearray(super()._header(used, extent, placed, commands_size - 48, fixups_size))
+        count, size = struct.unpack_from("<II", header, 16)
+        struct.pack_into("<II", header, 16, count + 1, size + 48)
+        return bytes(header + struct.pack("<II40x", 0x80000022, 48))
+
+    def build(self):
+        for index, section in enumerate(self.sections):
+            section.labels[f"section.{index}"] = 0
+        built = super().build()
+        data = bytearray(built.data)
+        for index, section in enumerate(self.sections):
+            home = built.addresses[f"section.{index}"]
+            for position, target, add in section.rebases:
+                struct.pack_into("<Q", data, home + position - B.BASE, built.addresses[target] + add)
+                self.stated[home + position] = None
+            for position, symbol, _ in section.binds:
+                self.stated[home + position] = symbol
+        position, self.segments = 32, []
+        for _ in range(struct.unpack_from("<I", data, 16)[0]):
+            command, size = struct.unpack_from("<II", data, position)
+            if command == 0x19:
+                self.segments.append(struct.unpack_from("<Q", data, position + 24)[0])
+                if data[position + 8:position + 24].rstrip(b"\0") == b"__LINKEDIT":
+                    linkedit = position
+            elif command == 0x80000022:
+                self.command = position
+            position += size
+        self.where = len(data)
+        data += bytes(2 * ROOM)
+        struct.pack_into("<Q", data, linkedit + 48, len(data) - struct.unpack_from("<Q", data, linkedit + 40)[0])
+        for offset, written in self.streams(self.stated):
+            data[offset:offset + len(written)] = written
+        return B.Built(bytes(data), built.offsets, built.addresses)
+
+    def streams(self, stated: dict) -> list:
+        """(file offset, bytes) of the two streams and of their fields in the command."""
+        rebases, binds = bytearray([0x11]), bytearray()
+        for address, symbol in sorted(stated.items()):
+            index = max(i for i, start in enumerate(self.segments) if start <= address)
+            place = uleb(address - self.segments[index])
+            if symbol is None:
+                rebases += bytes([0x20 | index]) + place + b"\x51"
+            else:
+                binds += bytes([0x40]) + symbol.encode() + b"\0\x51" + bytes([0x70 | index]) + place + b"\x90"
+        assert len(rebases) < ROOM and len(binds) < ROOM
+        fields = struct.pack("<IIII", self.where, len(rebases) + 1, self.where + ROOM, len(binds) + 1)
+        return [(self.command + 8, fields), (self.where, bytes(rebases).ljust(ROOM, b"\0")),
+                (self.where + ROOM, bytes(binds).ljust(ROOM, b"\0"))]
+
+
+def refix(a, image, binds: dict) -> list:
+    """Edits that make the opcodes bind a symbol at each place; the slot there holds zeros, as a linker leaves it."""
+    stated = dict(image.stated)
+    edits = []
+    for place, symbol in binds.items():
+        address = a.va(place)
+        if not address % 8:
+            edits.append(a.write(place, bytes(8)))
+        stated[address] = symbol
+    return edits + [[offset, written.hex()] for offset, written in image.streams(stated)]
+
+
+def new_parts(image=None):
+    image = image or B.Image()
     sections = {
         "const": image.section("__TEXT", "__const", 8),
         "strings": image.section("__TEXT", "__swift5_reflstr", 1),
@@ -304,9 +388,9 @@ def document(model):
         for row in lists[name]:
             found.setdefault(row[key], {"proven": 0, "unknown": 0})[row["state"]] += 1
         counts[name] = found
-    return {"kind": "airs.swift-dispatch-slots", "schemaVersion": 1, "model": "swift-dispatch-slots-v2",
+    return {"kind": "airs.swift-dispatch-slots", "schemaVersion": 1, "model": "swift-dispatch-slots-v3",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
-            "pointerModel": "swift-metadata-pointer-v1", "sections": model.sections, "counts": counts, **lists}
+            "pointerModel": "swift-metadata-pointer-v2", "sections": model.sections, "counts": counts, **lists}
 
 
 CASES: list[dict] = []
@@ -341,8 +425,8 @@ CLASSES = "synthetic-classes"
 P = 24  # bytes of class metadata in front of the address point
 
 
-def classes_image():
-    image, parts = new_parts()
+def classes_image(made=None):
+    image, parts = new_parts(made)
     const, typeref, got, meta, data = (parts[k] for k in ("const", "typeref", "got", "meta", "data"))
     code(parts, *[f"fn.{name}" for name in (
         "destroy", "done", "r0", "r1", "c0", "c1", "g0", "s0", "s1", "once", "gen", "res", "res0", "foo", "out", "x0",
@@ -939,8 +1023,8 @@ REQUIREMENTS = (
     (0x07, "associatedType", {}), (0x08, "associatedConformance", {}))
 
 
-def protocols_image():
-    image, parts = new_parts()
+def protocols_image(made=None):
+    image, parts = new_parts(made)
     const, strings, typeref, got, meta, data = (parts[k] for k in ("const", "strings", "typeref", "got", "meta", "data"))
     code(parts, *[f"fn.{name}" for name in ("m", "i", "g", "s", "r", "y", "access", "w0", "w1", "w2", "w3", "x0")])
     strings.label("names.one").text("Element")
@@ -1175,11 +1259,78 @@ def protocols_cases():
     add("runtime-witness-not-code", "4", "declined with an index: the offset stays", [a.rel(("res.w0", 4), "rec.g")], nowhere)
 
 
+# ================================================================== image 3: image 1 with opcodes
+
+OPCODES = "synthetic-opcode-classes"
+OPCODE_IMAGE = Opcodes()
+
+
+def opcode_cases():
+    a, _ = IMAGES[OPCODES]
+
+    def add(name, rule, why, edits=(), change=None):
+        case(OPCODES, name, rule, why, edits, change)
+
+    def bound(places):
+        return refix(a, OPCODE_IMAGE, places)
+
+    add("opcodes-as-chained", "1 2", "the same rows as with chained fixups: bound superclasses and a bound value "
+        "witness hold zeros and are imports")
+
+    def method(a, m):
+        for table in ("Root.a",):
+            m.change(a, table, "class", (table, 80), imported(RETAIN))
+    add("opcodes-bound-method", "6", "a bound method slot holds zeros and is not empty",
+        bound({("Root.a", 80): RETAIN}), method)
+
+    def superclass(a, m):
+        m.decline(a, "Child.a", "class", "superclassDisagrees")
+    add("opcodes-bound-superclass", "3 superclass", "the superclass slot of a subclass binds a symbol: it is not "
+        "empty, and its superclass is in the image", bound({("Child.a", 8): ROOT_OBJECT}), superclass)
+
+    def witness(a, m):
+        m.change(a, "vwt.point", "valueWitness", ("vwt.point", 8), imported(RETAIN))
+    add("opcodes-bound-witness", "5 6", "a bound value witness holds zeros", bound({("vwt.point", 8): RETAIN}), witness)
+
+    def half(a, m):
+        for offset in (112, 120):
+            m.change(a, "Child.a", "class", ("Child.a", offset), unknown("slotNotAFixup"))
+    add("opcodes-word-half-covered", "6", "a fixup 4 bytes into an empty word: neither that word nor the next one "
+        "is read", bound({("Child.a", 116): RETAIN}), half)
+
+    def marked(value):
+        def change(a, m):
+            m.change(a, "Solo.a", "class", ("Solo.a", 32), local(a, ("rodata", value)))
+        return change
+
+    def data_word(value):
+        return [a.write(("Solo.a", 32), struct.pack("<Q", a.va(("rodata", value))))]
+    add("opcodes-data-marked-with-bit-0", "2", "a class for iOS before 12.2", data_word(1), marked(1))
+
+    def unmarked(a, m):
+        m.types[a.h("Solo")] = {"address": a.h("Solo"), "kind": "class", "reason": "notFound"}
+        m.remove_table(a, "Solo.a", "class")
+        m.table(a, "Solo", "class", "unknown", reason="notFound", type=a.h("Solo"))
+    add("opcodes-data-marked-with-both-bits", "2", "exactly one of the two bits", data_word(3), unmarked)
+
+
+OPCODE_PROTOCOLS = "synthetic-opcode-protocols"
+
+
+def opcode_protocol_cases():
+    case(OPCODE_PROTOCOLS, "opcodes-bound-protocol-witness", "4 6", "the same rows as with chained fixups: a bound "
+         "witness holds zeros and is an import")
+
+
 # ================================================================== writing
 
 for _name, _make, _cases in ((CLASSES, classes_image, classes_cases), (PROTOCOLS, protocols_image, protocols_cases)):
     IMAGES[_name] = _make()
     _cases()
+IMAGES[OPCODES] = classes_image(OPCODE_IMAGE)
+opcode_cases()
+IMAGES[OPCODE_PROTOCOLS] = protocols_image(Opcodes())
+opcode_protocol_cases()
 
 
 def files():

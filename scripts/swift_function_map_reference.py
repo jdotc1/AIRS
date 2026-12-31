@@ -135,6 +135,19 @@ class Sections:
         return table[1][at] if at >= 0 else None
 
 
+def empty(image, fixups, at: int) -> bool:
+    """A slot is eight mapped zero bytes and, with version 2 of the pointers on an image with opcodes,
+    one that no fixup less than 8 bytes away writes: such an image keeps zeros where the loader binds."""
+    if not image.mapped(at, 8) or image.read(at, 8) != bytes(8):
+        return False
+    return not (isinstance(fixups, M.OpcodeFixups) and fixup_near(fixups, at))
+
+
+def fixup_near(fixups, at: int) -> bool:
+    """Whether the opcodes state a fixup less than 8 bytes from `at`."""
+    return any(address in fixups.found for address in range(at - 7, at + 8))
+
+
 class Targets:
     """§3 and §3.2: the function object of a word or a slot."""
 
@@ -199,7 +212,7 @@ class Targets:
         if declaration.reason:
             return {'declined': declaration.reason}
         image = self.image
-        if not at % 4 and image.mapped(at, 8) and image.read(at, 8) == bytes(8):
+        if not at % 4 and empty(image, self.fixups, at):
             return {}
         if declaration.form == 'coroutine':
             return {'declined': 'calleeAllocated'}
@@ -236,9 +249,10 @@ class Protocol:
 
 
 class Reader:
-    def __init__(self, data: bytes):
+    def __init__(self, data: bytes, pointers=1):
         # M reads first: an image that it refuses is refused here with the same code.
-        self.m = M.Reader(data)
+        # A document that builds on this one can name version 2 of the pointers; this one reads version 1.
+        self.m = M.Reader(data, pointers=pointers)
         self.metadata = self.m.document()
         self.image, self.fixups = self.m.image, self.m.fixups
         self.targets = Targets(self.image, self.fixups)
@@ -504,8 +518,8 @@ class Reader:
 
     def witness_table(self, table: int, conformance: int, reference: dict) -> list:
         image = self.image
-        empty = not table % 4 and image.mapped(table, 8) and image.read(table, 8) == bytes(8)
-        if empty or self.fixups.resolve(table) != ('local', conformance):
+        cleared = not table % 4 and empty(image, self.fixups, table)
+        if cleared or self.fixups.resolve(table) != ('local', conformance):
             raise Declined('witnessTableHeader')
         if 'symbol' in reference:
             raise Declined('importedProtocol')

@@ -7,7 +7,8 @@ nothing outside it is written. For each image that folder receives the linked tw
 stripped copy (NAME.macho), the compiler IR (NAME.ll), the linker map
 (NAME.map), for an optimized image the module as it stands after the backend
 merges globals (NAME.merged.txt) and one manifest.json. With --install the
-stripped copies and the manifest replace the committed ones beside this script.
+stripped copies and the manifest replace the committed ones beside this script; with --only as well, the
+other committed images and their records stay.
 
 The steps that are not particular to these images come from the build script of
 the metadata fixtures, which is loaded by path and not changed.
@@ -30,6 +31,8 @@ HERE = Path(__file__).resolve().parent
 METADATA = HERE.parent / "swift-runtime-metadata"
 TARGET = "arm64-apple-macos27.0"
 ARM64E = "arm64e-apple-macos27.0"
+# The newest target for which the linker states pointers as rebase and bind opcodes here. Concurrency is newer.
+OLDER = "arm64-apple-macos11.0"
 JOBS = 3
 
 sys.dont_write_bytecode = True  # loading the other script must leave no cache beside it
@@ -54,6 +57,13 @@ class Image:
     module: str
     options: tuple[str, ...]
     target: str = TARGET
+    linker: tuple[str, ...] = ()
+    # A twin that differs from another image in its fixups only takes that image's name inside the file.
+    base: str = ""
+
+    @property
+    def leaf(self) -> str:
+        return self.base or self.name
 
 
 ONONE = ("-Onone",)
@@ -67,6 +77,16 @@ IMAGES = tuple(
 ) + (
     Image("classes-arm64e", "Classes.swift", "Classes", OPTIMIZED, ARM64E),
     Image("protocols-library", "Protocols.swift", "Protocols", (*OPTIMIZED, "-enable-library-evolution")),
+) + tuple(
+    # The same sources for an older target: the pointers are opcodes, and the code can differ.
+    Image(f"{stem}-{suffix}-macos11", f"{module}.swift", module,
+          (*options, "-Xfrontend", "-disable-availability-checking"), OLDER)
+    for stem, module in SOURCES
+    for suffix, options in (("onone", ONONE), ("o", OPTIMIZED), ("osize", SIZE))
+) + tuple(
+    # The image of the present target with opcodes in place of chains, and nothing else changed.
+    Image(f"{stem}-o-opcodes", f"{module}.swift", module, OPTIMIZED, linker=("-no_fixup_chains",), base=f"{stem}-o")
+    for stem, module in SOURCES[:2]
 )
 BY_NAME = {image.name: image for image in IMAGES}
 
@@ -94,7 +114,7 @@ def compile_arguments(image: Image, output: Path) -> list[str]:
 
 
 def link_arguments(image: Image) -> list[str]:
-    linker = ["-reproducible", "-install_name", f"@rpath/{image.name}"]
+    linker = ["-reproducible", "-install_name", f"@rpath/{image.leaf}", *image.linker]
     return [item for value in linker for item in ("-Xlinker", value)]
 
 
@@ -133,7 +153,7 @@ def build_one(image: Image, output: Path, toolchain: str) -> None:
     work = output / "work" / image.name
     work.mkdir(parents=True, exist_ok=True)
     # The leaf name is the identifier of the linker's ad-hoc signature.
-    linked = work / image.name
+    linked = work / image.leaf
     common = compile_arguments(image, output)
     source = f"sources/{image.source}"
     run([*common, "-emit-library", source, *link_arguments(image),
@@ -189,8 +209,6 @@ def main() -> int:
     parser.add_argument("--only", action="append", choices=sorted(BY_NAME), help="build this image (repeatable)")
     parser.add_argument("--install", action="store_true", help="replace images/ and manifest.json beside this script")
     options = parser.parse_args()
-    if options.install and options.only:
-        parser.error("--install needs a build of every image")
     output = options.output.resolve() / "comparison-fixtures" / "dispatch-slots"
     output.mkdir(parents=True, exist_ok=True)
 
@@ -211,7 +229,12 @@ def main() -> int:
         (HERE / "images").mkdir(exist_ok=True)
         for image in wanted:
             shutil.copyfile(output / f"{image.name}.macho", HERE / "images" / f"{image.name}.macho")
-        shutil.copyfile(manifest, HERE / "manifest.json")
+        # With --only, the other committed images and their records stay.
+        committed = HERE / "manifest.json"
+        kept = {record["name"]: record for record in json.loads(committed.read_text())["images"]} if options.only else {}
+        kept.update((record["name"], record) for record in records)
+        merged = [kept[image.name] for image in IMAGES if image.name in kept]
+        committed.write_text(json.dumps({"images": merged}, indent=1, sort_keys=True) + "\n")
     for record in records:
         print(f"{record['name']:18} {record['bytes']:8} {record['sha256']}")
     print(f"total {sum(record['bytes'] for record in records)} bytes")

@@ -8,13 +8,20 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('swift_dispatch_slots_truth', ROOT / 'tests/swift_dispatch_slots_truth.py')
 T = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(T)
+OLDER_GAPS = {'conformance descriptor not linked', 'merged globals, which this script does not take apart'}
 
 
 class DispatchSlotTruthTests(unittest.TestCase):
     def test_no_answer_is_wrong(self):
         for name in T.image_names():
             with self.subTest(image=name):
-                self.assertEqual(T.load_truth(name)['gaps'], [])
+                gaps = T.load_truth(name)['gaps']
+                if name.endswith('-macos11'):
+                    # What the older target links and the truth script does not take apart; every row of the
+                    # chained build is in the truth all the same.
+                    self.assertLessEqual({gap['what'] for gap in gaps}, OLDER_GAPS)
+                else:
+                    self.assertEqual(gaps, [])
                 result = T.score(T.document_of(name), T.load_truth(name))
                 self.assertEqual(result['wrong'], [])
                 self.assertEqual(sum(counts['missing'] for counts in result['counts'].values()), 0)

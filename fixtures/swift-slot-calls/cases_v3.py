@@ -48,6 +48,9 @@ def build(G):
             proto.label(f"rec.full.{name}").rel(f"full.{name}")
             meta.label(table).rebase(f"full.{name}").rebase("fn.w0").rebase("rec.wa")
         typeref.label("spare.typeref").text("zzzzzzzzz")
+        # A free word in the unwind table, and one in a section of that name outside __TEXT.
+        section("__TEXT", "__unwind_info").label("unwind.spare").u32(0)
+        image.section("__DATA", "__unwind_info", 4).label("unwind.data").u32(0)
         image.section("__TEXT", "__spare", 4).label("spare.code").u32(0)
         # One data place for the switch tables: 4097, 4096 and 8 words are left from its three labels.
         place = image.section("__TEXT", "__constg_swiftt", 4)
@@ -178,6 +181,9 @@ def build(G):
     accessor = a.rel(("Point", 12), "handled")
     passing("value-of-a-struct", "Point is exact and its table has the slot: closed", value_callee,
             value(["fn.x1"], None, ("Point",)), [metadata("handled")], rule="6", edits=[accessor])
+    passing("value-of-a-struct-from-c", "Point has foreignInitialization: the runtime may use another image's record",
+            value_callee, value(["fn.x1"], "runtimeTable", ("Point",)), [metadata("handled")], rule="6 runtimeTable",
+            edits=[accessor, a.u32("Point", 0x20051)])
     passing("value-of-a-struct-and-a-class", "the class gives no candidate: open, not noSlot", value_callee,
             value(["fn.x1"], "candidateUnknown", ("Point", "Root")), [metadata("handled"), metadata("acc.Root")],
             rule="4 noSlot 6", edits=[accessor])
@@ -261,6 +267,10 @@ def build(G):
     broken("relative-word-to-f", "a signed word leads to the callee from its own address",
            [a.rel("rec.recv", "sh.site")])
     broken("image-offset-of-f", "a signed word leads to the callee from imageBase", [a.u32("plain.word", start)])
+    passing("word-in-unwind-info-to-f", "the unwind table of __TEXT says where functions start: f stays internal",
+            table_callee, TABLE, [full], rule="5.2 internal", edits=[a.rel("unwind.spare", "sh.site")])
+    broken("word-in-unwind-info-of-another-segment", "a section of that name outside __TEXT counts",
+           [a.rel("unwind.data", "sh.site")])
     where = a.va("spare.typeref") | 1
     broken("unaligned-word-in-typeref", "in __swift5_typeref every address counts",
            [a.write(where, struct.pack("<i", a.va("sh.site") - where))])
