@@ -97,8 +97,7 @@ does and refuses the same destinations; it has no `--lines`.
 
 A row does not say what is on the screen or that code runs, and what the types and the code do not
 say is an `unknown` row. It also lists literal strings that the code of the bodies passes to a few
-calls, without saying which view shows them. It does not yet state the captured values of section
-8.4. Exit status 0 means that the document was written whole; 2 that a body was declined,
+calls, without saying which view shows them. Exit status 0 means that the document was written whole; 2 that a body was declined,
 with the reason in the document, or that reading or writing failed.
 
 ```sh

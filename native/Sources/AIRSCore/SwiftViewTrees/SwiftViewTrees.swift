@@ -31,15 +31,21 @@ public struct SwiftViewTrees: Sendable {
     }
 
     public enum Captures: Sendable {
+        /// One capture of a box, with what the code stores into it (§8.4).
+        public struct Capture: Sendable {
+            public var type: String
+            var value: SMJSON
+        }
+
         case none, unknown
-        case types([String])
+        case types([Capture])
 
         var json: SMJSON {
             switch self {
             case .none: return .string("none")
             case .unknown: return .string("unknown")
-            case .types(let types):
-                return .array(types.map { .object(["type": .string($0), "value": .string("unknown")]) })
+            case .types(let captures):
+                return .array(captures.map { .object(["type": .string($0.type), "value": $0.value]) })
             }
         }
     }

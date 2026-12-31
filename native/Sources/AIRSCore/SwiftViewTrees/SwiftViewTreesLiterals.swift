@@ -321,7 +321,7 @@ struct SwiftViewTreeLiterals {
         }
     }
 
-    private static func bitMask(_ word: UInt32) -> UInt64? {
+    static func bitMask(_ word: UInt32) -> UInt64? {
         let n = word >> 22 & 1, immr = word >> 16 & 63, imms = word >> 10 & 63
         if word >> 31 == 0 && n == 1 { return nil }
         let pattern = n << 6 | (~imms & 63)

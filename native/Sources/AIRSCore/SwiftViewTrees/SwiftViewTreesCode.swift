@@ -60,6 +60,7 @@ struct SwiftViewTreeCode {
         }
         let flow = try SDAddressFlow.read(program, &resolver.work)
         let code = SwiftViewTreeCode(program: program, image: resolver.image)
+        let captures = SwiftViewTreeCaptures(program: program, image: resolver.image, symbols: reader.stubSymbols)
 
         var literals = SwiftViewTreeLiterals(program: program, image: resolver.image, symbols: reader.stubSymbols)
         var wanted: [String: [Int]] = [:]
@@ -84,6 +85,13 @@ struct SwiftViewTreeCode {
             var row = SwiftViewTrees.Row(kind: initializers[symbol]?.kind ?? "action")
             if let entry = initializers[symbol] {
                 try code.values(&row, call.registers[entry.function], call.registers[entry.context], &resolver)
+                if case .types(let types) = row.captures, let box = row.box {
+                    let values = try captures.values(function: call.function, site: site, context: entry.context,
+                                                     metadata: box, types: types.map(\.type), &resolver.work)
+                    row.captures = .types(zip(types, values).map {
+                        SwiftViewTrees.Captures.Capture(type: $0.type, value: $1)
+                    })
+                }
             } else {
                 row.captures = .unknown
             }
@@ -250,7 +258,7 @@ struct SwiftViewTreeCode {
             row.captures = SwiftViewTrees.Captures.none
             row.address = row.function
         } else if context.tag == .box, let types = try boxTypes(context.bits, &resolver) {
-            row.captures = .types(types)
+            row.captures = .types(types.map { SwiftViewTrees.Captures.Capture(type: $0, value: .string("unknown")) })
             row.box = context.bits
             row.forwarder = row.function
             row.branchesTo = row.function.flatMap(branch)

@@ -4,29 +4,29 @@ import XCTest
 @testable import AIRSCore
 
 /// The native view tree reader against the digests of the documents of the images of
-/// `fixtures/swift-view-trees`, which the Python reader writes byte for byte the same but for captured values.
+/// `fixtures/swift-view-trees`, which the Python reader writes byte for byte the same.
 final class SwiftViewTreesTests: XCTestCase {
     private static let digests: [String: String] = [
         "forms-arm64e": "18c224038384000b3e3150d4d36c3552f2d586c4acc7dea5d62fafc3bfdf635d",
         "forms-o": "b098b42246c0adaa0367d0c6a2a479aac503bab486947a893921bc0d83506c9e",
         "forms-onone": "d6fe20f4436d23c3050a6bfd49e48ab7f6b2727e6449f3f7ba3da9681a812cdb",
         "forms-osize": "2f81e51587d266714d64abbca6bcddedd58d6fd5665999d57c982ef8f944a1e2",
-        "kept-arm64e": "11e52f1ffd0e0ab2504ee598eb0db0c28a65434a7636173a1e0697f714dcf4b1",
-        "kept-o": "0057440a997a50b1e1b252d320cc4b86b8fb27699fd0bfe5949bc76aedf289ac",
-        "kept-onone": "e11ebc6a750359a598d83972b56e8e8b794215420dff721fee466d81548f706c",
-        "kept-osize": "344ca28443d4d6a44996f7c6c36e9e6d76dd8d2e462523d3048f6d93869e7429",
+        "kept-arm64e": "923f9e846e92f3a7d8244e0c731e1b399fc7f27e669abddac9cdc3329dbde379",
+        "kept-o": "441117dc637360245bcf46d54a2b21a65b671885506ffe7351841caf4c012e19",
+        "kept-onone": "dc653405863e2bd46da3e707f617ad6d67ab7f448fe6b9c0b71734ac5d2b6d8e",
+        "kept-osize": "65da59f9e033f86ce7ad3198b9cb5f7ec5218edb03fba0d18347e362a450fdbd",
         "paths-arm64e": "f3c8dba9f83a5f90e13deabccf9b31b26b05202e8768b3ac1f28aae9df38f9bd",
         "paths-o": "a5fd6423bfd9e0c4d1ade3265955b501eb36a9a895519a4ea978006a913067d4",
         "paths-onone": "3377bbdcdf2f759d015a52caba51fb578e673e46c620c26b4cdff3854473872d",
         "paths-osize": "ceff016fb2e8985ea5a0a76678879279fc4456b1cd11daeac4d2697401db3046",
-        "shelf-arm64e": "cadb015fea757b106349d9f838c70287e177da646ad0ee918f931d199da9e23b",
-        "shelf-o": "5339c06f2b6fdd8dfd8b202e583c016017965b0bcabd2405ad15c267669511de",
-        "shelf-onone": "84eb7c2e035b418e95281521b3695e3242df910b220304fc9948c3261619b60f",
-        "shelf-osize": "bcbc66a23e28e500638eba1146b64916afa551c266bd3cc618923a60b6a93374",
-        "views-arm64e": "ae0f23a95e778f26ab096a03127bc0b139817530e8b8a5e6ad6823abe65052ab",
-        "views-o": "7dd92ae1e20ca15de97ecb32ede4a02f8d41471c4ce01252f4e7b32e14ccee63",
+        "shelf-arm64e": "17ae9b04127f37029c5a8a5057562e5f25bc02cb652f54f7a52406d9cd1e209b",
+        "shelf-o": "f37ab16071569330a52e3b7d6af35072f415d6009af258ca8b955b1daa6a2132",
+        "shelf-onone": "fd506cb44e8360acaeee9bf87ddb934fdba90ac90e8d7b4f612e476ffa977741",
+        "shelf-osize": "2a83c2bff2aa60a50e908a58445113f67e8ba494891d9f0d2e750de98dd7c766",
+        "views-arm64e": "3ea8b9c371f70276612d0f574e568edecd6cc0d4706e19d2b5e8919d8573f8fe",
+        "views-o": "8dff368bbada0464a39e5d18a4a228455522fe2601e230540538474372615793",
         "views-onone": "7e919dc9694919fc50b1a08d64f05503203d8c1f107dbe136adfa148476d6a60",
-        "views-osize": "4b7ee970378c448cf5e666288ddb04a3ffa0403748b0a37496dc8f6f6a82762c",
+        "views-osize": "9348e279848ddf48d5f22e0ab7f21291fa1272c5f6c875f477c0f881c26fb36b",
         "words-arm64e": "d6bf130511f73d2da99528464fa1041d9fa0f84a87dc9e5e4ba70b1dc24e3ff8",
         "words-o": "9de1bace83f064a578e5147163b1ccde7a05aab77f04ebbccd0315f88988f548",
         "words-onone": "cfdc7cf457ffe572a7344e6ae4004a2bb67d14bf69241983f2443c86a266c77f",
@@ -62,8 +62,8 @@ final class SwiftViewTreesTests: XCTestCase {
             changed += 1
         }
         XCTAssertEqual(changed, 2)
-        for (bytes, digest) in [(apps, "072c06f5492d9ced3a8dcad0a9d83afe73d7fa317ec5256eedc965a9c6d9e2b7"),
-                                (unlisted, "b9253884e37c9d79db4bd1dac92b86ca33e716968e8c54808f3b9f461ef8f75c")] {
+        for (bytes, digest) in [(apps, "206cde99b82d5ae6d36810fdbcbba35203b6dc5a8f44be5681857fa4e1106a4c"),
+                                (unlisted, "be9da950f46e26d7476d5f60fbb4602eecc1ccf098a18e89afda27e7e8230871")] {
             let document = try Self.document(bytes)
             XCTAssertEqual(SHA256.hash(data: document).map { String(format: "%02x", $0) }.joined(), digest)
         }
@@ -79,7 +79,7 @@ final class SwiftViewTreesTests: XCTestCase {
         var shared = try Self.image("views-o")
         shared.replaceSubrange(0x4928..<0x492c, with: [0x30, 0xfa, 0xff, 0xff])
         for (bytes, digest) in [(closure, "6613f15d58dd01327fe6fb454f5226357b446764a3913af5fc7aca23217de41d"),
-                                (shared, "b0cc97359505352b20f96e434e086852d92423f380f7bd0e8a10f9f79455bfee")] {
+                                (shared, "1aaae67cd2b60faaeeeaf6e8eb09d1e6e798e3585fb559f7ea00d139369d3fa2")] {
             let document = try Self.document(bytes)
             XCTAssertEqual(SHA256.hash(data: document).map { String(format: "%02x", $0) }.joined(), digest)
         }
