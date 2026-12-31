@@ -365,7 +365,7 @@ class Program:
                     unplaced += self.passes(member["body"])
             if self.body(struct) is None:
                 if any(one.endswith(("5ShapeP", "19NSViewRepresentableP")) for one in conforms):
-                    views.append({"type": f"{self.module}.{name_of(struct)}", "witness": None, "body": None,
+                    views.append({"type": f"{self.module}.{name_of(struct)}", "witness": self.witness(name_of(struct)), "body": None,
                                   "content": []})
                 continue
             name, brace = name_of(struct), self.body(struct)
