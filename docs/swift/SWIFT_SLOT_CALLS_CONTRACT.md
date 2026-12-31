@@ -534,9 +534,8 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
   `x20` and holds a term equal to `v`, while `x20` holds a term equal to `x`.
 - A *transparent call* cannot be what `x20` was set for, because it takes nothing there. It is one of these:
   1. a `BL` to a stub of a *C function* below, or a `BLR` form whose term is the `import` of one;
-  2. a `BL` to the start of a function of F all of whose words are accepted by the table and are no data, none of
-     which reads or writes `x20` or `w20`, none of which is a `BL`, a `BLR` form, a `BR` form or a branch out of
-     the function, and whose last word is `RET`;
+  2. a `BL` to the start of a function of F that *takes no context* (below), or to a stub of a type metadata accessor,
+     an import that the table of calls in §3 gives `metadata` for;
   3. a `BLR` form whose row has a `convention` (§5.3), whatever the `origin`: a function of a value witness table
      has the C convention.
 - The *C functions* are `_swift_retain`, `_swift_release`, `_swift_retain_n`, `_swift_release_n`,
@@ -553,6 +552,20 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
   `_objc_retain`, `_objc_release`, `_objc_opt_self`, `_memcpy`, `_memmove`, `_memset`, `_bzero`,
   `___chkstk_darwin` and `___stack_chk_fail`. The list is closed: `_swift_willThrow` takes `x20`, and so does a
   retain or release that is named after that register.
+- A function `h` of F **takes no context** when no way from its start reaches a *context read*. The ways follow the
+  edges of the flow; a way ends behind a word that writes all of `X20` or `W20`, at a `RET` form and at a trap. A
+  context read is each of these:
+  - a word that reads `x20` or `w20` and is no save of it;
+  - a `BL` or `BLR` form that is no transparent call, and a branch that leaves `h`, unless it goes to the start of a function
+    of F that takes no context, to the start of `h`, or to a stub that form 1 or 2 names;
+  - a `BR` form that is no table jump, and an open switch;
+  - a word that the table of effects refuses, a data word, and the end of `h` when the last word is no `RET`, `B` or trap.
+
+  A *save* is a 64-bit store of `X20`, alone or in a pair, in the first instruction block of `h`, before any call, with the base
+  `SP` or `x29` and an address `stack(d)`, when at least one word of `h` loads 8 bytes at `stack(d)` into `X20` and no word of
+  `h` loads any of these 8 bytes into anything else with an address that the flow knows. Functions that lead to one another are solved together: a function takes
+  no context until a way to a context read is found. A function can be called with a context and not take it; a row
+  says what the machine code uses, not what the source declares.
 - A *user* of a write is a word that a path from the write reaches without passing another write (that other
   write included, when it also reads) and that either reads `x20` or `w20`, or is a `BL`, a `BLR` form, a `BR`
   form that is no table jump and no open switch, a `RET` form, or a `B` or conditional branch that leaves the
@@ -626,7 +639,8 @@ is nothing known, and `candidateUnknown` when there is no such leaf:
 - P or `block` applies: the row of §3.4. When `v` is `arg`, `returned` or `either` it also has `targets`,
   `closed`, and `openReason`/`openDetail` when open.
 - Neither applies, `v` is `arg`, `returned` or `either`, and the row would be closed: `state` `function`,
-  `call` `unstated`, no `context`, with `targets` and `closed` true.
+  `call` `unstated`, no `context`, with `targets` and `closed` true. When each function
+  in `targets` takes no context (above), `context` is `none`: what `x20` holds does not matter for this call.
 - Neither applies and the row would be open: the row stays as §4 and §3.1 say (`untracked`, `noTable`).
 
 `basis` is `arguments` when `closed` is true and a leaf of `v` is `arg`, `returned` when `closed` is true and
@@ -713,7 +727,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `tailCall` | true for a `BR` form that is a tail call (§3), in every state but `otherEntry` rows |
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
-| `pair`, `call`, `context`, `openDetail` | of a `function` row, §5.4. `pair` is `arguments`, `stackArguments`, `loaded` or `returned`; `call` is `swift`, `block` or `unstated`; `context` is `x20` for `swift`, `x0` for `block` and left out for `unstated`. `openDetail` is a number for `notInternal` and an address otherwise |
+| `pair`, `call`, `context`, `openDetail` | of a `function` row, §5.4. `pair` is `arguments`, `stackArguments`, `loaded` or `returned`; `call` is `swift`, `block` or `unstated`; `context` is `x20` for `swift`, `x0` for `block`, and for `unstated` `none` when no target takes a context, else left out. `openDetail` is a number for `notInternal` and an address otherwise |
 | `convention`, `conventionReason` | §5.3, one of the two in each row whose target has the form of (a) and (b) there, whatever proves it. A row with the `state` `convention` has `table`, `offset` and `loads` too, and no `basis`, `targets`, `closed` or base keys |
 | `slot` of `kept` | the distance `d` from `SP` at the entry of the function, a signed number |
 | `bases` | §5.2; more than one descriptor |
