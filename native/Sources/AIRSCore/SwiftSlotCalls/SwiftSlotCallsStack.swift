@@ -89,7 +89,7 @@ enum SCStack {
                             else { break scan }
                         default:
                             // A SUB that makes a block, with the address as its first source.
-                            guard word & 0xdf20_0000 == 0xcb00_0000 || word & 0xdfe0_0000 == 0xcb20_0000,
+                            guard isBlockWord(body, next, leader),
                                   Int(word >> 5 & 31) == register, Int(word >> 16 & 31) != register
                             else { break scan }
                         }
@@ -128,7 +128,8 @@ enum SCStack {
         var bases: [Int: Bool] = [:]
         for copy in copies {
             var isBase = false
-            if (19...28).contains(copy.register) {
+            // x20 carries the struct that a method changes, and x21 and x22 are passed on too.
+            if copy.register == 19 || (23...28).contains(copy.register) {
                 if let known = bases[copy.register] { isBase = known }
                 else {
                     isBase = isBaseRegister(body, copy.register)
@@ -150,26 +151,34 @@ enum SCStack {
             if names(body.instructions[position], register) { return false }
             position += 1
         }
-        guard position < count, !leader[position] else { return false }
-        let sub = body.instructions[position]
-        // SUB or SUBS with a register, shifted or extended.
-        guard !sub.isData, sub.word & 0xdf20_0000 == 0xcb00_0000 || sub.word & 0xdfe0_0000 == 0xcb20_0000,
-              Int(sub.word >> 5 & 31) == register else { return false }
-        let result = Int(sub.word & 31)
-        var rewritten = names(sub, register)
+        guard position < count, !leader[position], isBlockWord(body, position, leader),
+              Int(body.instructions[position].word >> 5 & 31) == register else { return false }
+        var rewritten = names(body.instructions[position], register)
         var next = position + 1
         while !rewritten {
             guard next < count, !leader[next], !reads(body.instructions[next], register) else { return false }
             rewritten = names(body.instructions[next], register)
             next += 1
         }
-        // To SP by the SUB itself, which the extended form can name, or by a MOV SP behind it.
-        if result == 31 { return sub.word & 0xffe0_0000 == 0xcb20_0000 }
-        next = position + 1
-        while next < count, !leader[next] {
+        return true
+    }
+
+    /// What a block word is by its words alone: a 64-bit `SUB` or `SUBS` with a register whose result is
+    /// written to SP in the same instruction block. What its sources hold, the flow says.
+    static func isBlockWord(_ body: SDBody, _ position: Int, _ leader: [Bool]) -> Bool {
+        let sub = body.instructions[position]
+        let extended = sub.word & 0xdfe0_0000 == 0xcb20_0000
+        guard !sub.isData, extended || sub.word & 0xdf20_0000 == 0xcb00_0000 else { return false }
+        let result = Int(sub.word & 31)
+        // Register 31 is SP only in the extended form that sets no flags.
+        if result == 31 { return extended && sub.word & 0x2000_0000 == 0 }
+        var next = position + 1
+        while next < body.instructions.count, !leader[next] {
             let instruction = body.instructions[next]
-            if !instruction.isData, instruction.word == 0x9100_001f | UInt32(result) << 5 { return true }
-            if names(instruction, result) { return false }
+            guard !instruction.isData, let effect = instruction.effect else { return false }
+            if instruction.word == 0x9100_001f | UInt32(result) << 5 { return true }
+            if effect.writesSP || names(instruction, result) { return false }
+            if effect.kind == .call || effect.kind == .callRegister, result <= 18 || result == 30 { return false }
             next += 1
         }
         return false

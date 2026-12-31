@@ -14,6 +14,8 @@ struct SCFlow {
         var slots: [Slot] = []
         /// The largest number stands for none.
         var low = Int64.max
+        /// `low` when it is below every slot, after an address in the frame moved.
+        static var belowEverySlot: Int64 { -(1 << 62) }
         /// Bit n: the slot at 8 n still holds the argument that it held at the entry, and is not in `slots`.
         var arguments: UInt64 = 0
 
@@ -54,10 +56,18 @@ struct SCFlow {
         }
 
         /// Keeps what both states say. True when this state changed.
-        mutating func meet(_ other: State, _ reloads: inout SCReloads) -> Bool {
+        mutating func meet(_ other: State, _ reloads: inout SCReloads, _ terms: SCTerms) -> Bool {
             var changed = false
+            /// Whether both are addresses in the frame and not the same one.
+            func moves(_ first: Int32, _ second: Int32) -> Bool {
+                if first != second, case .stack = terms[first], case .stack = terms[second] { return true }
+                return false
+            }
+            var moved = false
             for register in 0..<32 where registers[register].term != 0 && registers[register] != other.registers[register] {
                 if registers[register].term != other.registers[register].term {
+                    if register != 29 && register != 31
+                        && moves(registers[register].term, other.registers[register].term) { moved = true }
                     registers[register] = SCValue()
                     changed = true
                 } else if registers[register].meet(other.registers[register], &reloads) {
@@ -75,7 +85,11 @@ struct SCFlow {
                     } else if other.arguments & Self.argument(slot.offset) != 0 {
                         match = Self.entry(slot.offset)
                     }
-                    guard let match, match.value.term == slot.value.term else { changed = true; continue }
+                    guard let match, match.value.term == slot.value.term else {
+                        if let match, moves(slot.value.term, match.value.term) { moved = true }
+                        changed = true
+                        continue
+                    }
                     if slot.value.meet(match.value, &reloads) { changed = true }
                     if slot.stores != match.stores {
                         let joined = Set(slot.stores).union(match.stores).sorted()
@@ -103,6 +117,7 @@ struct SCFlow {
                 }
             }
             if other.low < low { low = other.low; changed = true }
+            if moved && low > Self.belowEverySlot { low = Self.belowEverySlot; changed = true }
             return changed
         }
 
@@ -171,6 +186,8 @@ struct SCFlow {
     private(set) var sized: [Int32] = []
     private var isAsync = false
     private var quiet = Set<UInt64>()
+    /// The `SUB` words whose result is written to SP (`SCStack.isBlockWord`).
+    private var blockWords = Set<UInt64>()
     private var spared: [UInt64: SCStack.Spared] = [:]
     /// The words of `spared` whose address did serve, and the calls that read the register after all.
     private var served = Set<UInt64>()
@@ -323,6 +340,10 @@ struct SCFlow {
         }
         openSwitches.formUnion(opened)
         isAsync = asynchronous.contains(body.address(0))
+        blockWords = []
+        for position in 0..<count where SCStack.isBlockWord(body, position, plain) {
+            blockWords.insert(body.address(position))
+        }
         try resolver.work.add(count)
         quiet = SCStack.quiet(body, plain)
         var direct = Set<UInt64>()
@@ -374,7 +395,7 @@ struct SCFlow {
                     if states[to] == nil {
                         states[to] = state
                         mark(to)
-                    } else if states[to]!.meet(state, &reloads) {
+                    } else if states[to]!.meet(state, &reloads, terms) {
                         mark(to)
                     }
                 }
@@ -621,27 +642,34 @@ struct SCFlow {
             break
         }
 
-        // SUB and SUBS with a register from the stack pointer or a block, by no constant: a stack block.
-        let extended = word & 0xdfe0_0000 == 0xcb20_0000
-        if extended || word & 0xdf20_0000 == 0xcb00_0000, rm != 31, rn != 31 || extended {
-            let first = terms[state.registers[rn].term], second = terms[state.registers[rm].term]
-            var fromStack = false
-            switch first {
-            case .stack, .block: fromStack = true
-            default: break
+        // ADD and SUB with a register, shifted or extended: a block word, or else an address that moves.
+        let extended = word & 0x1fe0_0000 == 0x0b20_0000
+        if extended || word & 0x1f20_0000 == 0x0b00_0000 {
+            // Register 31 is SP as the first source of the extended form only.
+            let first = rn != 31 || extended ? state.registers[rn].term : 0
+            let second = rm != 31 ? state.registers[rm].term : 0
+            var isBlock = false
+            if blockWords.contains(address), rm != 31, first != 0 {
+                switch terms[first] {
+                case .block: isBlock = true
+                case .stack: isBlock = first == state.registers[31].term
+                default: break
+                }
+                switch terms[second] {
+                case .zero, .constant: isBlock = false
+                default: break
+                }
             }
-            var constant = false
-            switch second {
-            case .zero, .constant: constant = true
-            default: break
-            }
-            // In the form that sets the flags, and in the shifted one, register 31 is no destination.
-            if fromStack, !constant, rd != 31 || extended && word & 0x2000_0000 == 0 {
+            if isBlock {
                 give(rd, terms.number(.block))
                 // As it is: LSL #0, or UXTX without a shift.
-                if records, case .aligned(let table) = second,
+                if records, case .aligned(let table) = terms[second],
                    extended ? word & 0xfc00 == 0x6000 : word & 0x00c0_fc00 == 0 {
                     sized.append(table)
+                }
+            } else {
+                for source in [first, second] {
+                    if case .stack = terms[source] { state.low = State.belowEverySlot }
                 }
             }
         }
@@ -787,7 +815,10 @@ struct SCFlow {
         if case .block = terms[base.term] {
             // A block lies below every slot: a store at it changes none, and a load from it is unknown.
         } else if writes {
-            if let stack, let displacement = effect.offset {
+            if stack != nil, word & 0x3b20_0c00 == 0x3820_0800 {
+                state.forgetSlots()
+                state.low = State.belowEverySlot
+            } else if let stack, let displacement = effect.offset {
                 let offset = stack &+ Int64(displacement)
                 state.forget(from: offset, bytes: Int(effect.size))
                 if effect.kind == .store, single {
@@ -939,6 +970,10 @@ struct SCFlow {
         if let index { known = try callee(index, &resolver) }
         if row?.listed != true, depth < 4, let body = known?.short {
             try resolver.work.add(body.instructions.count)
+            let straight = [Bool](repeating: false, count: body.instructions.count)
+            for position in body.instructions.indices where SCStack.isBlockWord(body, position, straight) {
+                blockWords.insert(body.address(position))
+            }
             for (position, instruction) in body.instructions.enumerated() {
                 let symbol = imported(instruction, state)
                 try step(instruction, body.address(position), &state, &resolver)
