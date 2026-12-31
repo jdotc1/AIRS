@@ -296,7 +296,7 @@ A generic argument has no base.
 A function `f` is **internal** when the image shows every way into it, so that all of these hold:
 
 1. No declaration of F has `function` `f`, no pointer slot resolves to `f` or to a record of `f`, and no code gives the address of `f` or of a record of it (condition 3 of a receiver, without its first part).
-2. There is an export trie that is not declined, with no name at `f`. `f` is not at `imageBase` plus the entry offset of `LC_MAIN` (`0x80000028`, u64 at 8), and there is no `LC_UNIXTHREAD` (`0x5`) and no `LC_ROUTINES_64` (`0x1A`).
+2. There is an export trie that is not declined, with no name at `f`. `f` is not at `imageBase` plus the entry offset of an `LC_MAIN` (`0x80000028`, u64 at 8), and there is no `LC_UNIXTHREAD` (`0x5`) and no `LC_ROUTINES_64` (`0x1A`).
 3. No signed 32-bit word outside the code words leads to `f`, from its own address or from `imageBase`: each word at a multiple of 4 in each section that holds no code, and each at any address in a section named `__swift5_typeref`, as far as it is mapped.
 4. D's `pointers` are not declined, and no fixup chain has a format or a start that M §4.1 declines; the pointer slots of this section are those that D reads, as in §3.
 5. At least one `B`, `BL` or conditional branch in a code word leads to `f`, and each of them is in a function without another entry (§3). These are its **calls**.
@@ -325,11 +325,12 @@ in the flow of the function that holds the branch and never in that of a walk th
 | `arg(q)`, `q` one of these registers, in an internal function `g` | what is passed to `g` in `q` |
 | any other | nothing known |
 
-A term with a mark gives nothing known. What is passed in `r` is the union over all calls: `tables`, `types` and `objects` unite their sets, `tables` and `witness` give `witness`, and any other two kinds nothing known. Nothing known is a value, and a union with it is nothing known. `Y` holds each type once; one that occurs exact and
+A term that has a mark, or is built on a term that has one, gives nothing known. What is passed in `r` is the union over all calls: `tables`, `types` and `objects` unite their sets, `tables` and `witness` give `witness`, and any other two kinds nothing known. Nothing known is a value, and a union with it is nothing known. `Y` holds each type once; one that occurs exact and
 not exact is not exact. A union of `types` in which one side has `other`, or with more than 8 types, is `types({other})`. More than 8 addresses give `witness`, and more than 8 classes of `objects` nothing known. It is the least solution: it begins without an answer for every internal function, a call that hands
 on what has no answer yet gives nothing to the union, and this is repeated until nothing changes. What has no answer at the end is nothing known, as no path from outside leads there.
 
-`f` can have an `arg(r)` in a term only where nothing has written the register, so what is passed holds wherever the term stands.
+`f` can have an `arg(r)` in a term only where nothing has written the register, so what is passed holds wherever the term stands. In the rows of §4 with a basis of this section `arg(r)` itself has no mark;
+only the load or the `isa` above it can have the one that the row allows.
 
 A row with one of the three bases `passedObject`, `passedType` and `passedTable` has `bases`, the addresses of the descriptors in `Y`, ascending, when `Y` has no `other`; with one of them only it has `base` instead. `exact` is true when every element is exact. For `tables` it has neither. With `other`, or for `witness`, it has `baseReason` `notStated`.
 The checks `noSlot`, `recordDisagrees` and `discriminatorDisagrees` of §4 are made with the stated table of each element of the set; `noSlot` when it fails for any, else `recordDisagrees` when that does, else `discriminatorDisagrees`.

@@ -103,9 +103,11 @@ def passed_faults(row: dict, given: dict, targets: set, names: dict) -> list:
         found.append(('exact', 'exact'))
     if row['closed']:
         passed = {address for address, _ in given['targets'] if address is not None}
-        if not given['complete'] or given.get('noTargetInImage') or targets != passed:
-            found.append(('closed', 'closed, the callers give %s%s' % (
-                sorted(passed), '' if given['complete'] else ', not complete')))
+        outside = given.get('outsideImage') or any(address is None for address, _ in given['targets'])
+        if not given['complete'] or outside or targets != passed:
+            found.append(('closed', 'closed, the callers give %s%s%s' % (
+                sorted(passed), '' if given['complete'] else ', not complete',
+                ', and a target outside the image' if outside else '')))
     return found
 
 
