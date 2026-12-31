@@ -80,7 +80,8 @@ class Program:
 
     def address(self, owner: str, path: tuple, before: str = "") -> str | None:
         """The address of `owner.body` or of a closure in it; None when the twin has no such function."""
-        text = f"{owner}.body.getter"
+        # `owner` is a type, for its body, or the whole name of another root function.
+        text = owner if " " in owner or "(" in owner else f"{owner}.body.getter"
         for discriminator in path:
             text = f"closure #{discriminator + 1} in {text}"
         return self.symbols.get(before + text)
@@ -131,8 +132,9 @@ class Program:
             kind = element["_kind"]
             if kind == "pattern_binding_decl":
                 for entry in element["pattern_entries"]:
-                    if "original_init" in entry:
-                        found += self.component(entry["original_init"], owner, path)
+                    named = json.dumps(entry.get("pattern", {}))
+                    if "original_init" in entry and "$__builder" in named:
+                        found += self.component(entry.get("processed_init", entry["original_init"]), owner, path)
             elif kind == "if_stmt":
                 other = element.get("else_stmt")
                 if other and other["_kind"] == "if_stmt":
@@ -146,6 +148,67 @@ class Program:
             for element in brace.get("elements", []):
                 if element["_kind"] == "return_stmt" and "result" in element:
                     found += self.component(element["result"], owner, path)
+        return found
+
+    def stored(self, expression: dict):
+        """(holder, name, initial expression) when an expression reads a static property of a declared type."""
+        for one in nodes(expression):
+            if one["_kind"] != "member_ref_expr":
+                continue
+            member = one.get("decl", {}).get("base_name")
+            for holder in self.tree["items"]:
+                for binding in holder.get("members", []):
+                    if binding["_kind"] != "pattern_binding_decl":
+                        continue
+                    for entry in binding["pattern_entries"]:
+                        if member and any(n.get("_kind") == "decl_name" and n["base_name"].get("name") == member
+                                          for n in nodes(entry.get("pattern", {}))) and "original_init" in entry:
+                            return name_of(holder), member, entry["original_init"]
+        return None
+
+    def returned(self, brace: dict):
+        """The expression that a body without a result builder returns."""
+        for element in brace.get("elements", []):
+            if element["_kind"] == "return_stmt" and "result" in element:
+                result = element["result"]
+                while isinstance(result.get("sub_expr"), dict):
+                    result = result["sub_expr"]
+                return result
+        return None
+
+    def scenes(self, struct: dict) -> list:
+        """The scenes of an App, through one helper method and static properties that hold a scene."""
+        brace, owner, given = self.body(struct), name_of(struct), {}
+        result = self.returned(brace)
+        if result is not None and result.get("_kind") == "call_expr":
+            function = unwrap(result["fn"])
+            if function["_kind"] == "dot_syntax_call_expr" \
+                    and unwrap(function["args"]["args"][0]["expr"]).get("decl", {}).get("base_name") == "self":
+                helper = function["fn"]["decl"]["base_name"]
+                method = next(m for m in struct["members"] if m["_kind"] == "func_decl" and name_of(m) == helper)
+                # A local `let` of the body that is handed to the helper stands for the property it reads.
+                local = {}
+                for element in brace["elements"]:
+                    if element["_kind"] == "pattern_binding_decl":
+                        for entry in element["pattern_entries"]:
+                            found = self.stored(entry.get("processed_init", entry.get("original_init", {})))
+                            named = [n for n in nodes(entry["pattern"]) if n["_kind"] == "decl_name"]
+                            if found and named:
+                                local[named[0]["base_name"]["name"]] = found
+                parameters = [name_of(n) for n in method["params"]["params"]]
+                for parameter, argument in zip(parameters, result["args"]["args"]):
+                    read = unwrap(argument["expr"]).get("decl", {}).get("base_name")
+                    if read in local:
+                        given[parameter] = local[read]
+                brace, owner = method["body"], f"{owner}.{helper}<A>(_:)"
+        found = []
+        for scene in self.block(brace, owner, ()):
+            if scene["name"] in given:
+                holder, member, initial = given[scene["name"]]
+                root = f"variable initialization expression of static {holder}.{member}"
+                scene = self.view(initial, root, ())
+                scene["holder"] = f"{holder}.{member}"
+            found.append(scene)
         return found
 
     def view(self, expression: dict, owner: str, path: tuple) -> dict:
@@ -170,15 +233,32 @@ class Program:
             node["kind"] = "call"
             node["name"] = next((one["decl"]["base_name"] for one in nodes(function) if "decl" in one
                                  and one["decl"].get("base_name") != "self"), None)
+        if target is not node and target["name"] == "modifier":
+            target["types"] = [self.declared(n["decl"]["decl_usr"]) for a in arguments for n in nodes(a)
+                               if n["_kind"] == "declref_expr" and n.get("decl", {}).get("base_name") == "init"]
         for argument in arguments:
             label, value = argument.get("label", ""), unwrap(argument["expr"])
             while value["_kind"] == "function_conversion_expr":
                 value = value["sub_expr"]
             function_value = value["_kind"] == "declref_expr" and label == "action"
+            held = self.stored(value) if value["_kind"] == "member_ref_expr" and label != "action" else None
+            if held and unwrap(held[2]).get("_kind") == "closure_expr":  # a closure that a property holds
+                holder, member, initial = held
+                root = f"variable initialization expression of static {holder}.{member}"
+                given = self.closure(unwrap(initial), root, ())
+                node["closure"] = given["address"]
+                node["reference"] = f"{holder}.{member}"
+                node["forwarder"] = next((a for n, a in self.symbols.items()
+                                          if n.startswith("partial apply for thunk for")), None)
+                node["children"] = self.block(given["body"], root, given["path"])
+                continue
             if value["_kind"] in ("closure_expr", "capture_list") or function_value:
                 given = self.closure(value, owner, path)
                 body, here = given.pop("body", None), given.pop("path", None)
-                if target is node and label != "action":
+                if target is not node and label == "content":  # what a sheet or a toolbar holds
+                    target["closure"] = given["address"]
+                    target["children"] = self.block(body, owner, here)
+                elif target is node and label != "action":
                     node["closure"] = given["address"]
                     node["children"] = node.get("children", []) + self.block(body, owner, here)
                     if label == "label":
@@ -215,11 +295,12 @@ class Program:
                          for one in struct.get("inherits", {}).get("conformances", []))
             if is_app:
                 scenes = []
-                for index, scene in enumerate(self.block(brace, name, ())):
+                for index, scene in enumerate(self.scenes(struct)):
                     title = [v for v in scene["literals"] if v != scene["labels"].get("id")]
                     scenes.append({"index": index, "kind": scene["name"], "title": title[0] if title else None,
                                    "id": scene["labels"].get("id"), "closure": scene.get("closure"),
-                                   "modifiers": scene["modifiers"], "content": scene.get("children", [])})
+                                   "modifiers": scene["modifiers"], "content": scene.get("children", []),
+                                   **{k: scene[k] for k in ("holder", "reference", "forwarder") if k in scene}})
                 app = {**record, "scenes": scenes}
             else:
                 views.append({**record, "content": self.block(brace, name, ())})

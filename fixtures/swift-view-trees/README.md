@@ -1,6 +1,6 @@
 # SwiftUI view trees: images and truth
 
-Three small programs of our own, and what the compiler says about their views. The images are data:
+Four small programs of our own, and what the compiler says about their views. The images are data:
 nothing here loads or runs them.
 
 | Program | Module | Holds |
@@ -8,6 +8,7 @@ nothing here loads or runs them.
 | `sources/Views.swift` | `Views` | ten small views, one `App` with one `WindowGroup` |
 | `sources/Shelf.swift` | `Shelf` | one `App` with a `WindowGroup` and a `Window`, a child view, modifiers in a set order, buttons with a closure and with a function, two equal siblings, `if`/`else`, `ForEach` |
 | `sources/Words.swift` | `Words` | literal strings: empty, of 15 and of 16 bytes, not ASCII in both forms, one of two chosen by a condition |
+| `sources/Forms.swift` | `Forms` | a scene that is dropped beside the returned ones, a scene held in a property, a content closure given by reference, two modifiers joined into one, an AppKit view, a shape, a sheet and a toolbar, a body with two types by availability, a switch of five cases, a generic view at two types, three scenes of one kind |
 
 `images/` holds the stripped copies, for macOS 27: `arm64` at `-Onone`, `-O` and `-Osize`, and
 `arm64e` at `-O`. `manifest.json` states the compiler, the options and the digest of each.
@@ -27,7 +28,9 @@ decoded. It states `app` (`type`, `witness`, `body`, `scenes`) and `views` (`typ
 A node is a `view`, a `call` (a method or property of the view itself, whose result stands there), an
 `if` (`then`, `else`) or a `switch` (`cases`). A view or call states `name`, `literals`, `labels`,
 `captures`, `modifiers` (in the order applied), and where the source has them `action`, `children`,
-`closure` (of its content) and `labelClosure`.
+`closure` (of its content) and `labelClosure`. A modifier that holds views (a sheet, a toolbar) has `closure`
+and `children` of its own. A scene that comes from a property states `holder`; content given by reference states
+`reference` and `forwarder`. A scene that the body drops is not listed.
 
 - An address is that of a function in the twin. `null` means that the twin has no function of that
   name, as when the optimizer puts it inside another one; it does not mean that the source has none.

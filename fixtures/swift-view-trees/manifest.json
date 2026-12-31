@@ -141,6 +141,53 @@
       ],
       "size": 55776,
       "sha256": "229f495522f04c81b6974b32c9e685a31e65193fc52ba114462293e50254836e"
+    },
+    {
+      "name": "forms-onone",
+      "source": "sources/Forms.swift",
+      "module": "Forms",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 127424,
+      "sha256": "9648d25941cb5d6267be51438715940c401f15f0d4646a70812becc5077281bd"
+    },
+    {
+      "name": "forms-o",
+      "source": "sources/Forms.swift",
+      "module": "Forms",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 90672,
+      "sha256": "7352e6be171e73149cee5ece66daa2d4702f1668cc012d3dba5a322b19edf897"
+    },
+    {
+      "name": "forms-osize",
+      "source": "sources/Forms.swift",
+      "module": "Forms",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 90720,
+      "sha256": "a7abf82bc30a4f250420d3981d7c5430b14cb42df48162e35b14f9424258aeff"
+    },
+    {
+      "name": "forms-arm64e",
+      "source": "sources/Forms.swift",
+      "module": "Forms",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 90592,
+      "sha256": "d6a2085fc4f0b688692fd1b63b97355171167e5d57cc29e83e85ce68e165a69a"
     }
   ]
 }

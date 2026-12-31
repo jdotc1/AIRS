@@ -44,7 +44,7 @@ class ViewTreeTruthTests(unittest.TestCase):
     def test_images_are_those_of_the_manifest(self):
         records = json.loads((HERE / "manifest.json").read_text())["images"]
         self.assertEqual(sorted(r["name"] for r in records),
-                         sorted(f"{stem}-{level}" for stem in ("views", "shelf", "words") for level in LEVELS))
+                         sorted(f"{stem}-{level}" for stem in ("views", "shelf", "words", "forms") for level in LEVELS))
         for record in records:
             data = (HERE / "images" / f"{record['name']}.macho").read_bytes()
             self.assertEqual(hashlib.sha256(data).hexdigest(), record["sha256"], record["name"])
@@ -82,6 +82,21 @@ class ViewTreeTruthTests(unittest.TestCase):
             self.assertEqual(trees, first, level)
         self.assertEqual(first[3], [leaf("Text", "chain", modifiers=[("font",), ("padding", "12"), ("background",),
                                                                      ("frame", "40"), ("onAppear",)])])
+
+    def test_the_forms_are_as_their_source(self):
+        for level in LEVELS:
+            document = truth(f"forms-{level}")
+            scenes = document["app"]["scenes"]
+            self.assertEqual([(s["kind"], s["id"], s.get("holder"), s.get("reference")) for s in scenes],
+                             [("WindowGroup", "held", "Stored.scene", None),
+                              ("WindowGroup", "forms", None, "Stored.line"), ("WindowGroup", "parts", None, None)])
+            views = {v["type"]: v["content"] for v in document["views"]}
+            self.assertEqual(len(views["Forms.Five"][0]["cases"]), 5, level)
+            joined = views["Forms.Joined"][0]["modifiers"]
+            self.assertEqual([(m["name"], m["types"]) for m in joined], [("modifier", ["Plain", "Swapped"])])
+            held = views["Forms.Presented"][0]["modifiers"]
+            self.assertEqual([(m["name"], [n["name"] for n in m.get("children", [])]) for m in held],
+                             [("sheet", ["Image"]), ("toolbar", ["Button"]), ("navigationTitle", [])])
 
 
 if __name__ == "__main__":
