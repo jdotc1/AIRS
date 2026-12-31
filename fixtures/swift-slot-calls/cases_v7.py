@@ -31,7 +31,8 @@ def build(G):
     encoded, uleb, B = G["encoded"], G["uleb"], G["B"]
 
     SYMBOLS = {"retain": "_swift_retain", "cast": "_swift_dynamicCast", "willThrow": "_swift_willThrow",
-               "ext": "_other", "alloc": "_swift_allocObject", "accessor": "_$s4Main5ThingVMa"}
+               "ext": "_other", "alloc": "_swift_allocObject", "accessor": "_$s4Main5ThingVMa",
+               "stackFail": "___stack_chk_fail"}
 
     def csel(d, n, m, condition=1):
         return 0x9A800000 | m << 16 | condition << 12 | n << 5 | d
@@ -305,6 +306,14 @@ def build(G):
               site(br(10), "br", {"state": "jumpTable", "jumpTable": "jt", "targets": ["anchor", "c1"]}),
               At("anchor", RET), At("c1", mov(0, 20)), RET]
     member("v7-read-in-a-case-of-a-table-jump", "the edges of a table jump are followed", "context", switch)
+    member("v7-read-behind-the-stack-check-that-fails", "___stack_chk_fail does not return", "unstated",
+           [bl("stub.stackFail"), mov(0, 20), RET])
+    member("v7-read-behind-a-blr-of-the-stack-check-that-fails", "the same through its import", "unstated",
+           [adrp(16, "slot.stackFail"), G["ldr_lo"](16, 16, "slot.stackFail"),
+            site(blr(16), "blr", {"state": "notSlot", "reason": "importPointer", "symbol": "__stack_chk_fail"}),
+            mov(0, 20), RET])
+    member("v7-read-beside-the-stack-check-that-fails", "the way that returns reads", "context",
+           [cbz(0, "cold"), mov(0, 20), RET, At("cold", bl("stub.stackFail"))])
     member("v7-read-behind-an-accessor", "a BL to an accessor stub ends the way", "unstated",
            [bl("stub.accessor"), mov(0, 20), RET])
     member("v7-store-of-w20-to-the-frame", "a 32-bit store is no use", "unstated", [0xB9000000 | 31 << 5 | 20, RET])
