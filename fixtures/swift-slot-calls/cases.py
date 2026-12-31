@@ -716,7 +716,9 @@ def row_of(a, name, index, form, stated, words):
     for key, value in stated.items():
         if key == "loads":
             if value:
-                row[key] = [{"address": hex(loads[label]), "kind": kind, "offset": offset} for label, kind, offset in value]
+                # A load of another function is named by that function.
+                row[key] = [{"address": hex(loads[label] if label in loads else a.at[label]), "kind": kind,
+                             "offset": offset} for label, kind, offset in value]
         elif key == "targets":
             found = sorted(known[v] for v in value if v in known)
             row[key] = [hex(v) for v in found] + sorted(v for v in value if v not in known)
@@ -751,8 +753,8 @@ def document(rows, outside=1):
                 counts[key][call[key]] = counts[key].get(call[key], 0) + 1
         if "closed" in call:
             counts["closed" if call["closed"] else "open"] += 1
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v4",
-            "flowModel": "swift-slot-flow-v4", "slotModel": "swift-dispatch-slots-v3",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v5",
+            "flowModel": "swift-slot-flow-v5", "slotModel": "swift-dispatch-slots-v3",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
 
@@ -1544,6 +1546,7 @@ build_cases()
 # The cases of version 2: table jumps, tail calls, value witnesses and generic arguments.
 load("swift_slot_calls_cases_v2", HERE / "cases_v2.py").build(globals())
 load("swift_slot_calls_cases_v3", HERE / "cases_v3.py").build(globals())
+load("swift_slot_calls_cases_v5", HERE / "cases_v5.py").build(globals())
 
 
 def files():

@@ -375,6 +375,8 @@ class Flow(D.Flow):
         self.reached: dict = {}  # address of a branch: what its registers came through
         self.stacked: dict = {}  # address of a block SUB: (number of the function, m)
         self.used: dict = {}  # address of a call: (number, terms in metadata registers)
+        self.walked: dict = {}  # (function, address of a BL): the uses in the callee that it walks
+        self.walk_at, self.walk_called = None, False
         self.limit = None
         self.base_memo: dict = {}
         self.left: dict = {}  # number of a function: whether it leaves x8 alone
@@ -499,7 +501,10 @@ class Flow(D.Flow):
             if not block:
                 return
             if second is not None and second[0] == 'amount' and facts is not None:
-                self.stacked[self.home, place] = second[1]
+                if self.walking:
+                    self.walked_use('sized', second[1])
+                else:
+                    self.stacked[self.home, place] = second[1]
             state.set(d, ('block',))
         elif what == ROUND:
             d, n = number
@@ -846,6 +851,15 @@ class Flow(D.Flow):
 
     def metadata_uses(self, state, op, target, place):
         """§5.3: what the call at `place` takes in registers that hold type metadata."""
+        self.used[place] = self.metadata_taken(state, op, target)
+
+    def walked_use(self, kind, term):
+        """§5.3, uses: one in a callee that is walked through is one at the BL that begins the walk; it
+        counts towards the ends only when no call stands before it in the walk."""
+        if self.walk_at is not None:
+            self.walked.setdefault((self.home, self.walk_at), []).append((kind, term, not self.walk_called))
+
+    def metadata_taken(self, state, op, target):
         if op[0] == D.BLR:
             held = state.regs.get(op[1].rn)
             symbol = held[1] if held is not None and held[0] == 'import' else None
@@ -857,7 +871,7 @@ class Flow(D.Flow):
             held = self.reader.generic_arguments(known)
             if len(held) <= 3:
                 registers = tuple(1 + i for i, kind in enumerate(held) if kind == 'metadata')
-        self.used[place] = tuple(state.regs[r] for r in registers if r in state.regs)
+        return tuple(state.regs[r] for r in registers if r in state.regs)
 
     def called(self, target):
         """§5.3: the symbol of the import that a call takes, or the address of the function."""
@@ -919,12 +933,20 @@ class Flow(D.Flow):
             body = self.short(target)
         if body is not None:
             self.reader.m.work(len(body))
+            if not self.walking:
+                index = (place - self.base) // 4
+                self.walk_at = place if self.ops[index][0] in (D.BL, D.BLR) else None
+                self.walk_called = False
+                self.walked.pop((self.home, place), None)
             self.walking += 1
             for i in body:
                 op = self.ops[i]
                 what, at = op[0], self.base + 4 * i
                 if what in (D.BL, D.BLR):
                     regs.pop(30, None)
+                    for term in self.metadata_taken(state, op, op[3]):
+                        self.walked_use('used', term)
+                    self.walk_called = True
                     self.call(state, op[3], at, facts, depth + 1)
                 elif what == D.B:
                     self.call(state, op[3], at, facts, depth + 1)
@@ -967,8 +989,9 @@ class Flow(D.Flow):
             for held in (self.sites, self.reached, self.calls, self.used):
                 for place in range(first, end, 4):
                     held.pop(place, None)
-            for key in [key for key in self.stacked if key[0] == first]:
-                del self.stacked[key]
+            for held in (self.stacked, self.walked):
+                for key in [key for key in held if key[0] == first]:
+                    del held[key]
             self.crossed, self.spared, self.again = set(), set(), False
             self.run_once(number)
             if not self.again:
@@ -2108,24 +2131,33 @@ class Reader:
         self.flow = flow
         self.graphs: dict = {}  # number: (successors of each word, words on a cycle)
         self.reach: dict = {}  # (function, value): what condition "every path" needs
-        uses: dict = {}  # function: [(term, 'used' or 'sized', index of the word)]
+        uses: dict = {}  # function: [(term, 'used' or 'sized', index of the word, counts towards the ends)]
         for place, held in flow.used.items():
             number = bisect_right(flow.starts, (place - flow.base) // 4) - 1
             function = flow.base + 4 * flow.starts[number]
             for term in held:
                 if mark_of(term) is None:
-                    uses.setdefault(function, []).append((term, 'used', (place - flow.base) // 4))
-        for (function, place), held in flow.stacked.items():
-            if held[0] == 'load' and held[1][0] == 'load' and held[1][2] == -8 and mark_of(held[1][1]) is None:
-                uses.setdefault(function, []).append((held[1][1], 'sized', (place - flow.base) // 4))
+                    uses.setdefault(function, []).append((term, 'used', (place - flow.base) // 4, True))
+        found = [(key, 'sized', held, True) for key, held in flow.stacked.items()]
+        found += [(key, *held) for key, several in flow.walked.items() for held in several]
+        for (function, place), kind, term, ends in found:
+            if kind == 'sized':
+                if not (term[0] == 'load' and term[1][0] == 'load' and term[1][2] == -8):
+                    continue
+                term = term[1][1]
+            if mark_of(term) is None:
+                uses.setdefault(function, []).append((term, kind, (place - flow.base) // 4, ends))
         self.used_as_metadata, self.sized, self.use_words, self.proven = {}, {}, {}, {}
+        self.ending_uses: dict = {}
         for function, found in uses.items():
-            self.proven[function] = {self.same(term) for term, _, _ in found}
-            for term, kind, index in found:
+            self.proven[function] = {self.same(use[0]) for use in found}
+            for term, kind, index, ends in found:
                 value = self.value_of(term, function)
                 held = self.used_as_metadata if kind == 'used' else self.sized
                 held.setdefault(function, set()).add(value)
                 self.use_words.setdefault((function, value), set()).add(index)
+                if ends:
+                    self.ending_uses.setdefault((function, value), set()).add(index)
 
     def value_of(self, term, function):
         """§5.3: what names the value of a term: loads out of metadata by their offsets, every other
@@ -2230,6 +2262,7 @@ class Reader:
         found = self.reach.get((function, value))
         if found is None:
             uses = self.use_words.get((function, value), set())
+            ending = self.ending_uses.get((function, value), set())
             self.m.work(2 * len(after))
             every, around, pending = {first}, {first}, [first]
             while pending:  # what is reached at all
@@ -2251,12 +2284,12 @@ class Reader:
                 for j in targets:
                     before.setdefault(j, []).append(i)
             # The words from which an end or another call is reached around the uses.
-            pending = [i for i in after if i not in uses
+            pending = [i for i in after if i not in ending
                        and (None in after[i] or flow.ops[i][0] in (D.BL, D.BLR))]
             missed = set(pending)
             while pending:
                 for i in before.get(pending.pop(), ()):
-                    if i not in missed and i not in uses:
+                    if i not in missed and i not in ending:
                         missed.add(i)
                         pending.append(i)
             found = self.reach[function, value] = every, around, missed
