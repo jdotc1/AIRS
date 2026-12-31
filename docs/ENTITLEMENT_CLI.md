@@ -68,6 +68,22 @@ not count.
 airs-entitlements swift-dispatch-slots --input Example.app --arch arm64e --lines --output example-swift-dispatch-slots.jsonl
 ```
 
+## Swift calls through slots
+
+`swift-slot-calls` lists the branches of one ARM64 slice that call through a register, and says
+which table and slot the target comes from and which functions can stand there. It prints one
+canonical `airs.swift-slot-calls` JSON document
+([reader contract](swift/SWIFT_SLOT_CALLS_CONTRACT.md)), or with `--lines` the same content as
+one JSON object on each line. Otherwise it takes the arguments of `swift-metadata`, reads the
+input the same way and refuses the same destinations. A call is `proven` only with evidence for
+the table; most calls of a stripped image are `unknown`, with a reason. A set of targets is
+complete only when the row says `closed`. Exit status 0 means that the document was written;
+unknown rows do not count.
+
+```sh
+airs-entitlements swift-slot-calls --input Example.app --arch arm64e --lines --output example-swift-slot-calls.jsonl
+```
+
 ## Swift comparison
 
 `swift-compare` compares what two builds record about their Swift types, protocols,
