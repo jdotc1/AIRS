@@ -13,23 +13,24 @@ extension SDProgram {
         let body = body(index)
         try work.add(body.instructions.count)
         let calls = Self.calls(body)
-        if calls.isEmpty { return false }
-        let givers = try returnAddressGivers(&work)
+        let givers = calls.isEmpty ? [] : try returnAddressGivers(&work)
         for position in calls where body.instructions[position].effect?.kind == .call {
             if let target = body.instructions[position].effect?.target, let other = number(holding: target),
                givers.contains(other) { return true }
         }
-        let behind = try behindCalls(body, &work)
+        let behind = try behindCalls(index, &work)
         return body.instructions.indices.contains { behind[$0] && Self.linkRead(body.instructions[$0]) != .none }
     }
 
-    /// The words of a function before which x30 can hold what one of its own calls put there.
-    func behindCalls(_ body: SDBody, _ work: inout SMWork) throws -> [Bool] {
+    /// The words of a function before which x30 can hold what one of its own calls put there. Where another
+    /// function enters it, nothing is known of x30.
+    func behindCalls(_ index: Int, _ work: inout SMWork) throws -> [Bool] {
+        let body = body(index), entered = try enteredFromOutside(index, &work)
         var seen = [Bool](repeating: false, count: body.instructions.count)
         let calls = Self.calls(body)
-        if calls.isEmpty { return seen }
+        if calls.isEmpty && entered.isEmpty { return seen }
         let ways = Self.ways(body, intoCalls: true)
-        var pending = calls.flatMap { ways[$0] }
+        var pending = calls.flatMap { ways[$0] } + entered
         while let position = pending.popLast() {
             if seen[position] { continue }
             seen[position] = true
@@ -53,7 +54,7 @@ extension SDProgram {
     }
 
     /// The function that holds `address`.
-    private func number(holding address: UInt64) -> Int? {
+    func number(holding address: UInt64) -> Int? {
         var low = 0, high = starts.count
         while low < high {
             let middle = (low + high) / 2
@@ -70,7 +71,8 @@ extension SDProgram {
         for index in starts.indices {
             let body = body(index)
             try work.add(body.instructions.count)
-            if try Self.handsOut(body, &work) { found.insert(index) }
+            let entered = try enteredFromOutside(index, &work)
+            if try Self.handsOut(body, entered, &work) { found.insert(index) }
             for instruction in body.instructions {
                 guard let effect = instruction.effect, effect.kind == .branch || effect.kind == .branchIf,
                       let target = effect.target, body.index(of: target) == nil,
@@ -97,7 +99,9 @@ extension SDProgram {
             return [word & 31, first, word >> 10 & 31, word >> 16 & 31].contains(30) ? .other : .none
         }
         switch effect.kind {
-        case .return, .branch, .branchIf, .call, .trap: return .none
+        case .return, .branch, .call, .trap: return .none
+        // `CBZ`, `CBNZ`, `TBZ` and `TBNZ` read their register; `B.cond` reads none.
+        case .branchIf where word & 0x7c00_0000 != 0x3400_0000: return .none
         case .branchRegister, .callRegister:
             // The target, and the modifier of the signed forms.
             return first == 30 || word >> 24 & 1 != 0 && word & 31 == 30 ? .other : .none
@@ -152,11 +156,13 @@ extension SDProgram {
         }
     }
 
-    private static func frames(_ body: SDBody, _ work: inout SMWork) throws -> [Frame?] {
+    private static func frames(_ body: SDBody, _ entered: Set<Int>, _ work: inout SMWork) throws -> [Frame?] {
         let ways = ways(body, intoCalls: false)
         var places = [Frame?](repeating: nil, count: body.instructions.count)
         places[0] = Frame(sp: .at(0), fp: .other)
-        var pending = [0]
+        // At a word entered from outside nothing is known.
+        for position in entered { places[position] = Frame() }
+        var pending = [0] + entered.sorted()
         while let position = pending.popLast() {
             try work.add(1)
             var frame = places[position]!
@@ -204,7 +210,7 @@ extension SDProgram {
     }
 
     /// Whether the words of a function hand out its return address.
-    private static func handsOut(_ body: SDBody, _ work: inout SMWork) throws -> Bool {
+    private static func handsOut(_ body: SDBody, _ entered: Set<Int>, _ work: inout SMWork) throws -> Bool {
         var stores: [Int] = []
         for (position, instruction) in body.instructions.enumerated() {
             switch linkRead(instruction) {
@@ -219,7 +225,7 @@ extension SDProgram {
             return (effect.kind == .load || effect.kind == .update) && (effect.rn == 29 || effect.rn == 31)
         }
         if loads.isEmpty { return false }
-        let places = try frames(body, &work)
+        let places = try frames(body, entered, &work)
         /// Where x30 stands.
         var kept = Set<Int64>(), anywhere = false
         for position in stores {

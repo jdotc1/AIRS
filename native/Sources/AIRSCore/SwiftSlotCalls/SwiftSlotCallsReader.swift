@@ -359,7 +359,7 @@ struct SCBuilding {
                 // the callee comes back behind a call of the function.
                 if leaves {
                     let body = program.body(index)
-                    if behind == nil { behind = try program.behindCalls(body, &resolver.work) }
+                    if behind == nil { behind = try program.behindCalls(index, &resolver.work) }
                     leaves = site.stackAtStart && !(body.index(of: site.address).map { behind![$0] } ?? true)
                 }
                 if !leaves, site.stackAtStart, let load = taken ?? site.pointerLoad {
@@ -675,8 +675,8 @@ struct SCBuilding {
             for instruction in body.instructions {
                 guard let effect = instruction.effect, let target = effect.target,
                       effect.kind == .branch || effect.kind == .branchIf || effect.kind == .call,
-                      let other = Self.function(containing: target, program, end), other != index,
-                      program.starts[other] != target else { continue }
+                      let other = Self.function(containing: target, program, end),
+                      other != index || effect.kind == .call, program.starts[other] != target else { continue }
                 found.insert(other)
             }
         }
