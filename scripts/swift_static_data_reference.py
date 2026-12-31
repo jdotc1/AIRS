@@ -37,11 +37,11 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v5'
-FLOW_MODEL = 'swift-address-flow-v4'
+MODEL = 'swift-static-data-v6'
+FLOW_MODEL = 'swift-address-flow-v5'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
-SYMBOL_STUBS = 8
+CSTRING_LITERALS, SYMBOL_STUBS = 2, 8
 TEXT_PLACES = (b'__const', b'__constg_swiftt', b'__swift5_typeref', b'__swift5_capture')
 OTHER_PLACES = (b'__const', b'__data', b'__bss', b'__common')
 # §4.3: symbol: (register of the name, register of the length).
@@ -66,6 +66,15 @@ WITNESS_TABLE_LAYOUT = 64  # §6.4
 # §4.5: what takes an async function pointer in x3, and what takes its context size in x0.
 TASK_STARTS = ('swift_task_create', 'swift_asyncLet_begin')
 TASK_ALLOCATION = 'swift_task_alloc'
+# §4.5: what makes a String of a literal: x0 the bytes, x1 their number, x2 whether all are ASCII.
+STRING_LITERAL = '$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC'
+# §5.15: the high byte of an object word, bits 48-63 of a count word, and the uses that need a large text.
+LARGE_HIGH, COUNT_FORMS = 0x80, {0xD000: True, 0x1000: False}
+EITHER_LIMIT = 8  # §4.1: the addresses of `either`
+# §4.5: `SUB Xd, Xn, #32`, the first step of an object word.
+SUB_32 = 0xD1008000
+LARGE_USES = ('largeString', 'literalSlot')
+LITERAL_USES = (*LARGE_USES, 'literalCall')
 # §4.6: the loads with a register offset that read a table, by their fixed bits:
 # (width, signed).
 TABLE_LOADS = {0x38600800: (1, False), 0x78600800: (2, False), 0xB8600800: (4, False),
@@ -101,15 +110,15 @@ NAMED_TARGETS = (*SHAPES.values(), 'objcProtocolReference')
 
 # What one word does to the flow.
 (PAGE, ADDRESS, MOVE, ADD, NAME, LENGTH, TAG, MEMORY, OTHER,
- B, COND, BR, RET, TRAP, BL, BLR, REFUSED, DATA, CONSTANT) = range(19)
+ B, COND, BR, RET, TRAP, BL, BLR, REFUSED, DATA, CONSTANT, LARGE, SELECT) = range(21)
 ENDS = frozenset((B, COND, BR, RET, TRAP, DATA))
 NO_PASS = frozenset((B, BR, RET, TRAP, DATA))
 BRANCHES = frozenset((B, COND, BR, RET, TRAP, BL, BLR))
 
 # A value is (tag, number): 'p' page, 'a' address, 's' stack, 'e' entry, 'w' word,
 # 'n' name, 'l' length, 't' type, 'c' constant; bound(s, a) is ('b', s, a) and
-# result(f, a) is ('r', f, a); size(v) is ('z', v); signed(v) is ('g', v). None, or no
-# entry, is nothing known.
+# result(f, a) is ('r', f, a); size(v) is ('z', v); signed(v) is ('g', v); large(v) is
+# ('o', v); either(V) is ('u', V). None, or no entry, is nothing known.
 ENTRY = tuple(('e', r) for r in range(8))
 
 
@@ -146,8 +155,12 @@ def classify(word: int, address: int):
             what, number = CONSTANT, effect.value
         elif effect.operation == 'orr' and effect.value == 1:
             what = TAG
+        elif effect.operation == 'orr' and effect.value == 1 << 63 and word >> 31:
+            what = LARGE
     elif kind == 'compute':
-        if word & 0xFFFFFC00 == 0x9360FC00:
+        if word & 0xFFE00C00 == 0x9A800000:  # 64-bit CSEL
+            what, number = SELECT, (word >> 5 & 31, word >> 16 & 31, word & 31)
+        elif word & 0xFFFFFC00 == 0x9360FC00:
             what, number = LENGTH, (word >> 5) & 31
         elif word & 0xFF8003E0 == 0x320003E0:  # 32-bit ORR with the zero register
             what, number = CONSTANT, A.logical_mask(False, word >> 22 & 1, word >> 16 & 63, word >> 10 & 63)
@@ -245,15 +258,16 @@ class State:
 class Facts:
     """§4.5, of one block: uses (address, by, from, register), roles, calls,
     initializations (object, from, result in x0 or None), type layouts (address,
-    from, register), imported layouts (from, register, slot, symbol) and, of §4.6,
+    from, register), imported layouts (from, register, slot, symbol), of §4.6,
     table branches (table, branch, entries or None, clamped, width, signed, shift,
-    anchor)."""
-    __slots__ = ('uses', 'roles', 'calls', 'initializations', 'layouts', 'imported', 'tables')
+    anchor) and uses as string literals (address, by, from, register, count or
+    None, ASCII or None)."""
+    __slots__ = ('uses', 'roles', 'calls', 'initializations', 'layouts', 'imported', 'tables', 'literals')
 
     def __init__(self):
         self.uses, self.roles, self.calls = [], [], []
         self.initializations, self.layouts, self.imported = [], [], []
-        self.tables = []
+        self.tables, self.literals = [], []
 
 
 class Flow:
@@ -270,6 +284,8 @@ class Flow:
         # And {table: {(branch, entries or None, clamped, width, signed, shift, anchor,
         # function)}}.
         self.tables = {}
+        self.literals: set = set()  # as Facts holds them
+        self.strings = None  # (start, end, ...) of the strings, when the reader has them
         self.starts = [(start - base) // 4 for start in starts]
         self.ends = self.starts[1:] + [len(words)]
         self.function = {start: index for index, start in enumerate(starts)}
@@ -315,7 +331,8 @@ class Flow:
             if source is not None and writes:
                 if source[0] in 'pa':
                     value = (source[1] + effect.value) & MASK
-                    facts.uses.append((value, 'formed' if source[0] == 'p' else 'moved', place, effect.rd))
+                    if not (source[0] == 'a' and self.object_word(source[1], place)):
+                        facts.uses.append((value, 'formed' if source[0] == 'p' else 'moved', place, effect.rd))
                     state.set(effect.rd, ('a', value))
                 elif source[0] == 's':
                     state.set(effect.rd, ('s', source[1] + effect.value))
@@ -352,6 +369,28 @@ class Flow:
                 regs.pop(r, None)
             if source and source[0] == 't' and writes:
                 state.set(effect.rd, source)
+        elif what == LARGE:
+            source = None if effect.rn == 31 else regs.get(effect.rn)
+            for r in writes:
+                regs.pop(r, None)
+            if source and source[0] in ('a', 'u') and writes and effect.rd != 31:
+                for value in ((source[1],) if source[0] == 'a' else source[1]):
+                    facts.literals.append(((value + 32) & MASK, 'largeString', place, effect.rd, None, None))
+                if source[0] == 'a':
+                    state.set(effect.rd, ('o', source[1]))
+        elif what == SELECT:
+            first, second, result = number
+            found = set()
+            for register in (first, second):
+                value = None if register == 31 else regs.get(register)
+                if not value or value[0] not in ('a', 'u'):
+                    found = None
+                    break
+                found.update((value[1],) if value[0] == 'a' else value[1])
+            for r in writes:
+                regs.pop(r, None)
+            if found and len(found) <= EITHER_LIMIT and result != 31:
+                state.set(result, ('a', min(found)) if len(found) == 1 else ('u', frozenset(found)))
         elif what == CONSTANT:
             for r in writes:
                 regs.pop(r, None)
@@ -360,6 +399,11 @@ class Flow:
         elif what == REFUSED:
             regs.clear()
             state.slots.clear()
+
+    def object_word(self, address: int, place: int) -> bool:
+        """Whether the word at `place` takes 32 from an address in the strings."""
+        return (bool(self.strings) and self.strings[0] <= address < self.strings[1]
+                and self.words[(place - self.base) // 4] & 0xFFFFFC00 == SUB_32)
 
     def memory(self, state, effect, writes, number, place, facts):
         regs, kind, rn, offset = state.regs, effect.kind, effect.rn, effect.offset
@@ -488,6 +532,8 @@ class Flow:
         number = None if target is None else self.function.get(target)
         if target is not None:
             symbol = self.symbol_of(target)
+            if symbol == STRING_LITERAL:
+                self.string_literal(regs, place, facts)
             if symbol in TASK_STARTS:
                 pointer = regs.get(3)
                 if pointer and pointer[0] in ('a', 'g'):
@@ -518,6 +564,14 @@ class Flow:
             found = ('r', target, tuple(v[1] if v is not None and v[0] == 'a' else None for v in held))
         if found is not None:
             state.set(0, found)
+
+    def string_literal(self, regs, place, facts):
+        """§4.5: a call of String's initializer for literals, from the state before it."""
+        address, count, ascii = (regs.get(r) for r in range(3))
+        if address and address[0] == 'a':
+            count = count[1] if count and count[0] == 'c' else None
+            ascii = bool(ascii[1]) if ascii and ascii[0] == 'c' and ascii[1] in (0, 1) else None
+            facts.literals.append((address[1], 'literalCall', place, 0, count, ascii))
 
     def initialization(self, regs, place, facts):
         """§4.5: a call of swift_initStaticObject, from the state before it."""
@@ -764,6 +818,7 @@ class Flow:
                 for value, place, _ in found.layouts:
                     self.layouts.setdefault(value, set()).add(place)
                 self.imported.update(found.imported)
+                self.literals.update(found.literals)
                 for table, *branch in found.tables:
                     self.tables.setdefault(table, set()).add((*branch, number))
                 if found.roles:
@@ -865,6 +920,8 @@ class Reader:
         self.function_map = None  # §5.13: what the document says when F refuses
         self.ops: list = []  # the decoded words of the code
         self.branched = None  # where a direct branch or call of the code leads, ascending
+        self.stated: dict = {}  # address used as a literal: (count or None, ASCII or None) of each use
+        self.tried_literals: set = set()  # where a stringLiteral is tried
 
     # §2 Places, and what §3 needs of the load commands.
     def commands(self):
@@ -875,6 +932,7 @@ class Reader:
         self.sections: list[tuple[int, int]] = []
         self.stubs: list[tuple[int, int, int]] = []
         self.code = self.names = self.captures = None
+        self.strings = None  # (start, end, writable) of the strings
         position, segments = 32, iter(image.segments)
         for _ in range(struct.unpack_from('<I', data, 16)[0]):
             command, size = struct.unpack_from('<2I', data, position)
@@ -901,6 +959,10 @@ class Reader:
                     self.code, self.code_writable = (address, length), writable
                 if flags & 0xFF == SYMBOL_STUBS:
                     self.stubs.append((address, length, stride))
+            if text and name == b'__cstring' and not hasattr(self, 'seen_strings'):
+                self.seen_strings = True
+                if flags & 0xFF == CSTRING_LITERALS and length and self.image.mapped(address, length):
+                    self.strings = (address, address + length, writable)
             place = None
             if (name in (TEXT_PLACES if text else OTHER_PLACES) and length and inside
                     and address + length <= MASK):
@@ -1046,12 +1108,75 @@ class Reader:
         for slot in self.every_slot():
             try:
                 kind, target = self.fixups.resolve(slot)
-            except Declined:
+            except Declined as error:
+                if error.reason == 'taggedPointer':  # a rebase without authentication
+                    self.literal_slot(slot)
                 continue
             if kind == 'local':
                 self.reach(target, 'pointer', slot)
             elif target == STATIC_ARRAY:  # §5.10: whether or not anything reaches it
                 self.complete_array(slot)
+
+    # §5.15
+    def in_strings(self, address: int) -> bool:
+        return bool(self.strings) and self.strings[0] <= address < self.strings[1]
+
+    def literal_slot(self, slot: int):
+        """Reaches the text of a literal slot; `slot` is a rebase that has a high byte."""
+        place = self.place(slot - 8, 16)  # the count word stands in the place of the slot
+        if slot % 8 or place is None or place.segment == b'__TEXT' or not self.image.mapped(slot - 8, 16):
+            return
+        slots = self.every_slot()
+        index = bisect_right(slots, slot - 16)
+        if index < len(slots) and slots[index] < slot:  # a slot holds a part of the count word
+            return
+        value = int.from_bytes(self.image.read(slot, 8), 'little')
+        if self.fixups.table is None:  # opcodes: the word is what the loader leaves
+            high, target = value >> 56, value & ((1 << 56) - 1)
+        else:
+            number = self.image.segments.index(self.image.segment_of(slot, 8))
+            form = struct.unpack_from('<H', self.fixups.blob, self.fixups.table[number] + 6)[0]
+            width = 43 if form == 12 else 36
+            high, target = value >> width & 0xFF, value & ((1 << width) - 1)
+            if form != 2:
+                target += self.image.base
+        word = int.from_bytes(self.image.read(slot - 8, 8), 'little')
+        address = target + 32
+        if high != LARGE_HIGH or not self.in_strings(address) or word >> 48 not in COUNT_FORMS:
+            return
+        self.reach(address, 'literalSlot', slot)
+        self.stated.setdefault(address, []).append((word & ((1 << 48) - 1), COUNT_FORMS[word >> 48]))
+
+    def string_literals(self):
+        """Tries a stringLiteral at each address in the strings that has one of its uses."""
+        if not self.strings:
+            return
+        start, end, _ = self.strings
+        held = self.image.read(start, end - start)
+        for address in sorted(self.stated):
+            if not self.in_strings(address):
+                continue
+            self.tried_literals.add(address)
+            at = address - start
+            if at and held[at - 1]:
+                continue
+            stop = held.find(0, at)
+            if stop < 0:
+                continue
+            size = stop - at
+            uses = [(by, source) for by, source, _ in self.uses[address] if by in LITERAL_USES]
+            if size < (16 if any(by in LARGE_USES for by, _ in uses) else 1):
+                continue
+            try:
+                text = held[at:stop].decode('utf-8')
+            except UnicodeDecodeError:
+                continue
+            ascii = text.isascii()
+            if any(count not in (None, size) or said not in (None, ascii) for count, said in self.stated[address]):
+                continue
+            record, _ = self.candidate(address, 'stringLiteral', start + stop + 1, size=size,
+                                       **({'ascii': True} if ascii else {}))
+            record['provenBy'].update(source for _, source in uses)
 
     def bound_symbol(self, slot: int):
         """§4.1: the symbol that the pointer slot at an address resolves to, or None."""
@@ -2110,6 +2235,9 @@ class Reader:
         if place is None:
             if self.code and self.code[0] <= address < self.code[0] + self.code[1]:
                 self.code_table(address, branches, reached)
+            # A string that is also a literal gets the reason of §6.1; no table stands in the strings.
+            elif address in self.stated and self.in_strings(address) and any(branch[1] is None for branch in branches):
+                self.unbounded.add(address)
             return
         if any(branch[1] is None for branch in branches):
             self.unbounded.add(address)
@@ -2329,6 +2457,7 @@ class Reader:
     def document(self) -> dict:
         declined, words, starts, data = self.functions()
         flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol, self.bound_symbol)
+        flow.strings = self.strings
         used, roles, lookups, self.allocated = flow.facts()
         self.initializations, self.layouts = flow.initializations, flow.layouts
         self.tables, self.data_words, self.ops, self.words = flow.tables, data, flow.ops, flow.words
@@ -2344,6 +2473,9 @@ class Reader:
             self.reach(address, by, source, register)
             if by == 'asyncFunction':
                 self.asynchronous.add(address)
+        for address, by, source, register, count, ascii in flow.literals:
+            self.reach(address, by, source, register)
+            self.stated.setdefault(address, []).append((count, ascii))
         self.declarations()
         lookups_of: dict = {}
         for (cell, reference), places in lookups.items():
@@ -2354,19 +2486,23 @@ class Reader:
         self.conformances()
         self.recognize(lookups_of)
         self.jump_tables()
+        self.string_literals()
         kept, dropped = self.proven()
 
         uses_of: dict[int, list] = {}
         elsewhere = {'code': 0, 'other': 0}
         kept_starts = sorted(kept)
         for address, held in self.uses.items():
-            if self.place(address) is None and address not in kept:  # kept: a table in the code
+            # kept: a table in the code, or a string literal.
+            if self.place(address) is None and address not in kept and address not in self.tried_literals:
                 inside = self.code and self.code[0] <= address < self.code[0] + self.code[1]
                 elsewhere['code' if inside else 'other'] += 1
                 continue
             index = bisect_right(kept_starts, address) - 1
             start = address
-            if index >= 0 and address < kept[kept_starts[index]]['end']:
+            # A tried address inside another string literal keeps its own row.
+            if (index >= 0 and address < kept[kept_starts[index]]['end']
+                    and address not in self.tried_literals):
                 start = kept_starts[index]
             uses_of.setdefault(start, []).extend((address - start, by, source, register)
                                                  for by, source, register in held)
@@ -2379,9 +2515,14 @@ class Reader:
                              'offset': offset or None}, ('register',) if register is not None else ())
                     for offset, by, source, register in
                     sorted(uses_of.get(address, ()), key=lambda u: (u[0], u[1], u[2], -1 if u[3] is None else u[3]))]
-            entry = {'address': hexadecimal(address), 'section': place.text if place else '__TEXT,__text',
-                     'uses': uses}
-            if place.writable if place else self.code_writable:
+            if place:
+                section, writable = place.text, place.writable
+            elif self.in_strings(address):
+                section, writable = '__TEXT,__cstring', self.strings[2]
+            else:
+                section, writable = '__TEXT,__text', self.code_writable
+            entry = {'address': hexadecimal(address), 'section': section, 'uses': uses}
+            if writable:
                 entry['writable'] = True
             if found is None:
                 looked = lookups_of.get(address)
@@ -2395,6 +2536,8 @@ class Reader:
                     reason = 'tableExtent'
                 elif address in self.tables:
                     reason = 'tableUse'
+                elif address in self.tried_literals:
+                    reason = 'literalText'
                 elif looked and kept.get(next(iter(looked)), {}).get('kind') != 'typeNameReference':
                     reason = 'lookupReference'
                 elif self.fixups.failure:
@@ -2415,7 +2558,7 @@ class Reader:
                             'signatures', 'parameters', 'requirements', 'traits', 'packs', 'witnesses',
                             'instantiation', 'count', 'stride', 'element', 'size', 'extraInhabitants', 'anchor',
                             'shift', 'signed', 'clamped',
-                            'bounded', 'contextSize', 'name', 'text'):
+                            'bounded', 'contextSize', 'ascii', 'name', 'text'):
                     if key in found:
                         entry[key] = found[key]
                 counts['proven'][kind] = counts['proven'].get(kind, 0) + 1

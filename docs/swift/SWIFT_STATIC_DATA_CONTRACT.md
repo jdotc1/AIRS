@@ -6,8 +6,8 @@ capture, the metadata of the boxes that hold it, the shapes of existential types
 conformances, the objects that the compiler lays out itself, the layouts of types, the tables of jumps and the pointers to async functions. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v5`, flow model
-  `swift-address-flow-v4`.
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v6`, flow model
+  `swift-address-flow-v5`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
   refer to, and to the flow the calls that allocate (§4.5). Version 3 adds the shapes of existential
@@ -58,6 +58,10 @@ earlier data place.
 The **code** is the first section `__text` of `__TEXT`. A **code address** is a multiple of 4 inside
 it. The **names** are the first section `__swift5_typeref` of `__TEXT` and the **captures** the first
 `__swift5_capture` of it, when they are data places.
+
+The **strings** are the first section `__cstring` of `__TEXT`, when its type (the low byte of its flags) is 2, zero-terminated strings, and
+the whole of it is mapped. They are no data place: an address in them is tried only as a `stringLiteral` (§5.15), and only when it has one of
+the uses named there. Any other reached address in them, inside a proven literal or not, counts in `elsewhere.other`, and no range of them is unclaimed.
 
 Eight bytes are **zero** when they are mapped (M §2) and all zero, or lie in one section, inside one
 segment's memory range and wholly past its file-backed part. They are not zero when the image states a
@@ -120,6 +124,8 @@ A register or a stack slot holds nothing known, or one of these. `r` is one of `
 | `signed(v)` | `address(v)`, signed by `PACDA` |
 | `type(r)` | the result of looking up `name(r)`, `length(r)`, with or without bit 0 set |
 | `constant(n)` | the number `n` |
+| `large(v)` | `address(v)` with bit 63 set |
+| `either(V)` | one of the addresses of the set `V`, which has at least 2 and at most 8 |
 | `bound(s, a)` | what the pointer slot `s` resolves to, a symbol, plus `a` |
 | `result(f, a)` | what a call of the address `f` left in `x0`; `a` holds the addresses that `x0`–`x7` held before it, each with its register |
 
@@ -152,6 +158,8 @@ base register that the same instruction loads and changes.
 | load of one 8-byte general register at `page` or `address` plus a constant offset, when that is a pointer slot `s` that resolves to a symbol (M §4) | `bound(s, 0)` |
 | `LDR` of a `W` register with an unsigned, pre- or post-indexed offset, `page` or `address` base | `size` of the address loaded from: the base itself when post-indexed |
 | `LDP` of `W` registers, the same bases and forms | `size` of the address loaded from, and of that plus 4 for the second register |
+| 64-bit `ORR` of the immediate `0x8000000000000000`, `Xd` not register 31 | `large(v)` of `address(v)` |
+| 64-bit `CSEL Xd, Xn, Xm` | when each of `Xn` and `Xm` holds `address` or `either`: `either` of all their addresses, `address(v)` when that is only `v`, and nothing for more than 8 |
 | `PACDA Xd, Xn` with `address(v)` in `Xd` | `signed(v)` |
 | base register changed by a constant, 0 included | of `page` or `address`: `address` of the sum; of `stack`: `stack` of the sum; otherwise, and for a change by a register, unknown |
 
@@ -229,7 +237,8 @@ the flow went through a short function to reach it (§4.3).
 - **use**: an address `v` is used
   - `formed`, when an `ADR` gives it or an `ADD`/`SUB` of an immediate gives it from a `page`; the
     register is the one that receives it;
-  - `moved`, when an `ADD`/`SUB` of an immediate gives it from an `address`; the same register;
+  - `moved`, when an `ADD`/`SUB` of an immediate gives it from an `address`; the same register. A `SUB` of the unshifted immediate 32 from `address(a)` with `a` in the
+    strings (§2) is no use: it is the first step of an object word (§5.15);
   - `accessed`, when a load, a store or an update has a base of `page` or `address` and a constant
     offset and `v` is their sum; the register is the base. An `LDR` of a literal accesses `v` without a
     register; `LDRSW` and `PRFM` of a literal are no use.
@@ -267,6 +276,13 @@ the flow went through a short function to reach it (§4.3).
   else and are not among these.
 - **allocation**: a call of such a stub while `x0` holds `address(v)`, or of an allocation function
   while its register holds it, is a use of `v` as `allocated` with that register.
+- **string literal**: Swift keeps a string of more than 15 bytes as two words, the count word and the object word. The object word of a literal is the address of its
+  first byte less 32, with bit 63 set. `a` is used
+  - as `largeString`, when an `ORR` gives `large(v)` with `v` + 32 = `a`, or when the same `ORR` has `either(V)` as its operand, with a `v` in `V` for which `v` + 32 = `a`; the register is the one that receives
+    the result, which is unknown in the second case. No other rule looks at `either`, and a meet keeps it only when both sets are equal;
+  - as `literalCall`, by a call of a stub that leads to `$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC` while `x0` holds
+    `address(a)`, with the register `x0`. The call states the count when `x1` holds `constant(n)`, and whether the text is ASCII when `x2` holds `constant(0)` or `constant(1)`.
+    Every walk that reaches the call states for itself.
 - **async function pointer**: `v` is used as `asyncFunction`
   - by a call of a stub that leads to `swift_task_create` or `swift_asyncLet_begin` while `x3` holds `address(v)`
     or `signed(v)`, with the register `x3`;
@@ -313,7 +329,7 @@ It then has `n` + 1 entries after a `B.HI` and `n` after a `B.HS`, if its end is
 
 ## 5. Records
 
-A record is tried only at an address in a data place that is reached: used by code (§4.5), the target
+A record, except a `stringLiteral` (§5.15), is tried only at an address in a data place that is reached: used by code (§4.5), the target
 of a pointer slot of the image (M §4.2; every slot of every chain and every fixup of the opcodes is tried), given by the
 walk of §5.2, named by a metadata section (§5.3), given by F as an `asyncRecord` (§5.13), or named by a reference of a recognized record. A
 `boxMetadata` is tried at 16 bytes before each such address, too. That alone does not make its start a
@@ -321,7 +337,7 @@ reached address: nothing else is tried there, and it has no unknown row.
 Records are recognized until no more addresses are reached.
 
 "A name" is a mangled name that starts in the names and scans without failure (M §5) to at least one
-byte, with its zero byte in the names. Every record lies inside one data place and, unless a rule says
+byte, with its zero byte in the names. Every record lies inside one data place, a `stringLiteral` inside the strings, and, unless a rule says
 otherwise, is mapped. "A tagged name" is a direct reference whose value, taken as a signed word, has bit
 0 set and which leads to a name once that bit is cleared. "A code reference" is a direct reference to a
 code address.
@@ -347,6 +363,7 @@ code address.
 | `typeLayout` | 24 | `__TEXT,__const` |
 | `jumpTable` | §5.12 | a data place of `__TEXT`, or the code |
 | `asyncFunctionPointer` | 8 | `__TEXT,__const` |
+| `stringLiteral` | §5.15 | the strings |
 | `typeName` | the name and its zero byte | the names |
 | `metadataSource` | the string and its zero byte | the names |
 
@@ -754,21 +771,44 @@ says so in `functionMap`. A declaration that F gives without a function has none
 Records are recognized without regard to each other, then compared once. Where two of them overlap, or
 two kinds fit one address, none of them is proven. What their references reached stays reached.
 
+### 5.15 String literals
+
+A **literal slot** is a pointer slot `s` at a multiple of 8 in a data place outside `__TEXT` that M §4.1 or §4.2 declines as `taggedPointer`, so that it is a rebase without
+authentication, for which all of this holds:
+
+- its high byte is `0x80`: with chained fixups the bits 36–43 of the slot in the formats 2 and 6, and 43–50 in the format 12; with opcodes the bits 56–63 of the word;
+- its target plus 32 is an address `a` in the strings. The target is that of the rebase (M §4.1), and with opcodes the bits 0–55 of the word;
+- the eight bytes at `s` − 8 are mapped and lie in the data place of `s`, and no slot holds any of them;
+- they are a count word: the bits 48–63 are `0xD000`, ASCII, or `0x1000`, not ASCII, and the low 48 bits are the count `n`.
+
+It is a use of `a` as `literalSlot`, from `s`. It states the count and whether the text is ASCII. It is no use as `pointer` and reaches no other address.
+
+A `stringLiteral` is tried at each address in the strings that is used as `largeString`, `literalCall` or `literalSlot`. Its bytes go from there to the first zero byte, which
+is part of the record and lies in the strings. All of this holds:
+
+- the text has more than 15 bytes if any of its uses is `largeString` or `literalSlot`, else at least 1;
+- the text is well-formed UTF-8;
+- the start is that of the strings, or the byte before the start is zero, whatever put it there;
+- each use that states a count states the length of the text, and each that says whether it is ASCII is right.
+
+A `stringLiteral`, proven or unknown, lists only the uses of its own start, all of them. The count word that code puts together beside an object word is not looked at. Text that holds a zero byte never stands in the strings.
+
 ## 6. Rows
 
 ### 6.1 Records
 
 One record for each proven record, at its start, and one with the state `unknown` for each reached
-address in a data place that no proven record covers. Ordered by address.
+address in a data place that no proven record covers, and for each address at which a `stringLiteral` is tried and not proven. Ordered by address.
 
 `uses` lists every way in which the record or an address in it is reached, each once, ordered by
 `offset`, `by`, `from` and `register`:
 
 | `by` | `from` | `register` |
 | --- | --- | --- |
-| `accessed`, `allocated`, `asyncFunction`, `cell`, `formed`, `initialized`, `layout`, `moved`, `reference`, `table` | the instruction | as §4.5 and §4.6 say |
+| `accessed`, `allocated`, `asyncFunction`, `cell`, `formed`, `initialized`, `largeString`, `layout`, `literalCall`, `moved`, `reference`, `table` | the instruction | as §4.5 and §4.6 say |
 | `declaration` | the word or the pointer slot through which F's entry reaches its function (§5.13); a slot is listed as `pointer` too | |
 | `metadata` | the word of the metadata section that refers to it (§5.3, §5.9) | |
+| `literalSlot` | the pointer slot of the object word (§5.15) | |
 | `pointer` | the pointer slot | |
 | `record` | the record that refers to it | |
 | `section` | the start of the walk | |
@@ -783,7 +823,8 @@ the names of the root and value types; of a `boxMetadata`, the capture descripto
 allocate with it when it has none; of a `conformanceDescriptor`, the word of `__swift5_proto`; of a
 complete `staticArrayHeader`, its two pointer slots; of the other objects of §5.10, the calls that initialize
 them and, but for a `staticObjectHeader`, the `typeNameReference`; of a `typeLayout`, the calls that use it; of a `jumpTable`, its table branches;
-of an `asyncFunctionPointer`, the calls that use it and the words of F;
+of an `asyncFunctionPointer`, the calls that use it and the words of F; of a `stringLiteral`, the places of its uses as
+`largeString`, `literalCall` and `literalSlot`;
 of any other, the records and the words of metadata sections that refer to it.
 
 `reason` of an unknown record is the first that applies:
@@ -795,6 +836,7 @@ of any other, the records and the words of metadata sections that refer to it.
 | `lookupsDisagree` | its lookups have different references |
 | `tableExtent` | it is used as `table`, and a use is neither clamped nor checked, or an address inside it is reached, or its end is not confirmed |
 | `tableUse` | it is used as `table`, and only another rule of §5.12 fails |
+| `literalText` | a `stringLiteral` is tried there, and a rule of §5.15 fails |
 | `lookupReference` | its lookups have one reference that is not a proven `typeNameReference` |
 | `pointersNotRead` | any other, in an image whose `pointers` have `declined`: no slot resolves, so nothing that holds a pointer can be recognized, and no call of an imported function |
 | `notRecognized` | any other |
@@ -905,7 +947,8 @@ elsewhere  code! other!
 counts     proven! unknown! references! unclaimed! unclaimedBytes!
 record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings
            addressPoint firstCapture components flags signatures parameters requirements traits packs witnesses
-           instantiation count stride element size extraInhabitants anchor shift signed clamped bounded contextSize name text
+           instantiation count stride element size extraInhabitants anchor shift signed clamped bounded contextSize
+           ascii name text
 use        by! from! register offset
 component  offset! kind! header!
 signature  parameters! requirements! keyArguments!
@@ -940,6 +983,7 @@ start      address! kind!
 | `clamped` | true, of a `jumpTable` with a clamped use |
 | `bounded` | true, of a `jumpTable` whose start and end are function starts, or the end of the code |
 | `contextSize` | of an `asyncFunctionPointer` |
+| `size`, `ascii` | of a `stringLiteral`: the bytes of the text without the zero byte, and whether all of them are below `0x80`; `ascii` only when true. The text itself is not in the document |
 | `size`, `stride`, `flags`, `extraInhabitants` | of a `typeLayout`: numbers, `flags` in hexadecimal |
 | `components` | of a `keyPathPattern` that has any, in order: `offset` in the record, `kind` as in §5.4, `header` in hexadecimal |
 | `flags`, `signatures` | of a shape: its flags in hexadecimal; the counts of the requirement signature and, with `0x100`, of the generalization signature, in this order |
