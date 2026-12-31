@@ -1133,7 +1133,7 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
         for address, mnemonic, start, where in machine[symbol]:
             candidates = [c for c in calls if c["id"] == exact_calls.get(address)] or \
                          [c for c in calls if c["where"] == where] or \
-                         [c for c in calls if c["where"][:2] == where[:2]] or \
+                         [c for c in calls if where[1] and c["where"][:2] == where[:2]] or \
                          (calls if len(calls) == len(machine[symbol]) else [])
             ties[address] = candidates
             if address in probes:
