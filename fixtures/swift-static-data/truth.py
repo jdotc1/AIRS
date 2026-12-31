@@ -8,6 +8,13 @@ printed module gives the offset of each record inside it. The uniquing cache of 
 shape has no name in the IR; the compiler's assembly (NAME.s) says which symbol
 of the map it is.
 
+A static array or object is a constant of the IR whose symbol ends in `Tv_r` (complete in the image) or
+`Tv_` (initialized at run time, behind a once token). The SIL (NAME.sil) names its type, and the IR the
+name of the type that each initialization passes: together they say which record the contract calls for.
+A record of an initialized object starts 8 bytes before the object. A type layout is a private constant
+`type_layout_...`. `importedLayouts` lists, for each function of the IR that hands layouts to the runtime,
+the value witness tables of other modules that it passes 64 bytes after their start.
+
 A reference is [offset in the record, target]: the address of the symbol named
 by the IR, plus the addend the IR gives it (so a flag in the low bits of a
 relative word stays visible), or the symbol's name when the image only imports
@@ -33,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 CODE_SECTIONS = {"__text", "__stubs", "__auth_stubs", "__objc_stubs", "__stub_helper"}
 NAME = r'@(?:"((?:[^"\\]|\\.)*)"|([-\w.$]+))'
 GLOBAL = re.compile(rf"^{NAME} = ((?:[a-z_]+(?:\([^)]*\))? )*?)(global|constant) (.*)$")
-TOKEN = re.compile(r'\s*(c"(?:[^"]*)"|@"(?:[^"\\]|\\.)*"|@[-\w.$]+|%"(?:[^"\\]|\\.)*"|%[-\w.$]+|<\{|\}>|-?\d+|[\w.]+|[{}\[\](),<>*])')
+TOKEN = re.compile(r'\s*(c"(?:[^"]*)"|@"(?:[^"\\]|\\.)*"|@[-\w.$]+|%"(?:[^"\\]|\\.)*"|%[-\w.$]+|<\{|\}>|-?\d+\.\d+(?:e[-+]?\d+)?|0x[0-9A-F]+|-?\d+|[\w.]+|[{}\[\](),<>*])')
 
 
 class TruthError(RuntimeError):
@@ -100,6 +107,14 @@ class Module:
             element = self.type(tokens)
             tokens.next("]")
             return ("array", element, count)
+        if token == "<":
+            count = int(tokens.next())
+            tokens.next("x")
+            element = self.type(tokens)
+            tokens.next(">")
+            return ("vector", element, count)
+        if token in ("float", "double"):
+            return ("int", 4 if token == "float" else 8)
         if token.startswith("%"):
             if token not in self.types:
                 raise TruthError(f"IR type without a definition: {token}")
@@ -117,6 +132,9 @@ class Module:
         if kind[0] == "array":
             size, align = self.layout(kind[1])
             return size * kind[2], align
+        if kind[0] == "vector":
+            size = self.layout(kind[1])[0] * kind[2]
+            return size, size
         offset, widest = 0, 1
         for member in kind[1]:
             size, align = self.layout(member)
@@ -146,8 +164,12 @@ class Module:
             return ("sym", unescape(token[2:-1] if token[1] == '"' else token[1:]), 0)
         if re.fullmatch(r"-?\d+", token):
             return int(token)
+        if re.fullmatch(r"-?\d+\.\d+(e[-+]?\d+)?|0x[0-9A-F]+", token):
+            return token  # a floating-point number, which is never an address
         if token in ("null", "zeroinitializer", "undef", "poison", "false"):
             return 0
+        if token == "true":
+            return 1
         while tokens.peek() in ("inbounds", "nuw", "nsw", "nusw", "disjoint"):
             tokens.next()
         tokens.next("(")
@@ -201,9 +223,17 @@ class Module:
         head = tokens.peek()
         if kind[0] == "int":
             out.append((offset, kind[1], self.value(tokens)))
-        elif head == "zeroinitializer":
+        elif head in ("zeroinitializer", "undef", "poison"):
             tokens.next()
             out.append((offset, self.layout(kind)[0], 0))
+        elif kind[0] == "vector":
+            words = [tokens.next()]
+            if words[0] == "splat":
+                words.append(tokens.next("("))
+            close = ")" if words[0] == "splat" else ">"
+            while words[-1] != close:
+                words.append(tokens.next())
+            out.append((offset, self.layout(kind)[0], " ".join(words)))
         elif head.startswith('c"'):
             tokens.next()
             out.append((offset, self.layout(kind)[0], head[2:-1]))
@@ -299,8 +329,88 @@ class Linked:
         return next((name for name in candidates if name in self.names), None)
 
 
+OBJECT = re.compile(r"\$s.*Tv\d*_r?")
+TYPE_LAYOUT = re.compile(r"type_layout_(?!string)\d.*")
+# The element types whose size is fixed by their name (contract §5.10): the SIL's spelling, the mangled one, the stride.
+ELEMENTS = {"Int": ("Si", 8), "UInt": ("Su", 8), "Double": ("Sd", 8), "Int64": ("s5Int64V", 8),
+            "UInt64": ("s6UInt64V", 8), "Float": ("Sf", 4), "Int32": ("s5Int32V", 4), "UInt32": ("s6UInt32V", 4),
+            "Int16": ("s5Int16V", 2), "UInt16": ("s6UInt16V", 2), "Bool": ("Sb", 1), "Int8": ("s4Int8V", 1),
+            "UInt8": ("s5UInt8V", 1), "String": ("SS", 16), "StaticString": ("s12StaticStringV", 24)}
+# The functions of the runtime that take type layouts (contract §4.5).
+LAYOUT_CALLS = re.compile(r"call [^@]*@(swift_getTupleTypeLayout[23]?|swift_initEnumMetadata(SingleCase|SinglePayload|MultiPayload)|"
+                          r"swift_init(RawStructMetadata2?|StructMetadata|ClassMetadata2?)|swift_updateClassMetadata2?)\(")
+
+
+def functions(text: str):
+    """(name, body) of each function of an IR module."""
+    for match in re.finditer(rf"^define [^@\n]*{NAME}\(.*?^}}", text, re.MULTILINE | re.DOTALL):
+        yield unescape(match[1] or match[2]), match[0]
+
+
+def initializations(text: str) -> dict[str, set[tuple[int, str | None]]]:
+    """For each object, (the offset in its constant, the name of the type passed) of each initialization. The name
+    is None when the metadata does not come from a lookup of a mangled name in the same function."""
+    found: dict[str, set] = defaultdict(set)
+    for _, body in functions(text):
+        lookups = {}
+        for line in body.split("\n"):
+            if match := re.match(r"\s*(%[-\w.]+) = .*call [^@]*@__swift_instantiateConcreteTypeFromMangledName\w*\((.*)\)", line):
+                names = [unescape(a or b) for a, b in re.findall(NAME, match[2])]
+                lookups[match[1]] = next((n for n in names if n.endswith("MR")), None)
+        for line in body.split("\n"):
+            if "@swift_initStaticObject(" not in line or "call" not in line:
+                continue
+            match = re.search(rf"@swift_initStaticObject\(ptr (?:\w+ )*(%[-\w.]+|{NAME}), ptr (?:\w+ )*"
+                              rf"getelementptr [a-z ]*\(i8, ptr {NAME}, i64 (\d+)\)", line)
+            if not match:
+                raise TruthError(f"an initialization is not understood: {line.strip()[:200]}")
+            found[unescape(match[4] or match[5])].add((int(match[6]), lookups.get(match[1])))
+    return found
+
+
+def spelled_element(module: Module, reference: str) -> tuple[str | None, str | None]:
+    """Of the typeNameReference of `_ContiguousArrayStorage<T>`: (the bytes of T, None), or (None, the symbol)
+    when the name spells T by a symbolic reference."""
+    _, fields = module.constant(reference)
+    name = module.constant(fields[0][2][1][1])[1]
+    values = [value for _, _, value in name]
+    text = "".join(value.split("\\00")[0] for value in values if isinstance(value, str))
+    targets = [value[1][1] for value in values if isinstance(value, tuple)]
+    if len(targets) == 2:  # the class of the array, then T
+        return None, targets[1].removeprefix("got.")
+    if len(targets) == 1 and text.startswith("y") and text.endswith("G"):
+        return text[1:-1], None
+    raise TruthError(f"the name of {reference} is not understood: {values}")
+
+
+def sil_types(path: Path) -> dict[str, str]:
+    if not path.exists():
+        return {}
+    pattern = r"^sil_global (?:[a-z_]+ |\[\w+\] )*@(\$s\S*Tv\d*_) : \$(.*?) = \{"
+    return dict(re.findall(pattern, path.read_text(errors="replace"), re.MULTILINE))
+
+
+def imported_layouts(text: str, module: Module, linked: "Linked") -> list[dict]:
+    rows = []
+    for name, body in functions(text):
+        if not LAYOUT_CALLS.search(body):
+            continue
+        # 64 bytes, written as bytes or, without optimization, as eight pointers.
+        symbols = sorted({found[2] or found[3] for found in re.finditer(
+            r'getelementptr [a-z ]*\((i8, ptr @"?(\$[^",)]*WV)"?, i(?:32|64) 64|ptr, ptr @"?(\$[^",)]*WV)"?, i(?:32|64) 8)\)', body)
+            if (found[2] or found[3]) not in module.globals})
+        if symbols:
+            found = linked.find(name, False)
+            rows.append({"function": name, "address": hex(linked.names[found]) if found else None, "symbols": symbols})
+    return sorted(rows, key=lambda row: row["function"])
+
+
 def record_kind(name: str, section: str | None, body: str) -> str | None:
     bare = name.removeprefix("\x01")
+    if OBJECT.fullmatch(bare):
+        return "staticObject"  # which of the three kinds is decided from its contents
+    if TYPE_LAYOUT.fullmatch(bare):
+        return "typeLayout"
     if re.fullmatch(r"\$s.*MR", bare):
         return "typeNameReference"
     if re.fullmatch(r"\$s.*M[dD]", bare):
@@ -330,7 +440,8 @@ def record_kind(name: str, section: str | None, body: str) -> str | None:
 
 MAP_RECORDS = re.compile(r"l_keypath(_once|_witnesses)?(\.\d+)?|l__swift5_reflection_descriptor(\.\d+)?|"
                          r"l_metadata(\.\d+)?|_\$s.*M[RdD]|_?_generic environment .*|_symbolic .*|_get_witness_table .*|"
-                         r"_\$s.*X[Gg](Mq)?|l_OBJC_PROTOCOL_SYMREF_\$.*|_\$s.*Mc")
+                         r"_\$s.*X[Gg](Mq)?|l_OBJC_PROTOCOL_SYMREF_\$.*|_\$s.*Mc|"
+                         r"_\$s.*Tv\d*_r?|l_type_layout_\d.*")
 DEMANGLED = ("value witness table", "nominal type descriptor", "protocol conformance descriptor",
              "protocol descriptor", "lazy protocol witness table", "protocol witness table", "full type metadata",
              "type metadata accessor", "type metadata", "metaclass", "reflection metadata", "async function pointer",
@@ -376,16 +487,25 @@ def image_truth(build: Path, name: str) -> dict:
     merged = Module(merged_text) if merged_text else None
     gaps: dict[tuple[str, str], list[str]] = defaultdict(list)
     caches = unnamed_caches(build / f"{name}.s")
+    text = (build / f"{name}.ll").read_text(errors="replace")
+    started = initializations(text)
+    silTypes = sil_types(build / f"{name}.sil")
+    # A string literal that has no symbol in the map but its text.
+    literals = {symbol: "literal string: " + found[1] for symbol, entry in plain.globals.items()
+                if "private" in entry["linkage"] and (found := re.search(r'c"([^"\\]*)\\00"', entry["body"]))}
+    covered: set[int] = set()  # the symbols of the objects, which can stand before their records
     renamed: dict[str, str] = {}  # an unnamed global of the IR to its symbol in the map
 
     def resolve(module: Module, symbol: str, addend: int):
         symbol = renamed.get(symbol, symbol)
         entry = module.globals.get(symbol) or plain.globals.get(symbol)
-        if symbol.endswith(".ptrauth") and entry:
+        if re.search(r"\.ptrauth(\.\d+)?$", symbol) and entry:
             _, fields = module.constant(symbol) if symbol in module.globals else plain.constant(symbol)
             target = fields[0][2]
             return resolve(module, target[1], target[2] + addend)
         found = linked.find(symbol, bool(entry and "private" in entry["linkage"]))
+        if found is None and literals.get(symbol) in linked.names:
+            found = literals[symbol]
         if found is None and symbol.startswith("got.") and entry:
             target = symbol[4:]
             inner = linked.find(target, False)
@@ -408,7 +528,10 @@ def image_truth(build: Path, name: str) -> dict:
             if not base <= offset < base + size or isinstance(value, (int, str)):
                 continue
             here = offset - base
-            if value[0] == "diff":
+            if value[0] == "sym" and not -(1 << 48) < value[2] < 1 << 48:
+                # The text of a long String: its address less 32, with bit 63 set.
+                references.append([here, None, {"declined": "taggedPointer"}])
+            elif value[0] == "diff":
                 _, target, origin, addend = value
                 if linked_address(module, origin[1], origin[2]) != address + here:
                     raise TruthError(f"{name}: a relative word of {self_symbol}+{offset} is based elsewhere")
@@ -449,6 +572,74 @@ def image_truth(build: Path, name: str) -> dict:
             record["counts"] = [words[0], words[4], words[8]]
         records[(address, kind_name)] = record
 
+    def static_object(module: Module, symbol: str, kind, fields, address: int, self_symbol: str, base: int) -> None:
+        """The record of the constant of type `kind` at `base` bytes into the global `self_symbol`, at `address`."""
+        covered.add(address)
+        length = module.layout(kind)[0]
+        words = {offset - base: value for offset, _, value in fields if base <= offset < base + length}
+        complete = symbol.endswith("r")
+        offset = 0 if complete else module.member_offset(kind, 1)[0]  # the token area stands before the object
+        stated = silTypes.get(symbol.removesuffix("r"))
+        if stated is None:
+            raise TruthError(f"{name}: the SIL does not give the type of {symbol}")
+        array = re.fullmatch(r"_ContiguousArrayStorage<(.*)>", stated)
+        element = ELEMENTS.get(array[1]) if array else None
+        start = address if complete else address + offset - 8
+        record = {"address": hex(start), "objectType": stated, "symbol": symbol}
+        if array:
+            count, capacity = words.get(offset + 16), words.get(offset + 24)
+            if not isinstance(count, int) or count < 1 or capacity not in (2 * count, 2 * count + 1):
+                raise TruthError(f"{name}: the count of {symbol} is not understood")
+            record.update(elementType=array[1])
+        if complete:
+            isa = words.get(0)
+            if not (array and isinstance(isa, tuple) and isa[1].startswith("$ss20__StaticArrayStorageCN")):
+                raise TruthError(f"{name}: {symbol} is not a complete array")
+            record.update(kind="staticArrayHeader", size=32, count=count,
+                          references=describe(module, "", fields, start, self_symbol, base, 32))
+        else:
+            if any(words.get(at, 0) != 0 for at in range(0, offset + 16)):
+                raise TruthError(f"{name}: the header of {symbol} is not zero")
+            calls = started.get(symbol, set())
+            if not calls or {at for at, _ in calls} != {offset}:
+                raise TruthError(f"{name}: the initializations of {symbol} are not understood: {calls}")
+            # §4.5: an initialization without a name of its own does not take the name from another.
+            names = {passed for _, passed in calls if passed}
+            passed = names.pop() if len(names) == 1 else None
+            named = re.fullmatch(r"\$ss23_ContiguousArrayStorageCy(.*)GMR", passed or "")
+            record.update(addressPoint=hex(start + 8), passedName=passed)
+            if not named:
+                record.update(kind="staticObjectHeader", size=24, references=[])
+            else:
+                if not array:
+                    raise TruthError(f"{name}: {symbol} is initialized as an array and is not one")
+                text_of, symbol_of = spelled_element(plain, passed)
+                record.update(elementSpelling="text " + text_of if symbol_of is None else "symbol " + symbol_of)
+                # §5.10: T is a text of the table, or the descriptor of a type of the standard library.
+                fixed = next((item for item in ELEMENTS.values() if item[0] == text_of or
+                              item[0].startswith("s") and symbol_of == f"$s{item[0]}Mn"), None)
+                if fixed is not None and fixed != element:
+                    raise TruthError(f"{name}: {symbol} holds {array[1]} and is initialized as {text_of}")
+                if element:
+                    mangled, stride = element
+                    room = length - offset - 32  # the last element has no padding after it
+                    if not 0 <= count * stride - room < stride and not 0 <= room - count * stride < 8:
+                        raise TruthError(f"{name}: {symbol} has {room} bytes for {count} elements of {stride}")
+                    record.update(elementStride=stride)
+                if fixed is None:
+                    record.update(kind="staticArrayHeader", size=40, count=count, references=[])
+                else:
+                    mangled, stride = fixed
+                    size = 40 + count * stride
+                    record.update(kind="staticArray", size=size, count=count, stride=stride, element=mangled,
+                                  references=describe(module, "", fields, start, self_symbol, base + offset - 8, size))
+        if array:
+            # Every word of an element that holds an address, also where the record does not reach it.
+            first = 32 if complete else 40
+            words_of = describe(module, "", fields, start + first, self_symbol, base + offset + 32, length - offset - 32)
+            record["elementWords"] = [[at + first, *rest] for at, *rest in words_of]
+        records[(start, record["kind"])] = record
+
     in_merged: set[str] = set()
     merged_names = [n for n in merged.globals if n.startswith("_MergedGlobals")] if merged else []
     # Records that the backend moved into a merged constant, matched by their contents.
@@ -477,6 +668,8 @@ def image_truth(build: Path, name: str) -> dict:
             raise TruthError(f"{name}: {whole} is not in the map")
         start_address = linked.names[start]
         agree(whole, start_address, merged.layout(kind)[0], None)
+        if fields == [(0, merged.layout(kind)[0], 0)]:
+            continue  # zero-filled words that the backend merged, such as once tokens: no record
         unmatched = dict(gone)
         for index in range(len(kind[1])):
             offset, member = merged.member_offset(kind, index)
@@ -495,7 +688,9 @@ def image_truth(build: Path, name: str) -> dict:
             kind_name = record_kind(match, entry["section"], entry["body"])
             address = start_address + offset
             linked.size[address] = max(linked.size.get(address, 0), size)
-            if kind_name:
+            if kind_name == "staticObject":
+                static_object(merged, match, member, fields, address, whole, offset)
+            elif kind_name:
                 add(merged, kind_name, address, size, whole, offset, fields)
             else:
                 linked.symbols.add((address, f"{whole}+{offset} (IR {match})"))
@@ -511,6 +706,17 @@ def image_truth(build: Path, name: str) -> dict:
         kind, fields = plain.constant(symbol)
         size, address = plain.layout(kind)[0], linked.names[found]
         agree(symbol, address, size, entry["section"])
+        if kind_name == "staticObject":
+            static_object(plain, symbol, kind, fields, address, symbol, 0)
+            continue
+        if kind_name == "typeLayout":
+            if linked.section(address) != "__TEXT,__const" or size != 24 or len(fields) != 4:
+                raise TruthError(f"{name}: {symbol} is not a type layout")
+            words = [value for _, _, value in fields]
+            records[(address, kind_name)] = {
+                "address": hex(address), "kind": kind_name, "size": 24, "references": [], "layoutSize": words[0],
+                "stride": words[1], "flags": hex(words[2]), "extraInhabitants": words[3]}
+            continue
         if kind_name == "nonUniqueExistentialShape":
             word = fields[0][2]
             cache = word[1][1] if isinstance(word, tuple) and word[0] == "diff" else None
@@ -552,7 +758,7 @@ def image_truth(build: Path, name: str) -> dict:
             continue
         records[(address, "typeNameCell")]["reference"] = resolve(plain, next(iter(pairs[symbol])), 0)
 
-    listed = {address for address, _ in records}
+    listed = {address for address, _ in records} | covered
     for address, symbol in sorted(linked.symbols):
         if MAP_RECORDS.fullmatch(symbol) and address not in listed:
             gaps[("map symbol named like a record without one", "symbol")].append(symbol)
@@ -560,8 +766,10 @@ def image_truth(build: Path, name: str) -> dict:
     kinds: dict[int, str] = {}
     for address, kind_name in records:
         kinds[address] = kind_name
+    layouts = imported_layouts(text, plain, linked)
     return {
         "image": name,
+        **({"importedLayouts": layouts} if layouts else {}),
         "records": [records[key] for key in sorted(records)],
         "symbols": symbol_table(linked, kinds),
         "slots": [[hex(address), linked.targets[address]] for address in sorted(linked.targets)],

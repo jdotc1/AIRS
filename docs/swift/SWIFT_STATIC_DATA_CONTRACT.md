@@ -113,7 +113,7 @@ A register or a stack slot holds nothing known, or one of these. `r` is one of `
 | `type(r)` | the result of looking up `name(r)`, `length(r)`, with or without bit 0 set |
 | `constant(n)` | the number `n` |
 | `bound(s, a)` | what the pointer slot `s` resolves to, a symbol, plus `a` |
-| `result(p)` | what the call at the address `p` left in `x0` |
+| `result(f, a)` | what a call of the address `f` left in `x0`; `a` holds the addresses that `x0`–`x7` held before it, each with its register |
 
 A state is a value for each register and each 8-byte stack slot, slots named by `d`, and `low`, the
 lowest `d` of any `stack(d)` that a register other than `x29` and the stack pointer has received
@@ -147,7 +147,8 @@ base register that the same instruction loads and changes.
 - Sums of addresses are modulo 2^64.
 - The words `0xDAC1` in bits 16–31 with bits 10–15 of at most 17 sign, authenticate or strip a pointer in the
   register of bits 0–4 (`PACIA` … `AUTDZB`, `XPACI`, `XPACD`). They write that register, which becomes unknown,
-  and do nothing else. The effects table refuses them; here they are not refused.
+  and do nothing else. The effects table refuses them; here they count as accepted by it, everywhere in §4
+  and §7.
 - A store at `stack(d)` plus an offset first forgets every slot that its bytes overlap; a store of
   8-byte general registers then writes their values. A store to any other place forgets every slot
   when its base is `x29` or the stack pointer, and otherwise every slot that ends above `low`. An
@@ -173,7 +174,8 @@ conditional branch that leaves the function. Its target decides, the first that 
    register, with `x29` or the stack pointer as the base; and every slot is forgotten when one of them
    stores with the stack pointer as the base and none writes the stack pointer. An update stores but
    keeps no register, and a refused word says nothing. What is not named here is kept. `x0` then holds
-   `result(p)`, `p` the address of the call.
+   `result(f, a)`, `f` the target of the call and `a` each `address(v)` of `x0`–`x7` before it; after a
+   call without a target it is unknown.
 
 A call that the flow goes through is still a call of that function, and so is each call inside it, at
 its own address (§4.5).
@@ -231,8 +233,12 @@ the flow went through a short function to reach it (§4.3).
   `swift_initStackObject`, or another allocation function with the register `r'`, while `x0`, or `r'`,
   holds `entry(r)`, allocates with the metadata in `r`. It can do so with several.
 - **initialization**: a call of a stub that leads to `swift_initStaticObject` while `x1` holds `address(v)`
-  is a use of `v` as `initialized` with the register `x1`. Its reference is `q` when `x0` holds `result(p)` and
-  the lookups at `p` have the one reference `q`; otherwise it has none.
+  is a use of `v` as `initialized` with the register `x1`. The walk of every function that reaches the call,
+  through short functions too, looks at it by itself. There it has the reference `q` when `x0` holds
+  `result(f, a)` and, for the roles `(c, r)` of `f` for which `a` has an address in both `c` and `r`, the one
+  in `r` is always `q`, and there is such a role; otherwise it has none there. `v` has the reference `q` when
+  at least one of all the walks that initialize it has a reference, and each that has one has `q`: one object
+  has one class.
 - **layout**: a call of a stub that leads to one of these symbols hands type layouts to the runtime:
 
   | Symbol | Layouts |
@@ -582,16 +588,18 @@ image that resolves to the first symbol, whether or not anything reaches it. The
 states the size of an element, and the end of the last one is not known. The elements begin at `end`.
 
 **Initialized.** Tried at `v` for each `initialized` use of `v` (§4.5). `v` is a multiple of 8, and the 24 bytes
-from `v − 8` are zero: the token, the metadata and the reference count. The record starts at `v − 8`, and
+from `v − 8` are mapped and zero: the token, the metadata and the reference count. The record starts at `v − 8`, and
 `addressPoint` is `v`. It is
 
-- a **`staticObjectHeader`** of 24 bytes, unless all initializations of `v` have the same reference, that is a
-  recognized `typeNameReference`, and its name is `_ContiguousArrayStorage<T>`: the bytes
+- a **`staticObjectHeader`** of 24 bytes, unless `v` has a reference (§4.5), that is a recognized
+  `typeNameReference`, and its name is `_ContiguousArrayStorage<T>`: the bytes
   `s23_ContiguousArrayStorageC`, or a symbolic reference `0x02` whose slot resolves to the symbol
   `$ss23_ContiguousArrayStorageCMn`, then `y`, `T`, `G` and the end of the name;
 - with such a name a count must follow, or nothing is recognized. When `T` is in the table below, the record is
   a **`staticArray`** that ends at `v + 32 + count · stride`;
 - with such a name and any other `T`, a **`staticArrayHeader`** of 40 bytes, which ends at `v + 32`.
+
+Nothing is recognized when the record so ended does not lie mapped in one data place.
 
 | `T` | `stride` |
 | --- | --- |
@@ -602,9 +610,11 @@ from `v − 8` are zero: the token, the metadata and the reference count. The re
 | `SS` | 16 |
 | `s12StaticStringV` | 24 |
 
-`count` is that of the array, `stride` the size of an element with its padding, and `element` the bytes of `T`.
-An initializer can state an address only through a fixup, so in a `staticArray` every pointer slot from
-`v + 32` up to the end is a reference (`element`), and there is no other. The text of a longer `String` is held
+`T` is one of these texts or, for one that begins with `s`, a symbolic reference `0x02` whose slot resolves to
+the symbol `$s`, the text, `Mn`: the compiler names these types by their descriptors. `count` is that of the
+array, `stride` the size of an element with its padding, and `element` the text in the table.
+An initializer can state an address only through a fixup, so in a `staticArray` every pointer slot that
+starts from `v + 32` on and before the end is a reference (`element`), and there is no other. The text of a longer `String` is held
 as its address less 32 with bit 63 set. M §4 declines such a slot (`taggedPointer`), and the row has that
 `declined` and no address.
 
@@ -785,7 +795,7 @@ start      address! kind!
 | Key | Value |
 | --- | --- |
 | `metadataModel`, `pointerModel`, `image` | as M writes `model`, `pointerModel` and `image` |
-| `functions`, `words`, `data`, `refused` | functions read, all their words, those that are data, and those that are not data and that the table refuses. When the code is declined, `code` holds only `declined`; otherwise it holds the five numbers |
+| `functions`, `words`, `data`, `refused` | functions read, all their words, those that are data, and those that are not data and that the flow refuses (§4.2). When the code is declined, `code` holds only `declined`; otherwise it holds the five numbers |
 | `lookupFunctions` | functions with at least one role |
 | `captures` of the document | §5.2; `proven` counts proven records. Both are 0 without captures |
 | `elsewhere.code`, `elsewhere.other` | distinct reached addresses inside the code, and outside it and every data place |

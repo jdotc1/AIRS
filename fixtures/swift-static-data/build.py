@@ -5,7 +5,7 @@ The sources are compiled, linked and stripped, and are never executed or loaded.
 For each image the output folder receives the linked twin (NAME.full), the
 stripped copy (NAME.macho), the compiler IR (NAME.ll), the linker map
 (NAME.map), for an optimized image the module as it stands after the backend
-merges globals (NAME.merged.txt), for the shapes the assembly (NAME.s), and one manifest.json. With --install the
+merges globals (NAME.merged.txt), for the shapes the assembly (NAME.s), for the optimized arrays the SIL (NAME.sil), and one manifest.json. With --install the
 stripped copies and the manifest replace the committed ones beside this script.
 With --only as well, the other committed images and their records stay.
 
@@ -70,6 +70,18 @@ IMAGES = tuple(
     Image("shapes-library", "Shapes.swift", "Shapes", (*OPTIMIZED, "-enable-library-evolution")),
     Image("conformances-library", "Conformances.swift", "Conformances", (*OPTIMIZED, "-enable-library-evolution")),
     Image("conformances-arm64e", "Conformances.swift", "Conformances", OPTIMIZED, ARM64E),
+) + tuple(
+    image
+    for stem, module in (("arrays", "StaticArrays"), ("layouts", "TypeLayouts"))
+    for image in (
+        *(Image(f"{stem}-{suffix}", f"{module}.swift", module, options)
+          for suffix, options in (("onone", ONONE), ("o", OPTIMIZED), ("osize", SIZE))),
+        Image(f"{stem}-library", f"{module}.swift", module, (*OPTIMIZED, "-enable-library-evolution")),
+        Image(f"{stem}-arm64e", f"{module}.swift", module, OPTIMIZED, ARM64E),
+    )
+) + (
+    # Before macOS 15 an array of constants is initialized at run time.
+    Image("arrays-macos14", "StaticArrays.swift", "StaticArrays", OPTIMIZED, "arm64-apple-macos14.0"),
 )
 BY_NAME = {image.name: image for image in IMAGES}
 
@@ -130,6 +142,10 @@ def build_one(image: Image, output: Path) -> None:
     if image.source == "Shapes.swift":
         # The assembly alone says which symbol of the map an unnamed global of the IR became.
         run([*common, "-emit-assembly", source, "-o", str(output / f"{image.name}.s")])
+
+    if image.source == "StaticArrays.swift" and "-Onone" not in image.options:
+        # The SIL names the type of each object that the compiler lays out, also where the IR does not.
+        run([*common, "-emit-sil", source, "-o", str(output / f"{image.name}.sil")])
 
     full = output / f"{image.name}.full"
     stripped = output / f"{image.name}.macho"
