@@ -142,6 +142,10 @@ A body is declined as a whole, with `record`, `descriptor` when known and `reaso
 characters), `typeDepth` (more than 64 levels), `rowLimit` (more than 1,000,000 rows in the document),
 `textLimit` (M §3.1).
 
+Two parts are declined as a whole when their rows would take the document over that limit, with a
+`reason` alone, after the entries of the bodies: the `entryPoint` edges of §3 (`entryPoint:rowLimit`),
+then all rows of §8 (`code:rowLimit`). The rows before them stay. No part is ever cut short.
+
 ## 8. Rows from code
 
 An `action` row says that code reached from a root gives this closure value to a `Button` initializer;
@@ -335,8 +339,8 @@ A `String` is proven from the two words in the register and the next one, or fro
 - initializer: `x0` and `x1` of `String(_builtinStringLiteral:utf8CodeUnitCount:isASCII:)`, constant at
   that call, give the bytes and their count.
 
-In every form the bytes are UTF-8 and agree with the ASCII flag. A word holds only when the same
-instructions form it on every path; a function with a `BR`, or with a block that no path reaches, gives
+In every form the bytes are UTF-8 and agree with the ASCII flag. A word holds only when at most 64
+instructions form it, moves included, and the same ones on every path; a function with a `BR`, or with a block that no path reaches, gives
 none. A call keeps `x19` to `x28` and the frame, except what outlined code writes (§8.6). The `word:`
 entries are the instructions that form the two words, moves included, ascending, then the address of
 the bytes for the large and initializer forms; for the initializer form they are those of `x0` and `x1`

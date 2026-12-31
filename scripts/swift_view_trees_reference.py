@@ -323,8 +323,11 @@ def read_image(data: bytes) -> dict:
                                                ('reason', error.reason)) if v})
     apps = [row['id'] for row in walk.rows if row['kind'] == 'app']
     if len(apps) > 1:
-        for app in apps:
-            walk.unknown(app, 'entryPoint', 'severalApps')
+        if len(walk.rows) + len(apps) > ROW_LIMIT:
+            declined.append({'reason': 'entryPoint:rowLimit'})
+        else:
+            for app in apps:
+                walk.unknown(app, 'entryPoint', 'severalApps')
     mark, orders = len(walk.rows), dict(walk.orders)
     try:
         C.rows_from_code(data, walk, reader)

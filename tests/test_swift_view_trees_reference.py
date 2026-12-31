@@ -384,6 +384,19 @@ class ViewTreeReaderTests(unittest.TestCase):
             with self.subTest(constant), mock.patch.object(V, constant, value):
                 self.assertIn(reason, [one["reason"] for one in V.read_image(data)["declined"]])
 
+    def test_the_rows_of_code_are_declined_as_a_whole(self):
+        data = (FIXTURES / "images" / "views-o.macho").read_bytes()
+        whole = V.read_image(data)
+        rows = whole["rows"]
+        trees = next(row["id"] for row in rows if row["kind"] in ("action", "closure", "literal"))
+        self.assertEqual(whole["declined"], [])
+        for limit in (trees, trees + 1, len(rows) - 1, len(rows)):
+            with self.subTest(limit), mock.patch.object(V, "ROW_LIMIT", limit):
+                document = V.read_image(data)
+                complete = limit == len(rows)
+                self.assertEqual(document["rows"], rows if complete else rows[:trees])
+                self.assertEqual(document["declined"], [] if complete else [{"reason": "code:rowLimit"}])
+
     def test_a_row_under_a_wrong_root_is_wrong(self):
         document = V.read_image((FIXTURES / "images" / "shelf-o.macho").read_bytes())
         rows = document["rows"]
