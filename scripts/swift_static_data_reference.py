@@ -37,8 +37,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v10'
-FLOW_MODEL = 'swift-address-flow-v8'
+MODEL = 'swift-static-data-v11'
+FLOW_MODEL = 'swift-address-flow-v9'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
 CSTRING_LITERALS, SYMBOL_STUBS = 2, 8
@@ -650,11 +650,14 @@ class Flow:
         return found
 
     def summary(self, number):
-        """(registers of x19-x28 that are lost, whether every slot is)."""
+        """(registers of x19-x28 that are lost, whether every slot is, whether a word is refused)."""
         found = self.summaries.get(number)
         if found is None:
-            written, saved, stores, moves = set(), set(), False, False
+            written, saved, stores, moves, refused = set(), set(), False, False, False
             for what, effect, writes, _ in self.ops[self.starts[number]:self.ends[number]]:
+                if what == REFUSED:  # it can write every register and every slot
+                    refused = True
+                    written.update(range(19, 29))
                 written.update(writes)
                 moves = moves or bool(effect and effect.writes_sp)
                 if effect and effect.kind in ('store', 'update'):
@@ -663,7 +666,8 @@ class Flow:
                             and effect.rn in (29, 31)):
                         saved.update(effect.registers)
             found = self.summaries[number] = (
-                tuple(r for r in range(19, 29) if r in written and r not in saved), stores and not moves)
+                tuple(r for r in range(19, 29) if r in written and r not in saved),
+                refused or stores and not moves, refused)
         return found
 
     def call(self, state: State, target, place: int, facts: Facts, depth=0):
@@ -715,7 +719,7 @@ class Flow:
             del regs[r]
         state.forget_above()
         if number is not None:
-            lost, every = self.summary(number)
+            lost, every, _ = self.summary(number)
             for r in lost:
                 regs.pop(r, None)
             if every:

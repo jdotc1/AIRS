@@ -6,8 +6,8 @@ capture, the metadata of the boxes that hold it, the shapes of existential types
 conformances, the objects that the compiler lays out itself, the layouts of types, the tables of jumps and the pointers to async functions. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v10`, flow model
-  `swift-address-flow-v8`.
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v11`, flow model
+  `swift-address-flow-v9`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
   refer to, and to the flow the calls that allocate (§4.5). Version 3 adds the shapes of existential
@@ -24,6 +24,8 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   (§4.4); version 8 did that.
   Version 10 recognizes no further kind: in the flow a word of a callee that the flow walks through can give a `BR` its way back into
   the function as a word of the function itself can (§4.4). Version 9 named the words of the function only.
+  Version 11 recognizes no further kind: after a call of a function with a refused word the flow keeps no register that this
+  function does not store, and no slot (§4.3). Version 10 took such a word to write nothing.
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -224,7 +226,11 @@ conditional branch that leaves the function. Its target decides, the first that 
    `x19`–`x28` becomes unknown, too, when one of them writes it and none stores it, as an 8-byte general
    register, with `x29` or the stack pointer as the base; and every slot is forgotten when one of them
    stores with the stack pointer as the base and none writes the stack pointer. An update stores but
-   keeps no register, and a refused word says nothing. What is not named here is kept. `x0` then holds
+   keeps no register. A refused word counts as one that writes each of `x19`–`x28`, and it makes every
+   slot forgotten, also when a word writes the stack pointer. A function of at most 16 words with a
+   refused word is such a target, since 1 wants every word accepted. What is not named here is kept.
+   The order of the words does not count: a register that the function stores is kept, also when a
+   word, refused or not, writes it after it was loaded back. This is a known limit. `x0` then holds
    `result(f, a)`, `f` the target of the call and `a` each `address(v)` of `x0`–`x7` before it; after a
    call without a target it is unknown.
 

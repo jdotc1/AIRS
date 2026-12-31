@@ -1,4 +1,4 @@
-/// Address flow `swift-address-flow-v8`: the values that registers and stack slots hold (contract §4).
+/// Address flow `swift-address-flow-v9`: the values that registers and stack slots hold (contract §4).
 
 /// A known value, or nothing known. `bits` is an address (for `size` the one the four bytes are read at), a
 /// stack offset, a register number, a number, or
@@ -1247,13 +1247,13 @@ struct SDAddressFlow {
         let body = program.body(index)
         try work.add(body.instructions.count)
         var written: UInt32 = 0, saved: UInt32 = 0
-        var storesAtSP = false, writesSP = false
+        var storesAtSP = false, writesSP = false, refused = false
         var short = !body.instructions.isEmpty && body.instructions.count <= 16
         var callCount = 0
         for (position, instruction) in body.instructions.enumerated() {
             let last = position == body.instructions.count - 1
             if instruction.isData { short = false; continue }
-            guard let effect = instruction.effect else { short = false; continue }
+            guard let effect = instruction.effect else { short = false; refused = true; continue }
             written |= effect.writes
             if effect.writesSP { writesSP = true }
             if effect.kind == .store || effect.kind == .update {
@@ -1273,7 +1273,9 @@ struct SDAddressFlow {
             if last, effect.kind != .return, effect.kind != .branch { short = false }
         }
         if body.instructions.last?.isData == true || callCount > 1 { short = false }
-        let result = Callee(lost: written & ~saved & 0x1ff8_0000, losesSlots: storesAtSP && !writesSP,
+        // A refused word can write every register and every slot.
+        if refused { written = .max }
+        let result = Callee(lost: written & ~saved & 0x1ff8_0000, losesSlots: refused || storesAtSP && !writesSP,
                             short: short ? body : nil)
         callees[index] = result
         return result

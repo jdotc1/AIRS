@@ -626,8 +626,8 @@ def rows(model):
 
 
 def document(model):
-    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v10",
-            "flowModel": "swift-address-flow-v8", "metadataModel": "swift-runtime-metadata-v1",
+    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v11",
+            "flowModel": "swift-address-flow-v9", "metadataModel": "swift-runtime-metadata-v1",
             "pointerModel": "swift-metadata-pointer-v2", **rows(model)}
 
 
@@ -858,6 +858,34 @@ def outlined_is_short(model):
 
 
 case("outlined-with-one-call-is-gone-through", "4.3 at most one BL", [put("outlined.b", NOP)], outlined_is_short)
+
+
+# A refused word in a callee: ADDG x19, x0 writes a register and STGP x0, x1, [sp] a slot of the caller.
+ADDG, STGP = 0x91800013, 0x690007E0
+
+
+def callee_refuses(*others):
+    def change(model):
+        for other in others:
+            other(model)
+        model["code"]["refused"] = 1
+    return change
+
+
+def outlined_words(*words):
+    return [put("outlined", word, 4 * index) for index, word in enumerate(words)]
+
+
+case("callee-whose-refused-word-writes-a-register", "4.3 a refused word writes x19 to x28",
+     outlined_words(ADDG, NOP, NOP), callee_refuses())
+case("callee-whose-refused-word-writes-a-slot", "4.3 a refused word makes every slot forgotten",
+     [*outlined_words(STGP, NOP, NOP), put("spill.n", bl("outlined"))],
+     callee_refuses(no_lookup("cellT", "spill.c")))
+case("callee-with-a-frame-and-a-refused-word", "4.3 also when a word writes the stack pointer",
+     [*outlined_words(SUB_SP32, STGP, ADD_SP32), put("spill.n", bl("outlined"))],
+     callee_refuses(no_lookup("cellT", "spill.c")))
+case("callee-that-stores-the-register-and-has-a-refused-word", "4.3 a register that the callee stores is kept",
+     outlined_words(0xA9BF4FF4, ADDG, 0xA8C14FF4), callee_refuses(outlined_is_short))
 
 # §6.1 reasons
 def zero_now(model):
