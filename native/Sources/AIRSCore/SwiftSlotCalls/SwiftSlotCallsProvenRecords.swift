@@ -75,7 +75,7 @@ extension SCBuilding {
                 let value = Int32(bitPattern: word)
                 var target: UInt64? = entry &+ UInt64(bitPattern: Int64(value & ~3))
                 if value & 3 != 0 { target = target.flatMap { held[$0] } }
-                if value != 0, let target { 
+                if value != 0, let target {
                     add(target, image.recordEnd(kind, target) &- target, SCExtentRecord(kind: kind, address: target))
                 }
             }
