@@ -11,6 +11,7 @@ import re
 import struct
 
 import swift_static_data_reference as D
+import swift_view_trees_literals as L
 
 # §8.2 The initializers that are read: symbol → (kind, register of the function, of its context).
 # The table is written by scripts/gen-swift-view-trees-initializers.py.
@@ -24,7 +25,16 @@ def initializers() -> dict:
 OTHER_BUTTON = re.compile(r'\$s7SwiftUI6ButtonV.*fC')
 ALLOCATION = 'swift_allocObject'
 CAPTURE_LIMIT = 64
+# §8.5 The calls whose `String` arguments are read: symbol → the first register of each. A register
+# outside this list can still hold what an earlier statement left there.
+STRINGS = {
+    '$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC': (0,),
+    '$s7SwiftUI5ImageV10systemNameACSS_tcfC': (0,),
+    '$s7SwiftUI5LabelVA2A4TextVRszAA5ImageVRs_rlE_06systemE0ACyAeGGAA18LocalizedStringKeyV_SStcfC': (4,),
+}
 BOX_KIND = 0x400
+CLEAR_FLAG = 0x12000002  # `and w2, wN, #1`, without its source register
+KEY = '$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC'
 
 
 def calls_of(data: bytes):
@@ -91,6 +101,44 @@ class Code:
                 found.add(pages[rn] + (word >> 10 & 0xFFF))
             pages.pop(rd, None)
         return found & self.known
+
+    def key_before(self, place: int) -> int | None:
+        """§8.6: the call of `LocalizedStringKey(stringLiteral:)` whose four result words are in `x0`
+        to `x3` at `place`: the last such call on a straight line that nothing branches into, its
+        words followed through moves between registers and through other calls."""
+        flow, start = self.flow, self.containing(place)
+        ops = [(at, flow.ops[(at - flow.base) // 4]) for at, _ in self.words(start)]
+        targets = {op[3] for _, op in ops if op[0] in (D.B, D.COND)}
+        index = (place - start) // 4
+        for first in range(index - 1, -1, -1):
+            at, op = ops[first]
+            if at + 4 in targets or op[0] in D.BRANCHES and op[0] not in (D.BL, D.BLR):
+                return None
+            if op[0] == D.BL and symbol_name(flow.symbol_of(op[3])) == KEY:
+                break
+        else:
+            return None
+        held = {0: 0, 1: 1, 2: 2, 3: 3}  # register: which word of the key it holds
+        for at, op in ops[first + 1:index]:
+            word = flow.words[(at - flow.base) // 4]
+            rd, rm = word & 31, word >> 16 & 31
+            if word & 0xFFE0FFE0 == 0xAA0003E0:  # MOV between registers
+                value = held.get(rm)
+            elif word & 0xFFFFFC1F == CLEAR_FLAG:  # `and w2, wN, #1`: the key's flag, as it is
+                value = held.get(word >> 5 & 31)
+                value = value if value == 2 else None
+            else:
+                value = None
+                if op[0] in (D.BL, D.BLR):  # a call keeps x19 to x28 only
+                    held = {r: v for r, v in held.items() if 19 <= r <= 28}
+                    continue
+                for register in op[2]:
+                    held.pop(register, None)
+                continue
+            held.pop(rd, None)
+            if value is not None:
+                held[rd] = value
+        return ops[first][0] if all(held.get(r) == r for r in range(4)) else None
 
     def forwards(self, function: int) -> int | None:
         """§8.3: where a function goes that only loads from its context and branches on."""
@@ -183,8 +231,8 @@ def rows_from_code(data: bytes, walk, types) -> None:
             if OTHER_BUTTON.fullmatch(name):
                 found.append((place, name, 'action', None))
             continue
-        kind, function, context = entry
-        value = code.value(regs.get(function), regs.get(context), types)
+        kind = entry['kind']
+        value = code.value(regs.get(entry['function']), regs.get(entry['context']), types)
         found.append((place, name, kind, value))
         if kind == 'action':  # an action is not searched for what a body shows
             for key in ('function', 'address'):
@@ -192,6 +240,8 @@ def rows_from_code(data: bytes, walk, types) -> None:
                     taken.add(int(value[key], 16))
     roots = [row for row in walk.rows if row['kind'] in ('app', 'body') and 'address' in row]
     addresses = {int(row['address'], 16) for row in roots}
+    reader = L.Literals.from_image(data)
+    tied: set = set()  # (call, register) of the strings that stand under a row of their initializer
     reached = {}
     for root in roots:
         start = int(root['address'], 16)
@@ -217,3 +267,43 @@ def rows_from_code(data: bytes, walk, types) -> None:
             walk.unknown(row, 'node' if kind == 'action' else 'scene', 'notProven')
             if value is None:
                 walk.unknown(row, 'closure', 'unlistedInitializer')
+            # §8.6: what the same call is also given.
+            entry, arguments = table.get(name, {}), []
+            if entry.get('title'):
+                arguments.append(('title', code.key_before(place), 0, KEY))
+            if 'id' in entry:
+                arguments.append(('id', place, entry['id'], name))
+            for role, call, register, callee in arguments:
+                if call is None:
+                    continue
+                text = reader.text(call, register)
+                if text['state'] == 'text':
+                    tied.add((call, register))
+                    walk.add('literal', row, role, value=text['text'], address='0x%x' % call,
+                             evidence=['call:0x%x' % place, 'symbol:' + callee, 'register:x%d' % register,
+                                       'form:' + text['form'], *['word:' + w for w in text['evidence']]])
+    literals(walk, reader, roots, reached, tied)
+
+
+def literals(walk, reader, roots: list, reached: dict, tied: set) -> None:
+    """§8.5: the `String`s that reached code passes to the calls of STRINGS."""
+    for root in roots:
+        for function in sorted(reached[root['id']]):
+            shared = sum(function in other for other in reached.values()) > 1
+            for call in reader.calls(function):
+                target = reader.flow.ops[(call - reader.base) // 4][3]
+                if target is None:
+                    continue
+                name = symbol_name(reader.flow.symbol_of(target))
+                for register in STRINGS.get(name, ()):
+                    found = reader.text(call, register)
+                    if found['state'] != 'text' or (call, register) in tied:
+                        continue
+                    evidence = ['call:0x%x' % call, 'symbol:' + name,
+                                'function:0x%x' % function, 'register:x%d' % register,
+                                'form:' + found['form'], *['word:' + word for word in found['evidence']]]
+                    if shared:
+                        evidence.append('sharedFunction')
+                    row = walk.add('literal', root['id'], 'literal', value=found['text'],
+                                   address='0x%x' % call, evidence=evidence)
+                    walk.unknown(row, 'node', 'notProven')

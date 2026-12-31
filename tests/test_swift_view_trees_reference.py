@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -15,7 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import swift_view_trees_reference as V  # noqa: E402
 
 FIXTURES = ROOT / "fixtures" / "swift-view-trees"
-NAMES = [f"{stem}-{level}" for stem in ("views", "shelf") for level in ("onone", "o", "osize", "arm64e")]
+NAMES = [f"{stem}-{level}" for stem in ("views", "shelf", "words", "forms") for level in ("onone", "o", "osize", "arm64e")]
 # The type that stands in a `Body` for a modifier of the sources.
 MODIFIERS = {"_PaddingLayout": {"padding"}, "_BackgroundStyleModifier": {"background"},
              "_BackgroundModifier": {"background"}, "_FrameLayout": {"frame"}, "_OpacityEffect": {"opacity"},
@@ -26,6 +27,21 @@ IMPLIED = {("Button", "label"), ("Toggle", "label"), ("Label", "label"), ("Label
 
 def base(text: str) -> str:
     return text.partition("<")[0].rpartition(".")[2]
+
+
+def method(text: str) -> str | None:
+    """The method whose opaque result a type is, from the length-prefixed name in its symbol."""
+    found = re.match(r"<<opaque return type of \$s7SwiftUI4ViewPAAE(\d+)", text)
+    if not found:
+        return None
+    return text[found.end():found.end() + int(found.group(1))]
+
+
+def makes(row: dict, modifier: dict) -> bool:
+    """Whether a `modifier` row is what a modifier of the sources puts into the type."""
+    name = base(row["type"])
+    return (modifier["name"] in MODIFIERS.get(name, set()) or name in modifier.get("types", [])
+            or method(row["type"]) == modifier["name"])
 
 
 def branches(node: dict) -> list[list[dict]]:
@@ -49,6 +65,7 @@ class Compared:
         self.wrong: list[str] = []
         self.missing: list[str] = []
         self.implied = 0
+        self.parameters: list[str] = []
 
     def under(self, row: dict, *roles: str) -> list[dict]:
         return [child for child in self.children.get(row["id"], []) if child["role"] in roles
@@ -87,24 +104,34 @@ class Compared:
                     self.sequence([case], expected, f"{where}/case{i}")
             return
         name = node["name"]
+        types = {name, node.get("type")}
+        if node.get("type") in self.parameters:  # a generic parameter of the view, by its place
+            types.add(chr(65 + self.parameters.index(node["type"])))
         matches = (row["kind"] == "foreach" if name == "ForEach" else
-                   row["kind"] == "view" and (kind == "call" or base(row["type"]) == name))
+                   row["kind"] == "view" and (kind == "call" or base(row["type"]) in types))
         if not matches:
             self.wrong.append(f"{where}: {row['kind']} {row['type']} stands for {name}")
             return
         stated = self.under(row, "modifier")
-        written = [m["name"] for m in node.get("modifiers", [])]
+        written = node.get("modifiers", [])
+        at = 0
         for modifier in stated:
-            allowed = MODIFIERS.get(base(modifier["type"]), set())
-            found = next((m for m in written if m in allowed), None)
+            found = next((i for i in range(at, len(written)) if makes(modifier, written[i])), None)
             if found is None:
                 self.wrong.append(f"{where}: modifier {modifier['type']} is not written")
             else:
-                written = written[written.index(found) + 1:]
-        self.missing.extend(f"{where}: modifier {m['name']}" for m in node.get("modifiers", [])
-                            if not any(m["name"] in MODIFIERS.get(base(r["type"]), set()) for r in stated))
-        inner = self.under(row, "content", "label", "icon", "generic")
+                # `.modifier(a.concat(b))` is one modifier of the sources and two rows.
+                at = found if len(written[found].get("types", [])) > 1 else found + 1
+        self.missing.extend(f"{where}: modifier {m['name']}" for m in written
+                            if not any(makes(r, m) for r in stated))
+        given = self.under(row, "generic")
         children = node.get("children", [])
+        if given and node.get("generics") == ["TupleContent"]:
+            self.sequence(given, children, where)  # the tuple's elements are what the closure builds
+            children = []
+        elif given and [base(child["type"]) for child in given] != node.get("generics"):
+            self.wrong.append(f"{where}: generic arguments {[child['type'] for child in given]}")
+        inner = self.under(row, "content", "label", "icon")
         if not children and all((name, child["role"]) in IMPLIED for child in inner):
             self.implied += len(inner)
         elif kind != "call":
@@ -121,17 +148,68 @@ def buttons(node) -> list[dict]:
     return []
 
 
+def strings(node) -> set[str]:
+    """Every literal that a part of the truth writes or passes."""
+    if isinstance(node, dict):
+        found = set(node.get("literals", [])) | {text for _, _, text in node.get("passes", [])}
+        for value in node.values():
+            found |= strings(value)
+        return found
+    if isinstance(node, list):
+        return set().union(*(strings(value) for value in node)) if node else set()
+    return set()
+
+
+def compare_literals(name: str) -> dict:
+    """§8.5: a row's `value` must stand in the sources of its own root, or in a helper's call."""
+    document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
+    truth = json.loads((FIXTURES / "truth" / f"{name}.json").read_text())
+    helpers = {text for _, _, text in truth["unplaced"]}
+    of = {v["type"]: strings(v["content"]) for v in truth["views"]}
+    of[truth["app"]["type"]] = strings(truth["app"])
+    result = {"wrong": [], "right": 0, "tied": 0}
+    built = truth["app"]["scenes"] + truth["app"].get("dropped", [])
+    for row in document["rows"]:
+        if row["kind"] == "literal" and row["role"] != "literal":
+            # A title or an id stands under the row of its own initializer call: the same one in the truth.
+            parent = document["rows"][row["parent"]]
+            function = parent.get("function")
+            if parent["kind"] == "closure":
+                given = [s.get(row["role"]) for s in built if function in (s.get("closure"), s.get("forwarder"))]
+            else:
+                given = [text for b in buttons(truth) if function in (b["action"].get("address"),
+                         b["action"].get("forwarder")) for text in b["literals"][:1]]
+            if function is None:  # no function to find the call by: the text must be some call's
+                given = [row["value"]] if row["value"] in strings(truth) else []
+            if given == [row["value"]]:
+                result["tied"] += 1
+            else:
+                result["wrong"].append((parent["kind"], row["role"], row["value"], given))
+        elif row["kind"] == "literal":
+            root = document["rows"][row["parent"]]["type"]
+            if row["value"] in of.get(root, set()) | helpers:
+                result["right"] += 1
+            else:
+                result["wrong"].append((root, row["value"], row["evidence"][1]))
+    return result
+
+
 def compare_code(name: str) -> dict:
     """§8: the action and closure rows against the truth; wrong rows, and found of all."""
     document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
     truth = json.loads((FIXTURES / "truth" / f"{name}.json").read_text())
     actions = [b["action"] for b in buttons(truth)]
-    scenes = [s["closure"] for s in truth["app"]["scenes"] if s.get("closure")]
+    built = truth["app"]["scenes"] + truth["app"].get("dropped", [])
+    scenes = [s["closure"] for s in built if s.get("closure")]
+    forwarders = [s["forwarder"] for s in built if s.get("forwarder")]
     result = {"wrong": [], "actions": len(actions), "found": 0, "address": 0, "forwarder": 0,
-              "captures": 0, "scenes": len(truth["app"]["scenes"]), "closures": 0}
+              "captures": 0, "scenes": len(built), "closures": 0}
     for row in document["rows"]:
         if row["kind"] == "closure" and "function" in row:
-            if row["function"] in scenes and row.get("address", row["function"]) == row["function"]:
+            # A stored closure is given as its forwarder, which is never its `address`.
+            if row["function"] in forwarders and "address" not in row:
+                result["closures"] += 1
+            elif row["function"] in scenes and row.get("address", row["function"]) == row["function"]:
                 result["closures"] += 1
             else:
                 result["wrong"].append(f"closure {row['function']}")
@@ -184,6 +262,7 @@ def compare(name: str) -> Compared:
             compared.wrong.append(f"body {row['type']}")
             continue
         seen.add(row["type"])
+        compared.parameters = view.get("parameters", [])
         if row.get("address") not in (None, view["witness"]):
             compared.wrong.append(f"{row['type']} witness {row['address']}")
         compared.sequence(compared.under(row, "body"), view["content"], row["type"])
@@ -200,13 +279,19 @@ class ViewTreeReaderTests(unittest.TestCase):
         for name in NAMES:
             self.assertEqual(compare_code(name)["wrong"], [], name)
 
+    def test_no_literal_row_is_wrong(self):
+        for name in NAMES:
+            self.assertEqual(compare_literals(name)["wrong"], [], name)
+
     def test_every_node_has_its_unknown_edges(self):
         for name in NAMES:
             document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
             edges = {(r["parent"], r["role"]) for r in document["rows"] if r["kind"] == "unknown"}
             need = {"view": ("arguments", "modifiers"), "scene": ("arguments", "modifiers", "closure"),
-                    "modifier": ("arguments",), "choice": ("condition",), "action": ("node",), "closure": ("scene",), "foreach": ("count",)}
+                    "modifier": ("arguments",), "choice": ("condition",), "action": ("node",), "closure": ("scene",), "literal": ("node",), "foreach": ("count",)}
             for row in document["rows"]:
+                if row["kind"] == "literal" and row["role"] != "literal":
+                    continue  # tied to its initializer call
                 for role in need.get(row["kind"], ()):
                     self.assertIn((row["id"], role), edges, (name, row))
             self.assertEqual(document["declined"], [], name)

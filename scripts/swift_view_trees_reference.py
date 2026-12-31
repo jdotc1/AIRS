@@ -312,10 +312,10 @@ def read_image(data: bytes) -> dict:
     mark, orders = len(walk.rows), dict(walk.orders)
     try:
         C.rows_from_code(data, walk, reader)
-    except (TooLarge, C.D.Refusal) as error:
+    except (TooLarge, C.D.Refusal, C.D.Declined) as error:
         del walk.rows[mark:]
         walk.orders = orders
-        declined.append({'reason': 'code:' + (error.reason if isinstance(error, TooLarge) else error.code)})
+        declined.append({'reason': 'code:' + getattr(error, 'reason', getattr(error, 'code', ''))})
     counts: dict[str, int] = {}
     for row in walk.rows:
         key = 'unknown:' + row['role'] if row['kind'] == 'unknown' else row['kind']

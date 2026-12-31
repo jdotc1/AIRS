@@ -51,8 +51,9 @@ A row is identified by its root's `descriptor` and the path of roles and orders 
 - Roles: `body` (under a root), `content`, `label`, `icon`, `case`, `modifier`, `generic`
   (the type is given to an own view's generic parameter; whether its `body` shows it is not stated).
 
-`action` and `closure` rows come from code and are §8's. Reserved, without new keys: rows of kind
-`literal` (`value`, `address`, `evidence`) under a root.
+`action`, `closure` and `literal` rows come from code and are §8's. A `literal` row has `value`,
+`address` (of the call) and `evidence`. Its `role` is `literal` under a root, or `title` or `id` under
+the `action` or `closure` row of the call that is given both.
 
 ## 3. Bodies
 
@@ -113,6 +114,7 @@ They are written by this rule, not when something is noticed.
 | every `scene` | `closure` | `notProven` |
 | every `action` | `node` | `notProven` |
 | every `closure` | `scene` | `notProven` |
+| every `literal` of role `literal` | `node` | `notProven` |
 | an `action` or `closure` of an initializer that is not listed | `closure` | `unlistedInitializer` |
 | every `modifier` | `arguments` | `notInType` |
 | every `choice` | `condition` | `notInType` |
@@ -189,11 +191,49 @@ A signed function pointer (`arm64e`) is no address to the flow: the row then has
   every value is `"unknown"`. `box` is the metadata's address.
 - `"unknown"`: anything else.
 
+### 8.5 Literal strings
+
+A `literal` row says that code reached from a root passes this `String` to this call. It does not say
+which node shows it, that it is shown (a `LocalizedStringKey` is a key), or that the call runs. The
+strings are those that the literal reader (`swift_view_trees_literals.py`) proves constant at the
+call, in the registers that this list gives for the imported symbol; no other call and no other
+register is read.
+
+| Call | First register |
+| --- | --- |
+| `LocalizedStringKey(stringLiteral:)`, `Image(systemName:)` | `x0` |
+| `Label(_: LocalizedStringKey, systemImage:)`: the symbol name | `x4` |
+| `WindowGroup(id:title:lazyContent:)`: the id | `x0` |
+| `WindowGroup(_:id:content:)`, `Window(_:id:content:)`: the id | `x4` |
+
+The `evidence` is `call:`, `symbol:`, `function:`, `register:`, `form:` (how the string is built) and
+`word:` entries, the addresses that make it; `sharedFunction` as in §8.1.
+
+### 8.6 What one initializer call is given
+
+A title or an id and an action or a content closure that are arguments of the same initializer call
+belong together: the `literal` row stands under that `action` or `closure` row, and not under the
+root. The table of §8.2 says where each initializer takes them.
+
+- `id`: a `String` in the registers that the table names.
+- `title`: for an initializer marked `title`, whose first parameter is a `LocalizedStringKey`, the
+  string of the `LocalizedStringKey(stringLiteral:)` call whose four result words are in `x0` to `x3`
+  at the initializer's call. That is the last such call on a straight line that no branch enters;
+  the words are followed through moves between registers, through `and w2, wN, #1` on the flag, and
+  through other calls in the registers `x19` to `x28`. A key that goes through the stack is not
+  followed, and its string then stands under the root.
+
+A `title` says what the initializer was given as key or text, not what is shown.
+
+A captured value of §8.4 keeps the key `value` of its entry for a later module.
+
 ## 9. Checks
 
 `tests/test_swift_view_trees_reference.py` reads the images of `fixtures/swift-view-trees` and holds
 every row against the truth that the compiler gives for the same sources. A row that the truth does
 not have is wrong. What the truth has and no row states is counted apart; with these sources it is one
 `font` modifier in each image, which keeps the type of its `Text`. Of the action and closure rows,
-`function` must be the closure or the forwarder of the truth, and `address` and `forwarder` each its own. Real applications, library
+`function` must be the closure or the forwarder of the truth, and `address` and `forwarder` each its own.
+A literal row's `value` must be one that the sources of its root write, or that a helper is given; a
+title or an id must be the one of its own button or scene. Real applications, library
 evolution, more than two scenes and two scenes of one type are not covered.
