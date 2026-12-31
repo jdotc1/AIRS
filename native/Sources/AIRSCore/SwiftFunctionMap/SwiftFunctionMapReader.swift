@@ -18,6 +18,16 @@ public struct SwiftFunctionMapReader: Sendable {
         var mapping = SMMapping(resolver: reading.resolver, metadata: metadata)
         return (metadata, try mapping.document())
     }
+
+    /// Both documents and the resolver that read them, for a reader that goes on from there.
+    func readResolving(_ image: [UInt8]) throws
+        -> (metadata: SwiftMetadataDocument, functions: SwiftFunctionMap, resolver: SMResolver) {
+        var reading = SMReading(try SMImage(image))
+        let metadata = try reading.document()
+        var mapping = SMMapping(resolver: reading.resolver, metadata: metadata)
+        let functions = try mapping.document()
+        return (metadata, functions, mapping.resolver)
+    }
 }
 
 /// Where the method table of a class stands, once it has been read.

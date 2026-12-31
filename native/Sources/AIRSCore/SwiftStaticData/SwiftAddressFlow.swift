@@ -70,11 +70,13 @@ struct SDBody {
     let start: UInt64
     let instructions: [Instruction]
 
-    init(start: UInt64, count: Int, word: (Int) -> UInt32, isData: (Int) -> Bool) {
+    /// `extended` adds the authenticated branches and returns of the slot calls contract (§2).
+    init(start: UInt64, count: Int, word: (Int) -> UInt32, isData: (Int) -> Bool, extended: Bool = false) {
         self.start = start
         instructions = (0..<count).map { index in
             let value = word(index), data = isData(index)
-            let effect = data ? nil : Self.pointerSigning(value) ?? ARM64Effect.decode(value, at: start &+ UInt64(index) &* 4)
+            let effect = data ? nil : (extended ? Self.authenticated(value) : nil) ?? Self.pointerSigning(value)
+                ?? ARM64Effect.decode(value, at: start &+ UInt64(index) &* 4)
             return Instruction(word: value, effect: effect, isData: data)
         }
     }
@@ -83,6 +85,22 @@ struct SDBody {
     private static func pointerSigning(_ word: UInt32) -> ARM64Effect? {
         guard word >> 16 == 0xdac1, word >> 10 & 63 <= 17 else { return nil }
         return ARM64Effect(kind: .compute, writes: (1 << (word & 31)) & 0x7fff_ffff)
+    }
+
+    /// BLRAA to BRABZ, RETAA and RETAB.
+    private static func authenticated(_ word: UInt32) -> ARM64Effect? {
+        if word == 0xd65f_0bff || word == 0xd65f_0fff { return ARM64Effect(kind: .return) }
+        let register = UInt8(word >> 5 & 31)
+        switch word & 0xffff_fc00 {
+        case 0xd73f_0800, 0xd73f_0c00: return ARM64Effect(kind: .callRegister, writes: 1 << 30, rn: register)
+        case 0xd71f_0800, 0xd71f_0c00: return ARM64Effect(kind: .branchRegister, rn: register)
+        default: break
+        }
+        switch word & 0xffff_fc1f {
+        case 0xd63f_081f, 0xd63f_0c1f: return ARM64Effect(kind: .callRegister, writes: 1 << 30, rn: register)
+        case 0xd61f_081f, 0xd61f_0c1f: return ARM64Effect(kind: .branchRegister, rn: register)
+        default: return nil
+        }
     }
 
     func address(_ index: Int) -> UInt64 { start &+ UInt64(index) &* 4 }

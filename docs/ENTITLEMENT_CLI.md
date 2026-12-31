@@ -53,6 +53,38 @@ code was not read or the capture walk stopped early; unknown records do not coun
 airs-entitlements swift-static-data --input Example.app --arch arm64e --lines --output example-swift-static-data.jsonl
 ```
 
+## Swift dispatch slots
+
+`swift-dispatch-slots` reads the tables of one ARM64 slice through which Swift code calls:
+class metadata, witness tables and value witness tables. It prints one canonical
+`airs.swift-dispatch-slots` JSON document
+([reader contract](swift/SWIFT_DISPATCH_SLOTS_CONTRACT.md)), or with `--lines` the same content
+as one JSON object on each line. Otherwise it takes the arguments of `swift-metadata`, reads
+the input the same way and refuses the same destinations. A proven slot says what the file
+holds at one offset of one table, not that a call uses it; a table or word that is not certain
+is `unknown`, with a reason. Exit status 0 means that the document was written; unknown rows do
+not count.
+
+```sh
+airs-entitlements swift-dispatch-slots --input Example.app --arch arm64e --lines --output example-swift-dispatch-slots.jsonl
+```
+
+## Swift calls through slots
+
+`swift-slot-calls` lists the branches of one ARM64 slice that call through a register, and says
+which table and slot the target comes from and which functions can stand there. It prints one
+canonical `airs.swift-slot-calls` JSON document
+([reader contract](swift/SWIFT_SLOT_CALLS_CONTRACT.md)), or with `--lines` the same content as
+one JSON object on each line. Otherwise it takes the arguments of `swift-metadata`, reads the
+input the same way and refuses the same destinations. A call is `proven` only with evidence for
+the table; most calls of a stripped image are `unknown`, with a reason. A set of targets is
+complete only when the row says `closed`. Exit status 0 means that the document was written;
+unknown rows do not count.
+
+```sh
+airs-entitlements swift-slot-calls --input Example.app --arch arm64e --lines --output example-swift-slot-calls.jsonl
+```
+
 ## Swift comparison
 
 `swift-compare` compares what two builds record about their Swift types, protocols,

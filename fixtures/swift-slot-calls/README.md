@@ -1,0 +1,145 @@
+# Slot call fixtures
+
+Owned Swift images and compiler truth for a reader of the calls that go through
+a Swift dispatch slot. The images are never loaded or run.
+
+    python3 -B build.py --output ../../native/.build --install
+    python3 -B truth.py --build ../../native/.build
+
+The images are built in `BUILD/comparison-fixtures/slot-calls`.
+
+| Source | What it holds |
+| --- | --- |
+| `Classes.swift` | class methods in a chain of three, an internal chain, generic classes, property getter, setter and modify, initializers and factories, async and throwing methods, exact and unknown receivers |
+| `Receivers.swift` | methods of a class that call each other, in a hierarchy that no other image can name and in an open one, a class method, and a switch that allocates one of six subclasses before one call |
+| `Protocols.swift` | calls through existential, opaque and generic arguments, class-bound and inherited protocols, associated types, a conditional conformance, async and throwing requirements, an internal protocol |
+| `Values.swift` | value witness calls of unspecialized generic code: copy, destroy, assign, take, enum tags |
+| `Functions.swift` | closures, function values and C function pointers, which go through no slot |
+
+Every image is a dynamic library whose entry points are public and
+`@inline(never)`, so the optimizer cannot know the arguments. All images are
+compiled with `-g` and then stripped: at `-Onone` and `-Osize` `-g` changes the
+code, so the published code bytes are those of the twin that the truth describes.
+
+## Truth documents
+
+`truth/NAME.json` holds `image`, `records`, `gaps`, `jumpTables` (addresses of
+the branches of jump tables) and `irCallsWithoutBranch` (IR functions with
+indirect calls and no indirect branch), one record per line with sorted keys.
+Every indirect branch of `__TEXT,__text` is in `records`, `gaps` or
+`jumpTables`.
+
+A record has `address`, `branch` (the mnemonic), `function`, `start`,
+`demangled`, `line` (file, line, column), `throughSlot`, `table` and `chain`.
+
+- With `throughSlot`: `table` is `classMetadata`, `protocolWitness` or
+  `valueWitness`; also `declaration`, `baseType`, `slotOffset` (bytes from the
+  address point), `async`, `throws`, `exactType`, `closed`, `targets`
+  (`[address, symbol]`), `self` and `error` (the call passes the self or error
+  register). A call in a dispatch thunk of a library has `dispatchThunk`.
+- Without: `kind` is `functionValue`, `cFunctionPointer`, `coroutineResume`,
+  `asyncReturn`, `asyncDirect` (the async record of a named function) or
+  `stackProbe`.
+- `chain` lists the loads of the callee as the IR has them, outermost first:
+  `["load", offset]` and `["asyncRecord"]`. The addresses of the loads are not
+  given.
+- `tiedBy` says how the branch was matched to its IR call: `call`, where the
+  same IR with one line number for each indirect call gave the same code, or
+  `line`, by function and source line, or `code`: a stack probe, which the backend
+  adds and the instructions show.
+
+`targets` are the implementations in this image that the slot can reach: for a
+class the entries of the static class and its subclasses in the SIL vtables, for
+a protocol the witness tables of the protocol, limited to types that conform to
+the static constraint. An async entry is named by its function, not its record.
+`closed` is true when nothing outside the module can add a target: an exact
+type, a class with no `open` class at or below it, or a protocol that is not
+public. A value witness call is never closed; its `targets` are the entries at
+that offset in the value witness tables of the image, which may be none.
+`exactType` is set for an object that the function allocated, and for an
+existential that the function filled.
+
+## How a branch is tied to a declaration
+
+The line table of the twin gives the function and line of the branch. The IR
+gives the loads that make the callee and the SIL apply at that place gives the
+declaration. A value witness call is known from the IR alone. Slot offsets come
+from the IR and the targets of class and protocol slots are looked up at that
+offset in the tables that
+`../swift-dispatch-slots/truth.py` reads from the IR and the linker map. What
+cannot be tied is in `gaps` with a reason and no answer: a reader is not scored
+on it. These are mostly tail calls that the machine outliner moved, merged
+functions, and calls in functions whose code the second backend run did not
+reproduce.
+
+## Counts
+
+Rows through a slot by table, how many of them are closed, exact and async, the
+rows through no slot, the gaps and the jump table branches.
+
+| Image | Setting | Class | Witness | Value witness | Closed | Exact | Async | No slot | Gaps | Jump tables |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `classes-onone` | `-Onone` | 26 | 0 | 7 | 6 | 2 | 2 | 9 | 0 | 0 |
+| `protocols-onone` | `-Onone` | 0 | 21 | 12 | 2 | 1 | 2 | 17 | 2 | 0 |
+| `receivers-onone` | `-Onone` | 12 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
+| `values-onone` | `-Onone` | 0 | 0 | 70 | 0 | 0 | 0 | 7 | 2 | 0 |
+| `functions-onone` | `-Onone` | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
+| `classes-o` | `-O` | 15 | 0 | 7 | 1 | 0 | 2 | 6 | 1 | 0 |
+| `protocols-o` | `-O` | 0 | 17 | 14 | 1 | 0 | 2 | 12 | 1 | 0 |
+| `receivers-o` | `-O` | 8 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 |
+| `values-o` | `-O` | 0 | 0 | 49 | 0 | 0 | 0 | 1 | 0 | 0 |
+| `functions-o` | `-O` | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
+| `classes-osize` | `-Osize` | 9 | 0 | 2 | 0 | 0 | 0 | 6 | 5 | 0 |
+| `protocols-osize` | `-Osize` | 0 | 12 | 13 | 0 | 0 | 0 | 5 | 5 | 3 |
+| `receivers-osize` | `-Osize` | 8 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 1 |
+| `values-osize` | `-Osize` | 0 | 0 | 11 | 0 | 0 | 0 | 1 | 5 | 12 |
+| `functions-osize` | `-Osize` | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 |
+| `classes-arm64e` | `-O, arm64e` | 14 | 0 | 7 | 0 | 0 | 2 | 6 | 2 | 0 |
+| `protocols-arm64e` | `-O, arm64e` | 0 | 18 | 14 | 1 | 0 | 2 | 10 | 3 | 0 |
+| `receivers-arm64e` | `-O, arm64e` | 8 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 |
+| `classes-library` | `-O, library evolution` | 37 | 0 | 8 | 1 | 0 | 4 | 9 | 1 | 0 |
+| `protocols-library` | `-O, library evolution` | 1 | 27 | 14 | 2 | 0 | 4 | 14 | 1 | 0 |
+| all | | 138 | 95 | 228 | 45 | 3 | 20 | 127 | 28 | 16 |
+
+## Scores
+
+The reference reader's documents are in `expected/`, and `lines/` holds three of
+them as JSON lines (`python3 expected.py`). `python3
+tests/swift_slot_calls_truth.py` scores them against `truth/`, branch by branch.
+A wrong answer fails the tests, and so does a set that is called closed and is
+not. *Untied* are proven rows at a branch that the truth has in `gaps`.
+
+Most dispatches are unknown, because a stripped image does not state the types of
+arguments: a call through a class argument, an existential or a generic argument
+has a load chain in the document but no table kind. What is proven are calls of a
+class on itself, calls that arm64e signs, and tables that the code names.
+
+| Setting | Table | Right | Wrong | Unknown | Not found | Closed right | Closed wrong | Untied |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| onone | class | 12 | 0 | 26 | 0 | 6 | 0 | 0 |
+| onone | protocolWitness | 2 | 0 | 19 | 0 | 1 | 0 | 0 |
+| onone | valueWitness | 0 | 0 | 89 | 0 | 0 | 0 | 0 |
+| o | class | 4 | 0 | 19 | 0 | 3 | 0 | 0 |
+| o | protocolWitness | 1 | 0 | 16 | 0 | 0 | 0 | 0 |
+| o | valueWitness | 1 | 0 | 69 | 0 | 0 | 0 | 0 |
+| osize | class | 4 | 0 | 13 | 0 | 3 | 0 | 0 |
+| osize | protocolWitness | 1 | 0 | 11 | 0 | 0 | 0 | 0 |
+| osize | valueWitness | 1 | 0 | 25 | 0 | 0 | 0 | 0 |
+| arm64e | class | 15 | 0 | 7 | 0 | 3 | 0 | 1 |
+| arm64e | protocolWitness | 1 | 0 | 17 | 0 | 0 | 0 | 0 |
+| arm64e | valueWitness | 16 | 0 | 5 | 0 | 0 | 0 | 0 |
+| library | class | 0 | 0 | 38 | 0 | 0 | 0 | 0 |
+| library | protocolWitness | 1 | 0 | 26 | 0 | 0 | 0 | 0 |
+| library | valueWitness | 1 | 0 | 21 | 0 | 0 | 0 | 0 |
+
+## Hand-made cases
+
+    python3 -B cases.py
+    python3 -B cases.py --digests
+
+`cases.py` writes two synthetic images, `synthetic-calls` and
+`synthetic-calls-arm64e`, and `cases.json`. Each of the 166 cases changes bytes
+of one of them and states the rows that follow from the contract; the reader is
+not asked. `digests.json` holds the SHA-256 of the reference reader's document
+for each image and case, and for 528 copies of the images with a few bytes
+changed. A second reader must give the same.

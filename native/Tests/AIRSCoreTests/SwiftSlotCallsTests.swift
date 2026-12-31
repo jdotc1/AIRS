@@ -1,0 +1,101 @@
+import Foundation
+import XCTest
+@testable import AIRSCore
+
+/// The native slot call reader against the documents and tables of `fixtures/swift-slot-calls`, and the
+/// accounting of §9.6 on each of its images.
+final class SwiftSlotCallsTests: XCTestCase {
+    private struct Digests: Decodable {
+        let images: [String: String]
+        let cases: [String: String]
+        let changed: [SwiftTables.ChangedCopy]
+    }
+
+    private static let folder = SwiftMetadataFixtures.folder.deletingLastPathComponent()
+        .appendingPathComponent("swift-slot-calls")
+
+    private static func exists(_ path: String) -> Bool {
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent(path).path)
+    }
+
+    private static func image(_ name: String) throws -> [UInt8] {
+        if name.hasPrefix("metadata/") {
+            return try SwiftMetadataFixtures.image(String(name.dropFirst("metadata/".count)))
+        }
+        return Array(try Data(contentsOf: folder.appendingPathComponent("images/\(name).macho")))
+    }
+
+    @Sendable private static func document(_ bytes: [UInt8]) throws -> Data {
+        try SwiftSlotCallsReader().read(bytes).canonicalData()
+    }
+
+    private static func files(_ path: String, _ suffix: String) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent(path).path)
+            .filter { $0.hasSuffix(suffix) }.map { String($0.dropLast(suffix.count)) }.sorted()
+    }
+
+    func testImagesGiveTheCommittedDocuments() throws {
+        try XCTSkipUnless(Self.exists("expected"), "There are no expected documents.")
+        let names = try Self.files("expected", ".json")
+        XCTAssertFalse(names.isEmpty)
+        for name in names {
+            let expected = try Data(contentsOf: Self.folder.appendingPathComponent("expected/\(name).json"))
+            XCTAssertTrue(try Self.document(Self.image(name)) == expected, name)
+        }
+        guard Self.exists("lines") else { return }
+        for name in try Self.files("lines", ".jsonl") {
+            let lines = try Data(contentsOf: Self.folder.appendingPathComponent("lines/\(name).jsonl"))
+            XCTAssertTrue(try SwiftSlotCallsReader().read(Self.image(name)).lines() == lines, name)
+        }
+    }
+
+    func testEveryImageAccounts() throws {
+        let names = try Self.files("images", ".macho")
+        XCTAssertFalse(names.isEmpty)
+        for name in names {
+            let bytes = try Self.image(name)
+            let document = try SwiftSlotCallsReader().read(bytes)
+            XCTAssertEqual(document.counts.sites, document.calls.count, name)
+            XCTAssertEqual(document.calls.count, document.counts.state.values.reduce(0, +), name)
+            XCTAssertEqual(document.calls.filter { $0.reason != nil }.count,
+                           document.counts.reason.values.reduce(0, +), name)
+            XCTAssertEqual(document.counts.table.values.reduce(0, +), document.counts.state["proven"] ?? 0, name)
+            XCTAssertEqual(document.counts.closed + document.counts.open, document.counts.state["proven"] ?? 0, name)
+            XCTAssertEqual(document.calls.map(\.address), try Self.branches(bytes), name)
+            XCTAssertEqual(document.lines().split(separator: 10).count, 1 + document.calls.count, name)
+            var tally: [String: Int] = [:]
+            for call in document.calls {
+                tally[[call.state, call.table, call.basis, call.reason ?? call.openReason ?? call.closed.map { _ in "closed" }]
+                    .compactMap { $0 }.joined(separator: " "), default: 0] += 1
+            }
+            print("rows \(name) outside=\(document.counts.outsideFunctions) "
+                + tally.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; "))
+        }
+    }
+
+    /// The addresses of the indirect branch words of the functions, data left out.
+    private static func branches(_ bytes: [UInt8]) throws -> [UInt64] {
+        var resolver = SMReading(try SMImage(bytes)).resolver
+        let program = try SDCodeReader(&resolver).program()
+        var found: [UInt64] = []
+        for index in program.starts.indices {
+            let body = program.body(index)
+            for (position, instruction) in body.instructions.enumerated()
+            where !instruction.isData && SCSite.form(instruction.word) != nil {
+                found.append(body.address(position))
+            }
+        }
+        return found
+    }
+
+    func testDocumentsAndChangedCopiesGiveTheirDigests() throws {
+        try XCTSkipUnless(Self.exists("digests.json"), "There are no digests.")
+        let digests = try SwiftTables.decoded(Digests.self, Self.folder.appendingPathComponent("digests.json"))
+        try SwiftTables.check(images: digests.images, image: Self.image, Self.document)
+        if Self.exists("cases.json") {
+            try SwiftTables.check(cases: Self.folder.appendingPathComponent("cases.json"), outcomes: digests.cases,
+                                  image: Self.image, Self.document)
+        }
+        try SwiftTables.check(changed: digests.changed, image: Self.image, Self.document)
+    }
+}

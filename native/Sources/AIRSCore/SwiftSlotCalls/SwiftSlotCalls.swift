@@ -1,0 +1,125 @@
+import Foundation
+
+/// The document `airs.swift-slot-calls`: which indirect branches call through a dispatch table, at which
+/// offset, and which functions they can reach.
+public struct SwiftSlotCalls: Equatable, Sendable {
+    public static let kind = "airs.swift-slot-calls"
+    public static let schemaVersion = 1
+    public static let model = "swift-slot-calls-v1"
+    public static let flowModel = "swift-slot-flow-v1"
+
+    public struct Load: Equatable, Sendable {
+        public var address: UInt64
+        public var kind: String
+        public var offset: Int64
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.address("address", address); b.put("kind", .string(kind)); b.put("offset", SwiftSlotCalls.signed(offset))
+            return b.json
+        }
+    }
+
+    /// One site. The keys of a proven row are written when `state` is `proven`.
+    public struct Call: Equatable, Sendable {
+        public var address: UInt64
+        public var function: UInt64
+        public var form: String
+        public var state = "unknown"
+        public var reason: String?
+        public var table: String?
+        public var basis: String?
+        public var offset: Int64?
+        public var base: UInt64?
+        public var baseSymbol: String?
+        public var baseReason: String?
+        public var exact: Bool?
+        public var loads: [Load] = []
+        public var targets: [String] = []
+        public var closed: Bool?
+        public var openReason: String?
+        public var record: String?
+        public var isSelf = false
+        public var errorCleared = false
+        public var errorTested = false
+        public var discriminator: Int?
+        public var symbol: String?
+        public var target: UInt64?
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.address("address", address); b.address("function", function); b.put("form", .string(form))
+            b.put("state", .string(state)); b.text("reason", reason); b.text("table", table); b.text("basis", basis)
+            if let offset { b.put("offset", SwiftSlotCalls.signed(offset)) }
+            b.address("base", base); b.text("baseSymbol", baseSymbol); b.text("baseReason", baseReason)
+            if let exact { b.put("exact", .bool(exact)) }
+            b.list("loads", loads) { $0.json }
+            if state == "proven" { b.put("targets", .list(targets) { .string($0) }) }
+            if let closed { b.put("closed", .bool(closed)) }
+            b.text("openReason", openReason); b.text("record", record); b.flag("self", isSelf)
+            b.flag("errorCleared", errorCleared); b.flag("errorTested", errorTested)
+            b.number("discriminator", discriminator); b.text("symbol", symbol); b.address("target", target)
+            return b.json
+        }
+    }
+
+    public struct Counts: Equatable, Sendable {
+        public var sites = 0
+        public var outsideFunctions = 0
+        public var state: [String: Int] = [:]
+        public var reason: [String: Int] = [:]
+        public var table: [String: Int] = [:]
+        public var closed = 0
+        public var open = 0
+
+        var json: SMJSON {
+            func map(_ values: [String: Int]) -> SMJSON { .object(values.mapValues { .integer(UInt64($0)) }) }
+            return .object(["sites": .integer(UInt64(sites)), "outsideFunctions": .integer(UInt64(outsideFunctions)),
+                            "state": map(state), "reason": map(reason), "table": map(table),
+                            "closed": .integer(UInt64(closed)), "open": .integer(UInt64(open))])
+        }
+    }
+
+    public var image: SwiftMetadataImageInfo
+    public var counts = Counts()
+    public var calls: [Call] = []
+
+    init(image: SwiftMetadataImageInfo) { self.image = image }
+
+    static func signed(_ value: Int64) -> SMJSON {
+        value < 0 ? .negative(value.magnitude) : .integer(UInt64(value))
+    }
+
+    private var head: [(key: String, value: SMJSON)] {
+        [("kind", .string(Self.kind)), ("schemaVersion", .integer(UInt64(Self.schemaVersion))),
+         ("model", .string(Self.model)), ("flowModel", .string(Self.flowModel)),
+         ("slotModel", .string(SwiftDispatchSlots.model)), ("metadataModel", .string(SwiftMetadataDocument.model)),
+         ("functionModel", .string(SwiftFunctionMap.model)), ("image", image.json), ("counts", counts.json)]
+    }
+
+    var json: SMJSON { .fields(head + [("calls", .list(calls) { $0.json })]) }
+
+    public func canonicalData() -> Data {
+        var output: [UInt8] = []
+        json.write(into: &output)
+        output.append(10)
+        return Data(output)
+    }
+
+    /// The document as JSON lines: one for the image, then one for each call.
+    public func lines() -> Data {
+        var output: [UInt8] = []
+        func line(_ fields: [(key: String, value: SMJSON)]) {
+            SMJSON.fields(fields).write(into: &output)
+            output.append(10)
+        }
+        line([("row", .string("image"))] + head)
+        for call in calls {
+            guard case .fields(var fields) = call.json else { continue }
+            fields.append(("row", .string("call")))
+            if let uuid = image.uuid { fields.append(("image", .string(uuid))) }
+            line(fields)
+        }
+        return Data(output)
+    }
+}
