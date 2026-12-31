@@ -431,6 +431,8 @@ def build(G):
     leaving = {**other, "tailCall": True}
     for name, why, body, row in (
             ("behind-a-call", "x30 still points behind the BL", [bl("other"), adr(9, "other")], shut),
+            ("behind-a-call-and-an-autibsp", "AUTIBSP leaves the address in x30",
+             [bl("other"), 0xD50323FF, adr(9, "other")], shut),
             ("behind-a-call-with-the-frame-loaded", "x30 is the caller's again",
              [push, bl("other"), pop, adr(9, "other")], leaving),
             ("with-the-frame-standing", "SP does not hold what it held at the start", [push, adr(9, "other")], shut)):

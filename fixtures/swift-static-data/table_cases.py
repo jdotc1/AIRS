@@ -560,6 +560,13 @@ for name, target, opcode, change in (
         ("b-to-the-b-hi", "sw.bhi", 0x14000000, [extent()]), ("b-before-the-check", "sw.cmp", 0x14000000, [])):
     case(f"another-function-enters-by-{name}", "4.4: a block begins there, with nothing known",
          [word("reach.a", H.jump(opcode, AT[target], AT["reach.a"]))], *change)
+# PAC, AUT, XPAC and hints leave the address in x30: a path goes on behind them.
+case("another-function-enters-at-a-pacibsp", "4.4: the STP behind it reads x30, of which nothing is known",
+     [word("reach.a", H.jump(0x14000000, AT["sw.c1"], AT["reach.a"])), word("sw.c1", 0xD503237F),
+      word("sw.c2", PUSH_LINK)], extent())
+for name, hint in (("an-unnamed-hint", 0xD503201F | 127 << 5), ("xpaclri", 0xD50320FF)):
+    case(f"return-address-read-behind-{name}", "4.4: the word leaves the address of the own call in x30",
+         [word("sw.p", H.bl("leaf")), word("sw.c2", hint), word("sw.c3", H.mov(12, 30)), word("sw.out", br(12))], extent())
 case("own-bl-behind-the-check", "4.4: a BL of the function itself enters it there, with nothing known",
      [word("sw.p", H.bl("sw.t"))], extent())
 case("another-function-enters-by-b-cond-behind-the-check", "4.4: a block begins there, with nothing known",

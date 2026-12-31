@@ -1144,7 +1144,8 @@ class Flow:
             if i in seen:
                 continue
             seen.add(i)
-            signs = self.words[i] >> 16 == 0xDAC1
+            # PAC, AUT and XPAC leave the address; a hint does one of these or nothing.
+            signs = self.words[i] >> 16 == 0xDAC1 or self.words[i] & 0xFFFFF01F == 0xD503201F
             if self.ops[i][0] not in (BL, BLR) and (signs or 30 not in self.ops[i][2]):
                 pending.extend(ways[i])
         return seen

@@ -299,7 +299,9 @@ word states. It *becomes a value* when
 - a `BL` of the function goes to a function, by any of its words and whether or not the flow goes through it, that *hands out
   its return address*; or
 - a word of the function reads `x30`, for a store into the frame too, and a path leads to it from one of the function's own `BL` and `BLR` words
-  on which no other word writes `x30`. A `PAC`, `AUT` or `XPAC` word of `x30` writes it with the same address.
+  on which no other word writes `x30`. A `PAC`, `AUT` or `XPAC` word of `x30` writes it with the same address, so the path goes on behind it: a
+  word of §4.2 with `x30` in bits 0-4, and every hint (`D503201F` with any value in bits 5-11), named or not, since a hint does at most that.
+  The named hints of `x30` are 7 (`XPACLRI`) and 24 to 31 (`PACIAZ` to `AUTIBSP`).
 
 A function hands out its return address when
 - one of its words reads `x30` otherwise than to store it in the frame; or
@@ -311,7 +313,7 @@ A word *reads `x30`* when it is one of the general registers that the architectu
 `TBZ` and `TBNZ` read the register that they test, `B.cond` and `BC.cond` read none. A `BR` or
 `BLR` form reads its target and its modifier. A refused word reads it when one of its 5-bit fields at bits 0, 5, 10 and 16 holds 30.
 These read it for nobody: `RET`, `RETAA` and `RETAB`; a `PAC`, `AUT` or `XPAC` word that changes `x30` itself, with another
-register or none as its modifier; `CA1E07D0` (`EOR X16, X30, X30, LSL #1`), of the check of the return address; a data word.
+register or none as its modifier; a hint; `CA1E07D0` (`EOR X16, X30, X30, LSL #1`), of the check of the return address; a data word.
 A store into the frame is a store of general registers whose base is `SP` or `x29`, with a constant offset, no atomic and no store exclusive.
 
 What a base holds is the distance from `SP` at the start of the function. It is followed over the paths, from 0: `ADD` and `SUB` of an immediate with

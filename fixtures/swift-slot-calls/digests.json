@@ -290,6 +290,7 @@
 "v12-blr-to-an-address-inside-another-function":"bca8cabba8bf9efcd31db2c6571cc42e7fc8dc2a9908c9f426da95f146b89cb7",
 "v12-bl-to-an-address-inside":"e24e993cff42a695b78144b77e23bad8e44cc4bea57230cf3848283050d614ff",
 "v12-constant-jump-behind-a-call":"f3fcc4267769c31dad1ef93c4a11ec0e59d67661f133abe2788b54127bc7eeab",
+"v12-constant-jump-behind-a-call-and-an-autibsp":"63adab4c4b5d8553deb99e0aaf3ec68ae6f22b072e0c789f020cb87ab90fe143",
 "v12-constant-jump-behind-a-call-with-the-frame-loaded":"dbc1e06f6af8929871c2562d31dd61de6683ea3d6d868b588b4aa6b15df97f94",
 "v12-constant-jump-with-the-frame-standing":"061e870584cd45201d3c26a89a4ebc136508552a0c7bb64453bc501fc09d1080",
 "v12-own-start-from-a-pointer-slot":"bf15100f568aae7e0f12dcf33539c7c315251df5afef4a8b1635c4dc77898f73",
