@@ -108,6 +108,9 @@ struct SDCandidate {
     let kind: String
     var links: [SDLink] = []
     var components: [SwiftStaticData.Component] = []
+    /// The flags of an existential type shape and the counts of its signatures.
+    var flags: UInt32?
+    var signatures: [SwiftStaticData.Signature] = []
     /// The two counts of a generic environment.
     var parameters: Int?
     var requirements: Int?
@@ -118,6 +121,8 @@ struct SDShapes {
     let image: SMImage
     let places: SDPlaces
     private var nameLengths: [UInt64: Int?] = [:]
+    /// Whether a name without symbolic references starts at an address.
+    var plainNames: [UInt64: Bool] = [:]
 
     init(image: SMImage, places: SDPlaces) {
         self.image = image

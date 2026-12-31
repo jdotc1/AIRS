@@ -7,7 +7,7 @@ extension SDShapes {
     }
 
     /// In the memory range of a segment, zero-fill included.
-    private func inSegment(_ address: UInt64) -> Bool {
+    func inSegment(_ address: UInt64) -> Bool {
         image.segments.contains { address >= $0.address && address - $0.address < $0.size }
     }
 
@@ -25,7 +25,7 @@ extension SDShapes {
     }
 
     /// The reference of a pointer slot that an indirect reference at `offset` names.
-    private func indirectLink(_ offset: UInt64, _ role: String, slot: UInt64,
+    func indirectLink(_ offset: UInt64, _ role: String, slot: UInt64,
                               _ resolver: inout SMResolver) throws -> SDLink? {
         switch try slotTarget(slot, &resolver) {
         case .local(let target): SDLink(offset: offset, role: role, target: target, indirect: true, slot: slot)
