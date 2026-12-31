@@ -9,6 +9,8 @@ struct SCFlow {
         var slots: [Slot] = []
         /// The largest number stands for none.
         var low = Int64.max
+        /// `low` below every slot.
+        static let below = Int64.min / 2
 
         mutating func forgetAll() {
             registers = InlineArray<32, SCValue>(repeating: SCValue())
@@ -19,9 +21,23 @@ struct SCFlow {
             if low != .max { slots.removeAll { $0.offset > low &- 8 } }
         }
 
+        /// An address of the frame that moves between the two states (§3).
+        private func moves(to other: State, _ terms: SCTerms) -> Bool {
+            func differ(_ mine: SCValue, _ theirs: SCValue) -> Bool {
+                if mine.term == theirs.term { return false }
+                if case .stack = terms[mine.term] { return true }
+                if case .stack = terms[theirs.term] { return true }
+                return false
+            }
+            return (0..<31).contains { $0 != 29 && differ(registers[$0], other.registers[$0]) }
+                || slots.contains { differ($0.value, other.slot($0.offset)) }
+                || other.slots.contains { differ($0.value, slot($0.offset)) }
+        }
+
         /// Keeps what both states say. True when this state changed.
-        mutating func meet(_ other: State) -> Bool {
+        mutating func meet(_ other: State, _ terms: SCTerms) -> Bool {
             var changed = false
+            if low != Self.below, moves(to: other, terms) { low = Self.below; changed = true }
             for register in 0..<32 where registers[register].term != 0 && registers[register] != other.registers[register] {
                 if registers[register].term != other.registers[register].term {
                     registers[register] = SCValue()
@@ -225,7 +241,7 @@ struct SCFlow {
                     if states[to] == nil {
                         states[to] = state
                         mark(to)
-                    } else if states[to]!.meet(state) {
+                    } else if states[to]!.meet(state, terms) {
                         mark(to)
                     }
                 }
@@ -398,6 +414,12 @@ struct SCFlow {
             if term != 0 { results.add(register, SCValue(term: term, marks: marks)) }
         }
 
+        var sources = Self.computes(word)
+        while sources != 0 {
+            if case .stack = terms[state.registers[sources.trailingZeroBitCount].term] { state.low = State.below }
+            sources &= sources - 1
+        }
+
         switch effect.kind {
         case .constant:
             if word & 0xffff_ffe0 == 0xd280_0000, rd != 31 { give(rd, terms.number(.zero)) }
@@ -539,6 +561,9 @@ struct SCFlow {
         let single = !effect.vector && effect.width == 8
         var stack: Int64?
         if case .stack(let value) = terms[base.term] { stack = value }
+        if stack != nil, writes && effect.offset == nil || effect.step == nil && Self.writesBase(word) {
+            state.low = State.below
+        }
 
         if writes {
             if let stack, let displacement = effect.offset {
@@ -589,6 +614,34 @@ struct SCFlow {
             value = sum(base, UInt64(bitPattern: Int64(change)))
         }
         results.add(rn, value)
+    }
+
+    /// §3, addresses that move: the sources of a 64-bit word that computes another value from registers, as bits.
+    private static func computes(_ word: UInt32) -> UInt32 {
+        guard word >> 31 != 0 else { return 0 }
+        let noResult = word & 31 == 31
+        func bit(_ shift: UInt32, _ counts31: Bool = false) -> UInt32 {
+            let register = word >> shift & 31
+            return register != 31 || counts31 ? 1 << register : 0
+        }
+        if word >> 26 & 7 == 4 {  // with an immediate
+            switch word >> 23 & 7 {
+            case 2: return word >> 29 & 1 != 0 && !noResult ? bit(5, true) : 0  // ADDS, SUBS
+            case 3: return bit(5, true)  // ADDG, SUBG: a result of 31 is SP
+            case 4: return noResult && word >> 29 & 3 == 3 ? 0 : bit(5)  // logical, 31 is SP but for ANDS
+            case 6: return noResult ? 0 : bit(5)
+            case 7: return noResult ? 0 : bit(5) | bit(16)
+            default: return 0
+            }
+        }
+        let form = word >> 21 & 0xff
+        if noResult, form != 0x59 || word >> 29 & 1 != 0 { return 0 }  // ADD and SUB can give SP
+        guard word >> 25 & 7 == 5, word >> 16 != 0xdac1, form != 0xd2 else { return 0 }
+        if word & 0xffe0_ffe0 == 0xaa00_03e0 { return 0 }  // MOV of a register
+        var sources = bit(5, form == 0x59)  // ADD and SUB with an extended register: 31 is SP
+        if form != 0xd6 || word >> 30 & 1 == 0 { sources |= bit(16) }
+        if word >> 24 & 31 == 0x1b { sources |= bit(10) }  // MADD, MSUB and their like
+        return sources
     }
 
     /// A pre-index or post-index form.

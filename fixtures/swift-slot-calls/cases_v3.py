@@ -1,4 +1,5 @@
-"""Hand-made cases of version 3 of the slot calls: what callers pass, open switches and indicated calls.
+"""Hand-made cases of version 3 of the slot calls: what callers pass, open switches, indicated calls and
+addresses of the frame that move.
 
 cases.py loads this file and passes its own names to `build`, which adds one image and its cases. The image is
 the plain one with nine classes of one method each, nine more witness tables and a data place for switch
@@ -11,6 +12,7 @@ def build(G):
     At, site, unknown, case = G["At"], G["site"], G["unknown"], G["case"]
     ldr, ldur, add, subi, mov, movk48, blr, br, autda, autdza = (G[n] for n in (
         "ldr", "ldur", "add", "subi", "mov", "movk48", "blr", "br", "autda", "autdza"))
+    str_, addi, SP = G["str_"], G["addi"], G["SP"]
     adr, adrp, lo, bl, b, cbz, cbnz = (G[n] for n in ("adr", "adrp", "lo", "bl", "b", "cbz", "cbnz"))
     RET, NOP, trie, export = G["RET"], G["NOP"], G["trie"], G["export"]
 
@@ -435,3 +437,34 @@ def build(G):
         0x2E3F, {"state": "proven", "table": "valueWitness", "basis": "pointerAuth", "offset": 8, "targets": [],
                  "loads": VALUE_LOADS, "closed": False, "openReason": "baseUnknown", "baseReason": "notStated"}))
     plain("indicated-other-mark", "another modifier: not indicated", signed(0x1111, no()))
+
+    # ------------------------------------------------------------------ §3, addresses that move
+    # The slot at sp + 8 holds a load; an address made at sp + 32 may go back to it.
+
+    def moved(name, why, *words, kept=False, before=()):
+        row = unknown("untypedTable", [("t", "slot", 0)]) if kept else unknown("untracked")
+        made(f"moved-{name}", "3 addresses that move", why, {"probe": [
+            subi(SP, SP, 64), At("t", ldr(8, 0)), str_(8, SP, 8), addi(9, SP, 32), *before, *words,
+            ldr(19, SP, 8), site(blr(19), "blr", row), RET]})
+
+    through = str_(2, 9)  # a store at x9, which the flow cannot place when x9 is unknown
+    moved("by-nothing", "the store is at sp + 32", through, kept=True)
+    moved("compared-only", "SUBS that writes no register moves nothing", 0xEB01013F, ldr(9, 3), through, kept=True)
+    moved("by-sub-of-a-register", "it can go back", 0xCB010129, through)
+    moved("by-sub-of-a-shifted-register", "it can go back", 0xCB010D29, through)
+    moved("by-add-of-a-register", "the number can be negative", 0x8B010129, through)
+    moved("by-add-of-an-extended-register", "the number can be negative", 0x8B21CD29, through)
+    moved("by-madd", "an index times a size, added to it", 0x9B0A2429, through)
+    moved("by-a-mask", "AND of an immediate goes down", 0x927CED29, through)
+    moved("by-subs-of-an-immediate", "a SUB that sets flags is not followed", 0xF1008129, through)
+    moved("by-a-post-index-register", "a vector load moves its base by a register", 0x4CC17D20, through)
+    moved("then-a-call", "the callee can write below the address", 0xCB010120, bl("fn.x0"))
+    moved("store-with-a-register-offset", "the store itself can go back", 0xF8216922)
+    moved("in-a-loop", "x9 holds two addresses where the paths meet", through, subi(9, 9, 8),
+          cbnz(1, "probe", 16))
+    made("moved-by-a-mask-into-sp", "3 addresses that move", "an aligned SP lies at an unknown place below", {"probe": [
+        subi(SP, SP, 64), At("t", ldr(8, 0)), str_(8, SP, 8), addi(29, SP, 0), addi(9, SP, 32), 0x927CED3F,
+        addi(10, SP, 0), str_(2, 10), ldr(19, 29, 8), site(blr(19), "blr", unknown("untracked")), RET]})
+    moved("on-one-path", "x9 is an address of the frame on one path only", cbz(1, "probe", 24), mov(9, 3), through)
+    moved("in-a-slot", "a slot holds two addresses where the paths meet", ldr(9, SP, 16), through, subi(9, 9, 8),
+          str_(9, SP, 16), cbnz(1, "probe", 20), before=[str_(9, SP, 16)])
