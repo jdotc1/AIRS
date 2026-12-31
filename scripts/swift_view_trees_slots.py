@@ -289,6 +289,8 @@ class FunctionFlow:
     def __init__(self, image: Image, function: int, places):
         self.image, self.function, self.places = image, function, frozenset(places)
         self.end = image.end(function)
+        self.entries: tuple = ()  # SP at the entry of each body being read through
+        self.saves: dict = {}     # cell below it: the saved address that stands there
         self.reasons = collections.defaultdict(set)    # place: reasons
         self.consumed = collections.defaultdict(set)   # place: {(point, metadata, element, path, moved)}
         self.results: dict = {}                        # exit: {place: (path, moved)}
@@ -487,7 +489,7 @@ class FunctionFlow:
         for register in registers:
             value = state.regs.get(register)
             if value and value[0] == 'a':
-                self.forget_region(state, value[1])
+                self.given_away(state, value)
                 state.unsafe |= {value[1]}
 
     def overwrite(self, state, at, size):
@@ -541,6 +543,7 @@ class FunctionFlow:
             if value in seen:
                 continue
             seen.add(value)
+            queue += self.exposed(value)
             self.forget_region(state, value[1])
             if value[1] == 'res':
                 state.dirty = True
@@ -580,6 +583,9 @@ class FunctionFlow:
             if value and x8 and x8[0] == 'a':
                 del state.live[x20]
                 del regs[8], regs[20]
+                for given in (x8, x20):
+                    for held in self.exposed(given) if given[0] == 'a' else ():
+                        self.given_away(state, held)
                 self.written_by_call(state, x8)
                 if x20[0] == 'a':
                     self.written_by_call(state, x20)
@@ -632,9 +638,66 @@ class FunctionFlow:
             self.taken(state, RECEIVED)
             self.clobber(state)
 
+    def loaded_back(self, place, effect):
+        """Is every register of the store at `place` loaded from where it was put, before the body
+        ends, with nothing stored there in between and SP moved only in ways that are followed?"""
+        pending = {effect.offset + 8 * i: r for i, r in enumerate(effect.registers)}  # from the SP before
+        moved = effect.step  # SP now, from the SP before the store
+        if moved is None:
+            return False
+        for at in range(place + 4, self.image.end(place), 4):
+            what, later = self.image.decode(at)
+            if what == D.RET or later is not None and later.kind in ('return', 'branch'):
+                break
+            if later is None:
+                word = self.image.word(at)
+                if not (word & 0xFFFFF01F == 0xD503201F or word >> 16 == 0xDAC1):
+                    return False
+                continue
+            if later.kind in ('load', 'store', 'update') and later.rn == 31:
+                if later.offset is None or later.step is None:
+                    return False
+                start = moved + later.offset
+                if later.kind == 'load':
+                    for i, register in enumerate(later.registers):
+                        if later.width == 8 and not later.vector and pending.get(start + 8 * i) == register:
+                            del pending[start + 8 * i]
+                else:
+                    size = len(later.registers) * later.width if later.kind == 'store' else max(later.size, 1)
+                    if any(start < slot + 8 and slot < start + size for slot in pending):
+                        return False
+                moved += later.step
+            elif later.writes_sp:
+                if not (later.kind == 'add' and later.rd == 31 and later.rn == 31):
+                    return False
+                moved += A._signed(later.value & ((1 << 64) - 1), 64)
+        return not pending
+
+    def exposed(self, at):
+        """The addresses saved at or above `at` in its region, which whoever has `at` can read."""
+        return [held for cell, held in self.saves.items()
+                if cell[1] == at[1] and (not set(cell[3]) <= set(at[3]) or at[2] <= cell[2])]
+
+    def given_away(self, state, value):
+        """An address leaves what the flow follows: its region's values are lost."""
+        queue, seen = [value], set()
+        for one in queue:
+            if one not in seen:
+                seen.add(one)
+                self.forget_region(state, one[1])
+                queue += self.exposed(one)
+
     def through(self, state, function, depth):
         """§8.4.2: outlined code, one straight run to its `RET` or final `B`."""
         trial = state.copy()
+        outer = self.entries, self.saves
+        self.entries, self.saves = self.entries + (state.regs.get(31),), dict(self.saves)
+        try:
+            return self.run_through(state, trial, function, depth)
+        finally:
+            self.entries, self.saves = outer
+
+    def run_through(self, state, trial, function, depth):
         for place in range(function, self.image.end(function), 4):
             what, effect = self.image.decode(place)
             kind = effect.kind if effect is not None else None
@@ -666,6 +729,10 @@ class FunctionFlow:
             self.clobber(state)
             return
         slot, x0, x1, x2 = target[2], regs.get(0), regs.get(1), regs.get(2)
+        if slot == 0x8 or slot in (0x10, 0x18, 0x20, 0x28):  # these read or write what they are given
+            for given in (x0, x1):
+                for held in self.exposed(given) if given and given[0] == 'a' else ():
+                    self.given_away(state, held)
         if slot == 0x8:  # destroy: never a consumption
             if x0 and x0[0] == 'a':
                 self.written_by_call(state, x0)
@@ -795,11 +862,18 @@ class FunctionFlow:
             for k in range(0, size, 8):
                 cell = shift(at, k)
                 state.cells.pop(cell, None)
+                if cell in self.saves:  # another write to the place of a saved address
+                    self.given_away(state, self.saves.pop(cell))
                 if size - k >= 8:
                     state.ghosts.pop(cell, None)
                 self.write(state, cell)
             if at[1] == 'res':
                 state.dirty = True
+            top = self.entries[-1] if self.entries else None  # SP at the entry of the body read through
+            saving = bool(effect.kind == 'store' and not effect.vector and effect.width == 8 and effect.rn == 31
+                          and top and top[0] == 'a' and at[1] == top[1] and at[3] == top[3]
+                          and at[2] + 8 * len(effect.registers) <= top[2]
+                          and all(19 <= r <= 30 for r in effect.registers) and self.loaded_back(place, effect))
             if effect.kind == 'store' and not effect.vector and effect.width == 8:
                 for i, register in enumerate(effect.registers):
                     value = regs.get(register) if register != 31 else None
@@ -807,12 +881,15 @@ class FunctionFlow:
                         cell = shift(at, 8 * i)
                         state.cells[cell] = value
                         if value[0] == 'a' and cell[1] != 'frame':  # stored outside the frame
-                            self.forget_region(state, value[1])
+                            if saving:
+                                self.saves[cell] = value
+                            else:
+                                self.given_away(state, value)
         elif effect.kind == 'store' and not effect.vector:
             for register in effect.registers:
                 value = regs.get(register) if register != 31 else None
                 if value and value[0] == 'a':
-                    self.forget_region(state, value[1])
+                    self.given_away(state, value)
         for register in effect.writes:
             regs.pop(register, None)
         if effect.rn is not None and effect.step != 0 and base is not None:

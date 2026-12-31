@@ -231,6 +231,34 @@ class WordsNotModelled(unittest.TestCase):
         self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'])
 
 
+class SavedByABodyReadThrough(unittest.TestCase):
+    PUSH, POP, DROP = 0xA9BE4FF4, 0xA8C24FF4, 0x910083FF  # stp/ldp x20, x19 at [sp, #-32]!; add sp, sp, #32
+
+    def flow_into(self, body):
+        """F makes its stack dynamic with both elements built, then calls `body`, which is read through."""
+        dynamic = [add_imm(9, 31, 0), 0xCB0A0129, add_imm(31, 9, 0)]    # mov x9,sp; sub x9,x9,x10; mov sp,x9
+        main = PAIR + SECOND + built(19) + built(21) + dynamic
+        entry = BASE + 4 * (len(FRAME) + len(main) + 1 + len(END))
+        items = FRAME + main + [bl(entry)] + END + body + [RET]
+        image = Words(items)
+        image.starts, image.startset = [BASE, entry], {BASE, entry}
+        calls = [BASE + 4 * i for i, item in enumerate(items)
+                 if isinstance(item, tuple) and item[0](BASE + 4 * i) == bl(BUTTON)[0](BASE + 4 * i)]
+        one = S.FunctionFlow(image, BASE, calls)
+        return [element(one.outcome(place)[0]) for place in calls]
+
+    def test_a_call_inside_the_body_receives_what_it_saved(self):
+        self.assertEqual(self.flow_into([self.PUSH, self.POP]), [0, 1])
+        self.assertEqual(self.flow_into([self.PUSH, bl(OWN), self.POP]), ['usedByCall', 'usedByCall'])
+
+    def test_what_is_not_loaded_again_from_its_place_is_lost(self):
+        self.assertEqual(self.flow_into([self.PUSH, self.POP]), [0, 1])
+        for after in ([self.DROP],
+                      [ldr(19, 31, 16), ldr(20, 31, 0), self.DROP],    # x19 from another place
+                      [add_imm(31, 9, 0), self.POP]):                  # SP moved in a way not followed
+            self.assertEqual(self.flow_into([self.PUSH] + after), ['usedByCall', 'usedByCall'], after)
+
+
 class Fixtures(unittest.TestCase):
     """Where a slot is stated, the element index and the shared instances agree with the source."""
 
