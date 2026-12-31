@@ -37,7 +37,7 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
 
 1. A `proven` record says: the bytes from `address` to `end` have the layout of this kind, and the
    image refers to them in a way that §5 asks for. Its end is stated by the record or fixed by its
-   kind. An end is never estimated.
+   kind. An end is never estimated. One kind has an end that what follows it confirms, and says when that can be wrong (§5.12).
 2. `unknown` is an answer, with a reason. The address stays in the records and in the counts, has no
    kind and no end, and nothing about it is inferred from its neighbours.
 3. An unclaimed range says only that no proven record of this document covers it. `metadata` lists the
