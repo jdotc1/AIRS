@@ -125,8 +125,8 @@ struct SwiftViewTreeSlots {
         var registers = [Value?](repeating: nil, count: 31)
         var stack: Value? = .address(Address(region: .frame, constant: 0))
         var cells: [Address: Value] = [:]
-        /// Cells that a call may have written: they read as nothing, and what stood there is still received.
-        var stale: Set<Address> = []
+        /// Addresses that stood in cells that a call may have written: later calls that reach the cell receive them.
+        var remembered: [Address: Set<Address>] = [:]
         /// Regions whose address went into a word that is not modelled: no value of them counts.
         var unsafe: Set<Region> = []
         var live: [Address: Live] = [:]
@@ -418,7 +418,7 @@ struct SwiftViewTreeSlots {
             }
         }
         merged.spent.formUnion(other.spent)
-        merged.stale.formUnion(other.stale)
+        merged.remembered.merge(other.remembered) { $0.union($1) }
         merged.unsafe.formUnion(other.unsafe)
         merged.written.formUnion(other.written)
         merged.dirty = held.dirty || other.dirty
@@ -436,16 +436,27 @@ struct SwiftViewTreeSlots {
     }
 
     /// Every live value and cell of a region is gone: a callee can read or write them.
-    private mutating func use(_ region: Region, from constant: Int64, ownWrite: Bool, _ state: inout State) {
+    private mutating func use(_ region: Region, ownWrite: Bool, _ received: [Address], _ state: inout State) {
         for address in state.live.keys where address.region == region { lose(address, "usedByCall", &state) }
-        spoil(region, from: constant, &state)
+        for address in received where address.region == region { spoil(address, &state) }
         if region == .result && !ownWrite { state.dirty = true }
     }
 
-    /// The cells of a region at or above an address that a call may write read as nothing from here on.
-    private func spoil(_ region: Region, from constant: Int64, _ state: inout State) {
-        for cell in state.cells.keys where cell.region == region && cell.constant >= constant {
-            state.stale.insert(cell)
+    /// An address went to where the flow does not follow it: every value of its region is gone.
+    private mutating func outlive(_ region: Region, _ state: inout State) {
+        for address in state.live.keys where address.region == region { lose(address, "usedByCall", &state) }
+        if region == .result { state.dirty = true }
+    }
+
+    /// The cells of a region at or above an address that a call may write read as nothing from here on. A cell
+    /// whose loaded offsets differ counts as above.
+    private mutating func spoil(_ address: Address, _ state: inout State) {
+        for (cell, value) in state.cells
+        where cell.region == address.region && (cell.offsets != address.offsets || cell.constant >= address.constant) {
+            if case .address(let held) = value, cell.region == .frame {
+                state.remembered[cell, default: []].insert(held)
+            }
+            state.cells[cell] = nil
         }
     }
 
@@ -479,9 +490,11 @@ struct SwiftViewTreeSlots {
         try resolver.work.add(values: 1 + state.live.count + state.cells.count + state.bases.count)
         for held in state.live.keys where address.overlaps(width, held) { lose(held, "writtenOver", &state) }
         if byCall {
-            spoil(address.region, from: address.constant, &state)
+            spoil(address, &state)
         } else {
             state.cells = state.cells.filter { !address.overlaps(width, $0.key) }
+            // Only a store of 8 bytes or more ends what is remembered.
+            if width >= 8 { state.remembered = state.remembered.filter { !address.overlaps(width, $0.key) } }
         }
         if address.region == .result { state.dirty = true }
         for base in state.bases.keys where base.region == address.region {
@@ -539,10 +552,13 @@ struct SwiftViewTreeSlots {
         }
         if stack, case .address(let top) = state.stack {
             for slot in 0..<8 {
-                if case .address(let address) = state.cells[top.moved(Int64(slot * 8))] { found.append((address, false)) }
+                let cell = top.moved(Int64(slot * 8))
+                if case .address(let address) = state.cells[cell] { found.append((address, false)) }
+                for address in state.remembered[cell] ?? [] { found.append((address, false)) }
             }
         }
         var lowest: [Region: Int64] = [:]
+        var all = Set<Address>()
         var own = Set<Region>(), other = Set<Region>()
         var next = 0
         while next < found.count {
@@ -550,6 +566,7 @@ struct SwiftViewTreeSlots {
             next += 1
             try resolver.work.add(values: 1 + state.cells.count)
             if mine { own.insert(address.region) } else { other.insert(address.region) }
+            all.insert(address)
             if let known = lowest[address.region], known <= address.constant { continue }
             lowest[address.region] = address.constant
             if address.region == .frame {
@@ -557,10 +574,14 @@ struct SwiftViewTreeSlots {
                 where cell.region == .frame && cell.constant >= address.constant {
                     if case .address(let held) = value { found.append((held, false)) }
                 }
+                for (cell, held) in state.remembered
+                where cell.region == .frame && cell.constant >= address.constant {
+                    for one in held { found.append((one, false)) }
+                }
             }
         }
-        for (region, constant) in lowest {
-            use(region, from: constant, ownWrite: own.contains(region) && !other.contains(region), &state)
+        for region in lowest.keys {
+            use(region, ownWrite: own.contains(region) && !other.contains(region), Array(all), &state)
         }
     }
 
@@ -773,6 +794,7 @@ struct SwiftViewTreeSlots {
         switch slot {
         case 0x8:
             if case .address(let value) = first {
+                spoil(value, &state)
                 lose(value, nil, &state)
                 if state.bases[value]?.metadata == metadata && second == .metadata(metadata) {
                     for held in state.live.keys where element(held, state)?.base == value { lose(held, nil, &state) }
@@ -810,7 +832,7 @@ struct SwiftViewTreeSlots {
                 }
             }
             // A consumption writes the destination too.
-            spoil(destination.region, from: destination.constant, &state)
+            spoil(destination, &state)
             forget(&state)
             state.registers[0] = first
         case 0x30, 0x38:
@@ -894,6 +916,9 @@ struct SwiftViewTreeSlots {
                 sum = .address(held.adding(offset))
                 if let call = state.calls[offset.metadata], proofs[call]?.elements != nil, offset.at >= 0x30,
                    (offset.at - 0x20) % 16 == 0 {
+                    if let known = state.bases[held], known.metadata != offset.metadata {
+                        state.spent.insert(held)
+                    }
                     if state.bases[held] == nil {
                         state.bases[held] = Base(metadata: offset.metadata, call: call)
                         // What already stands at the base was written there as element 0.
@@ -924,8 +949,7 @@ struct SwiftViewTreeSlots {
                 state.written = state.written.filter { $0.region != region }
                 result = .address(Address(region: region, constant: 0))
                 state.unsafe.remove(region)
-                state.stale = state.stale.filter { $0.region != region }
-                escape(read(rm), &state)
+                state.remembered = state.remembered.filter { $0.key.region != region }
             } else if !(rd == 31 && flags) {
                 escape(source, &state)
                 escape(read(rm), &state)
@@ -937,6 +961,8 @@ struct SwiftViewTreeSlots {
             return try memory(word, at: address, &state, &resolver)
         }
         guard let effect = instruction.effect else {
+            // Counts as reading every register, sp included.
+            escape(state.stack, &state)
             for register in 0..<31 {
                 escape(state.registers[register], &state)
                 state.registers[register] = nil
@@ -976,7 +1002,6 @@ struct SwiftViewTreeSlots {
         let vector = word >> 26 & 1 == 1, pair = word & 0x3a00_0000 == 0x2800_0000
         let base = rn == 31 ? state.stack : state.registers[rn]
         var width: Int64 = 0, offset: Int64 = 0, writeback: Int64?, registers = [rt]
-        let rm = Int(word >> 16 & 31)
         var load = false, extends = false, indexed = false, modelled = true
         if pair {
             let operation = word >> 30, mode = word >> 23 & 3
@@ -1012,11 +1037,12 @@ struct SwiftViewTreeSlots {
                 }
             }
         }
-        // An address as an index.
-        if indexed || !modelled, rm != 31 { escape(state.registers[rm], &state) }
         guard modelled else {
-            for register in [rt, second] where register != 31 { escape(state.registers[register], &state) }
-            for register in 0..<31 { state.registers[register] = nil }
+            escape(state.stack, &state)
+            for register in 0..<31 {
+                escape(state.registers[register], &state)
+                state.registers[register] = nil
+            }
             return
         }
         // What is stored is taken before the base is written back.
@@ -1028,7 +1054,7 @@ struct SwiftViewTreeSlots {
                 switch base {
                 case .address(let address) where !indexed && width == 8 && !vector:
                     let cell = address.moved(at)
-                    value = state.stale.contains(cell) ? nil : state.cells[cell]
+                    value = state.unsafe.contains(cell.region) ? nil : state.cells[cell]
                 case .metadata(let key) where !indexed && !vector:
                     if at == -8 && width == 8 { value = .table(key) }
                     if at > 0 && width == 4 {
@@ -1047,12 +1073,10 @@ struct SwiftViewTreeSlots {
             } else if case .address(let address) = base, !indexed {
                 let destination = address.moved(at)
                 try write(destination, width, &state, &resolver)
-                state.stale.remove(destination)
-                if width != 8 { escape(held[position], &state) }
                 if let value = held[position], width == 8 {
                     state.cells[destination] = value
                     if case .address(let stored) = value, destination.region != .frame {
-                        use(stored.region, from: stored.constant, ownWrite: false, &state)
+                        outlive(stored.region, &state)
                     }
                 }
             } else {
@@ -1064,7 +1088,7 @@ struct SwiftViewTreeSlots {
                     state.cells = state.cells.filter { $0.key.region != address.region }
                 }
                 if case .address(let stored) = held[position] {
-                    use(stored.region, from: stored.constant, ownWrite: false, &state)
+                    outlive(stored.region, &state)
                 }
             }
         }
