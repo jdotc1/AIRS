@@ -491,6 +491,110 @@
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },
   {
+   "bytes": 94736,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Jumps",
+    "-Onone",
+    "-enable-experimental-feature",
+    "CoroutineAccessors",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/jumps-onone"
+   ],
+   "name": "jumps-onone",
+   "sdk": "27.3",
+   "sha256": "3ecd08a5adb6fe45c1396e0d4323f02d8d491f1a6a8009d9af33d4ea6b147e4b",
+   "sources": [
+    "sources/Jumps.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 77008,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Jumps",
+    "-O",
+    "-whole-module-optimization",
+    "-enable-experimental-feature",
+    "CoroutineAccessors",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/jumps-o"
+   ],
+   "name": "jumps-o",
+   "sdk": "27.3",
+   "sha256": "ab217bbd4f51bcd6502c921381807b4a7d4472e72f0ec27349798411e7680dfd",
+   "sources": [
+    "sources/Jumps.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 77040,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Jumps",
+    "-Osize",
+    "-whole-module-optimization",
+    "-enable-experimental-feature",
+    "CoroutineAccessors",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/jumps-osize"
+   ],
+   "name": "jumps-osize",
+   "sdk": "27.3",
+   "sha256": "4a44cc82b50e1513e3f87c2fbf0232c3c12bcba00f18addcdf7a8acb321e4e5b",
+   "sources": [
+    "sources/Jumps.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
    "bytes": 75816,
    "flags": [
     "swiftc",
@@ -655,6 +759,41 @@
    "sha256": "dfcda08f04d95803034ed10b1236d799357537f851f582462a003b7d24be4f8d",
    "sources": [
     "sources/Conformances.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 77056,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Jumps",
+    "-O",
+    "-whole-module-optimization",
+    "-enable-experimental-feature",
+    "CoroutineAccessors",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/jumps-arm64e"
+   ],
+   "name": "jumps-arm64e",
+   "sdk": "27.3",
+   "sha256": "a98b93a8911e828b4c791f9f14806afe8e7a7628fc43135a7a3922108b6ae8b1",
+   "sources": [
+    "sources/Jumps.swift"
    ],
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },
@@ -1263,6 +1402,45 @@
    "sha256": "8383b4a8b825a6209f5024a6f7e783481c924bec2c439f500049777718ca1639",
    "sources": [
     "sources/TypeLayouts.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 73040,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos11.0",
+    "-parse-as-library",
+    "-module-name",
+    "Jumps",
+    "-O",
+    "-whole-module-optimization",
+    "-D",
+    "NO_ASYNC",
+    "-Xfrontend",
+    "-disable-availability-checking",
+    "-enable-experimental-feature",
+    "CoroutineAccessors",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/jumps-macos11"
+   ],
+   "name": "jumps-macos11",
+   "sdk": "27.3",
+   "sha256": "af3a72bdd2239154a1379c8c99e5ab138dd82791f661d8c4f41663c5d6f0cce7",
+   "sources": [
+    "sources/Jumps.swift"
    ],
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },

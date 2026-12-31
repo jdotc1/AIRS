@@ -14,6 +14,7 @@ inspected as data. Nothing here is loaded or executed.
 | `arrays-onone`, `-o`, `-osize`, `arrays-library`, `arrays-arm64e`, `arrays-macos14` | `StaticArrays.swift` | Arrays and objects that the compiler lays out in the image: complete ones, ones that code completes the first time, and their headers; one for macOS 14, where fewer of them are complete |
 | `layouts-onone`, `-o`, `-osize`, `layouts-library`, `layouts-arm64e` | `TypeLayouts.swift` | Generic and resilient types whose metadata code completes with type layouts |
 | `typenames-macos11`, `closures-macos11`, `-macos11-onone`, `-macos11-osize`, `-macos11-executable`, `keypaths-macos11`, `shapes-macos11`, `conformances-macos11`, `-macos11-onone`, `arrays-macos11`, `layouts-macos11` | the same sources, and `ClosuresMain.swift` | Built for macOS 11, for which the linker states pointers as rebase and bind opcodes and not as chained fixups; one is an executable, so that its base address is not 0 |
+| `jumps-onone`, `-o`, `-osize`, `jumps-arm64e`, `jumps-macos11` | `Jumps.swift` | Switches that become tables of jumps, with entries of 1, 2 and 4 bytes: checked, clamped and neither, one behind a check that is wider than the table; and async functions, closures and methods, with coroutine accessors. The image for macOS 11 is built without the async part |
 | `synthetic-*` | `cases.py`, `pattern_cases.py`, `shape_cases.py`, `object_cases.py`, `pointer_cases.py` (assembled, no compiler) | Base images for the cases of `cases.json` |
 
 `manifest.json` records each compiled image's source, flags, size, SHA-256 and toolchain.
@@ -123,12 +124,19 @@ python3 ../../tests/swift_static_data_truth.py
 `swift-demangle` on the unstripped twin. It decodes no record from image bytes, and it stops when the
 IR and the map disagree about a place, a section or a size.
 
+A `jumpTable` comes from the compiler's assembly: its entries, their width, its function, `checked` (a
+compare and branch of the index before it) or `clamped` (a conditional select of the index), and `bound`,
+what that allows. `count` is that of the assembly's table. The script compares the references to the
+table, the anchor and every entry with the bytes of the linked twin, and the two function pointer kinds
+with their bytes there.
+
 | Key | Contents |
 | --- | --- |
 | `records` | Address, kind, size and references (offset and target) of each record; for a cell the reference that its lookup uses, for a capture descriptor its three counts, for a name its length |
 | `symbols` | Every data symbol of the map: address, name, kind and section |
 | `slots` | What the loader writes at each address that has a fixup: an address or an imported symbol |
 | `gaps` | What the script could not account for. Empty for every image |
+| `covers` | Which of `jumpTable`, `asyncFunctionPointer` and `coroutineFunctionPointer` the file states. Without it, proven records of the first two are not scored |
 
 A target is the address of the symbol that the IR names plus the IR's addend, so a flag in the low
 bits of a word stays visible, or the name of an imported symbol.
