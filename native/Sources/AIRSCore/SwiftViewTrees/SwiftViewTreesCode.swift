@@ -52,15 +52,21 @@ struct SwiftViewTreeCode {
     private let program: SDProgram
     private let image: SMImage
 
-    /// All the rows of §8, or none of them and one declined entry.
+    /// All the rows of §8, or none of them and one declined entry, whatever stops the reading but a cancellation.
     static func append(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, rowLimit: Int) throws {
         let mark = result.rows.count
+        let reason: String
         do {
-            try rows(to: &result, &resolver, rowLimit)
+            return try rows(to: &result, &resolver, rowLimit)
         } catch is TooManyRows {
-            result.rows.removeSubrange(mark...)
-            result.declined.append(.init(record: nil, descriptor: nil, reason: "code:rowLimit"))
+            reason = "rowLimit"
+        } catch let refusal as SwiftMetadataRefusal {
+            reason = refusal.code
+        } catch let declined as SMDeclined {
+            reason = declined.reason
         }
+        result.rows.removeSubrange(mark...)
+        result.declined.append(.init(record: nil, descriptor: nil, reason: "code:" + reason))
     }
 
     private static func rows(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, _ rowLimit: Int) throws {

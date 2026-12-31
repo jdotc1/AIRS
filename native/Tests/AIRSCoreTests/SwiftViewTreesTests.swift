@@ -102,7 +102,8 @@ final class SwiftViewTreesTests: XCTestCase {
                       (161, "9139f4f15c79ac210e28c09cbb173d173aaad17a617fb64fc1827e5dc05c3b8d"),
                       (174, "9139f4f15c79ac210e28c09cbb173d173aaad17a617fb64fc1827e5dc05c3b8d"),
                       (175, "8dff368bbada0464a39e5d18a4a228455522fe2601e230540538474372615793")]),
-            (apps, [(0, "1501745fc8c1506ee686282efaafd309a91fa502ebe4dc3fe9a5754e59d98d53"),
+            (apps, [(14, "10d030532eec894e2c32d7253df84ecfa44607088a040f0369690a5e6a7362dd"),
+                      (0, "1501745fc8c1506ee686282efaafd309a91fa502ebe4dc3fe9a5754e59d98d53"),
                       (1, "1501745fc8c1506ee686282efaafd309a91fa502ebe4dc3fe9a5754e59d98d53"),
                       (7, "4cb870802803bc3fc5e8b357d27b4bc6a2a5b8649b41e4d4d38e4100401e1294"),
                       (75, "2adab1c43e6db00c150708b031f3a5a03cff843120f0cfa2e8712c934ae46234"),
@@ -134,6 +135,19 @@ final class SwiftViewTreesTests: XCTestCase {
                                "limit \(limit)")
             }
         }
+    }
+
+    /// §7: what stops the reading of the code declines its rows as a whole; the rows of the types stay.
+    func testWorkThatRunsOutInTheCodeLeavesTheTypeRows() throws {
+        let views = try Self.image("views-o")
+        let whole = try SwiftViewTreesReader().read(views)
+        var reader = SwiftViewTreesReader()
+        reader.codeWork = 1_000
+        let short = try reader.read(views)
+        let types = try XCTUnwrap(whole.rows.firstIndex { ["action", "closure", "literal"].contains($0.kind) })
+        XCTAssertEqual(short.rows.map(\.kind), whole.rows.prefix(types).map(\.kind))
+        XCTAssertEqual(short.declined.map(\.reason), ["code:workLimit"])
+        XCTAssertNil(short.declined.first?.record)
     }
 
     /// §8.5: a word that more than 64 instructions form is not known. Made instructions, nothing runs.

@@ -6,6 +6,8 @@ public struct SwiftViewTreesReader: Sendable {
     static let rowLimit = 1_000_000
     /// The most rows of the document that is read; smaller in tests.
     var rowLimit = SwiftViewTreesReader.rowLimit
+    /// In tests, the work that is left for §8 of the budget it otherwise shares with the metadata.
+    var codeWork: Int?
     public init() {}
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
@@ -14,6 +16,10 @@ public struct SwiftViewTreesReader: Sendable {
         var walk = SwiftViewTreeWalk(read.metadata, read.functions, rowLimit: rowLimit)
         try walk.readBodies()
         var result = walk.result
+        if let codeWork {
+            read.resolver.work = SMWork()
+            try read.resolver.work.add((1 << 30) - codeWork)
+        }
         try SwiftViewTreeCode.append(to: &result, &read.resolver, rowLimit: rowLimit)
         return result
     }
@@ -149,9 +155,12 @@ private struct SwiftViewTreeWalk {
             }
         }
         // §3: after all the rows of the trees, each of several apps gets its edge.
-        // Only the apps that have their rows count: a declined one is no root here.
-        var entries = result.rows.indices.filter { result.rows[$0].parent == nil && result.rows[$0].kind == "app" }
-        if Set(entries.compactMap { result.rows[$0].descriptor }).count < 2 { entries = [] }
+        // Every App record counts, a declined one too: the app that is left is not the only one. Records of one
+        // type are one app, and a record without a descriptor is one of its own.
+        let apps = roots.filter(\.isApp)
+        let types = Set(apps.compactMap(\.descriptor)).count + apps.filter { $0.descriptor == nil }.count
+        let entries = types < 2 ? []
+            : result.rows.indices.filter { result.rows[$0].parent == nil && result.rows[$0].kind == "app" }
         // All of these edges or none.
         if entries.count > rowLimit - result.rows.count {
             result.declined.append(.init(record: nil, descriptor: nil, reason: "entryPoint:rowLimit"))
