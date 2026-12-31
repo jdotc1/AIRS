@@ -1,6 +1,6 @@
 # Lumen 1.3.0 adoption and remaining UI gaps
 
-AIRS uses the public `LumenUI` and `LumenTokens` SwiftPM products at tag `v1.3.0`, resolved to `3ffac7a51e8cf7a0d61a3cfc6289c927a535ce61` in `native/Package.resolved`. The app uses Lumen's standard metrics and the nonpersisting core palette fallback; it does not install an app-owned theme store. The existing status-bar content slot owns the busy indicator and Cancel action, and the workspace switcher routes through AIRS's existing task and navigation guards. The older `native/Vendor/Lumen` snapshot remains in the repository for historical provenance and is not linked.
+AIRS builds the `LumenUI` and `LumenTokens` products of Lumen 1.3.0, commit `3ffac7a51e8cf7a0d61a3cfc6289c927a535ce61`, from the copy in `native/Vendor/Lumen-1.3.0`. The app uses Lumen's standard metrics and the nonpersisting core palette fallback; it does not install an app-owned theme store. The existing status-bar content slot owns the busy indicator and Cancel action, and the workspace switcher routes through AIRS's existing task and navigation guards. The older `native/Vendor/Lumen` snapshot remains in the repository for historical provenance and is not linked.
 
 The public tag contains the primitives, but not the `Docs/adoption` guides or the named `adoption-status-busy-cancel` golden. The locally available guide describes the intended composition; public 1.3.0 contains a `workspace-composition-status-busy-cancel` golden. These are documentation/test-artifact differences, not evidence that the controls are missing.
 
