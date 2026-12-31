@@ -70,13 +70,19 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
 
     /// What each place states: `slot 1 (T, T) T`, `result`, or the reason, then the path.
     private func outcomes(_ function: Function) throws -> [String] {
-        let functions: [(UInt64, [UInt32])] = [(0x1000, function.words), (0x2000, [Self.ret])]
+        // A second accessor, of a struct with one generic parameter: it takes x0 and x1. It is not straight.
+        let generic: [UInt32] = [0xb400_0040, Self.ret, Self.ret]
+        let functions: [(UInt64, [UInt32])] = [(0x1000, function.words), (0x2000, [Self.ret]), (0x3000, generic)]
         let program = SDProgram(starts: functions.map(\.0), body: { index in
             let (start, words) = functions[index]
             return SDBody(start: start, count: words.count, word: { words[$0] }, isData: { _ in false })
         }, stubs: [:])
         var type = SwiftMetadataType(address: 0x100, kind: "struct", name: "T", section: "", flags: 0)
         type.accessor = 0x2000
+        var box = SwiftMetadataType(address: 0x200, kind: "struct", name: "U", section: "", flags: 0x80)
+        box.accessor = 0x3000
+        box.generic = SwiftMetadataGeneric(parameters: [.init(name: "A", kind: "type", key: true)],
+                                           requirements: [], conditionalProtocols: [])
         let stubs: [UInt64: String] = [
             0x5000: "swift_getTupleTypeMetadata2", 0x5004: "swift_getWitnessTable", 0x5008: "swift_retain",
             0x500c: "objc_msgSend", 0x6000: Self.initializer, 0x7000: Self.modifier,
@@ -91,7 +97,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
             row.evidence = ["call:0x" + String(place, radix: 16), "symbol:" + Self.initializer, "function:0x1000"]
             result.rows.append(row)
         }
-        try SwiftViewTreeSlots.apply(to: &result, from: mark, program: program, stubs: stubs, types: [type],
+        try SwiftViewTreeSlots.apply(to: &result, from: mark, program: program, stubs: stubs, types: [type, box],
                                      &read.resolver)
         return result.rows[mark...].map { row in
             guard let flow = row.flow else { return "nothing" }
@@ -147,6 +153,16 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         var f = Function.tuple()
         f.element(); f.element(0x30); f.emit(Self.mov(0, 21), Self.mov(1, 20)); f.call(0x5004); f.emit(Self.ret)
         XCTAssertEqual(try outcomes(f), ["slot 0 T", "slot 1 T"])
+    }
+
+    func testGenericAccessor() throws {
+        // Its two registers are received, x2 is not; a callee on no list receives x2 too.
+        for (register, expected) in [(1, "usedByCall"), (2, "slot 0 T")] {
+            var f = Function.tuple()
+            f.element(); f.emit(Self.mov(0, 31), Self.mov(1, 31), Self.mov(register, 21)); f.call(0x3000)
+            f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected], "\(register)")
+        }
     }
 
     func testModifiers() throws {

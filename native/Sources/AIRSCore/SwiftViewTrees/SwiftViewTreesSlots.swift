@@ -159,8 +159,9 @@ struct SwiftViewTreeSlots {
 
     private let program: SDProgram
     private let stubs: [UInt64: String]
-    /// The types that an accessor of the image gives, for those that are not generic.
-    private var accessors: [UInt64: String] = [:]
+    /// The accessors of the image that are listed: the registers from x0 that each takes, and the name of the type
+    /// it gives when that is not generic.
+    private var accessors: [UInt64: (registers: Int, name: String?)] = [:]
 
     // What one function's flow gathers.
     private var function: UInt64 = 0
@@ -177,9 +178,18 @@ struct SwiftViewTreeSlots {
         self.program = program
         self.stubs = stubs
         var shared = Set<UInt64>()
-        for type in types where type.flags & 0x80 == 0 {
+        for type in types {
             guard let accessor = type.accessor else { continue }
-            if accessors.updateValue(type.name, forKey: accessor) != nil { shared.insert(accessor) }
+            var listed = (registers: 1, name: Optional(type.name))
+            if type.flags & 0x80 != 0 {
+                // Another generic kind, or a parameter that is no type, is not listed.
+                guard type.kind == "struct" || type.kind == "enum", let generic = type.generic,
+                      generic.parameters.allSatisfy({ $0.kind == "type" }),
+                      !generic.requirements.contains(where: \.pack) else { continue }
+                let count = generic.parameters.filter(\.key).count + generic.requirements.filter(\.key).count
+                listed = (registers: count <= 3 ? count + 1 : 2, name: nil)
+            }
+            if accessors.updateValue(listed, forKey: accessor) != nil { shared.insert(accessor) }
         }
         for accessor in shared { accessors[accessor] = nil }
     }
@@ -563,10 +573,11 @@ struct SwiftViewTreeSlots {
         }
         if let target, let index = program.function(at: target) {
             if try isHelper(program.body(index), &resolver) { return try helper(at: site, &state, &resolver) }
-            if let name = accessors[target] {
-                try listed(1, at: site, &state, &resolver)
+            if let accessor = accessors[target] {
+                try listed(accessor.registers, at: site, &state, &resolver)
                 forget(&state)
-                return metadata(.name(name), at: site, proof: "accessor", elements: nil, &state)
+                return metadata(accessor.name.map(Key.name) ?? .call(site), at: site, proof: "accessor",
+                                elements: nil, &state)
             }
             if level < 3, straight(program.body(index)) {
                 let body = program.body(index)
