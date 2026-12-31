@@ -15,10 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import swift_view_trees_reference as V  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
+import test_swift_view_trees_captures as CAPTURES  # noqa: E402
 import test_swift_view_trees_literals as LITERALS  # noqa: E402
 
 FIXTURES = ROOT / "fixtures" / "swift-view-trees"
-NAMES = [f"{stem}-{level}" for stem in ("views", "shelf", "words", "forms", "paths") for level in ("onone", "o", "osize", "arm64e")]
+NAMES = [f"{stem}-{level}" for stem in ("views", "shelf", "words", "forms", "paths", "kept") for level in ("onone", "o", "osize", "arm64e")]
 # The type that stands in a `Body` for a modifier of the sources.
 MODIFIERS = {"_PaddingLayout": {"padding"}, "_BackgroundStyleModifier": {"background"},
              "_BackgroundModifier": {"background"}, "_FrameLayout": {"frame"}, "_OpacityEffect": {"opacity"},
@@ -30,7 +31,8 @@ IMPLIED = {("Button", "label"), ("Toggle", "label"), ("Label", "label"), ("Label
 # (right, not checked) of the `literal` rows of each build, at -Onone, -O, -Osize and arm64e.
 COUNTS = {"views": [(10, 1), (10, 1), (9, 2), (9, 2)], "shelf": [(7, 0), (10, 0), (10, 0), (6, 4)],
           "words": [(9, 0), (8, 0), (8, 0), (8, 0)], "forms": [(15, 2), (18, 2), (13, 1), (13, 7)],
-          "paths": [(6, 4), (7, 3), (3, 4), (5, 5)]}
+          "paths": [(6, 4), (7, 3), (4, 3), (5, 5)],
+          "kept": [(3, 0), (11, 0), (1, 0), (0, 11)]}
 
 
 def base(text: str) -> str:
@@ -169,6 +171,28 @@ def strings(node) -> set[str]:
     return set()
 
 
+def root_of(rows: list[dict], row: dict) -> str:
+    """The type of the root under which a row stands."""
+    while "parent" in row:
+        row = rows[row["parent"]]
+    return row["type"]
+
+
+def contents(truth: dict) -> dict:
+    """The part of the truth that each root owns, by the root's type."""
+    return {**{v["type"]: v["content"] for v in truth["views"]}, truth["app"]["type"]: truth["app"]}
+
+
+def merged_away(part) -> bool:
+    """Whether a button of a part has no function of its own in the twin: the optimizer merged it."""
+    return any(b["action"].get("address") is None and b["action"].get("forwarder") is None for b in buttons(part))
+
+
+def symbols(name: str) -> dict:
+    """The functions that the twin names."""
+    return json.loads((FIXTURES / "truth" / "symbols" / f"{name}.json").read_text())
+
+
 def compare_literals(name: str) -> dict:
     """§8.5 and §8.6: `literal` rows as right, not checked or wrong.
 
@@ -183,13 +207,7 @@ def compare_literals(name: str) -> dict:
     of = {v["type"]: strings(v) for v in truth["views"]}
     of[truth["app"]["type"]] = strings(truth["app"])
     result = {"right": 0, "not checked": 0, "wrong": []}
-
-    def root_of(row) -> str:
-        while "parent" in row:
-            row = document["rows"][row["parent"]]
-        return row["type"]
-    content = {v["type"]: v["content"] for v in truth["views"]}
-    content[truth["app"]["type"]] = truth["app"]
+    content, named = contents(truth), symbols(name)
     built = truth["app"]["scenes"] + truth["app"].get("dropped", [])
     stated = []
     for row in document["rows"]:
@@ -202,7 +220,7 @@ def compare_literals(name: str) -> dict:
                             int(said["register"][1:]), row["value"]), parent["type"]))
             continue
         function = parent.get("function")
-        if function is None:
+        if function is None or function not in named:  # no function, or one that the linker folded away
             result["not checked"] += 1
             continue
         if parent["kind"] == "closure":
@@ -211,8 +229,9 @@ def compare_literals(name: str) -> dict:
             def titles(part):
                 return [text for b in buttons(part) if function in (b["action"].get("address"),
                         b["action"].get("forwarder")) for text in b["literals"][:1]]
-            given = titles(content.get(root_of(parent), []))
-            if not given and titles(truth):  # its own function was merged into another button's
+            own = content.get(root_of(document["rows"], parent), [])
+            given = titles(own)
+            if not given and merged_away(own) and titles(truth):  # its function is another button's
                 result["not checked"] += 1
                 continue
         if given == [row["value"]]:
@@ -230,18 +249,29 @@ def compare_literals(name: str) -> dict:
     return result
 
 
-def compare_code(name: str) -> dict:
-    """§8: the action and closure rows against the truth; wrong rows, and found of all."""
-    document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
+def compare_code(name: str, document: dict | None = None) -> dict:
+    """§8: the action and closure rows against the truth; wrong rows, and found of all.
+
+    An action is right when a button of its own root has its function, or when its root has a button whose
+    function the optimizer merged into another one (then not checked). A function that the twin does not name
+    is not checked either. A captured value is compared with what the source gives to that capture."""
+    data = (FIXTURES / "images" / f"{name}.macho").read_bytes()
+    document = document or V.read_image(data)
     truth = json.loads((FIXTURES / "truth" / f"{name}.json").read_text())
-    actions = [b["action"] for b in buttons(truth)]
+    content, named = contents(truth), symbols(name)
     built = truth["app"]["scenes"] + truth["app"].get("dropped", [])
     scenes = [s["closure"] for s in built if s.get("closure")]
     forwarders = [s["forwarder"] for s in built if s.get("forwarder")]
-    result = {"wrong": [], "actions": len(actions), "found": 0, "address": 0, "forwarder": 0,
-              "captures": 0, "scenes": len(built), "closures": 0}
+    result = {"wrong": [], "actions": len(buttons(truth)), "found": 0, "address": 0, "forwarder": 0,
+              "captures": 0, "values": 0, "not checked": 0, "scenes": len(built), "closures": 0}
+    metadata = None
     for row in document["rows"]:
-        if row["kind"] == "closure" and "function" in row:
+        if row["kind"] not in ("action", "closure") or "function" not in row:
+            continue
+        if row["function"] not in named:
+            result["not checked"] += 1
+            continue
+        if row["kind"] == "closure":
             # A stored closure is given as its forwarder, which is never its `address`.
             if row["function"] in forwarders and "address" not in row:
                 result["closures"] += 1
@@ -249,12 +279,20 @@ def compare_code(name: str) -> dict:
                 result["closures"] += 1
             else:
                 result["wrong"].append(f"closure {row['function']}")
-        if row["kind"] != "action" or "function" not in row:
             continue
-        match = [a for a in actions if row["function"] in (a.get("address"), a.get("forwarder"))]
+        root = root_of(document["rows"], row)
+        own = content.get(root, [])
+
+        def having(part):
+            return [b["action"] for b in buttons(part)
+                    if row["function"] in (b["action"].get("address"), b["action"].get("forwarder"))]
+        match = having(own)
+        if not match and merged_away(own) and having(truth):
+            result["not checked"] += 1
+            continue
         # The optimizer makes one function of closures that do the same: then several buttons have it.
         if len({(a.get("address"), a.get("forwarder"), len(a.get("captures", []))) for a in match}) != 1:
-            result["wrong"].append(f"action {row['function']}")
+            result["wrong"].append(f"action {row['function']} under {root}")
             continue
         action = match[0]
         result["found"] += 1
@@ -264,15 +302,30 @@ def compare_code(name: str) -> dict:
                     result[key] += 1
                 else:
                     result["wrong"].append(f"{key} {row[key]} for {action.get(key)}")
-        stated = row["captures"]
-        if stated != "unknown":
-            if (0 if stated == "none" else len(stated)) == len(action.get("captures", [])):
-                result["captures"] += 1
-            else:
-                result["wrong"].append(f"captures of {row['function']}")
-            result["wrong"].extend(f"captured text {c['value']['text']!r} of {row['function']}"
-                                   for c in (() if stated == "none" else stated)
-                                   if c["value"]["kind"] == "string" and c["value"]["text"] not in strings(truth))
+        if row["captures"] == "none" and named[row["function"]].startswith("specialized "):
+            continue  # the optimizer made the captured constants part of the function
+        stated = [] if row["captures"] == "none" else row["captures"]
+        if stated == "unknown":
+            continue
+        if len(stated) != len(action.get("captures", [])):
+            result["wrong"].append(f"captures of {row['function']}")
+            continue
+        result["captures"] += 1
+        given = action.get("captured", [])
+        known = [(c, source) for c, source in zip(stated, given)
+                 if c["value"] != "unknown" and c["value"]["kind"] != "unknown"]
+        if not known or any(a.get("captured", []) != given for a in match):
+            continue  # merged buttons that are given different things say nothing about one row
+        if metadata is None:
+            metadata = V.Bodies(data).document()
+        fields = CAPTURES.field_places(metadata, root)
+        for capture, source in known:
+            verdict = None
+            if source["type"] == capture["type"].rsplit(".", 1)[-1]:
+                verdict = CAPTURES.settled(capture["value"], source, fields)
+            if verdict is False:
+                result["wrong"].append(f"{source['name']} of {row['function']}: {capture['value']}")
+            result["values"] += verdict is True
     return result
 
 
@@ -324,8 +377,17 @@ class ViewTreeReaderTests(unittest.TestCase):
         for name in NAMES:
             self.assertEqual(compare_code(name)["wrong"], [], name)
 
+    def test_a_row_under_a_wrong_root_is_wrong(self):
+        document = V.read_image((FIXTURES / "images" / "shelf-o.macho").read_bytes())
+        rows = document["rows"]
+        row = next(r for r in rows if r["kind"] == "action" and "function" in r)
+        other = next(r for r in rows if r["kind"] == "body" and r["id"] != row["parent"]
+                     and not any(c.get("parent") == r["id"] and c["kind"] == "action" for c in rows))
+        row["parent"] = other["id"]
+        self.assertTrue(compare_code("shelf-o", document)["wrong"])
+
     def test_no_literal_row_is_wrong(self):
-        expected = [pair for stem in ("views", "shelf", "words", "forms", "paths") for pair in COUNTS[stem]]
+        expected = [pair for stem in ("views", "shelf", "words", "forms", "paths", "kept") for pair in COUNTS[stem]]
         for name, counts in zip(NAMES, expected):
             result = compare_literals(name)
             self.assertEqual(result["wrong"], [], name)

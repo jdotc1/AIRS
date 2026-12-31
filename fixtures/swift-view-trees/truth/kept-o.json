@@ -38,6 +38,7 @@
       ]
      }
     ],
+    "forwarder": "0x100002658",
     "passes": []
    }
   ],
@@ -48,6 +49,10 @@
    "type": "Kept.Card",
    "witness": "0x100001dd4",
    "body": "0x100000ff8",
+   "literals": [
+    "lamp oil",
+    "lamp oil"
+   ],
    "content": [
     {
      "kind": "view",
@@ -88,7 +93,7 @@
          }
         ],
         "form": "closure",
-        "address": null,
+        "address": "0x100001ce0",
         "forwarder": null,
         "captures": [
          "limit"
@@ -123,7 +128,7 @@
          }
         ],
         "form": "closure",
-        "address": null,
+        "address": "0x100001d54",
         "forwarder": null,
         "captures": [
          "flag"

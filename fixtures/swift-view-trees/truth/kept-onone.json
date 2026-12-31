@@ -38,6 +38,7 @@
       ]
      }
     ],
+    "forwarder": "0x100004608",
     "passes": []
    }
   ],
@@ -48,6 +49,10 @@
    "type": "Kept.Card",
    "witness": "0x100003648",
    "body": "0x10000172c",
+   "literals": [
+    "lamp oil",
+    "lamp oil"
+   ],
    "content": [
     {
      "kind": "view",

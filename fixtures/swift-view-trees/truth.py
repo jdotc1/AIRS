@@ -71,10 +71,20 @@ def given_by(expression: dict) -> dict:
     return given_by(arguments[0]["expr"]) if len(arguments) == 1 and "builtin" in json.dumps(expression)[:400].lower() else {}
 
 
-def builds(brace: dict) -> bool:
-    """Whether a result builder made the statements of a block: it declares its own variables there."""
-    return any("$__builder" in json.dumps(one) for one in brace.get("elements", [])
-               if one["_kind"] in ("var_decl", "pattern_binding_decl"))
+def returns(statement: dict) -> bool:
+    """Whether a branch of an `if` or a `switch` itself returns; a `return` of a closure in it does not count."""
+    branches = [statement.get("then_stmt"), statement.get("else_stmt"),
+                *(case.get("body") for case in statement.get("cases", []))]
+    return any(one["_kind"] == "return_stmt" or one["_kind"] in ("if_stmt", "switch_stmt") and returns(one)
+               for branch in branches if branch
+               for one in ([branch] if branch["_kind"] == "if_stmt" else branch.get("elements", [])))
+
+
+def chooses_values(statement: dict) -> bool:
+    """Whether an `if` or a `switch` chooses values, not what stands on the screen: no result builder
+    made it, and no branch of it returns."""
+    return statement["_kind"] in ("if_stmt", "switch_stmt") \
+        and not re.search(r'\$__builder|"build[A-Z][A-Za-z]*"', json.dumps(statement)) and not returns(statement)
 
 
 class Program:
@@ -136,7 +146,8 @@ class Program:
         text = owner if " " in owner or "(" in owner else f"{owner}.body.getter"
         for discriminator in path:
             text = f"closure #{discriminator + 1} in {text}"
-        return self.symbols.get(before + text)
+        # An optimized closure can carry the optimizer's word for the form it gave it.
+        return self.symbols.get(before + text) or self.symbols.get(before + "specialized " + text)
 
     def witness(self, owner: str) -> str | None:
         """The address of the function in the witness table of `owner` that gives its body."""
@@ -199,11 +210,9 @@ class Program:
     def block(self, brace: dict, owner: str, path: tuple) -> list:
         """The components of one block of a result builder, in the order of the source."""
         found = []
-        # Without a result builder an `if` or a `switch` chooses values, not what stands on the screen.
-        built = builds(brace)
         for element in brace.get("elements", []):
             kind = element["_kind"]
-            if not built and kind in ("if_stmt", "switch_stmt"):
+            if chooses_values(element):
                 continue
             if kind == "pattern_binding_decl":
                 for entry in element["pattern_entries"]:
@@ -374,6 +383,9 @@ class Program:
                     target["children"] = self.block(body, owner, here)
                 elif target is node and label != "action":
                     node["closure"] = given["address"]
+                    # A scene's closure that captures is given to the scene as its forwarder.
+                    if given.get("forwarder") and node["name"] in ("WindowGroup", "Window"):
+                        node["forwarder"] = given["forwarder"]
                     node["children"] = node.get("children", []) + self.block(body, owner, here)
                     if label == "label":
                         node.pop("closure")
@@ -474,9 +486,11 @@ class Program:
                 elif self.parameters:
                     record["parameters"] = self.parameters
                 # The strings that the statements of the body assign or keep, apart from what it returns.
-                kept = [n["value"] for one in elements if one["_kind"] not in ("return_stmt", "var_decl")
+                kept = [n["value"] for one in elements
+                        if one["_kind"] in ("pattern_binding_decl", "assign_expr") and "$__builder" not in json.dumps(one)
+                        or chooses_values(one)
                         for n in nodes(one) if n["_kind"] == "string_literal_expr"]
-                if kept and not builds(brace):
+                if kept:
                     record["literals"] = kept
                 views.append({**record, "content": self.block(brace, name, ())})
         return {"model": "swift-view-trees-v1", "image": image, "module": self.module, "app": app, "views": views,

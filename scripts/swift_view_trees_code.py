@@ -158,16 +158,13 @@ class Code:
 
     def forwards(self, function: int) -> int | None:
         """§8.3: where a function goes that only loads from its context and branches on."""
-        loaded = elsewhere = False
         for at, word in self.words(function):
             if word & 0xFC000000 == 0x14000000:  # B
                 offset = word & 0x3FFFFFF
                 target = at + 4 * (offset - (offset >> 25 << 26))
-                return target if (loaded or not elsewhere) and target in self.known else None
-            if word & 0xFFC00000 in (0xF9400000, 0xA9400000):  # LDR, LDP of 64 bits
-                loaded = loaded or word >> 5 & 31 == 20
-                elsewhere = elsewhere or word >> 5 & 31 != 20
-            elif word & 0xFFE0FFE0 != 0xAA0003E0:  # MOV between registers
+                return target if target in self.known else None
+            # Anything but an LDR or an LDP of 64 bits and a MOV between registers is more than that.
+            if word & 0xFFC00000 not in (0xF9400000, 0xA9400000) and word & 0xFFE0FFE0 != 0xAA0003E0:
                 return None
         return None
 

@@ -427,7 +427,7 @@
   {
    "type": "Paths.RoundPlate",
    "witness": "0x100001b88",
-   "body": null,
+   "body": "0x100001b44",
    "content": [
     {
      "kind": "view",
@@ -452,7 +452,7 @@
   {
    "type": "Paths.SquarePlate",
    "witness": "0x10000325c",
-   "body": null,
+   "body": "0x100001b44",
    "content": [
     {
      "kind": "view",
