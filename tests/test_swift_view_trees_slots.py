@@ -218,6 +218,13 @@ class WhatAnAddressLeadsTo(unittest.TestCase):
         self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'])
 
 
+class CellsOfAnUnsafeRegion(unittest.TestCase):
+    def test_they_read_as_nothing(self):
+        # sp+64 holds element 1's address; then a pointer into the frame leaves the model
+        body = PAIR + SECOND + [0xF90023F5, buffer(), add(9, 22, 10), ldr(8, 31, 64), mov(0, 31), bl(BUTTON)]
+        self.assertEqual([element(o) for o in flow(body)], ['resultNotFollowed'])
+
+
 class Fixtures(unittest.TestCase):
     """Where a slot is stated, the element index and the shared instances agree with the source."""
 

@@ -776,7 +776,7 @@ class FunctionFlow:
             for i, register in enumerate(effect.registers):
                 value = None
                 if at is not None:
-                    if effect.width == 8 and not effect.vector:
+                    if effect.width == 8 and not effect.vector and at[1] not in state.unsafe:
                         value = state.cells.get(shift(at, i * effect.width))
                 elif base is not None and effect.offset is not None and not effect.vector:
                     offset = effect.offset + i * effect.width

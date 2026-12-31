@@ -548,7 +548,8 @@ Only these calls give metadata in `x0`:
   select, a bit field, a move into a vector register; for a word that is not modelled, a register in any
   of the fields at bits 0, 5, 10 and 16, 31 being `sp`) makes that address's region **unsafe**: its live
   values are lost (`usedByCall`), and a value that arrives in it later is lost at once, until the region
-  is made again (the frame and result region: for the rest of F). Words that only set flags, loads,
+  is made again (the frame and result region: for the rest of F). Its cells read as nothing known from
+  that word on, since a store through such a pointer may have changed them. Words that only set flags, loads,
   stores, hints, signing and authentication words and the `SUB` that makes a dynamic region are not such
   words.
 
