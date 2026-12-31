@@ -1,4 +1,4 @@
-/// Address flow `swift-address-flow-v6`: the values that registers and stack slots hold (contract §4).
+/// Address flow `swift-address-flow-v7`: the values that registers and stack slots hold (contract §4).
 
 /// A known value, or nothing known. `bits` is an address (for `size` the one the four bytes are read at), a
 /// stack offset, a register number, a number, or
@@ -71,12 +71,11 @@ struct SDBody {
     let start: UInt64
     let instructions: [Instruction]
 
-    /// `extended` adds the authenticated branches and returns of the slot calls contract (§2).
-    init(start: UInt64, count: Int, word: (Int) -> UInt32, isData: (Int) -> Bool, extended: Bool = false) {
+    init(start: UInt64, count: Int, word: (Int) -> UInt32, isData: (Int) -> Bool) {
         self.start = start
         instructions = (0..<count).map { index in
             let value = word(index), data = isData(index)
-            let effect = data ? nil : (extended ? Self.authenticated(value) : nil) ?? Self.pointerSigning(value)
+            let effect = data ? nil : Self.authenticated(value) ?? Self.pointerSigning(value)
                 ?? ARM64Effect.decode(value, at: start &+ UInt64(index) &* 4)
             return Instruction(word: value, effect: effect, isData: data)
         }
@@ -88,7 +87,7 @@ struct SDBody {
         return ARM64Effect(kind: .compute, writes: (1 << (word & 31)) & 0x7fff_ffff)
     }
 
-    /// BLRAA to BRABZ, RETAA and RETAB.
+    /// BLRAA to BRABZ, RETAA and RETAB, which the effects table refuses: they count as BLR, BR and RET.
     private static func authenticated(_ word: UInt32) -> ARM64Effect? {
         if word == 0xd65f_0bff || word == 0xd65f_0fff { return ARM64Effect(kind: .return) }
         let register = UInt8(word >> 5 & 31)
@@ -474,7 +473,9 @@ struct SDAddressFlow {
 
     private mutating func tableShapes(_ body: SDBody, _ range: Range<Int>, _ work: inout SMWork) throws -> [TableShape] {
         let branch = range.upperBound - 1
+        // No table stands behind a signed branch: a sum of an anchor and an entry has no signature (§4.6).
         guard let effect = body.instructions[branch].effect, effect.kind == .branchRegister,
+              body.instructions[branch].word & 0xffff_fc1f == 0xd61f_0000,
               let target = effect.rn.map(Int.init), target != 31 else { return [] }
         try work.add(8 * range.count)
         guard let add = Self.lastWrite(body, target, before: branch, from: range.lowerBound),

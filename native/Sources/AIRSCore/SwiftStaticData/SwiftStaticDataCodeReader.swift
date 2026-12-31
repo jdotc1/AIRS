@@ -37,8 +37,6 @@ struct SDCodeReader {
     private var stubs: [UInt64: SDStubArguments] = [:]
     /// The symbol that each import stub leads to.
     private(set) var stubSymbols: [UInt64: String] = [:]
-    /// The larger instruction table of the slot calls contract.
-    var extendedTable = false
     /// String literals and selector stubs (static data contract §5.15 and §5.16). The slot calls read the flow
     /// without them.
     var literalUses = true
@@ -79,14 +77,14 @@ struct SDCodeReader {
 
     /// The functions and stubs that the flow reads; no functions when the code is declined.
     func program() -> SDProgram {
-        let image = image, starts = declined == nil ? starts : [], dataWords = dataWords, extended = extendedTable
+        let image = image, starts = declined == nil ? starts : [], dataWords = dataWords
         let codeAddress = codeAddress, codeEnd = codeEnd, codeOffset = codeOffset
         var program = SDProgram(starts: starts, body: { index in
             let start = starts[index], end = index + 1 < starts.count ? starts[index + 1] : codeEnd
             let first = Int(start - codeAddress)
             return SDBody(start: start, count: Int((end - start) / 4),
                           word: { image.u32(file: codeOffset + first + $0 * 4) },
-                          isData: { !dataWords.isEmpty && dataWords[first / 4 + $0] }, extended: extended)
+                          isData: { !dataWords.isEmpty && dataWords[first / 4 + $0] })
         }, stubs: stubs, allocators: allocators, initializers: initializers, layouts: layouts, taskStarts: taskStarts,
            taskAllocations: taskAllocations, symbols: symbols)
         if literalUses {
