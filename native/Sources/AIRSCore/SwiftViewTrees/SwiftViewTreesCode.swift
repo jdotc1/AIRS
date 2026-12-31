@@ -366,7 +366,7 @@ struct SwiftViewTreeCode {
             row.captures = .types(types.map { SwiftViewTrees.Captures.Capture(type: $0, value: .string("unknown")) })
             row.box = context.bits
             row.forwarder = row.function
-            row.branchesTo = row.function.flatMap(branch)
+            row.branchesTo = row.function.flatMap { Self.branch($0, program) }
         }
     }
 
@@ -395,8 +395,8 @@ struct SwiftViewTreeCode {
         return types
     }
 
-    /// Where a forwarder goes, when it only loads from its context, moves registers and branches there.
-    private func branch(_ forwarder: UInt64) -> UInt64? {
+    /// Where a forwarder goes, when it only loads from its context, moves 64-bit registers and branches there.
+    static func branch(_ forwarder: UInt64, _ program: SDProgram) -> UInt64? {
         guard let index = program.function(at: forwarder) else { return nil }
         let body = program.body(index)
         var holdsContext = true
@@ -408,11 +408,11 @@ struct SwiftViewTreeCode {
                       program.function(at: target) != nil, position < 32 else { return nil }
                 return target
             }
-            let single = word & 0xbfc0_0000 == 0xb940_0000, pair = word & 0x7fc0_0000 == 0x2940_0000
+            let single = word & 0xffc0_0000 == 0xf940_0000, pair = word & 0xffc0_0000 == 0xa940_0000
             if single || pair {
                 guard holdsContext, word >> 5 & 31 == 20 else { return nil }
                 if word & 31 == 20 || pair && word >> 10 & 31 == 20 { holdsContext = false }
-            } else if word & 0x7fe0_ffe0 == 0x2a00_03e0 {  // MOV
+            } else if word & 0xffe0_ffe0 == 0xaa00_03e0 {  // MOV
                 if word & 31 == 20 { holdsContext = false }
             } else {
                 return nil

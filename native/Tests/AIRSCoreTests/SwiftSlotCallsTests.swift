@@ -72,6 +72,22 @@ final class SwiftSlotCallsTests: XCTestCase {
         }
     }
 
+    /// A generic class with one parameter and nothing behind it: the padding behind the parameter is part of its
+    /// record, which no case states.
+    func testRecordLengthEndsBehindThePaddingOfTheParameters() throws {
+        let name = try XCTUnwrap(Self.files("images", ".macho").first)
+        var bytes = try Self.image(name)
+        let image = try SMImage(bytes)
+        let section = try XCTUnwrap(image.sections.first { $0.name == Array("__text".utf8) && $0.size >= 68 })
+        let start = (section.address + 3) & ~3
+        let at = try image.offset(start, 64)
+        bytes.replaceSubrange(at..<at + 64, with: repeatElement(0, count: 64))
+        bytes[at] = 16 | 0x80  // a generic class
+        bytes[at + 52] = 1  // the parameter count of the header at 52
+        bytes[at + 60] = 0x80
+        XCTAssertEqual(try SMImage(bytes).recordEnd(SCExtentRecord.type, start), start + 64)
+    }
+
     func testEveryImageAccounts() throws {
         let names = try Self.files("images", ".macho")
         XCTAssertFalse(names.isEmpty)
