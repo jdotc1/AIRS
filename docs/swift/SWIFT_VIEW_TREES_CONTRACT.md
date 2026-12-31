@@ -347,7 +347,9 @@ A `String` is proven from the two words in the register and the next one, or fro
 
 In every form the bytes are UTF-8 and agree with the ASCII flag. A word holds only when at most 64
 instructions form it, moves included, and the same ones on every path; a function with a `BR`, or with a block that no path reaches, gives
-none. A call keeps `x19` to `x28` and the frame, except what outlined code writes (§8.6). The `word:`
+none. The flow goes through the words of a short function as the static data contract does (its 4.3,
+rule 1, to the same depth), and so keeps what that function does not write. Any other call keeps
+`x19` to `x28` and the frame, except what outlined code writes (§8.6). The `word:`
 entries are the instructions that form the two words, moves included, ascending, then the address of
 the bytes for the large and initializer forms; for the initializer form they are those of `x0` and `x1`
 and the initializer's call, and later moves of its result are not listed. Only a 64-bit move, store
@@ -395,6 +397,295 @@ an `address` has no row here.
 
 `order` counts from 0 for each parent and role, as in §2: the `action`, `closure` and `literal` rows of
 one root are three counts.
+
+## Version 2: places, sources and slots
+
+§8.8 to §8.10 belong to version 2. They are read only behind the reader's version 2 switch, and the
+model name stays `swift-view-trees-v1` until all of version 2 is in. §8.8 adds rows; §8.9 and §8.10
+add keys to `action` and `closure` rows and nothing else.
+
+### 8.8 Places
+
+A **place** is a pair (c, i): c a `BL` or `B` of a reached function (8.1), i the initializer call it
+leads to. Ordinarily c = i. Otherwise c targets a function of the image that is one straight block of
+at most 16 words, holding at most one call (a final `B` counts as one), ending in `RET` or a final `B`,
+read through to depth 4; i is the listed initializer's call inside that chain. One row per (root,
+place). Each value of the row (8.3, titles, ids) is what the registers hold at i after the chain's
+words, equal on every path to c; else it is unknown. A tail that changes one of `x0` to `x3` gives no
+title. `captures` are read by 8.4 at c, from the register that the chain's 64-bit moves bring to the
+context register of i; when it comes from no register, or a word of the chain writes memory, every
+value is unknown for `changedInTail`. Values of different places are never joined. A function read through only as such a tail gets no
+row of its own if every `B`, `BL`, conditional branch and address formation that names it is a recorded
+place or a link of one; any other reference keeps that row, with its values as in version 1. `evidence`
+has `call:` c and, when c ≠ i, `through:` i after it. 8.7 orders by (c, i).
+
+### 8.9 `source`
+
+On an `action` or `closure` row that has no `function`, except a row of an initializer that is not in
+the list (`unlistedInitializer`), which gets neither `source` nor `sourceUnknown`. The address flow of
+[SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), over registers and frame cells (kept
+exactly as that flow keeps them, over calls too), proves on every path to c:
+
+1. the function register holds the word loaded from P and the context register the word loaded from P+8;
+2. P = B + o, B any value, o the offset added last: a 32-bit word loaded by `LDRSW` from M + k
+   (k constant), and by nothing else. An earlier offset stays part of B; no other split of the sum is
+   tried. The two operands of the addition may stand in either order; when both are `LDRSW` words,
+   neither is taken;
+3. M is type metadata of a struct T: the result `x0` of a call of the accessor that T's descriptor
+   names, or of a concrete-type-from-mangled-name call whose name reads as T; it may pass through
+   registers and frame cells;
+4. with v the descriptor's field offset vector offset, i = (k − 8v)/4 is an integer, 0 ≤ i < field count;
+5. field i's recorded type is a function type, or `Optional` of one.
+
+"On every path" means the same facts: the same two loads, the same metadata call, the same offset load
+and the same last addition. Two call sites of one accessor, two loads of one field or two additions prove
+nothing: the row's evidence names one word of each kind. Paths that bring different values of B
+into one addition are not told apart: the property is the same, and which value of T is not stated.
+
+Then `source: {type, descriptor, field, optional}`: `type` is T's name without generic arguments,
+`field` the record's name, `optional` a boolean. It states what the action is read from: not which
+value of T, and no function. Its `evidence` entries, appended: `metadata:` (the call), `offset:` (the
+32-bit load), `field:` (the load of the function word). Otherwise `sourceUnknown`, the first that
+applies: `functionNotRead` (the function that holds the call has an indirect branch, or a block that no
+path reaches holds the call, or the flow does not reach the call for another reason), `flowLimit`,
+`notProven` (one of conditions 1 to 3 does not hold on every path; which one can depend on the way
+that a reader takes, and is not stated), `notAFunctionField` (class, nested field, other type, bad
+index).
+
+### 8.10 The slot flow: `slot` and `result`
+
+One flow per function F says where the value of an initializer's result goes. Every `action` and
+`closure` row gets exactly one of `slot`, `result`, `slotUnknown`; no other row gets any (a title or id
+belongs to its row's initializer). F is the function that holds c. A row with `through:` in its
+evidence (c ≠ i) has `slotUnknown: sharedTail`. The places of F are the c of its other rows.
+
+#### Graph
+
+The words of F. A block ends after every `B`, conditional branch, `RET`, trap and data word, and
+begins at every target inside F of a `B` or conditional branch. The reader declines F, for every row:
+`flowLimit` when F has more than 16,384 words; `functionNotRead` when a `BR` is reached, or when a
+word that is not reached is neither a `NOP`, a trap nor a data word. A path that ends in a trap or data
+word has no say. A `B` whose target is outside F is a call, then an exit. `RET` is an exit.
+
+The work list is first in, first out, and starts with the entry block. After a block is evaluated, each
+successor (for a conditional branch the target, then the next word) takes the state if it has none,
+or else the meet of its own and this one, and is appended when that changed it and it is not listed. A
+block evaluated more than 16 times is `flowLimit`. When the list is empty, every block with a state is
+evaluated once more from that state, in address order, and only that pass gives consumption points,
+results and exits. Reasons for `slotUnknown` noted in any evaluation stay.
+
+#### State
+
+At entry `sp` is offset 0 of the frame and `x8` is offset 0 of the result region; nothing else is known.
+
+An **address** is (region, constant, loaded offsets). The regions are the **result region** (the
+incoming `x8`), the **frame** (constants from the entry `sp`), and one **dynamic region** for each word
+`SUB` or `SUBS Xd, Xn, Xm` (64-bit, no shift) whose Xn holds an address in the frame or in a dynamic
+region; executing such a word again forgets everything about its region. Nothing else is a region, and
+different regions are disjoint. A **loaded offset** (M, k) is a 32-bit word loaded at constant k > 0
+from metadata M. Two addresses are the same when region, constant and the multiset of loaded offsets
+are equal.
+
+A register holds nothing that is known, or: an address; a constant; metadata M; the value witness table
+of M (the 8 bytes at M − 8); a witness (M, s), the 8 bytes at s of that table; a loaded offset (M, k).
+A **frame cell** or other 8-byte cell holds what an `STR`, `STP` or their forms of 64 bits stored there
+from a register.
+
+Beside them: the **live values** (address → place, `path`, the word that moved the value there); the
+**tuple bases** (address → metadata); the bases that are **spent**; the element addresses that have been
+**written**; and whether something else was written into the result region (**dirty**).
+
+#### Metadata
+
+Only these calls give metadata in `x0`:
+
+- `swift_getTupleTypeMetadata`, `…2`, `…3` (`proof` `tupleCall`). Every one of them gives a tuple. The
+  element names are read when the call is `…2` or `…3` and `x1`, `x2`(, `x3`) each hold metadata whose
+  name is read.
+- A call of the concrete-type-from-mangled-name helper (`proof` `mangledName`). The helper is a function
+  of the image whose first words are one of these four, where `BL` is a call of
+  an imported function whose name starts with `swift_getTypeByMangledNameInContext`:
+- d100c3ff a9027bfd 910083fd f90007e0 f9000be1 f9400008 f81f83a8 92400108 f1000508 54000160 14000001 f85f83a8 aa0803e0 f90003e0 b40000c8 14000001 f94003e0 a9427bfd 9100c3ff d65f03c0 f9400be8 f9400109 9360fd21 8b29c100 d2800003 aa0303e2 BL f94007e9 aa0003e8 f9000128 f90003e0 17fffff1
+- a9be4ff4 a9017bfd 910043fd aa0003f3 f9400000 92400008 f100001f fa401900 54000120 f9400029 9360fd28 8b29c020 aa0803e1 d2800002 d2800003 BL f9000260 a9417bfd a8c24ff4 d65f03c0
+- a9be4ff4 a9017bfd 910043fd aa0003f3 f9400000 b4000040 36000120 f9400029 9360fd28 8b29c020 aa0803e1 d2800002 d2800003 BL f9000260 a9417bfd a8c24ff4 d65f03c0
+- d503237f a9be4ff4 a9017bfd 910043fd aa0003f3 f9400000 92400008 f100001f fa401900 54000120 f9400029 9360fd28 8b29c020 aa0803e1 d2800002 d2800003 BL f9000260 a9417bfd a8c24ff4 d65f0fff
+
+  When `x1` holds a constant there, the name stands at x1 plus the signed 32-bit word at x1, and is read
+  and spelled as M does (§2). It is a tuple when the text is one bracket from its first character to its
+  last; its element names are the parts' texts.
+- A metadata accessor that a type descriptor of the image names, when the registers it takes are known:
+  `x0` for a type that is not generic; for a generic struct or enum, with n the number of key arguments
+  in the descriptor's generic header, `x0` to `xn` when n ≤ 3 and `x0`, `x1` when n > 3. No accessor of
+  another generic kind is listed.
+- `swift_getOpaqueTypeMetadata2`, `swift_getForeignTypeMetadata`, `swift_getSingletonMetadata`,
+  `swift_getGenericMetadata`, `swift_getTypeByMangledNameInContext2`,
+  `swift_getTypeByMangledNameInContextInMetadataState2`, and a symbol that starts with `$s` and ends in
+  `Ma`.
+
+**The same M**: two calls whose type text is read and equal, or else the same call address.
+
+#### Words
+
+- `MOVZ`, `MOVN`, `MOVK`, `ADR`, `ADRP` give constants. A 64-bit `MOV` of a register copies what it
+  holds. A 64-bit `ADD` or `SUB` of an immediate moves an address by it; `ADD` also adds to a constant.
+- A 64-bit `ADD` of two registers without a shift, one an address and one a loaded offset (M, k), in
+  either order, gives the address with (M, k) added. **This is what makes a tuple**: when M is a tuple's
+  metadata, k ≥ 0x30 and (k − 0x20) is a multiple of 16, the address before the addition is a tuple base
+  of M from here on.
+- A load from a known address: a 64-bit general load gives what the cell holds; any other gives nothing
+  known. A load through metadata M: at −8, 8 bytes, the value witness table; a 4-byte load at k > 0, the
+  loaded offset (M, k). An 8-byte load at s through M's table: the witness (M, s).
+- A store to a known address: every live value whose first 8 bytes it overlaps is lost
+  (`writtenOver`); its cells are forgotten; a store into the result region makes it dirty; an element it
+  writes is marked written. A 64-bit general store of a register then records what it holds in the
+  cell. An address stored into a cell that is not in the frame (a dynamic region counts as outside)
+  loses every value of the region it points into (`usedByCall`), and so does an address stored through
+  an unknown base.
+- Hints and the signing and authentication words keep every register. Every other word forgets the
+  registers it writes; a word whose effect is not modelled forgets `x0` to `x30`.
+- A word that reads a register holding an address and whose result is none of those above (`ADD` of an
+  address and a register that is no loaded offset, a shifted `ADD`, a 32-bit or logical operation, a
+  select, a bit field, a move into a vector register; for a word that is not modelled, a register in any
+  of the fields at bits 0, 5, 10 and 16, 31 being `sp`) makes that address's region **unsafe**: its live
+  values are lost (`usedByCall`), and a value that arrives in it later is lost at once, until the region
+  is made again (the frame and result region: for the rest of F). Its cells read as nothing known from
+  that word on, since a store through such a pointer may have changed them. Words that only set flags, loads,
+  stores, hints, signing and authentication words and the `SUB` that makes a dynamic region are not such
+  words.
+
+#### Tuples and elements
+
+An address a is **element j** of the tuple base b of M when a is b + (M, 0x20 + 16·j), j ≥ 1, and
+element 0 when a is b. Anywhere else inside an element it is no element.
+
+The **number of elements** of M, where known, is 2 or 3 for `…2` and `…3`, the low 16 bits of a
+constant `x1` for `swift_getTupleTypeMetadata`, and the number of names when the name is read. A j at or
+beyond it is no element, and the base is spent. An address that is a tuple base of two different M is
+spent.
+
+A value that **arrives** at an address replaces what stood there (the other place's value is
+`writtenOver`) and writes it. A second write of an element address makes its tuple base spent.
+
+A base is also spent when it is consumed, or taken from. It stays spent until its region is made again,
+or, for a base in the frame or result region, for the rest of F. A value of a spent base is no element.
+
+#### Calls
+
+Every call forgets `x0` to `x18` and `x30`, except what is said below. A callee **receives** the
+registers listed for it. When it receives an address, every live value of that region is lost
+(`usedByCall`), whatever address of the region it was given, and the result region becomes dirty if
+that is the region. An address in a frame cell at or above a received frame address is received too, and so on from that
+address.
+A callee that is on no list receives `x0` to `x8`, `x20` and the 8 cells at `sp` to `sp`+56.
+
+Lists give every address a callee can read or write. They are: the concrete-type helper (`x0`, `x1`);
+the accessors above; the value witnesses at 0x30 (`x0` to `x2`) and 0x38 (`x0` to `x3`); and these
+runtime functions, each with the number of registers from `x0` that it takes:
+`swift_getTupleTypeMetadata` 6, `swift_getTupleTypeMetadata2` 5, `swift_getTupleTypeMetadata3` 6, `swift_getOpaqueTypeMetadata2` 4, `swift_getOpaqueTypeConformance2` 3, `swift_getWitnessTable` 3, `swift_getForeignTypeMetadata` 2, `swift_getSingletonMetadata` 2, `swift_getAssociatedTypeWitness` 5, `swift_getTypeByMangledNameInContext2` 4, `swift_getTypeByMangledNameInContextInMetadataState2` 5, `swift_getKeyPath` 2, `swift_getObjectType` 1, `swift_getEnumCaseMultiPayload` 2, `swift_storeEnumTagMultiPayload` 3, `swift_allocObject` 3, `swift_deallocObject` 3, `swift_setDeallocating` 1, `swift_initStackObject` 2, `swift_allocBox` 1, `swift_projectBox` 1, `swift_beginAccess` 4, `swift_endAccess` 1, `swift_once` 3, `swift_slowAlloc` 2, `swift_slowDealloc` 3, `memcpy` 3, `memmove` 3, `memset` 3, `bzero` 2.
+One function of SwiftUI is on the list beside them, with 2 (`x0`, `x1`):
+`$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC`, `LocalizedStringKey(stringLiteral:)`. Its
+`String` is in `x0` and `x1`, its metatype is thin and its result is in `x0` to `x3` (8.6), so `x8`,
+`x20` and the stack cells hold what is left over. No other function of SwiftUI is on the list.
+Nothing is derived from a mangled type, and `swift_retain_x19`, `objc_msgSend` and other entry points
+with their own convention are on no list. **When a listed callee receives a tuple base of M and M's
+metadata, the tuple is consumed first.**
+
+**What a call writes.** Whoever is given an address may write there. After a call, every cell of that
+region at or above a received address reads as nothing known (a cell whose loaded offsets differ from
+the address's counts as above it). So do the cells at or above `x8` after the place's own call and
+after a listed modifier (which also is given `x20`), and at or above `x0` after a copy, take or
+destroy. An address that stood in such a cell is remembered for one purpose: a later call that can
+reach the cell (one of the 8 cells at `sp`, or a cell at or above a frame address it receives) receives
+it too. A store by F of 8 bytes over the cell ends that, as does making a dynamic region again.
+Remembered addresses are united at a meet.
+
+The cases, the first that applies:
+
+1. **The place's own call.** Earlier values of the same place are forgotten. It receives as a callee on
+   no list, except that its own write of the result region does not make it dirty. The value then
+   starts at the address in `x8` as it stood before the call, with an empty `path`; when that is no
+   address, `resultNotFollowed`. This holds for every listed initializer.
+2. **A listed modifier** (the symbol, leading underscores aside, is in
+   `swift_view_trees_moves.json`). When a value is live at `x20` and `x8` holds an address, the value
+   leaves `x20`, the call receives as a callee on no list (`x8` and `x20` aside), and the value arrives
+   at `x8` with `modifier:<symbol>` appended to its `path`. Otherwise the call is one on no list.
+3. `swift_release`, `objc_release`, `swift_unknownObjectRelease`, `swift_bridgeObjectRelease` change no
+   value; `swift_retain`, `objc_retain`, `swift_unknownObjectRetain`, `swift_bridgeObjectRetain` also
+   keep `x0`.
+4. Any other imported function (a stub with a symbol): on the list, or on no list; then `x0` is metadata if the callee is
+   one of those above.
+5. The concrete-type helper, then an accessor, as above.
+6. A function of the image that is **read through**: one straight run without a conditional branch,
+   `BR`, trap or data word that ends in `RET` or in a `B` out of it (a call in turn). Its words act on
+   the same state, to three levels. When it cannot be followed, the next case applies.
+7. A callee on no list.
+
+**`BLR` and its authenticated forms.** A target that is the witness (M, s):
+
+- s = 0x8 (destroy): the value at `x0` is lost. When `x0` is a tuple base of M and `x1` is M, all its
+  elements are lost and the base is spent. Destroy is never a consumption.
+- s = 0x10 or 0x18 (copy), 0x20 or 0x28 (take), with destination `x0`, source `x1` and metadata `x2`,
+  **when `x0` holds an address**; a copy or take whose `x0` holds none is a callee on no list.
+  When `x1` is a tuple base of N and `x2` is N, or reads `SwiftUI.TupleView<N>` for the name of N, the
+  tuple is **consumed** and no element moves. Otherwise the value at exactly `x1` arrives at `x0`; a take
+  removes it from `x1` and spends `x1` if that is a tuple base. When no value arrives, what stood at
+  `x0` is lost (`writtenOver`) and `x0` is written. The call gives `x0` back.
+- s = 0x30 or 0x38: a listed callee.
+
+Any other `BLR` is a callee on no list.
+
+#### Meet
+
+A register, cell or live value stays when both sides have it (a live value: same place and `path`, the
+lower moving word). A live value that does not stay is lost (`unlikeOnPaths`). Tuple bases, spent bases,
+written elements, unsafe regions and dirty are united.
+
+#### Consumption, exits and what a row states
+
+**Consuming** the tuple base b of M: every live value at an element of b, b itself included, is removed;
+if b was not already spent, the flow notes for its place the point (the word of F; for a word of a
+function read through, F's call), M, j, `path` and the moving word. b is spent.
+
+At each exit, every tuple base in the result region is consumed, at a final `B` only when `x8` held the
+result region's address before the call. Then, if a value is live at offset 0 of the result region, that
+address is no tuple base and the region is not dirty, the exit has that result.
+
+**`slot`**, when the place has a consumption and all of them give the same M, j and `path`:
+`{function, tuple: {type, proof, metadata}, element, elementType, instance, path}`. `function` F;
+`element` j; `metadata` the address of the call that gives M and `proof` as above; `type` the tuple's
+spelled name and `elementType` its element j, both only when every element name is read; `instance` the
+sorted addresses of the consumption points; `path` the modifiers the value went through, innermost
+first. Metadata, `proof` and the evidence are those of the lowest point. It says that element j of tuple
+M **starts with** the value of the place, on every path to each point. This is weaker than "this is
+element j": an inlined modifier, or one that adds an empty type, leaves no trace, so `[]` does not say
+that there is none. The row is the element only when `elementType` names the row's own type.
+
+**Neighbours.** Two rows are neighbours when `function` and `tuple.metadata` are equal and their
+`instance` lists share an address; `element` then orders them. Nothing else is said of two rows: not that
+they are on screen or adjacent, and nothing across different `instance`s.
+
+**`result`**, when there is no `slot`, F has an exit and every exit has this place's result with one
+`path`: `result: {function, path}`. The function's result **starts with** the value, in the same weak
+sense. A value returned in registers is not stated.
+
+**`slotUnknown`** otherwise: `sharedTail`, then the reason that declines F (`functionNotRead`,
+`flowLimit`), and else `notProven`. The names in brackets above (`usedByCall`, `writtenOver`,
+`unlikeOnPaths`, `resultNotFollowed`) say how a value is lost; which loss comes first can depend on the
+way that a reader takes, so no row states it.
+
+**Evidence**, appended to the row's, before `sharedFunction`: `slot:` the word that last moved the value,
+and for `slot` with j > 0, `offset:` the lowest 32-bit load of (M, 0x20 + 16·j) in F.
+
+**Limits.** More than 1,024 live values, or 1,024 dynamic regions, is `flowLimit` for every row of F.
+No other row changes. `slot` adds no rows and changes no id; keys are written in M §12.1's canonical form.
+
+#### The modifier list
+
+`swift_view_trees_moves.json` is generated by `scripts/gen-swift-view-trees-moves.py`. It calls every
+public method of `View` in the SDK's interfaces on a generic view, in a library that is compiled at
+`-Onone` and `-O` and never run, and lists the symbols whose calls all have the view in `x20` and the
+result's address in `x8`. A method that the script cannot call, or whose call is inlined, is not listed,
+and a value given to it is lost.
 
 ## 9. Checks
 

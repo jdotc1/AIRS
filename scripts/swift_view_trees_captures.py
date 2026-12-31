@@ -298,8 +298,10 @@ class Captures:
         self.numbers = {start: number for number, start in enumerate(self.flow.starts)}
 
     @classmethod
-    def from_image(cls, image: bytes):
-        literals = L.Literals.from_image(image)
+    def from_image(cls, image: bytes, literals: L.Literals | None = None):
+        """`literals` is the reading of this image that the caller already has: making one decodes
+        every word of the code."""
+        literals = literals or L.Literals.from_image(image)
         text = text_segment(image)
 
         def constant(address, length):  # the text segment holds no pointer that the loader changes
