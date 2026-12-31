@@ -458,6 +458,8 @@ def code_count(name, value):
 case("image-as-built", "all")
 
 # ---- §4.6 point 1: the ADD
+case("behind-a-signed-branch", "4.6: the BR has no signature; a sum of anchor and entry is not signed",
+     [word("sw.br", 0xD61F081F | 10 << 5)], no_table())
 case("operands-swapped-at-shift-0", "4.6 point 1: with s 0 the operands stand in either order",
      [word("sw.add", add_lsl(10, 11, 10, 0)), entries("tbl", (0, 4, 8, 12))], stated("tbl", shift=0))
 case("operands-given-at-shift-0", "5.12 shift 0",

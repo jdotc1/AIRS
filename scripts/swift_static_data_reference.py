@@ -37,8 +37,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v8'
-FLOW_MODEL = 'swift-address-flow-v6'
+MODEL = 'swift-static-data-v9'
+FLOW_MODEL = 'swift-address-flow-v7'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
 CSTRING_LITERALS, SYMBOL_STUBS = 2, 8
@@ -137,7 +137,19 @@ def classify(word: int, address: int):
             # The number says `PACDA`, which keeps an address as a signed one.
             return (OTHER, None, (word & 31,) if word & 31 != 31 else (),
                     int(word & 0xFFFFFC00 == 0xDAC10800))
-        return REFUSED, None, (), 0
+        # §4.2: the signed forms of `BLR`, `BR` and `RET` are those three words.
+        if word & 0xFFDFF800 == 0xD71F0800:  # BRAA, BRAB, BLRAA, BLRAB
+            what = BLR if word >> 21 & 1 else BR
+        elif word & 0xFFDFF81F == 0xD61F081F:  # BRAAZ, BRABZ, BLRAAZ, BLRABZ
+            what = BLR if word >> 21 & 1 else BR
+        elif word in (0xD65F0BFF, 0xD65F0FFF):  # RETAA, RETAB
+            return RET, A.Effect('return', rn=30), (), 0
+        else:
+            return REFUSED, None, (), 0
+        rn = word >> 5 & 31
+        if what == BR:
+            return BR, A.Effect('branch_register', rn=rn), (), 0
+        return BLR, A.Effect('call_register', (30,), rn=rn), (30,), None
     kind = effect.kind
     writes = effect.writes + (31,) if effect.writes_sp else effect.writes
     what, number = OTHER, 0

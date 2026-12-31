@@ -6,8 +6,8 @@ capture, the metadata of the boxes that hold it, the shapes of existential types
 conformances, the objects that the compiler lays out itself, the layouts of types, the tables of jumps and the pointers to async functions. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v8`, flow model
-  `swift-address-flow-v6`.
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v9`, flow model
+  `swift-address-flow-v7`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
   refer to, and to the flow the calls that allocate (§4.5). Version 3 adds the shapes of existential
@@ -18,6 +18,8 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   Version 7 adds the slots through which code reaches Objective-C selectors, classes and protocols (§5.16); the flow stays.
   Version 8 recognizes no further kind: in the flow an address of the frame that moves by an amount it does not know leaves no slot
   safe from a later store or call (§4.2).
+  Version 9 recognizes no further kind: the flow reads the signed forms of `BLR`, `BR` and `RET` as those words (§4.2), which arm64e
+  code is made of.
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -175,6 +177,17 @@ base register that the same instruction loads and changes.
   register of bits 0–4 (`PACIA` … `AUTDZB`, `XPACI`, `XPACD`). They write that register, which becomes unknown
   except as the table says of `PACDA`, and do nothing else. The effects table refuses them; here they count as accepted by it, everywhere in §4
   and §7.
+- The signed forms of three words are those words: `BLRAA`, `BLRAB` (`0xD73F0800`, `0xD73F0C00`, plus `n` × 32 and `m`), `BLRAAZ` and
+  `BLRABZ` (`0xD63F081F`, `0xD63F0C1F`, plus `n` × 32) are `BLR Xn`; `BRAA`, `BRAB` (`0xD71F0800`, `0xD71F0C00`), `BRAAZ` and `BRABZ`
+  (`0xD61F081F`, `0xD61F0C1F`) are `BR Xn`; `RETAA` and `RETAB` (`0xD65F0BFF`, `0xD65F0FFF`) are `RET`. The effects table refuses them;
+  here they count as accepted by it, and wherever §4, §5 and §7 name `BLR`, `BR` or `RET` they mean these too. Two places read the plain
+  words only: the `BR Xt` of a table (§4.6), and the words of stubs (§3.2, §5.16), which are written out. Everywhere else in §4.6 a signed
+  call is a `BLR`: it writes every register, and it is a call that stands between a load and the `BR`. The flow does not check a signature: a signed branch reaches its register or
+  faults, so what holds after the plain word holds after the signed one.
+- No other word of pointer authentication is added, and these stay refused: `ERETAA` and `ERETAB`, which return from an exception and
+  stand in no program that Swift compiles for an application; `LDRAA` and `LDRAB`, loads through a signed base whose address the flow does
+  not form; and the words of `FEAT_PAuth_LR` (`RETAASPPC`, `PACIASPPC` and their relatives), whose second modifier the flow does not
+  follow and which no fixture holds.
 - A store at `stack(d)` plus an offset first forgets every slot that its bytes overlap; a store of
   8-byte general registers then writes their values. A store to any other place forgets every slot
   when its base is `x29` or the stack pointer, and otherwise every slot that ends above `low`. An
@@ -306,7 +319,9 @@ the flow went through a short function to reach it (§4.3).
 
 ### 4.6 Table branches
 
-A switch reads how far to jump from a table. All of this must stand in the block (§4.4) of the `BR Xt`, and every
+A switch reads how far to jump from a table. The `BR` here is the unsigned word only: a signed branch authenticates its register, and a
+sum of an anchor and an entry has no signature, so no table stands behind `BRAA` and its relatives, which end their block all the
+same. All of this must stand in the block (§4.4) of the `BR Xt`, and every
 register is looked up backwards: the *last write* of a register before a word is the nearest word before it
 in the block that writes it. A word writes a register when the effects table says so or when it is one of the pointer words of
 §4.2 for that register. A word that is refused, a data word, a `BL` and a `BLR` write every register. A *register move* is an `ORR` of
