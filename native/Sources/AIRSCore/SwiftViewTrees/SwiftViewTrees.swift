@@ -26,6 +26,8 @@ public struct SwiftViewTrees: Sendable {
         public var box: UInt64?
         /// `"none"`, `"unknown"`, or the types of a box.
         public var captures: Captures?
+        /// The string of a `literal` row.
+        public var value: String?
     }
 
     public enum Captures: Sendable {
@@ -65,7 +67,7 @@ public struct SwiftViewTrees: Sendable {
             b.number("id", id); b.text("kind", row.kind); b.number("parent", row.parent); b.text("role", row.role)
             b.number("order", row.order); b.text("type", row.type); b.address("descriptor", row.descriptor)
             b.strings("substitutions", row.substitutions); b.address("address", row.address)
-            b.strings("evidence", row.evidence); b.text("reason", row.reason); b.flag("mayBeEmpty", row.mayBeEmpty)
+            b.strings("evidence", row.evidence); b.text("reason", row.reason); if let value = row.value { b.put("value", .string(value)) }; b.flag("mayBeEmpty", row.mayBeEmpty)
             b.address("function", row.function); b.address("forwarder", row.forwarder)
             b.address("branchesTo", row.branchesTo); b.address("box", row.box)
             if let captures = row.captures { b.put("captures", captures.json) }

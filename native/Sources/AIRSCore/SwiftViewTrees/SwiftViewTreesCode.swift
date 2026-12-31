@@ -4,16 +4,35 @@ import Foundation
 /// initializer. The values are those of the static data contract's address flow at the call.
 struct SwiftViewTreeCode {
     /// §8.2: the initializers that are read, with the registers that hold the function and its context.
-    private static let initializers: [String: (kind: String, function: Int, context: Int)] = {
-        var table: [String: (kind: String, function: Int, context: Int)] = [:]
+    private static let initializers: [String: Entry] = {
+        var table: [String: Entry] = [:]
         for line in SwiftViewTreeInitializers.table.split(separator: "\n") {
             let parts = line.split(separator: " ")
-            guard parts.count == 4, let function = Int(parts[2]), let context = Int(parts[3]),
-                  (0..<8).contains(function), (0..<8).contains(context) else { continue }
-            table[String(parts[0])] = (String(parts[1]), function, context)
+            guard parts.count == 6, let function = Int(parts[2]), let context = Int(parts[3]),
+                  let identifier = Int(parts[5]), (0..<8).contains(function), (0..<8).contains(context),
+                  (-1..<7).contains(identifier) else { continue }
+            table[String(parts[0])] = Entry(kind: String(parts[1]), function: function, context: context,
+                                            title: parts[4] == "1", identifier: identifier < 0 ? nil : identifier)
         }
         return table
     }()
+
+    private struct Entry: Sendable {
+        let kind: String
+        let function, context: Int
+        let title: Bool
+        let identifier: Int?
+    }
+
+    /// §8.5: the calls whose strings are read for a root, with the first register.
+    private static let literalCalls: [String: Int] = [
+        SwiftViewTreeLiterals.key: 0,
+        "$s7SwiftUI5ImageV10systemNameACSS_tcfC": 0,
+        "$s7SwiftUI5LabelVA2A4TextVRszAA5ImageVRs_rlE_06systemE0ACyAeGGAA18LocalizedStringKeyV_SStcfC": 4,
+        "$s7SwiftUI11WindowGroupV2id5title11lazyContentACyxGSSSg_AA4TextVSgxyctcfC": 0,
+        "$s7SwiftUI11WindowGroupV_2id7contentACyxGAA18LocalizedStringKeyV_SSxyXEtcfC": 4,
+        "$s7SwiftUI6WindowV_2id7contentACyxGAA18LocalizedStringKeyV_SSxyXEtcfC": 4,
+    ]
 
     /// One call of an initializer, with what it states.
     private struct Stated {
@@ -39,9 +58,24 @@ struct SwiftViewTreeCode {
             }
             if symbol == "swift_allocObject" { program.boxAllocators.insert(stub) }
         }
-        if symbols.isEmpty { return }
         let flow = try SDAddressFlow.read(program, &resolver.work)
         let code = SwiftViewTreeCode(program: program, image: resolver.image)
+
+        let literals = SwiftViewTreeLiterals(program: program, image: resolver.image, symbols: reader.stubSymbols)
+        var wanted: [String: [Int]] = [:]
+        for (symbol, register) in literalCalls { wanted[symbol, default: []].append(register) }
+        for (symbol, entry) in initializers {
+            if let register = entry.identifier, wanted[symbol]?.contains(register) != true {
+                wanted[symbol, default: []].append(register)
+            }
+        }
+        var read: [UInt64: [SwiftViewTreeLiterals.Call]] = [:]
+        func calls(_ function: UInt64, _ work: inout SMWork) throws -> [SwiftViewTreeLiterals.Call] {
+            if let known = read[function] { return known }
+            let found = try literals.calls(function, wanted: wanted, &work)
+            read[function] = found
+            return found
+        }
 
         var stated: [Stated] = []
         var excluded = Set<UInt64>()
@@ -68,6 +102,8 @@ struct SwiftViewTreeCode {
             reached.append(found)
             for function in found { times[function, default: 0] += 1 }
         }
+        // The calls whose key stands under an `action` or `closure` row, by root.
+        var tied = [Set<UInt64>](repeating: [], count: roots.count)
         for (position, root) in roots.enumerated() {
             var orders: [String: Int] = [:]
             for entry in stated where reached[position].contains(entry.caller) {
@@ -81,20 +117,81 @@ struct SwiftViewTreeCode {
                                 "function:0x" + String(entry.caller, radix: 16)]
                 if times[entry.caller, default: 0] > 1 { row.evidence.append("sharedFunction") }
                 result.rows.append(row)
+                let id = result.rows.count - 1
                 // Which node or scene it belongs to is not stated.
                 var edge = SwiftViewTrees.Row(kind: "unknown")
-                edge.parent = result.rows.count - 1
+                edge.parent = id
                 edge.role = entry.kind == "action" ? "node" : "scene"
                 edge.order = 0
                 edge.reason = "notProven"
                 result.rows.append(edge)
-                if Self.initializers[entry.symbol] == nil {
+                guard let known = initializers[entry.symbol] else {
                     edge.role = "closure"
                     edge.reason = "unlistedInitializer"
+                    result.rows.append(edge)
+                    continue
+                }
+                let found = try calls(entry.caller, &resolver.work)
+                guard let call = found.first(where: { $0.address == entry.site }) else { continue }
+                if known.title, let site = call.keyCall,
+                   let literal = found.first(where: { $0.address == site })?.strings[0] {
+                    var title = literalRow(literal, at: site, call: entry.site, symbol: SwiftViewTreeLiterals.key,
+                                           function: nil, register: 0)
+                    title.parent = id
+                    title.role = "title"
+                    title.order = 0
+                    result.rows.append(title)
+                    tied[position].insert(site)
+                }
+                if let register = known.identifier, let literal = call.strings[register] {
+                    var row = literalRow(literal, at: entry.site, call: entry.site, symbol: entry.symbol,
+                                         function: nil, register: register)
+                    row.parent = id
+                    row.role = "id"
+                    row.order = 0
+                    result.rows.append(row)
+                    // The id is not listed under the root a second time.
+                    tied[position].insert(entry.site)
+                }
+            }
+        }
+        // §8.5: the other strings, by root, function, call and register.
+        for (position, root) in roots.enumerated() {
+            var order = 0
+            for function in reached[position].sorted() {
+                for call in try calls(function, &resolver.work).sorted(by: { $0.address < $1.address }) {
+                    guard let register = literalCalls[call.symbol], let literal = call.strings[register],
+                          !tied[position].contains(call.address) else { continue }
+                    var row = literalRow(literal, at: call.address, call: call.address, symbol: call.symbol,
+                                         function: function, register: register)
+                    if times[function, default: 0] > 1 { row.evidence.append("sharedFunction") }
+                    row.parent = root
+                    row.role = "literal"
+                    row.order = order
+                    order += 1
+                    guard result.rows.count < 100_000 else { return }
+                    result.rows.append(row)
+                    var edge = SwiftViewTrees.Row(kind: "unknown")
+                    edge.parent = result.rows.count - 1
+                    edge.role = "node"
+                    edge.order = 0
+                    edge.reason = "notProven"
                     result.rows.append(edge)
                 }
             }
         }
+    }
+
+    private static func literalRow(_ literal: SwiftViewTreeLiterals.Literal, at address: UInt64, call: UInt64,
+                                   symbol: String, function: UInt64?, register: Int) -> SwiftViewTrees.Row {
+        var row = SwiftViewTrees.Row(kind: "literal")
+        row.value = literal.value
+        row.address = address
+        row.evidence = ["call:0x" + String(call, radix: 16), "symbol:" + symbol]
+        if let function { row.evidence.append("function:0x" + String(function, radix: 16)) }
+        row.evidence += ["register:x" + String(register), "form:" + literal.form]
+        row.evidence += literal.words.map { "word:0x" + String($0, radix: 16) }
+        return row
     }
 
     private static func isButtonInitializer(_ symbol: String) -> Bool {
