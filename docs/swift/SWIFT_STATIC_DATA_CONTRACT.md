@@ -272,7 +272,8 @@ those found since. Only the second reading gives facts.
 
 **A `BR` that can go anywhere.** In a function with a `BR`, signed or not, nothing is carried when an address strictly inside the
 function is held by a pointer slot, or is formed by a word of it (`formed` or `moved`, §4.5), or when a word of it gives the
-start of the function itself as a value: forms it, or loads a pointer slot that resolves to it. The words of a callee that the flow
+start of the function itself as a value: forms it, or loads a pointer slot that resolves to it; or when a return address
+of it becomes a value (below). The words of a callee that the flow
 goes through (§4.3) count like the function's own, in both ways: such a callee can hand the address back. A `B` or `BL` to the
 start, and the words of functions that the flow does not go through, do not count. Then every word is a block of its own,
 which starts with nothing known and passes nothing on, no lookup is looked for by one path, and no table is read. A table that
@@ -288,6 +289,35 @@ the function still reads:
 A function without such an address is taken to have no other way into it than the entries of its tables, so its other `BR`s
 leave it. Not seen: an address inside the function that a function computes through which the flow does not go, and one that is
 kept with a constant added.
+
+**The return address.** A `BL` or `BLR` puts the address of the next word into `x30`: an address inside the function that no
+word states. It *becomes a value* when
+- a `BL` of the function goes to a function, by any of its words and whether or not the flow goes through it, that *hands out
+  its return address*; or
+- a word of the function reads `x30`, for a store into the frame too, and a path leads to it from one of the function's own `BL` and `BLR` words
+  on which no other word writes `x30`. A `PAC`, `AUT` or `XPAC` word of `x30` writes it with the same address.
+
+A function hands out its return address when
+- one of its words reads `x30` otherwise than to store it in the frame; or
+- it stores `x30` in the frame, and a load or an atomic whose base is `SP` or `x29` takes a byte of that place into another
+  register than `x30` and `XZR`, or can: its offset is a register, or what its base or that of the store holds is not known; or
+- a `B` or a conditional branch of it goes to another function, by any of its words, that hands out its return address.
+
+A word *reads `x30`* when it is one of the general registers that the architecture gives the word as source operands. A `BR` or
+`BLR` form reads its target and its modifier. A refused word reads it when one of its 5-bit fields at bits 0, 5, 10 and 16 holds 30.
+These read it for nobody: `RET`, `RETAA` and `RETAB`; a `PAC`, `AUT` or `XPAC` word that changes `x30` itself, with another
+register or none as its modifier; `CA1E07D0` (`EOR X16, X30, X30, LSL #1`), of the check of the return address; a data word.
+A store into the frame is a store of general registers whose base is `SP` or `x29`, with a constant offset, no atomic and no store exclusive.
+
+What a base holds is the distance from `SP` at the start of the function. It is followed over the paths, from 0: `ADD` and `SUB` of an immediate with
+`SP` or `x29` as source and one of them as result, and a load or store that writes `SP` or `x29` back as its base by a constant, keep it known.
+Any other word that writes one of them, and two paths that differ, make it unknown. `x29` holds the frame of a caller
+at the start and after a load of general registers that writes it; what is loaded from there does not count. The paths of
+this rule are the direct branches inside the function and fall-through, also from a `BL` and `BLR` to the next word; a `BR`
+leads to every word that no other word leads to; for the second case above, not for the distances, a `BL` into the function itself also leads to its target.
+
+Not seen: a return address that a callee of a `BLR` or an import hands out, one that a function reads from its frame through
+another base than `SP` and `x29`, and one that it reads from the frame of its caller.
 
 ### 4.5 Facts
 

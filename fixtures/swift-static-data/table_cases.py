@@ -529,6 +529,25 @@ case("index-written-between", "4.6 point 6: the last write is no move",
 case("entry-behind-the-check-from-a-walked-callee", "4.4: the callee gives the BR an address behind the check",
      [word("sw.p", H.bl("reach")), adr_at("reach.a", 12, "sw.t"), word("sw.out", br(12))], extent(),
      fact("sw.t", "formed", "reach.a", 12))
+# The return address of a call is an address inside the function, too.
+PUSH_LINK, POP_LINK = 0xA9BF7BFD, 0xA8C17BFD  # stp x29, x30, [sp, #-16]!; ldp x29, x30, [sp], #16
+BACK = [word("sw.p", H.bl("reach")), word("sw.out", br(12))]
+case("return-address-from-a-walked-callee", "4.4: the callee copies x30", [*BACK, word("reach.a", H.mov(12, 30))],
+     extent())
+case("return-address-from-a-callee-not-walked", "4.4: a branch in the callee: the flow does not go through it",
+     [*BACK, word("reach.a", H.mov(12, 30)), word("reach.b", b_if(EQ, "reach.b"))], extent())
+case("return-address-stored-and-loaded-by-a-callee", "4.4: the callee loads the frame word that holds x30",
+     [*BACK, word("reach.a", 0xF81F0FFE), word("reach.b", 0xF84107EC)], extent())  # str x30, [sp, #-16]!; ldr x12, [sp], #16
+case("return-address-of-an-own-call", "4.4: the function reads x30 behind its call",
+     [word("sw.p", H.bl("leaf")), word("sw.c3", H.mov(12, 30)), word("sw.out", br(12))], extent())
+case("return-address-kept-by-a-callee", "4.4: a prologue and an epilogue hand x30 to nobody",
+     [*BACK, word("reach.a", PUSH_LINK), word("reach.b", POP_LINK)])
+case("second-table-behind-a-return-address", "4.4: the BR comes back behind the call with another table in x19",
+     [adr_at("sw.p", 19, "tbl"), word("sw.cmp", H.bl("reach")), word("reach.a", H.mov(12, 30)),
+      word("sw.bhi", cmp_w(0, 3)), word("sw.a", b_if(HI, "sw.out")), word("sw.t", NOP),
+      word("sw.load", load("B", 11, 19, 8)), adr_at("sw.c0", 19, "tbl2"), word("sw.c1", br(12))], extent(),
+     less("sw.t"), less("sw.load"), fact("tbl", "formed", "sw.p", 19), fact("tbl", "table", "sw.load", 19),
+     fact("tbl2", "formed", "sw.c0", 19))
 case("call-between-check-and-move", "4.6: a BL writes every register", [call_leaf("sw.a")], extent())
 case("refused-word-between-check-and-move", "4.6: a refused word writes every register", [word("sw.a", REFUSED)],
      extent(), code_count("refused", 5))

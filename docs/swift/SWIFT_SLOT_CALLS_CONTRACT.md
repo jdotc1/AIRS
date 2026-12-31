@@ -210,7 +210,9 @@ which stores registers that no field names) read every register. A word that is 
 nothing: no address and no use of D §4.5, and where it forms a table, the load names no table either. Every other
 statement of an address counts. An `ADR` of itself is what clang and swiftc write for arm64e (`adr x17, .`, then
 `add x16, x17, x16`): no label of the source stands at that word, and every other statement of that address still counts.
-Nor is a function closed inside when a word of its own gives its start as a value: an `ADR`, an `ADRP` with an `ADD`, or a
+Nor is a function closed inside when a return address of it becomes a value, as D §4.4 says: a `BL` of it goes to a function that hands out its
+return address, or a word of it reads `x30` behind one of its own calls. This is asked only of a function with a `BR` form.
+Nor is it when a word of its own gives its start as a value: an `ADR`, an `ADRP` with an `ADD`, or a
 use of D §4.5 of the start or of a pointer slot that resolves to it, a word that is left out as above excepted. The words of
 a callee that the flow goes through (D §4.3), by a call or a branch, count here like the function's own, as in D §4.4: such a callee can hand the start back. A `B` or
 `BL` gives no value, and the words of functions that the flow does not go through do not count here: every function pointer states a start. What is not seen is an
