@@ -1596,7 +1596,8 @@ def changed_rows(name: str) -> list:
     M, reader = metadata_script(), reader_of_the_slot_calls()
     data = (HERE / "images" / f"{name}.macho").read_bytes()
     sites = code_words(data, reader.read_image(data))
-    return M.changed_copies(reader, name, data, M.interesting(data) + [sites] * 6, ROWS)
+    # An image whose functions only return has no site.
+    return M.changed_copies(reader, name, data, M.interesting(data) + ([sites] * 6 if sites else []), ROWS)
 
 
 def digests():
