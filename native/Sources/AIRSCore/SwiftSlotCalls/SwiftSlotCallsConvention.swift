@@ -30,6 +30,11 @@ extension SCBuilding {
                              _ uses: SCUses, jump: Bool = false, _ flow: inout SCFlow) throws {
         guard case .load(let table, let offset, _) = flow.terms[site.target.term],
               case .load(let metadata, -8, _) = flow.terms[table] else { return }
+        // A result of a call or a select is nothing known here (§3), so a table loaded out of one has no `m`.
+        switch flow.terms[metadata] {
+        case .returned, .either: return
+        default: break
+        }
         try resolver.work.add(values: 1 + uses.used.count + uses.sized.count)
         let arm64e = self.metadata.image.architecture == "arm64e"
         guard let role = Self.roles[offset], !arm64e || signsSlot(site, table, offset, role.discriminator, &flow)

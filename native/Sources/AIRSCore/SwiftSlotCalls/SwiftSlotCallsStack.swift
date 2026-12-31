@@ -208,8 +208,18 @@ enum SCStack {
                 position -= 1
                 continue
             }
-            let unsigned = word & 0xffff_fc00 == 0xf940_0400, indexed = word & 0xffff_fc00 == 0xf840_8c00
-            guard unsigned || indexed, Int(word & 31) == register else { return false }
+            var unsigned = word & 0xffff_fc00 == 0xf940_0400
+            let indexed = word & 0xffff_fc00 == 0xf840_8c00
+            if !((unsigned || indexed) && Int(word & 31) == register) {
+                // One half of an `LDP` with a signed offset: the second word at [Xb] or the first at [Xb, #8]. It
+                // counts as the unsigned offset form.
+                let offset = word >> 15 & 0x7f, base = Int(word >> 5 & 31)
+                let low = Int(word & 31), high = Int(word >> 10 & 31)
+                let other = offset == 1 ? high : low
+                guard word & 0xffc0_0000 == 0xa940_0000, offset == 1 && low == register || offset == 0 && high == register,
+                      other != register, other != base else { return false }
+                unsigned = true
+            }
             load = (position, Int(word >> 5 & 31), unsigned)
             break
         }
