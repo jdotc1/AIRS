@@ -338,7 +338,8 @@ def build(G):
     uses("name-helper", "the result of the helper is metadata",
          [bl("named"), mov(19, 0), *destroy(19, stated), RET], rule="3 helper")
     uses("name-helper-with-pacibsp-in-arm64", "in an arm64 image PACIBSP makes it another function",
-         [bl("signed"), mov(19, 0), *destroy(19, UNTRACKED), RET], rule="3 helper")
+         [bl("signed"), mov(19, 0),
+          *destroy(19, unknown("untypedTable", [("v", "load", -8), ("s", "slot", 8)])), RET], rule="3 helper")
 
     # -------------------------------------------------------------- witness jumps
 

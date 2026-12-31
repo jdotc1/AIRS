@@ -96,6 +96,9 @@ OWN_REGISTERS = dict(
 
 
 BLOCK_COPY = '_Block_copy'
+# arm64e, before a word that leaves a function: AUTIBSP, EOR X16, X30, X30, LSL #1, TBZ X16, #62 over
+# the next word, BRK #0xC471.
+RETURN_CHECK = (0xD50323FF, 0xCA1E07D0, 0xB6F00050, 0xD4388E20)
 FRAME_MARK = 0xB24403BD  # ORR X29, X29, #0x1000000000000000: the word of an async function
 # §5.4: the stubs that take nothing in x20 and leave it.
 TRANSPARENT = frozenset(
@@ -1415,6 +1418,7 @@ class Reader:
         self.tails: set = set()  # word indices of the tail calls
         self.data = data
         self.records = early  # address of an async function pointer record: its function
+        self.checks = None  # where the checks of the return address stand
         self.records_of_data = False  # whether D's records have been read
         self.async_marked: dict = {}
         self.predecessors: dict = {}
@@ -1878,16 +1882,64 @@ class Reader:
                     return True
         return False
 
+    def return_checks(self, flow):
+        """§3: where the four words of a check of the return address stand that the rules pass over."""
+        found = self.checks
+        if found is None:
+            found = self.checks = set()
+            if self.arm64e:
+                cases = {target for _, targets, _ in self.edges.values() for target in targets}
+                self.m.work(len(flow.words))
+                for number, first in enumerate(flow.starts):
+                    for i in range(first, flow.ends[number] - 4):
+                        if flow.words[i] != RETURN_CHECK[0] or tuple(flow.words[i:i + 4]) != RETURN_CHECK \
+                                or any(j in flow.data for j in range(i, i + 4)):
+                            continue
+                        for j in range(i, i + 5):
+                            address = flow.base + 4 * j
+                            sources = set(self.branches_to.get(address, ()))
+                            if j == i + 4:
+                                sources.discard(flow.base + 4 * (i + 2))
+                            if sources or address in cases:
+                                break
+                        else:
+                            found.add(i)
+        return found
+
+    def block_of(self, flow, index, first):
+        """The first word of the block of the `BR` at `index`, as the rules that look backwards take it."""
+        checks, block = self.return_checks(flow), index
+        while block > first:
+            if block - 4 >= first and block - 4 in checks:
+                block -= 4
+            elif block not in self.leaders and flow.ops[block - 1][0] not in D.ENDS:
+                block -= 1
+            else:
+                break
+        return block
+
+    def written(self, flow, register, before, block):
+        """D's `last_write`, over the checks of the return address: a search for X16 ends at one."""
+        checks, index = self.return_checks(flow), before - 1
+        while index >= block:
+            if index - 3 in checks:
+                if register == 16:
+                    return None
+                index -= 4
+                continue
+            if flow.ops[index][0] in (D.BL, D.BLR, D.REFUSED, D.DATA) or register in flow.ops[index][2]:
+                return index
+            index -= 1
+        return None
+
     def pointer_jump(self, flow, index, number):
         """§3: whether the BR takes a pointer that was loaded as a whole."""
         first = flow.starts[number]
-        block = index
-        while block > first and block not in self.leaders and flow.ops[block - 1][0] not in D.ENDS:
-            block -= 1
+        block = self.block_of(flow, index, first)
         self.m.work(index - block + 1)
         register, before = branch_form(flow.words[index])[1], index
         while register != 31:
-            before = flow.last_write(register, before, block)
+            before = self.written(flow, register, before, block)
             if before is None:
                 return False
             what, effect, _, writeback = flow.ops[before]
@@ -1914,7 +1966,13 @@ class Reader:
 
         if not any(stores(i) for i in range(first, end)):
             return True
-        for i in range(index - 1, max(index - 17, first - 1), -1):
+        checks, i, counted = self.return_checks(flow), index, 0
+        while counted < 16 and i > first:
+            i -= 1
+            if i - 3 in checks:
+                i -= 3  # the four words count for none
+                continue
+            counted += 1
             what, effect, _, _ = flow.ops[i]
             word = flow.words[i]
             if what in D.ENDS or what in (D.BL, D.BLR) or branch_form(word) is not None:
@@ -1943,13 +2001,11 @@ class Reader:
         if not self.is_async(flow, number) or not self.frame_released(flow, index, number):
             return False
         first = flow.starts[number]
-        block = index
-        while block > first and block not in self.leaders and flow.ops[block - 1][0] not in D.ENDS:
-            block -= 1
+        block = self.block_of(flow, index, first)
         self.m.work(index - block + 1)
         target, before = register, index
         while True:
-            before = flow.last_write(target, before, block)
+            before = self.written(flow, target, before, block)
             if before is None:
                 return False
             what, _, _, _ = flow.ops[before]
@@ -1981,7 +2037,7 @@ class Reader:
         if context == 22:
             found = not pre and clean(load) and kept(load + 1)
         else:
-            move = flow.last_write(context, load, block)
+            move = self.written(flow, context, load, block)
             if move is not None and flow.words[move] == 0xAA1603E0 | context:
                 found = clean(move) and kept(move)
             if not found and not pre:
@@ -1996,7 +2052,7 @@ class Reader:
             return form == 'br'
         if form != 'braa' or modifier == 31:
             return False
-        at = flow.last_write(modifier, index, block)
+        at = self.written(flow, modifier, index, block)
         return at is not None and flow.words[at] == 0xF2E00000 | 0xD707 << 5 | modifier
 
     def direct_call(self, flow, index, number, v):
@@ -3194,10 +3250,7 @@ class Reader:
                 return False
             if writes(i):
                 continue
-            # A word that runs on past the last one of its function leaves it unseen.
-            if i == end - 1 and what not in D.NO_PASS and what != D.BL:  # a call there does not return
-                return False
-            pending += after[i]
+            pending += after[i]  # a path ends at the last word of the function
         return True
 
     def leaves_x20(self, flow, target):
@@ -3408,6 +3461,8 @@ class Reader:
                             row.pop(key, None)
                         row.update(state='convention', table='valueWitness', offset=v[2])
 
+        if row['state'] == 'function' and v is None and raw[0] == 'load' and raw[1][0] == 'returned':
+            v = given = raw  # §3: the rule of §5.4 explains it, so its load is listed
         chain = self.loads(v)
         if chain:
             last = len(chain) - 1 if given is not None and given[0] in ('load', 'isa') else None
