@@ -212,6 +212,120 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         XCTAssertEqual(try outcomes(f), ["usedByCall"])
     }
 
+    /// Each form of load and store, with x12 = x21 + 0x40 as its base, w10 as its register and nothing known in
+    /// x9: whether it makes the region of x12 unsafe.
+    func testWhichFormsOfLoadAndStoreMakeARegionUnsafe() throws {
+        let forms: [(UInt32, String, Bool)] = [
+            (0x3940018a, "LDRB [x12]", false),
+            (0x3900018a, "STRB [x12]", false),
+            (0x3980018a, "LDRSB x [x12]", false),
+            (0x39c0018a, "LDRSB w [x12]", false),
+            (0x7940018a, "LDRH [x12]", false),
+            (0x7900018a, "STRH [x12]", false),
+            (0x7980018a, "LDRSH x [x12]", false),
+            (0x79c0018a, "LDRSH w [x12]", false),
+            (0xb940018a, "LDR w [x12]", false),
+            (0xb900018a, "STR w [x12]", false),
+            (0xb980018a, "LDRSW [x12]", false),
+            (0xf940018a, "LDR x [x12]", false),
+            (0xf900018a, "STR x [x12]", false),
+            (0x3d40018a, "LDR b [x12]", false),
+            (0x3d00018a, "STR b [x12]", false),
+            (0x7d40018a, "LDR h [x12]", false),
+            (0x7d00018a, "STR h [x12]", false),
+            (0xbd40018a, "LDR s [x12]", false),
+            (0xbd00018a, "STR s [x12]", false),
+            (0xfd40018a, "LDR d [x12]", false),
+            (0xfd00018a, "STR d [x12]", false),
+            (0x3dc0018a, "LDR q [x12]", false),
+            (0x3d80018a, "STR q [x12]", false),
+            (0xf840018a, "LDUR x", false),
+            (0xf800018a, "STUR x", false),
+            (0xb840018a, "LDUR w", false),
+            (0xb800018a, "STUR w", false),
+            (0xb880018a, "LDURSW", false),
+            (0x3880018a, "LDURSB x", false),
+            (0x3cc0018a, "LDUR q", false),
+            (0x3c80018a, "STUR q", false),
+            (0xf840858a, "LDR x post", false),
+            (0xf800858a, "STR x post", false),
+            (0xf8408d8a, "LDR x pre", false),
+            (0xf8008d8a, "STR x pre", false),
+            (0xb880858a, "LDRSW post", false),
+            (0xf869698a, "LDR x [x12,x9]", false),
+            (0x3869698a, "LDRB [x12,x9]", false),
+            (0x3ce9698a, "LDR q [x12,x9]", false),
+            (0xb8a9698a, "LDRSW [x12,x9]", false),
+            (0xf869798a, "LDR x [x12,x9,lsl #3]", false),
+            (0xf869c98a, "LDR x [x12,w9,sxtw]", false),
+            (0xf829698a, "STR x [x12,x9]", true),
+            (0x3829698a, "STRB [x12,x9]", true),
+            (0x3ca9698a, "STR q [x12,x9]", true),
+            (0xf829798a, "STR x [x12,x9,lsl #3]", true),
+            (0xf829c98a, "STR x [x12,w9,sxtw]", true),
+            (0x1800004a, "LDR w literal", false),
+            (0x5800004a, "LDR x literal", false),
+            (0x9800004a, "LDRSW literal", false),
+            (0x1c00004a, "LDR s literal", false),
+            (0x5c00004a, "LDR d literal", false),
+            (0x9c00004a, "LDR q literal", false),
+            (0xa9402d8a, "LDP x", false),
+            (0xa9002d8a, "STP x", false),
+            (0x29402d8a, "LDP w", false),
+            (0x29002d8a, "STP w", false),
+            (0x69402d8a, "LDPSW", false),
+            (0xa9c0ad8a, "LDP x pre", false),
+            (0xa980ad8a, "STP x pre", false),
+            (0xa8c0ad8a, "LDP x post", false),
+            (0xa880ad8a, "STP x post", false),
+            (0xad402d8a, "LDP q", false),
+            (0xad002d8a, "STP q", false),
+            (0x6d402d8a, "LDP d", false),
+            (0x6d002d8a, "STP d", false),
+            (0x2d402d8a, "LDP s", false),
+            (0xc85f7d8a, "LDXR", true),
+            (0xc80b7d8a, "STXR", true),
+            (0xc87f2d8a, "LDXP", true),
+            (0xc85ffd8a, "LDAXR", true),
+            (0xc80bfd8a, "STLXR", true),
+            (0xc8dffd8a, "LDAR", true),
+            (0xc89ffd8a, "STLR", true),
+            (0xc8df7d8a, "LDLAR", true),
+            (0xf8bfc18a, "LDAPR", true),
+            (0xd940018a, "LDAPUR", true),
+            (0xd900018a, "STLUR", true),
+            (0xf829018a, "LDADD", true),
+            (0xf8e9018a, "LDADDAL", true),
+            (0xf829818a, "SWP", true),
+            (0xc8a97d8a, "CAS", true),
+            (0x48287d8a, "CASP", true),
+            (0x4c40718a, "LD1 {v10.16b}", true),
+            (0x4c00718a, "ST1 {v10.16b}", true),
+            (0x4cdf718a, "LD1 post", true),
+            (0x4c40018a, "LD4", true),
+            (0x4d40c18a, "LD1R", true),
+            (0x0d40018a, "LD1 {v10.b}[0]", true),
+            (0xa8402d8a, "LDNP", true),
+            (0xa8002d8a, "STNP", true),
+            (0xf840098a, "LDTR", true),
+            (0xf800098a, "STTR", true),
+            (0xf820058a, "LDRAA", true),
+            (0x69002d8a, "STGP", true),
+            (0xf9800180, "PRFM [x12]", false),
+            (0xf8a96980, "PRFM [x12,x9]", false),
+            (0xf8800180, "PRFUM [x12]", false),
+            (0xd8000040, "PRFM literal", false),
+            (0xd50b742c, "DC ZVA x12", true),
+        ]
+        for (word, form, unsafe) in forms {
+            var f = Function.tuple()
+            f.element(); f.emit(0x9101_02ac, word); f.consume(); f.emit(Self.ret)
+            let found = try outcomes(f)
+            XCTAssertEqual(found, [unsafe ? "usedByCall" : "slot 0 T"], form)
+            print("FORM", String(format: "%08x", word), found, form)
+        }
+    }
+
     func testWhatABodyThatIsReadThroughSaves() throws {
         func bl(_ position: Int, _ to: UInt64) -> UInt32 {
             0x9400_0000 | UInt32(truncatingIfNeeded: (Int64(to) - 0x4000 - Int64(position) * 4) / 4) & 0x3ff_ffff
@@ -228,6 +342,10 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         XCTAssertEqual(try outcomes(f, through: body(0x30, 0x5008)), ["slot 0 T"])
         // Not loaded again: the store is one to a cell outside the frame.
         XCTAssertEqual(try outcomes(f, through: body(0x30, 0x5008, reload: false)), ["usedByCall"])
+        // A word that is not modelled in the body cancels the rule: ldar x10, [x12].
+        var cancelled = body(0x30, 0x5008)
+        cancelled.insert(0xc8df_fd8a, at: 3)
+        XCTAssertEqual(try outcomes(f, through: cancelled), ["usedByCall"])
         // In the 8 cells at the sp of a callee on no list the address is received.
         XCTAssertEqual(try outcomes(f, through: body(0, 0x500c)), ["usedByCall"])
     }

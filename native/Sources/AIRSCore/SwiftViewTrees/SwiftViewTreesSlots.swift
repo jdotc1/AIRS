@@ -911,7 +911,7 @@ struct SwiftViewTreeSlots {
     private mutating func step(_ instruction: SDBody.Instruction, at address: UInt64, _ state: inout State,
                                _ resolver: inout SMResolver) throws {
         let word = instruction.word
-        if word & 0xffff_f01f == 0xd503_201f { return }  // hints
+        if word & 0xffff_f01f == 0xd503_201f || Self.isPrefetch(word) { return }  // hints
         if word & 0xffff_c000 == 0xdac1_0000 && word >> 10 & 63 <= 17 { return }  // signing, authentication
         let rd = Int(word & 31), rn = Int(word >> 5 & 31), rm = Int(word >> 16 & 31)
         let wide = word >> 31 == 1
@@ -1014,20 +1014,49 @@ struct SwiftViewTreeSlots {
             return
         }
         if Self.isAccess(word) {
-            return try memory(word, at: address, &state, &resolver)
+            return try memory(instruction, at: address, &state, &resolver)
         }
-        guard let effect = instruction.effect else {
-            // Counts as reading every register, sp included.
-            escape(state.stack, &state)
-            for register in 0..<31 {
-                escape(state.registers[register], &state)
-                state.registers[register] = nil
-            }
-            return
+        guard let effect = instruction.effect, !Self.isUnmodelledAccess(word) else {
+            return unmodelled(instruction, &state)
         }
         for register in Self.sources(word) { escape(read(register), &state) }
         for register in 0..<31 where effect.writes >> register & 1 != 0 { state.registers[register] = nil }
         if effect.writesSP { state.stack = nil }
+    }
+
+    /// Exclusives, acquire and release forms, atomics, vector structure loads and stores and DC ZVA are not
+    /// modelled, whatever the table of effects knows of them. The other forms that are not fail `access`.
+    private static func isUnmodelledAccess(_ word: UInt32) -> Bool {
+        word & 0x3f00_0000 == 0x0800_0000 || word & 0xbe00_0000 == 0x0c00_0000 || word & 0x3b00_0000 == 0x1900_0000
+            || word & 0xffff_ffe0 == 0xd50b_7420
+    }
+
+    /// PRFM in its four forms, which is a hint.
+    private static func isPrefetch(_ word: UInt32) -> Bool {
+        word & 0xffc0_0000 == 0xf980_0000 || word & 0xffe0_0c00 == 0xf880_0000 || word & 0xffe0_0c00 == 0xf8a0_0800
+            || word & 0xff00_0000 == 0xd800_0000
+    }
+
+    private static func isUnmodelled(_ instruction: SDBody.Instruction) -> Bool {
+        let word = instruction.word
+        if word & 0xffff_f01f == 0xd503_201f || word & 0xffff_c000 == 0xdac1_0000 || isPrefetch(word) { return false }
+        if isAccess(word) { return !access(word).modelled }
+        return instruction.effect == nil || isUnmodelledAccess(word)
+    }
+
+    /// A word that is not modelled counts as reading every register, sp included, and forgets x0 to x30, and sp
+    /// when it writes sp back.
+    private mutating func unmodelled(_ instruction: SDBody.Instruction, _ state: inout State) {
+        let word = instruction.word
+        escape(state.stack, &state)
+        for register in 0..<31 {
+            escape(state.registers[register], &state)
+            state.registers[register] = nil
+        }
+        // Writeback through sp: a vector structure, a pair, a pre- or post-indexed register, a tag store.
+        let writesBack = word & 0xbe80_0000 == 0x0c80_0000 || word & 0x3a80_0000 == 0x2880_0000
+            || word & 0x3b00_0400 == 0x3800_0400 || word & 0xff00_0400 == 0xd900_0400
+        if instruction.effect?.writesSP == true || writesBack && word >> 5 & 31 == 31 { state.stack = nil }
     }
 
     /// The general registers that a word takes as operands, for the words that no case above models. A word that
@@ -1111,6 +1140,8 @@ struct SwiftViewTreeSlots {
         var accesses: [(position: Int, place: Int64, width: Int64, register: Int, load: Bool, general: Bool)] = []
         var candidates: [Int] = []
         for (position, instruction) in body.instructions.enumerated() {
+            // A word that is not modelled cancels the rule for the whole body.
+            if isUnmodelled(instruction) { return [] }
             let word = instruction.word
             let onStack = word >> 5 & 31 == 31
             if isAccess(word) {
@@ -1148,22 +1179,16 @@ struct SwiftViewTreeSlots {
     }
 
     /// Loads and stores of one register or a pair; any other form is not modelled.
-    private mutating func memory(_ word: UInt32, at site: UInt64, _ state: inout State,
+    private mutating func memory(_ instruction: SDBody.Instruction, at site: UInt64, _ state: inout State,
                                  _ resolver: inout SMResolver) throws {
+        let word = instruction.word
         let rn = Int(word >> 5 & 31)
         let form = Self.access(word)
         let (width, offset, writeback, registers) = (form.width, form.offset, form.writeback, form.registers)
         let (load, extends, modelled, vector) = (form.load, form.extends, form.modelled, form.vector)
         var indexed = form.indexed
         var base = rn == 31 ? state.stack : state.registers[rn]
-        guard modelled else {
-            escape(state.stack, &state)
-            for register in 0..<31 {
-                escape(state.registers[register], &state)
-                state.registers[register] = nil
-            }
-            return
-        }
+        guard modelled else { return unmodelled(instruction, &state) }
         if indexed {
             let rm = Int(word >> 16 & 31)
             let other = rm == 31 ? nil : state.registers[rm]
