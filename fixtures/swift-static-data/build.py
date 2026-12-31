@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import importlib.util
 import json
@@ -57,6 +57,7 @@ class Image:
     options: tuple[str, ...]
     target: str = TARGET
     main: str | None = None  # a second source with the entry point; the image is then an executable
+    support: str | None = None  # an Objective-C source that Clang compiles and the link takes in
 
 
 ONONE = ("-Onone",)
@@ -64,7 +65,7 @@ OPTIMIZED = ("-O", "-whole-module-optimization")
 SIZE = ("-Osize", "-whole-module-optimization")
 SOURCES = (("keypaths", "KeyPaths"), ("closures", "Closures"), ("typenames", "TypeNames"), ("shapes", "Shapes"),
            ("conformances", "Conformances"),
-           ("jumps", "Jumps"))
+           ("jumps", "Jumps"), ("strings", "Strings"), ("references", "References"))
 IMAGES = tuple(
     Image(f"{stem}-{suffix}", f"{module}.swift", module, options)
     for stem, module in SOURCES
@@ -76,6 +77,8 @@ IMAGES = tuple(
     Image("conformances-library", "Conformances.swift", "Conformances", (*OPTIMIZED, "-enable-library-evolution")),
     Image("conformances-arm64e", "Conformances.swift", "Conformances", OPTIMIZED, ARM64E),
     Image("jumps-arm64e", "Jumps.swift", "Jumps", OPTIMIZED, ARM64E),
+    Image("strings-arm64e", "Strings.swift", "Strings", OPTIMIZED, ARM64E),
+    Image("references-arm64e", "References.swift", "References", OPTIMIZED, ARM64E),
 ) + tuple(
     image
     for stem, module in (("arrays", "StaticArrays"), ("layouts", "TypeLayouts"))
@@ -103,12 +106,18 @@ IMAGES += tuple(
                          ("layouts", "TypeLayouts"))
 ) + (
     # Without the async part, which needs a newer system.
+    older("strings-macos11", "Strings.swift", "Strings", OPTIMIZED),
+    older("references-macos11", "References.swift", "References", OPTIMIZED),
     older("jumps-macos11", "Jumps.swift", "Jumps", (*OPTIMIZED, "-D", "NO_ASYNC")),
     older("closures-macos11-onone", "Closures.swift", "Closures", ONONE),
     older("closures-macos11-osize", "Closures.swift", "Closures", SIZE),
     older("conformances-macos11-onone", "Conformances.swift", "Conformances", ONONE),
     older("closures-macos11-executable", "Closures.swift", "Closures", OPTIMIZED, "ClosuresMain.swift"),
 )
+# One image holds what only Clang writes. Selector stubs would keep its loads of selectors out of the code.
+SUPPORT = ("-O2", "-fobjc-arc", "-fno-objc-msgsend-selector-stubs")
+IMAGES = tuple(replace(image, support="ReferencesSupport.m") if image.name == "references-o" else image
+               for image in IMAGES)
 BY_NAME = {image.name: image for image in IMAGES}
 
 
@@ -139,7 +148,7 @@ def compile_arguments(image: Image, output: Path) -> list[str]:
 
 
 def source_paths(image: Image) -> list[str]:
-    return [f"sources/{name}" for name in (image.source, image.main) if name]
+    return [f"sources/{name}" for name in (image.source, image.main, image.support) if name]
 
 
 def output_kind(image: Image) -> str:
@@ -155,6 +164,8 @@ def published_flags(image: Image) -> list[str]:
     """The same command with placeholders where a local folder would appear."""
     flags = [value.replace(str(HERE), "@FIXTURES@")
              for value in compile_arguments(image, Path("@OUTPUT@"))[1:]]
+    if image.support:
+        flags += ["clang:", *SUPPORT]
     return [*flags, output_kind(image), *link_arguments(image)]
 
 
@@ -190,7 +201,13 @@ def build_one(image: Image, output: Path, toolchain: str) -> None:
     common = compile_arguments(image, output)
     # IR, the printed module and the assembly are those of the first source; the second holds only the entry point.
     source = f"sources/{image.source}"
-    run([*common, output_kind(image), *source_paths(image), *link_arguments(image),
+    linked_sources = source_paths(image)
+    if image.support:
+        object_file = work / "support.o"
+        run(["xcrun", "clang", "-c", "-target", image.target, *SUPPORT, f"-ffile-prefix-map={HERE}=.",
+             f"sources/{image.support}", "-o", str(object_file)])
+        linked_sources = [*(path for path in linked_sources if not path.endswith(".m")), str(object_file)]
+    run([*common, output_kind(image), *linked_sources, *link_arguments(image),
          "-Xlinker", "-map", "-Xlinker", str(output / f"{image.name}.map"), "-o", str(linked)])
     ir, printed, key = output / f"{image.name}.ll", output / f"{image.name}.merged.txt", work / "dump.key"
     run([*common, "-emit-ir", source, "-o", str(ir)])
@@ -214,12 +231,12 @@ def build_one(image: Image, output: Path, toolchain: str) -> None:
                 raise BuildError(f"{image.name}: the dump filtered to {name} holds no merged module; see {dump}")
             printed.write_text(merged)
             key.write_text(made_of)
-    if image.source in ("Shapes.swift", "Jumps.swift"):
+    if image.source in ("Shapes.swift", "Jumps.swift", "Strings.swift", "References.swift"):
         # The assembly alone says which symbol of the map an unnamed global of the IR became,
         # and what the tables of jumps hold.
         run([*common, "-emit-assembly", source, "-o", str(output / f"{image.name}.s")])
 
-    if "-Onone" not in image.options:
+    if "-Onone" not in image.options or image.source in ("Strings.swift", "References.swift"):
         # The SIL names the type of each object that the compiler lays out, also where the IR does not.
         run([*common, "-emit-sil", source, "-o", str(output / f"{image.name}.sil")])
 

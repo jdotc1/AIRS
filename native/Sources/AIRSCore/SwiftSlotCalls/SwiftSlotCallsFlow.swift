@@ -68,6 +68,19 @@ struct SCFlow {
                 || other.slots.contains { differ($0.value, slot($0.offset)?.value ?? SCValue()) }
         }
 
+        /// An address of the frame that moves between the two states (§3).
+        private func moves(to other: State, _ terms: SCTerms) -> Bool {
+            func differ(_ mine: SCValue, _ theirs: SCValue) -> Bool {
+                if mine.term == theirs.term { return false }
+                if case .stack = terms[mine.term] { return true }
+                if case .stack = terms[theirs.term] { return true }
+                return false
+            }
+            return (0..<31).contains { $0 != 29 && differ(registers[$0], other.registers[$0]) }
+                || slots.contains { differ($0.value, other.slot($0.offset)) }
+                || other.slots.contains { differ($0.value, slot($0.offset)) }
+        }
+
         /// Keeps what both states say. True when this state changed.
         mutating func meet(_ other: State, _ reloads: inout SCReloads, _ terms: SCTerms) -> Bool {
             var changed = false
@@ -624,6 +637,12 @@ struct SCFlow {
         }
         func give(_ register: Int, _ term: Int32) { add(register, SCValue(term: term)) }
 
+        var sources = Self.computes(word)
+        while sources != 0 {
+            if case .stack = terms[state.registers[sources.trailingZeroBitCount].term] { state.low = State.below }
+            sources &= sources - 1
+        }
+
         switch effect.kind {
         case .constant:
             if word & 0xffff_ffe0 == 0xd280_0000, rd != 31 { give(rd, terms.number(.zero)) }
@@ -819,6 +838,9 @@ struct SCFlow {
         let single = !effect.vector && effect.width == 8
         var stack: Int64?
         if case .stack(let value) = terms[base.term] { stack = value }
+        if stack != nil, writes && effect.offset == nil || effect.step == nil && Self.writesBase(word) {
+            state.low = State.below
+        }
 
         if stack != nil, writes && effect.offset == nil || effect.step == nil && Self.writesBase(word) {
             state.low = State.below

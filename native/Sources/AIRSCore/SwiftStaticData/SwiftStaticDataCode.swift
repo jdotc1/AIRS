@@ -2,8 +2,8 @@ import Foundation
 
 /// How an address is reached (contract §4.5 and §6.1). The raw value is what the document writes.
 enum SDUse: String, CaseIterable, Sendable {
-    case accessed, allocated, asyncFunction, cell, declaration, formed, initialized, layout, metadata, moved, pointer, record,
-        reference, section, table
+    case accessed, allocated, asyncFunction, cell, declaration, formed, initialized, largeString, layout, literalCall,
+        literalSlot, metadata, moved, pointer, record, reference, section, selectorStub, table
 }
 
 /// What the code of an image says about its addresses. A fact holds on at least one path.
@@ -22,6 +22,13 @@ struct SDCode: Equatable, Sendable {
         let site: UInt64
         let cell: UInt64
         let reference: UInt64
+    }
+
+    /// What one use of the text at `address` says about it (§5.15); nil where it says nothing.
+    struct Literal: Hashable, Sendable {
+        let address: UInt64
+        let count: UInt64?
+        let ascii: Bool?
     }
 
     /// The call at `from` hands the runtime, in `register`, the layout of the table that `slot` binds.
@@ -56,6 +63,8 @@ struct SDCode: Equatable, Sendable {
     var uses = Set<Use>()
     var lookups = Set<Lookup>()
     var imported = Set<ImportedLayout>()
+    /// What the calls of the literal initializer say.
+    var literals = Set<Literal>()
     /// The reference of each initialized static object that has one.
     var references: [UInt64: UInt64] = [:]
     var functions = 0

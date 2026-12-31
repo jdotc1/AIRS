@@ -118,6 +118,10 @@ IMAGES += tuple(
         ("macos11", (*OPTIMIZED, "-Xfrontend", "-disable-availability-checking"), OLDER, (), ""),
         ("o-opcodes", OPTIMIZED, TARGET, ("-no_fixup_chains",), "stacks-o"),
     )
+) + tuple(
+    # Types from C, through a module map beside the source.
+    Image(f"callers-c-{suffix}", "CallersFromC.swift", "CallersFromC", (*options, "-I", "sources/Plain"), executable=True)
+    for suffix, options in (("onone", ONONE), ("o", OPTIMIZED))
 )
 BY_NAME = {image.name: image for image in IMAGES}
 

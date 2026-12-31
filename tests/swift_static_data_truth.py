@@ -16,8 +16,8 @@ Each record of the truth whose kind the model recognizes gets one answer:
 
 A proven record that starts where the truth has no record of a recognized kind
 is wrong, too. A record with another end than the truth's is wrong, also when
-what it holds agrees. Tables of jumps and pointers to async functions are
-scored only against a truth file that states them (`covers`); elsewhere their
+what it holds agrees. Tables of jumps, pointers to async functions and large
+string literals are scored only against a truth file that states them (`covers`); elsewhere their
 proven records are counted in `elsewhere`. A pointer to a coroutine stands in
 the truth under a kind of its own, so one taken for an async function is wrong. An unknown record at any other address is right to be unknown:
 `elsewhere` counts those.
@@ -42,14 +42,19 @@ KINDS = ("typeNameReference", "typeNameCell", "captureDescriptor", "boxMetadata"
          "keyPathOnceToken", "keyPathArgumentWitnesses", "genericEnvironment", "typeName", "metadataSource",
          "existentialShape", "nonUniqueExistentialShape", "existentialShapeCache", "objcProtocolReference",
          "conformanceDescriptor", "staticArray", "staticArrayHeader", "staticObjectHeader", "typeLayout",
-         "jumpTable", "asyncFunctionPointer")
+         "jumpTable", "asyncFunctionPointer", "stringLiteral", "selectorReference", "classReference",
+         "protocolReference")
+# Kinds whose record is a slot: what it refers to is never reached through another one.
+OBJC_REFERENCES = ("selectorReference", "classReference", "protocolReference")
 # Kinds that an older truth file does not state.
-COVERED = ("jumpTable", "asyncFunctionPointer")
+COVERED = ("jumpTable", "asyncFunctionPointer", "stringLiteral", "selectorReference", "classReference",
+           "protocolReference")
 # What a truth record, and the third member of one of its references, can say besides targets and counts.
 RECORD_FIELDS = ("components", "parameters", "requirements", "addressPoint", "firstCapture", "count", "stride",
-                 "element", "flags", "extraInhabitants", "anchor", "shift", "signed", "clamped", "contextSize")
+                 "element", "flags", "extraInhabitants", "anchor", "shift", "signed", "clamped", "contextSize", "ascii",
+                 "selector")
 # Fields that a document writes only when true, so one that the truth leaves out must be absent.
-FLAGS = ("signed", "clamped")
+FLAGS = ("signed", "clamped", "ascii")
 REFERENCE_FIELDS = ("targetKind", "tag", "declined", "role", "form", "width")
 # The roles whose word has bit 0 set when it leads to a pointer slot. The truth keeps the bit, and bit 1,
 # which a `requirementProtocol` sets for an Objective-C protocol (`tag` 2, or 3 through a slot).
@@ -75,7 +80,7 @@ def wanted(truth: dict) -> dict[int, dict]:
         if entry["kind"] == "captureDescriptor":
             targets = dict(entry["references"])
             sources |= {targets[offset] for offset in source_offsets(entry) if offset in targets}
-    for entry in truth["records"]:
+    for entry in [*truth["records"], *metaclass_slots(truth)]:
         kind = entry["kind"]
         if kind == "typeName" and entry["address"] in sources:
             kind = "metadataSource"
@@ -86,15 +91,28 @@ def wanted(truth: dict) -> dict[int, dict]:
         # With -Osize a record can stand inside a symbol for several merged ones.
         index = bisect.bisect_right(symbols, address, key=lambda item: item[0]) - 1
         # The symbols are those of the data: what lies before them is a table in the code.
-        section = symbols[index][1] if index >= 0 else "__TEXT,__text"
-        found[address] = {"kind": kind, "end": address + entry["size"], "section": section,
+        # A string literal has no symbol of the data, so the truth says its section.
+        section = entry.get("section") or (symbols[index][1] if index >= 0 else "__TEXT,__text")
+        found[address] = {"kind": kind, "end": address + entry["size"] + (kind == "stringLiteral"), "section": section,
                           "references": {offset: target for offset, target, *_ in entry["references"]},
                           "details": {offset: more[0] for offset, _, *more in entry["references"] if more},
                           # `size` of a truth record is its length; a type layout states a size of its own.
-                          "fields": {**{key: entry[key] for key in RECORD_FIELDS if key in entry},
+                          "notReachedBy": entry.get("notReachedBy"),
+                          "stubs": entry.get("stubs", False), "stubCalls": entry.get("stubCalls"),
+                          "fields": {**({"size": entry["size"]} if kind == "stringLiteral" else {}),
+                                     **{key: entry[key] for key in RECORD_FIELDS if key in entry},
                                      **({"size": entry["layoutSize"]} if "layoutSize" in entry else {})},
                           "lookup": entry.get("reference"), "counts": entry.get("counts")}
     return found
+
+
+def metaclass_slots(truth: dict) -> list[dict]:
+    """The slots of `otherSlots` that the contract proves: a superclass slot that leads to a metaclass of the image."""
+    targets = dict(truth["slots"])
+    return [{"address": item["address"], "kind": "classReference", "size": 8, "section": item["section"],
+             "references": [[0, targets[item["address"]], {"role": "metaclass"}]]}
+            for item in truth.get("otherSlots", ())
+            if item["section"].endswith(",__objc_superrefs") and item["symbol"].startswith("_OBJC_METACLASS_$_")]
 
 
 def source_offsets(entry: dict) -> list[int]:
@@ -127,7 +145,7 @@ def differences(record: dict, references: dict[int, dict], want: dict, slots: di
     for key, value in want["fields"].items():
         if record.get(key) != value:
             found.append(f"{key} is {record.get(key)}, not {value}")
-    if want["kind"] == "jumpTable":
+    if want["kind"] in ("jumpTable", "stringLiteral"):
         found += [f"{key} is {record[key]}, and the truth does not say so" for key in FLAGS
                   if key in record and key not in want["fields"]]
     for offset, detail in want["details"].items():
@@ -140,13 +158,29 @@ def differences(record: dict, references: dict[int, dict], want: dict, slots: di
     if {k: slots.get(v, v) for k, v in given.items()} != {k: slots.get(v, v) for k, v in want["references"].items()}:
         found.append(f"references are {given}, not {want['references']}")
     for offset, item in references.items():
-        if item.get("role") in ("protocolSlot", "witnessTable"):
-            continue  # its target is the slot itself; the first word of a witness table is one, too
+        if item.get("role") in ("protocolSlot", "witnessTable") or want["kind"] in OBJC_REFERENCES:
+            continue  # its target is the slot itself; the first word of a witness table, a class or a protocol is one, too
         if "slot" in item and "_" + item.get("symbol", "") != slots.get(item["slot"]) != item.get("address"):
             found.append(f"the slot {item['slot']} of the reference at {offset} leads to {slots.get(item['slot'])}")
         if ("slot" in item) != (want["references"].get(offset) in slots):
             found.append(f"the reference at {offset} is {'' if 'slot' in item else 'not '}through a slot")
     return found
+
+
+def stub_calls(record: dict) -> list[str]:
+    """The calls through selector stubs that a record lists."""
+    return sorted(use["from"] for use in record.get("uses", ()) if use["by"] == "selectorStub")
+
+
+def stub_differences(record: dict, want: dict) -> list[str]:
+    """A slot that the truth marks `stubs` has the use `selectorStub`, from the truth's `stubCalls` where it lists
+    them, and no other slot has it. It is compared whether or not the record is proven."""
+    calls = stub_calls(record)
+    if bool(calls) != want["stubs"]:
+        return [f"the use selectorStub is {'missing' if want['stubs'] else 'there, and no stub loads from the slot'}"]
+    if want["stubCalls"] is not None and calls != sorted(want["stubCalls"]):
+        return [f"the calls through selector stubs are {calls}, not {sorted(want['stubCalls'])}"]
+    return []
 
 
 def score(document: dict, truth: dict) -> dict:
@@ -159,11 +193,17 @@ def score(document: dict, truth: dict) -> dict:
     for item in document["references"]:
         references.setdefault(item["record"], {})[item["offset"]] = item
     counts = {kind: Counter() for kind in KINDS}
-    wrong, elsewhere = [], Counter()
+    wrong, elsewhere, not_reached = [], Counter(), Counter()
     seen = set()
+    stubs = Counter()
     for record in document["records"]:
         address = int(record["address"], 16)
         entry = want.get(address)
+        if entry is not None and entry["stubs"] or stub_calls(record) and "selectorReference" in truth.get("covers", ()):
+            found = stub_differences(record, entry) if entry else ["a use selectorStub, and the truth has no such slot"]
+            stubs["wrong" if found else "right"] += 1
+            stubs["calls"] += 0 if found else len(stub_calls(record))
+            wrong += [f"{record['address']}: {text}" for text in found]
         if record["state"] == "unknown":
             if entry is None:
                 symbol = symbols.get(address)
@@ -184,7 +224,12 @@ def score(document: dict, truth: dict) -> dict:
     for address, entry in want.items():
         if address not in seen:
             counts[entry["kind"]]["unreached"] += 1
-    return {"counts": counts, "wrong": wrong, "elsewhere": elsewhere}
+            if entry["stubs"]:
+                stubs["wrong"] += 1
+                wrong.append(f"{hex(address)}: a selector stub loads from the slot, and it has no record")
+            if entry["kind"] == "stringLiteral":
+                not_reached[entry["notReachedBy"] or "other"] += 1
+    return {"counts": counts, "wrong": wrong, "elsewhere": elsewhere, "notReached": not_reached, "stubs": stubs}
 
 
 def setting_of(name: str) -> str:
@@ -245,6 +290,8 @@ def standing(address: int, section: str, symbols: list[tuple[int, dict]]) -> str
         return "data of a linked library"
     names = {name for symbol in same for form, name in NAMED if form.search(symbol["symbol"])}
     kinds = names or {symbol["kind"] for symbol in same} - {"other", "other swift symbol"}
+    if not kinds and any(symbol["symbol"] == "__MergedGlobals" for symbol in same):
+        kinds = {"merged globals"}  # one without a number
     if len(kinds) != 1:
         raise ValueError(f"{address:#x}: {[symbol['symbol'] for symbol in same]}")
     return kinds.pop() + (", inside" if address != start else "")
@@ -260,7 +307,10 @@ def unknown_table(names: list[str]) -> str:
         setting = setting_of(name)
         for record in document["records"]:
             if record["state"] == "unknown":
-                found.setdefault(standing(int(record["address"], 16), record["section"], symbols), Counter())[setting] += 1
+                # The truth names no symbol in __cstring: an unknown row there is a string that fails §5.15.
+                what = "string that is no literal" if record["section"] == "__TEXT,__cstring" else \
+                    standing(int(record["address"], 16), record["section"], symbols)
+                found.setdefault(what, Counter())[setting] += 1
     # The column of an older target stands only where such an image is among the named ones.
     titles = [title for title, end in SETTINGS
               if end not in ("-macos14", OLDER) or any(setting_of(name) == title for name in names)]
@@ -283,4 +333,8 @@ if __name__ == "__main__":
         result = score(json.loads((EXPECTED / f"{chosen_name}.json").read_text()), load_truth(chosen_name))
         for text in result["wrong"]:
             print(chosen_name, text)
+        if result["stubs"]:
+            print(chosen_name, "slots of selector stubs:", dict(result["stubs"]))
+        if result["notReached"]:
+            print(chosen_name, "string literals not reached:", dict(result["notReached"].most_common()))
         print(chosen_name, "unknown elsewhere:", dict(result["elsewhere"].most_common()))

@@ -20,8 +20,13 @@ struct SDPlaces {
     private(set) var captures: SDPlace?
     private(set) var code: (address: UInt64, end: UInt64)?
     private(set) var codeWritable = false
+    /// The strings, which are no data place (§2).
+    private(set) var strings: (range: Range<UInt64>, writable: Bool)?
+    static let stringsName = "__TEXT,__cstring"
     /// The positions in `all`, by address, for the search.
     private var ordered: [Int32] = []
+    /// The reference places, by address. They are no data places (§2).
+    private(set) var references: [SDReferencePlace] = []
 
     init(_ image: SMImage, _ work: inout SMWork) throws {
         let text = Array("__TEXT".utf8)
@@ -29,6 +34,7 @@ struct SDPlaces {
         let elsewhere = Set(["__const", "__data", "__bss", "__common"].map { Array($0.utf8) })
         let writable = Self.writableSegments(image)
         var seen = Set<[UInt8]>()
+        strings = image.literalStrings.map { ($0.range, writable[$0.segment]) }
         for section in image.sections {
             let isText = section.segmentName == text
             let first = isText && seen.insert(section.name).inserted
@@ -57,6 +63,46 @@ struct SDPlaces {
             if first && section.name == Array("__swift5_typeref".utf8) { names = place }
             if first && section.name == Array("__swift5_capture".utf8) { captures = place }
         }
+        // After the data places, under the same conditions.
+        for section in image.sections where section.segmentName != text && section.size > 0 {
+            guard let kind = SDReferencePlace.Section.allCases.first(where: { section.name == Array($0.rawValue.utf8) })
+            else { continue }
+            let end = section.address.addingReportingOverflow(section.size)
+            let segment = image.segments[section.segment]
+            guard !end.overflow, section.address >= segment.address,
+                  section.address - segment.address <= segment.size,
+                  section.size <= segment.size - (section.address - segment.address) else { continue }
+            let data = following(section.address), index = referencesFollowing(section.address)
+            guard data == 0 || all[Int(ordered[data - 1])].end <= section.address,
+                  data == ordered.count || end.partialValue <= all[Int(ordered[data])].address,
+                  index == 0 || references[index - 1].place.end <= section.address,
+                  index == references.count || end.partialValue <= references[index].place.address else { continue }
+            try work.add(64 + references.count / 16)
+            let segmentEnd = segment.address.addingReportingOverflow(segment.size)
+            let fileEnd = segment.address.addingReportingOverflow(segment.fileSize)
+            references.insert(.init(section: kind, place: SDPlace(
+                address: section.address, end: end.partialValue,
+                name: Self.escaped(section.segmentName) + "," + Self.escaped(section.name), inText: false,
+                writable: writable[section.segment], segmentEnd: segmentEnd.overflow ? .max : segmentEnd.partialValue,
+                fileEnd: fileEnd.overflow ? .max : fileEnd.partialValue)), at: index)
+        }
+    }
+
+    /// The position of the first reference place that starts after `address`.
+    private func referencesFollowing(_ address: UInt64) -> Int {
+        var low = 0, high = references.count
+        while low < high {
+            let middle = (low + high) / 2
+            if references[middle].place.address <= address { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
+    /// The reference place that holds `address`.
+    func reference(holding address: UInt64) -> SDReferencePlace? {
+        let index = referencesFollowing(address)
+        guard index > 0, address < references[index - 1].place.end else { return nil }
+        return references[index - 1]
     }
 
     /// The position in `ordered` of the first data place that starts after `address`.
@@ -143,6 +189,8 @@ struct SDCandidate {
     var element: String?
     var size: UInt64?
     var extraInhabitants: Int?
+    /// Of a string literal.
+    var ascii = false
     /// Of a jump table and an async function pointer.
     var anchor: UInt64?
     var shift: Int?
@@ -150,6 +198,8 @@ struct SDCandidate {
     var clamped = false
     var bounded = false
     var contextSize: Int?
+    /// Of a selector reference.
+    var selector: String?
 }
 
 /// Recognition of the records that the bytes alone decide.
@@ -234,7 +284,7 @@ struct SDShapes {
     func isZero(_ address: UInt64) -> Bool { (try? image.quad(address)) == 0 && !isFixed(address) }
 
     /// Whether a fixup starts less than 8 bytes from `address`.
-    private func isFixed(_ address: UInt64) -> Bool {
+    func isFixed(_ address: UInt64) -> Bool {
         var low = 0, high = fixed.count
         while low < high {
             let middle = (low + high) / 2

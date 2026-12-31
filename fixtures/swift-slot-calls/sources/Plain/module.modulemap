@@ -1,0 +1,4 @@
+module Plain {
+  header "plain.h"
+  export *
+}

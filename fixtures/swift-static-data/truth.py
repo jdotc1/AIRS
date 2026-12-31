@@ -22,6 +22,17 @@ A record of an initialized object starts 8 bytes before the object. A type layou
 `type_layout_...`. `importedLayouts` lists, for each function of the IR that hands layouts to the runtime,
 the value witness tables of other modules that it passes 64 bytes after their start.
 
+For the images of the references, `selectorReference`, `classReference` and `protocolReference` are the slots of
+the sections of contract §5.16, with what the loader writes there as the reference; `functions` of __text load
+from them, which the instructions of the linked twin say (ADRP, then LDR or ADD). `stubCalls` of a slot that a
+selector stub loads from are the B and BL of __text to such a stub. `methodList` says that a
+relative method list names a selector slot. `otherSlots` are the slots of
+those sections, `__got` apart, that the contract makes no record of.
+
+For the images of the strings, a `stringLiteral` is a `.str` constant of the IR of at least 1 byte:
+where its bytes stand, its length without the terminating zero, whether it is ASCII and what names it
+(`users`). `cstrings` accounts for every byte of __TEXT,__cstring.
+
 A reference is [offset in the record, target]: the address of the symbol named
 by the IR, plus the addend the IR gives it (so a flag in the low bits of a
 relative word stays visible), or the symbol's name when the image only imports
@@ -36,6 +47,7 @@ BUILD is the output folder of build.py beside this script.
 from __future__ import annotations
 
 import argparse
+import bisect
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
@@ -1034,6 +1046,288 @@ def image_truth(build: Path, name: str) -> dict:
     }
 
 
+# The private constant that the IR writes for a string of the source; a metadata name is not `unnamed_addr`.
+STRING_CONSTANT = re.compile(r"\.str(\.\d+\..*)?", re.DOTALL)
+
+
+def string_bytes(body: str) -> bytes | None:
+    """The bytes of `[N x i8] c"..."` or `[N x i8] zeroinitializer`, the terminating zero included."""
+    if found := re.match(r'\[(\d+) x i8\] c"([^"]*)"', body):
+        data = re.sub(rb"\\([0-9A-Fa-f]{2})", lambda m: bytes([int(m[1], 16)]), found[2].encode())
+    elif found := re.match(r"\[(\d+) x i8\] zeroinitializer", body):
+        data = bytes(int(found[1]))
+    else:
+        return None
+    if len(data) != int(found[1]):
+        raise TruthError(f"a string constant has not the length that its type states: {body[:80]}")
+    return data
+
+
+def literal_use(line: str, symbol: str) -> str:
+    """How one line of the IR uses a string constant: `object` (the address minus 32, of a string's object word),
+    `chosen` (that, as one of several in a select or phi), `call` (of String's literal initializer), `c` (an argument
+    of a C function) or `static` (the plain address, as a StaticString holds it)."""
+    if re.search(rf'(sub|add) \(i64 ptrtoint \(ptr @"?{re.escape(symbol)}"? to i64\), i64 (32|9223372036854775776)\)', line):
+        return "chosen" if re.search(r"= (select|phi) ", line) else "object"
+    if "_builtinStringLiteral" in line:
+        return "call"
+    return "c" if re.search(r"\bcall (?!swiftcc)", line) else "static"
+
+
+def add_strings(document: dict, build: Path, name: str) -> None:
+    """String literals, and what every byte of __TEXT,__cstring belongs to.
+
+    A literal is a `.str` constant of the IR. One in __cstring is tied to the only string of the map there whose
+    bytes in the linked twin are all of its bytes; one that holds a zero byte stands elsewhere, under its own
+    name. `users` are the functions and data of the IR that name the constant. The encodings and contents are
+    checked against the `string_literal` instructions of the SIL; one of at most 15 bytes is a record only when the
+    SIL has it. `notReachedBy` says why the contract's §5.15 has no use that reaches a literal, where the IR says."""
+    linked, twin = Linked(build / f"{name}.map", build / f"{name}.full"), Twin(build / f"{name}.full")
+    text = (build / f"{name}.ll").read_text(errors="replace")
+    module = Module(text)
+    sil = (build / f"{name}.sil").read_text(errors="replace")
+    # The SIL writes a zero byte as \0 and other bytes as they are or with a backslash.
+    escapes = {"0": "\0", "n": "\n", "t": "\t", "r": "\r"}
+    in_sil = {re.sub(r"\\(.)", lambda m: escapes.get(m[1], m[1]), found) for found in re.findall(r'string_literal utf8 "((?:[^"\\]|\\.)*)"', sil)}
+    start, size = next((start, size) for start, size, segment, part in linked.sections
+                       if (segment, part) == ("__TEXT", "__cstring"))
+
+    def content(address: int, length: int) -> bytes:
+        return bytes(twin.number(address + at, 1) for at in range(length))
+
+    mapped = {address: linked.size[address] for address, symbol in linked.symbols
+              if symbol.startswith("literal string: ") and start <= address < start + size}
+    named = lambda body: {unescape(a or b) for a, b in re.findall(NAME, body)}
+    users: dict[str, list] = defaultdict(list)
+    uses: dict[str, set] = defaultdict(set)
+    written = lambda line: {a or b: unescape(a or b) for a, b in re.findall(NAME, line)}
+    for function, body in functions(text):
+        found = linked.find(function, False)
+        for line in body.split("\n")[1:]:
+            for spelled, symbol in written(line).items():
+                uses[symbol].add(literal_use(line, spelled))
+        for symbol in named(body.split("\n", 1)[1]):
+            users[symbol].append({"function": function, "address": hex(linked.names[found]) if found else None})
+    for symbol, entry in module.globals.items():
+        if symbol.startswith("llvm."):
+            continue
+        found = linked.find(symbol, "private" in entry["linkage"])
+        for spelled, target in written(entry["body"]).items():
+            uses[target].add(literal_use(entry["body"], spelled))
+        for target in named(entry["body"]):
+            users[target].append({"data": symbol, "address": hex(linked.names[found]) if found else None})
+
+    claimed: dict[int, tuple[int, str]] = {}
+    records, gaps = [], defaultdict(list)
+    for symbol, entry in module.globals.items():
+        # One with a section of its own is a name of the Objective-C metadata and no literal of the source.
+        if not STRING_CONSTANT.fullmatch(symbol) or "unnamed_addr" not in entry["linkage"] or entry["section"]:
+            continue
+        data = string_bytes(entry["body"])
+        if data is None:
+            gaps[("string constant not understood", "stringLiteral")].append(symbol)
+            continue
+        value = data[:-1]
+        if b"\0" in value:
+            found = linked.find(symbol, True)
+            places = [linked.names[found]] if found and content(linked.names[found], len(data)) == data else []
+        else:
+            places = [address for address, length in mapped.items()
+                      if length == len(data) and content(address, length) == data]
+        if len(places) != 1:
+            # An empty or a short string can be taken from another constant; a large one must have its place.
+            if len(value) > 15:
+                gaps[("literal without exactly one place", "stringLiteral")].append(symbol)
+            continue
+        address, = places
+        written_by_sil = value.decode() in in_sil
+        literal = len(value) > 15 or (len(value) > 0 and written_by_sil)
+        if start <= address < start + size:
+            claimed[address] = (len(data), "literal" if literal else "empty string" if not value else "other string")
+        if literal:
+            record = {"address": hex(address), "inSIL": written_by_sil, "kind": "stringLiteral", "references": [],
+                      "section": linked.section(address), "size": len(value),
+                      "users": sorted(users[symbol], key=lambda user: json.dumps(user, sort_keys=True))}
+            if value.isascii():
+                record["ascii"] = True
+            found = uses[symbol]
+            if not start <= address < start + size:
+                record["notReachedBy"] = "inConst"
+            elif not found & {"object", "call"}:
+                if found == {"c"}:
+                    record["notReachedBy"] = "cStringOnly"
+                elif found == {"static"}:
+                    record["notReachedBy"] = "staticStringOnly"
+                elif "chosen" in found:
+                    record["notReachedBy"] = "chosen"
+            records.append(record)
+
+    # What the back-deployment libraries of an older target bring in; the map's other reader leaves it out.
+    lines = (build / f"{name}.map").read_text(errors="replace").split("\n")
+    archives = {int(m[1]) for line in lines if (m := re.match(r"\[ *(\d+)\] .*\.a\([^)]*\)$", line))}
+    for line in lines:
+        if (m := re.match(r"0x([0-9A-F]+)\t0x([0-9A-F]+)\t\[ *(\d+)\] ", line)) and int(m[3]) in archives:
+            address, length = int(m[1], 16), int(m[2], 16)
+            if length and start <= address < start + size and address not in claimed:
+                claimed[address] = (length, "string of a linked library")
+
+    cstrings, at = [], start
+    for address, (length, what) in sorted(claimed.items()) + [(start + size, (0, ""))]:
+        if address < at:
+            raise TruthError(f"{address:#x}: two strings overlap")
+        if address > at:
+            if any(content(at, address - at)):
+                gaps[("bytes of __cstring that no string constant of the IR holds", "cstring")].append(hex(at))
+            else:
+                cstrings.append({"address": hex(at), "size": address - at, "what": "zero padding"})
+        if length:
+            cstrings.append({"address": hex(address), "size": length, "what": what})
+        at = address + length
+    document["records"] = sorted(document["records"] + records, key=lambda record: int(record["address"], 16))
+    document["cstrings"] = cstrings
+    document["covers"] = sorted(document["covers"] + ["stringLiteral"])
+    document["gaps"] += [{"what": what, "kind": kind, "count": len(names), "symbols": sorted(names)}
+                         for (what, kind), names in sorted(gaps.items())]
+
+
+# The sections of the Objective-C reference slots and what each kind of slot is (contract §5.16).
+REFERENCE_SECTIONS = {"__objc_selrefs": "selectorReference", "__objc_classrefs": "classReference",
+                      "__objc_superrefs": "classReference", "__objc_protorefs": "protocolReference",
+                      "__got": "classReference"}
+
+
+def reached_slots(linked: "Linked", twin: "Twin", section: str) -> dict[int, dict[str, set]]:
+    """For each address that an instruction of a code section loads from (`loaded`) or forms (`formed`) after an
+    ADRP, the functions of the map that do it. Registers are followed through ADRP and ADD alone."""
+    start, size = next(((start, size) for start, size, segment, name in linked.sections
+                        if (segment, name) == ("__TEXT", section)), (0, 0))
+    symbols = sorted((address, symbol) for address, symbol in linked.symbols
+                     if start <= address < start + size and not symbol.startswith(("ltmp", "l_anon", "Lloh")))
+    starts = [address for address, _ in symbols]
+    found: dict[int, dict[str, set]] = defaultdict(lambda: {"loaded": set(), "formed": set()})
+    held: dict[int, int] = {}
+    pages: set[int] = set()
+    function = None
+    for at in range(start, start + size, 4):
+        index = bisect.bisect_right(starts, at) - 1
+        current = symbols[index][1] if index >= 0 else section
+        if current != function:
+            function, held, pages = current, {}, set()
+        word = twin.number(at, 4)
+        to, base, immediate = word & 31, word >> 5 & 31, word >> 10 & 0xFFF
+        if word & 0x9F000000 == 0x90000000:  # ADRP
+            far = (word >> 5 & 0x7FFFF) << 2 | word >> 29 & 3
+            held[to] = (at & ~0xFFF) + ((far - (1 << 21) if far >> 20 else far) << 12)
+            pages.add(to)
+        elif word & 0xFFC00000 == 0xF9400000:  # LDR Xt, [Xn, #imm]
+            if base in held:
+                found[held[base] + immediate * 8]["loaded"].add(function)
+            held.pop(to, None)
+        elif word & 0xFFC00000 == 0x91000000:  # ADD Xd, Xn, #imm
+            if base in held and base in pages:
+                held[to] = held[base] + immediate
+                pages.discard(to)
+                found[held[to]]["formed"].add(function)
+            else:
+                held.pop(to, None)
+        elif word & 0x7C000000 == 0x14000000 and word >> 31:  # BL
+            held = {register: value for register, value in held.items() if register > 18}
+    return found
+
+
+def add_references(document: dict, build: Path, name: str) -> None:
+    """The slots of Objective-C selectors, classes and protocols, from the map, the fixups and names of the
+    linked twin. `functions` of the text load from a slot, `formedBy` take its address; `stubs` load from it in
+    __objc_stubs, which is no code of the contract. A slot of __got is one when it binds a class."""
+    linked, twin = Linked(build / f"{name}.map", build / f"{name}.full"), Twin(build / f"{name}.full")
+
+    def text_at(address: int) -> str:
+        data = bytearray()
+        while byte := twin.number(address + len(data), 1):
+            data.append(byte)
+        return data.decode("utf-8")
+
+    names: dict[int, list[str]] = defaultdict(list)
+    for address, symbol in linked.symbols:
+        if not symbol.startswith(("ltmp", "Lloh")):
+            names[address].append(symbol)
+    listed: dict[str, set[int]] = {"__objc_classlist": set(), "__objc_nlclslist": set(), "__objc_protolist": set()}
+    for start, size, segment, section in linked.sections:
+        if section in listed and segment != "__TEXT":
+            listed[section] |= {int(linked.targets[at], 16) for at in range(start, start + size, 8)}
+    classes, protocols = listed["__objc_classlist"] | listed["__objc_nlclslist"], listed["__objc_protolist"]
+    code, stubs = reached_slots(linked, twin, "__text"), reached_slots(linked, twin, "__objc_stubs")
+
+    # A relative method list names a selector by the distance from the field to its slot.
+    methods = {at + twin.number(at, 4, signed=True) for start, size, _, section in linked.sections
+               if section == "__objc_methlist" for at in range(start, start + size, 4)}
+
+    # The calls of selector stubs: each B and BL of the text whose target is the start of a stub that loads from
+    # the slot.
+    calls: dict[int, list[str]] = defaultdict(list)
+    # A stub loads from two slots: that of its selector, and that of objc_msgSend in __got.
+    loaded_by = {linked.names[stub]: slot for slot, use in stubs.items() for stub in use["loaded"]
+                 if (linked.section(slot) or "").endswith(",__objc_selrefs")}
+    for start, size, segment, section in linked.sections:
+        if (segment, section) != ("__TEXT", "__text"):
+            continue
+        for at in range(start, start + size, 4):
+            word = twin.number(at, 4)
+            if word & 0x7C000000 == 0x14000000:
+                offset = word & 0x3FFFFFF
+                target = at + ((offset - (1 << 26) if offset >> 25 else offset) << 2)
+                if target in loaded_by:
+                    calls[loaded_by[target]].append(hex(at))
+
+    records, others, gaps = [], [], defaultdict(list)
+    for start, size, segment, section in linked.sections:
+        kind = REFERENCE_SECTIONS.get(section)
+        if not kind or segment == "__TEXT":
+            continue
+        for at in range(start, start + size, 8):
+            target = linked.targets.get(at)
+            if target is None:
+                if section != "__got":
+                    gaps[("reference slot without a fixup", kind)].append(hex(at))
+                continue
+            bound = not target.startswith("0x")
+            address = None if bound else int(target, 16)
+            record = {"address": hex(at), "kind": kind, "size": 8, "section": f"{segment},{section}",
+                      "references": [[0, target]]}
+            if section == "__objc_selrefs":
+                if bound or linked.section(address) != "__TEXT,__objc_methname":
+                    gaps[("selector slot that leads to no method name", kind)].append(hex(at))
+                    continue
+                record["selector"] = text_at(address)
+            else:
+                known = protocols if section == "__objc_protorefs" else classes
+                prefixes = ("_OBJC_CLASS_$_", *(["_OBJC_METACLASS_$_"] if section == "__objc_superrefs" else []))
+                if bound and section != "__objc_protorefs" and target.startswith(prefixes):
+                    record["symbol"] = target
+                elif not bound and address in known:
+                    record["symbol"] = sorted(names[address])[0]
+                else:
+                    # A slot of __got holds any symbol; a metaclass of the image is no listed class.
+                    if section != "__got":
+                        others.append({"address": hex(at), "section": record["section"],
+                                       "symbol": target if bound else sorted(names[address])[0],
+                                       "functions": sorted(code.get(at, {}).get("loaded", ()))})
+                    continue
+            record["functions"] = sorted(code.get(at, {}).get("loaded", ()))
+            record["formedBy"] = sorted(code.get(at, {}).get("formed", ()))
+            record["stubs"] = at in stubs
+            if at in stubs:
+                record["stubCalls"] = calls.get(at, [])
+            if section == "__objc_selrefs":
+                record["methodList"] = at in methods
+            records.append(record)
+    document["records"] = sorted(document["records"] + records, key=lambda record: int(record["address"], 16))
+    document["otherSlots"] = others
+    document["covers"] = sorted(document["covers"] + ["classReference", "protocolReference", "selectorReference"])
+    document["gaps"] += [{"what": what, "kind": kind, "count": len(found), "symbols": sorted(found)}
+                         for (what, kind), found in sorted(gaps.items())]
+
+
 def render(document: dict) -> str:
     """JSON with sorted keys and one record per line."""
     parts = []
@@ -1061,6 +1355,10 @@ def main() -> int:
             if options.only and name not in options.only:
                 continue
             document = image_truth(options.build.resolve(), name)
+            if name.startswith("strings-"):
+                add_strings(document, options.build.resolve(), name)
+            if name.startswith("references-"):
+                add_references(document, options.build.resolve(), name)
             text = render(document)
             if any(marker in text for marker in ("/Users", "/private", "/Volumes", "/var/folders")):
                 raise TruthError(f"{name}: a local path marker is inside the truth")

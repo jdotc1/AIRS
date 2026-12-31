@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import XCTest
 @testable import AIRSCore
@@ -46,6 +47,27 @@ final class SwiftSlotCallsTests: XCTestCase {
         for name in try Self.files("lines", ".jsonl") {
             let lines = try Data(contentsOf: Self.folder.appendingPathComponent("lines/\(name).jsonl"))
             XCTAssertTrue(try SwiftSlotCallsReader().read(Self.image(name)).lines() == lines, name)
+        }
+    }
+
+    /// The slot calls read the flow without string literals. In the copy, the function at 0xdb8 forms the object
+    /// word of a literal whose text would be the function at 0xfe4. The documents are those of the Python reader,
+    /// by digest.
+    func testStringLiteralsAreNoUseForTheSlotCalls() throws {
+        let original = Array(try Data(contentsOf: Self.folder.deletingLastPathComponent()
+            .appendingPathComponent("swift-static-data/images/strings-o.macho")))
+        let changed = SwiftTables.changed(original, [.init(offset: 3512, hex: "69100010290141b2c0035fd6")])
+        for (bytes, digest) in [(original, "37876d53493dfaa730c173727772bd86d0be1ec9ebf32e7618586a0405aac744"),
+                                (changed, "8a65a81608dff023491bd6b172f83faacbcc097a0cb4182a62ba4c44b2bfcc52")] {
+            XCTAssertEqual(SHA256.hash(data: try Self.document(bytes)).map { String(format: "%02x", $0) }.joined(),
+                           digest)
+        }
+        // The one site of the image does not depend on the uses, so they are looked at, too.
+        for literals in [true, false] {
+            var resolver = SMReading(try SMImage(changed)).resolver
+            var reader = try SDCodeReader(&resolver)
+            reader.literalUses = literals
+            XCTAssertEqual(try reader.read(&resolver).uses.contains { $0.address == 0xfe4 }, literals)
         }
     }
 

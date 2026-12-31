@@ -17,6 +17,7 @@ The images are built in `BUILD/comparison-fixtures/slot-calls`.
 | `Functions.swift` | closures, function values and C function pointers, which go through no slot |
 | `Callers.swift` | the case of an app, linked as an executable (`callers-*`, one of them for macOS 11 with rebase and bind opcodes): internal functions whose callers pass tables, types, class objects and metatypes, handing on and recursion, ways in other than a direct call, existentials, async and throwing functions, merged functions, a switch over all cases |
 | `Stacks.swift` | unspecialized generic code that keeps values of generic types in stack blocks of run-time size, and a struct and an enum imported from C (`sources/Imported`) passed as metadata (`stacks-*`) |
+| `CallersFromC.swift` | linked as an executable, too (`callers-c-*`), with structs from C through the module map in `sources/Plain`: what callers pass is known, but the runtime may use the metadata record of another image, so these sets are open |
 
 Every image is a dynamic library whose entry points are public and
 `@inline(never)`, so the optimizer cannot know the arguments. All images are
@@ -153,7 +154,11 @@ rows through no slot, the gaps and the jump table branches.
 | `callers-osize` | `-Osize`, executable | 2 | 6 | 6 | 8 | 0 | 0 | 4 | 18 | 1 |
 | `callers-arm64e` | `-O, arm64e`, executable | 18 | 22 | 13 | 40 | 0 | 0 | 7 | 6 | 1 |
 | `callers-macos11` | `-O`, executable, macOS 11 | 18 | 22 | 13 | 40 | 0 | 0 | 7 | 27 | 1 |
-| all | | 222 | 189 | 284 | 223 | 4 | 20 | 167 | 87 | 24 |
+| `callers-c-onone` | `-Onone`, executable | 0 | 0 | 6 | 2 | 0 | 0 | 0 | 0 | 0 |
+| `callers-c-o` | `-O`, executable | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| all | | 222 | 189 | 292 | 225 | 4 | 20 | 167 | 87 | 24 |
+
+The images `*-o-macos11`, `callers-onone-macos11`, `*-o-opcodes` and `stacks-*` are not in this table; their records are in `truth/` as well.
 
 ## Scores
 
@@ -175,14 +180,14 @@ the form of a value witness call; they are scored by themselves, never as proven
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
 | onone | protocolWitness | 20 | 0 | 23 | 0 | 19 | 0 | 0 |
-| onone | valueWitness | 60 | 0 | 89 | 0 | 0 | 0 | 0 |
+| onone | valueWitness | 66 | 0 | 89 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | onone | indicated | 78 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 13 | 0 | 28 | 0 | 12 | 0 | 0 |
 | o | protocolWitness | 20 | 0 | 19 | 0 | 19 | 0 | 0 |
 | o | valueWitness | 62 | 0 | 161 | 0 | 0 | 0 | 0 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| o | indicated | 28 | 0 | 0 | 0 | 0 | 0 | 0 |
+| o | indicated | 30 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 12 | 0 | 5 | 0 | 0 |
 | osize | valueWitness | 17 | 0 | 64 | 0 | 0 | 0 | 0 |
@@ -215,8 +220,8 @@ the form of a value witness call; they are scored by themselves, never as proven
 `cases.py` writes the synthetic images `synthetic-calls` and
 `synthetic-calls-arm64e`, with `cases_v2.py` also `synthetic-flow`,
 `synthetic-values` and `synthetic-opcode-calls`, which has fixup opcodes, with
-`cases_v3.py` also `synthetic-passed`, for what callers pass, open switches and
-indicated calls, and `cases.json`. Each of the 296 cases changes bytes of one of them and states the
+`cases_v3.py` also `synthetic-passed`, for what callers pass, open switches,
+indicated calls and addresses of the frame that move, and `cases.json`. Each of the 313 cases changes bytes of one of them and states the
 rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each image and case, and for 744 copies of the images with a few bytes
+for each image and case, and for 1152 copies of the images with a few bytes
 changed. A second reader must give the same.
