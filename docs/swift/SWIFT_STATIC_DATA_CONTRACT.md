@@ -117,6 +117,7 @@ A register or a stack slot holds nothing known, or one of these. `r` is one of `
 | `name(r)` | `entry(r)` plus the signed low half of `word(r)` |
 | `length(r)` | `word(r)` shifted right by 32, signed |
 | `size(v)` | the four bytes at `v`, unsigned |
+| `signed(v)` | `address(v)`, signed by `PACDA` |
 | `type(r)` | the result of looking up `name(r)`, `length(r)`, with or without bit 0 set |
 | `constant(n)` | the number `n` |
 | `bound(s, a)` | what the pointer slot `s` resolves to, a symbol, plus `a` |
@@ -149,13 +150,15 @@ base register that the same instruction loads and changes.
 | load of one 8-byte general register at offset 0 of `entry(r)` | `word(r)` |
 | load of 8-byte general registers at `stack(d)` plus an offset | the values of those slots |
 | load of one 8-byte general register at `page` or `address` plus a constant offset, when that is a pointer slot `s` that resolves to a symbol (M §4) | `bound(s, 0)` |
-| `LDR` of a `W` register, `page` or `address` base with a constant offset | `size` of the sum |
+| `LDR` of a `W` register with an unsigned, pre- or post-indexed offset, `page` or `address` base | `size` of the sum |
+| `LDP` of `W` registers, the same bases | `size` of the sum, and of the sum plus 4 for the second register |
+| `PACDA Xd, Xn` with `address(v)` in `Xd` | `signed(v)` |
 | base register changed by a constant, 0 included | of `page` or `address`: `address` of the sum; of `stack`: `stack` of the sum; otherwise, and for a change by a register, unknown |
 
 - Sums of addresses are modulo 2^64.
 - The words `0xDAC1` in bits 16–31 with bits 10–15 of at most 17 sign, authenticate or strip a pointer in the
-  register of bits 0–4 (`PACIA` … `AUTDZB`, `XPACI`, `XPACD`). They write that register, which becomes unknown,
-  and do nothing else. The effects table refuses them; here they count as accepted by it, everywhere in §4
+  register of bits 0–4 (`PACIA` … `AUTDZB`, `XPACI`, `XPACD`). They write that register, which becomes unknown
+  except as the table says of `PACDA`, and do nothing else. The effects table refuses them; here they count as accepted by it, everywhere in §4
   and §7.
 - A store at `stack(d)` plus an offset first forgets every slot that its bytes overlap; a store of
   8-byte general registers then writes their values. A store to any other place forgets every slot
@@ -265,8 +268,8 @@ the flow went through a short function to reach it (§4.3).
 - **allocation**: a call of such a stub while `x0` holds `address(v)`, or of an allocation function
   while its register holds it, is a use of `v` as `allocated` with that register.
 - **async function pointer**: `v` is used as `asyncFunction`
-  - by a call of a stub that leads to `swift_task_create` or `swift_asyncLet_begin` while `x3` holds `address(v)`,
-    with the register `x3`;
+  - by a call of a stub that leads to `swift_task_create` or `swift_asyncLet_begin` while `x3` holds `address(v)`
+    or `signed(v)`, with the register `x3`;
   - by a call of a stub that leads to `swift_task_alloc` while `x0` holds `size(v + 4)`, with the register `x0`:
     a caller allocates the context that the pointer states.
 
@@ -290,7 +293,7 @@ The use of `t` is `table`; its place is the load, its register the base.
 
 The number of entries is known in two ways.
 
-**Clamped.** The last write of the index register before the load is `CSEL Xm, Xm, XZR, LS`, the load takes all of `Xm`, and the word before
+**Clamped.** The last write of the index register before the load is `CSEL Xm, Xm, XZR, LS`, the load takes `Xm` with `LSL`, and the word before
 the `CSEL` is in the same block and is a 64-bit `CMP Xm, #n`, unshifted. The compiler writes this for arm64e. The table has `n` + 1 entries.
 
 **Checked.** The table is not clamped, and
@@ -340,7 +343,7 @@ code address.
 | `staticArrayHeader` | 32 or 40 | not in `__TEXT` |
 | `staticObjectHeader` | 24 | not in `__TEXT` |
 | `typeLayout` | 24 | `__TEXT,__const` |
-| `jumpTable` | §5.12 | a data place of `__TEXT` |
+| `jumpTable` | §5.12 | a data place of `__TEXT`, or the code |
 | `asyncFunctionPointer` | 8 | `__TEXT,__const` |
 | `typeName` | the name and its zero byte | the names |
 | `metadataSource` | the string and its zero byte | the names |
@@ -695,7 +698,7 @@ no terminator. An entry `e`, sign-extended when the load is, leads to `anchor` +
 - every use of `t` as `table` is clamped or checked, and all of them have the same `width`, `signed`, `shift`, `anchor` and number of
   entries, and belong to one function;
 - the number of entries is from 1 to 4096, `t` is a multiple of `width` and the entries are mapped;
-- every entry leads to a multiple of 4 inside that function that is not a data word;
+- every entry leads to a multiple of 4 inside that function that is not a data word and not in the table;
 - no address after `t` and before its end is reached (§5), by any use;
 - when no use of it is clamped, its end is *confirmed*: its last entry is not 0, and from its end to the next reached address in the
   data place, or to the end of the place when there is none, there are fewer than 16 bytes, all of them 0.
@@ -703,6 +706,14 @@ no terminator. An entry `e`, sign-extended when the load is, leads to `anchor` +
 The last two are looked at once, after no more addresses are reached. The end of a checked table needs them because the check can be the
 programmer's own and wider than the table: the compiler leaves out the cases that it knows not to occur, and what follows the table
 would be counted. A confirmed end is wrong only where an object that nothing refers to fills the space exactly.
+
+The compiler can also put a table into the code, right behind the branch that uses it. No data-in-code entry need say so. There a table is tried
+only when every use of it is clamped. It is proven when the rules above hold, it lies inside the function that uses it, and no `B`, `BL` or
+conditional branch of the code leads into it. Otherwise it has no row, and its start counts in `elsewhere.code`, as any use of an
+address in the code. The flow does not know the table: its words are read as instructions, in a block that no path enters.
+
+When a table is not proven, the reason is `tableExtent` if a use is neither clamped nor checked, or an address inside it is
+reached, or its end is not confirmed, and `tableUse` otherwise. A table that is not proven has no references and reaches nothing.
 
 A table with neither a clamp nor a check has a start and no end that the image states: a switch over all cases of an enumeration has none.
 Each entry, also one that is 0, is a reference `case`. The code addresses that it leads to are reached. Each entry looked at is a unit of
@@ -713,6 +724,9 @@ work (M §3.1).
 An async function is called through a constant that states its context size. An `asyncFunctionPointer` is tried at an address used
 as `asyncFunction` (§4.5), and at each `asyncRecord` that F gives a method, an override, a witness or a default whose declaration is `async`
 ([SWIFT_FUNCTION_MAP_CONTRACT.md](SWIFT_FUNCTION_MAP_CONTRACT.md), called F, §3; not one with `calleeAllocated`, whose record is another), at a multiple of 4:
+
+F is read by itself, with its own limits and its own pointers (M §4.1). When F refuses the image, no record is given by it, and the document
+says so in `functionMap`. A declaration that F gives without a function has none either.
 
 | Offset | Content | Rule |
 | --- | --- | --- |
@@ -764,7 +778,7 @@ of any other, the records and the words of metadata sections that refer to it.
 | `cellNotZero` | a lookup has it as the cell, but it is not eight zero bytes at a multiple of 8 in one data place outside `__TEXT` |
 | `lookupsDisagree` | its lookups have different references |
 | `tableExtent` | it is used as `table`, and a use is neither clamped nor checked, or an address inside it is reached, or its end is not confirmed |
-| `tableUse` | it is used as `table`, and another rule of §5.12 fails |
+| `tableUse` | it is used as `table`, and only another rule of §5.12 fails |
 | `lookupReference` | its lookups have one reference that is not a proven `typeNameReference` |
 | `pointersNotRead` | any other, in an image whose `pointers` have `declined`: no slot resolves, so nothing that holds a pointer can be recognized, and no call of an imported function |
 | `notRecognized` | any other |
@@ -867,7 +881,7 @@ that binds the table (`slot`), its `symbol` and the `offset`, 64. Without any th
 ## 7. Document
 
 ```
-document   kind! schemaVersion! model! flowModel! metadataModel! pointerModel! image! code! captures! elsewhere! counts! records!
+document   kind! schemaVersion! model! flowModel! metadataModel! pointerModel! image! functionMap code! captures! elsewhere! counts! records!
            references! unclaimed! importedLayouts
 code       functions words refused data lookupFunctions declined
 captures   records! proven! stopped
@@ -892,6 +906,7 @@ start      address! kind!
 | `pointerModel` | `swift-metadata-pointer-v2` |
 | `pointers` of `image` | as M writes them. The `encoding` is also `opcodes`, when there is no command for chained fixups and at least one with opcodes; `none` means neither. `declined` is there when one reason declines every slot: `fixupHeader`, or `fixupSegment` for the table of the segments, with chained fixups (M §4.1), and `noFixups` or `fixupOpcodes` without them (M §4.2) |
 | `functions`, `words`, `data`, `refused` | functions read, all their words, those that are data, and those that are not data and that the flow refuses (§4.2). When the code is declined, `code` holds only `declined`; otherwise it holds the five numbers |
+| `functionMap` | only when F refuses the image: an object with `declined`, F's code (§5.13) |
 | `lookupFunctions` | functions with at least one role |
 | `captures` of the document | §5.2; `proven` counts proven records. Both are 0 without captures |
 | `elsewhere.code`, `elsewhere.other` | distinct reached addresses inside the code, and outside it and every data place |
@@ -939,4 +954,4 @@ that the document does not.
    that the flow goes through, a `selfNamedTypeCell`.
 4. **Symbols are not evidence**, as in M.
 5. **Accounting.** `counts` agrees with the lists, proven records and unclaimed ranges together cover
-   every data place exactly once, and every reached address is in a record or in `elsewhere`.
+   every data place exactly once, a table in the code apart, and every reached address is in a record or in `elsewhere`.
