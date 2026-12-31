@@ -1875,7 +1875,7 @@ def score_functions(document: dict, truth: dict) -> dict:
             if kind != "function":
                 bad(address, f"a function value at an {kind}")
             elif (row.get("call"), row.get("context")) != (record["call"], record["context"]) \
-                    and not (row.get("call") == "unstated" and row.get("context") is None):
+                    and not (row.get("call") == "unstated" and row.get("context") in (None, "none")):
                 bad(address, f'{row.get("call")} {row.get("context")} at a {record["call"]} call')
             elif not row.get("closed"):
                 counts["right"] += 1

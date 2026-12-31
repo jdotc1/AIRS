@@ -101,11 +101,19 @@ BLOCK_COPY = '_Block_copy'
 RETURN_CHECK = (0xD50323FF, 0xCA1E07D0, 0xB6F00050, 0xD4388E20)
 FRAME_MARK = 0xB24403BD  # ORR X29, X29, #0x1000000000000000: the word of an async function
 # §5.4: the stubs that take nothing in x20 and leave it.
-TRANSPARENT = frozenset(
-    ('swift_retain', 'swift_release', 'swift_retain_n', 'swift_release_n', 'swift_bridgeObjectRetain',
-     'swift_bridgeObjectRelease', 'swift_unknownObjectRetain', 'swift_unknownObjectRelease',
-     'swift_errorRetain', 'swift_errorRelease', 'swift_allocObject', 'swift_beginAccess', 'swift_endAccess',
-     '__stack_chk_fail') + STACK_PROBES)
+# §5.4: the C functions of a transparent call, which take nothing in x20. The list is closed:
+# swift_willThrow takes x20, and so does a retain or release that is named after that register.
+C_FUNCTIONS = frozenset("""swift_retain swift_release swift_retain_n swift_release_n swift_bridgeObjectRetain
+swift_bridgeObjectRelease swift_unknownObjectRetain swift_unknownObjectRelease swift_errorRetain
+swift_errorRelease swift_allocObject swift_deallocObject swift_deallocClassInstance swift_initStackObject
+swift_setDeallocating swift_slowAlloc swift_slowDealloc swift_allocBox swift_projectBox
+swift_isUniquelyReferenced_nonNull_native swift_beginAccess swift_endAccess swift_once swift_getObjectType
+swift_getWitnessTable swift_getAssociatedTypeWitness swift_getAssociatedConformanceWitness
+swift_checkMetadataState swift_getSingletonMetadata swift_getGenericMetadata swift_getForeignTypeMetadata
+swift_getTypeByMangledNameInContext swift_getTypeByMangledNameInContext2
+swift_getTypeByMangledNameInContextInMetadataState swift_getTypeByMangledNameInContextInMetadataState2
+swift_arrayInitWithCopy swift_arrayDestroy objc_retain objc_release objc_opt_self memcpy memmove memset bzero
+__chkstk_darwin __stack_chk_fail""".split())
 # Where the terms that name a word keep it.
 NAMED_AT = {'load': 3, 'isa': 2, 'word': 1, 'returned': 1, 'either': 1}
 
@@ -445,6 +453,7 @@ class Flow(D.Flow):
     def __init__(self, reader, base, words, starts, data):
         self.reader = reader
         self.sites: dict = {}  # address: registers before the branch
+        self.accessed: dict = {}  # address: (kind, stack(d), registers, width, vector) of a word on the frame
         self.calls: dict = {}  # address of a branch to a start: the registers that §5.2 passes
         self.reached: dict = {}  # address of a branch: what its registers came through
         self.stacked: dict = {}  # address of a block SUB: (number of the function, m)
@@ -750,6 +759,8 @@ class Flow(D.Flow):
             return
         base = regs.get(rn)
         step = effect.step if number else None
+        if base is not None and base[0] == 's' and offset is not None and not self.walking:
+            self.accessed[place] = (kind, base[1] + offset, tuple(effect.registers), effect.width, effect.vector)
         if kind != 'load' and base == ('block',):  # a store at a block changes no slot
             for r in writes:
                 regs.pop(r, None)
@@ -1422,7 +1433,7 @@ class Reader:
         self.records_of_data = False  # whether D's records have been read
         self.async_marked: dict = {}
         self.predecessors: dict = {}
-        self.leaf_memo: dict = {}
+        self.context_memo: dict = {}
         self.internal: dict = {}
         self.not_internal: dict = {}
         self.values: dict = {}
@@ -3218,16 +3229,6 @@ class Reader:
             return (target == v and held == x and mark_of(held) is None
                     and (mark_of(target) is None or mark_of(target)[0] == 'IA'))
 
-        def transparent(i):
-            what = flow.ops[i][0]
-            if what != D.BL:
-                return False
-            target = flow.ops[i][3]
-            symbol = flow.symbol_of(target)
-            if symbol is not None:
-                return symbol in TRANSPARENT
-            return self.leaves_x20(flow, target)
-
         def user(i):
             what = flow.ops[i][0]
             if reads(i):
@@ -3254,33 +3255,134 @@ class Reader:
             what = flow.ops[i][0]
             if what == D.DATA:
                 return False
-            if user(i) and not (pair_call(i) or transparent(i)):
+            if user(i) and not (pair_call(i) or self.transparent(flow, i)):
                 return False
             if writes(i):
                 continue
             pending += after[i]  # a path ends at the last word of the function
         return True
 
-    def leaves_x20(self, flow, target):
-        """§5.4: a function of F that is a transparent call."""
+    def transparent(self, flow, index, needed=None):
+        """§5.4: whether the call at `index` is a transparent call. With `needed`, a call of a function of F is
+        one as far as that function takes no context, and its number is put there."""
+        what = flow.ops[index][0]
+        if what == D.BL:
+            return self.takes_nothing(flow, flow.ops[index][3], needed)
+        if what != D.BLR:
+            return False
+        register = branch_form(flow.words[index])[1]
+        term = flow.sites.get(flow.base + 4 * index, {}).get(register)
+        if term is not None and term[0] == 'import':
+            return term[1] in C_FUNCTIONS
+        if not witness_form(term):
+            return False
+        number = bisect_right(flow.starts, index) - 1
+        return 'convention' in self.row(flow, index, number, self.other)
+
+    def takes_nothing(self, flow, target, needed=None):
+        """A call or jump to `target` that takes nothing in x20 by form 1 or 2."""
+        symbol = flow.symbol_of(target)
+        if symbol is not None:
+            return symbol in C_FUNCTIONS or symbol.startswith('$s') and symbol.endswith('Ma')
         number = flow.function.get(target)
         if number is None:
             return False
-        found = self.leaf_memo.get(number)
-        if found is None:
-            first, end = flow.starts[number], flow.ends[number]
-            self.m.work(end - first)
-            found = first < end and flow.ops[end - 1][0] == D.RET
-            for i in range(first, end) if found else ():
-                what, effect, written, _ = flow.ops[i]
-                if (effect is None or what in (D.DATA, D.REFUSED, D.BL, D.BLR, D.BR)
-                        or i in flow.data or 20 in written and not effect.vector
-                        or effect.kind != 'return' and 20 in read_registers(flow.words[i], effect)
-                        and not (effect.vector and effect.rn != 20)
-                        or what in (D.B, D.COND) and not first <= (flow.ops[i][3] - flow.base) // 4 < end):
-                    found = False
-                    break
-            self.leaf_memo[number] = found
+        if needed is None:
+            return self.no_context(flow, number)
+        needed.add(number)
+        return True
+
+    def no_context(self, flow, number):
+        """§5.4: whether a function takes no context. Those that lead to one another are solved together."""
+        known = self.context_memo
+        if number not in known:
+            found, pending = {}, [number]
+            while pending:
+                h = pending.pop()
+                if h not in known and h not in found:
+                    found[h] = self.context_reads(flow, h)
+                    pending += found[h] or ()
+            reads = {h for h, needed in found.items() if needed is None}
+            callers: dict = {}
+            for h, needed in found.items():
+                for other in needed or ():
+                    callers.setdefault(other, []).append(h)
+            pending = list(reads) + [h for h in callers if known.get(h) is False]
+            while pending:
+                for h in callers.get(pending.pop(), ()):
+                    if h not in reads:
+                        reads.add(h)
+                        pending.append(h)
+            for h in found:
+                known[h] = h not in reads
+        return known[number]
+
+    def context_reads(self, flow, number):
+        """None when a way from the start of the function reaches a context read; else the functions of F
+        that must take no context for that."""
+        first, end = flow.starts[number], flow.ends[number]
+        after, _ = self.graph(number)
+        self.m.work(end - first)
+        saves = self.saves(flow, number)
+        needed, seen, pending = set(), set(), [first] if first < end else []
+        while pending:
+            i = pending.pop()
+            if i in seen:
+                continue
+            seen.add(i)
+            self.m.work(1)
+            what, effect, written, _ = flow.ops[i]
+            if i in flow.data or what in (D.DATA, D.REFUSED) or effect is None:
+                return None
+            if what in (D.RET, D.TRAP):
+                continue
+            if what in (D.BL, D.BLR):
+                if not self.transparent(flow, i, needed):
+                    return None
+            elif what == D.BR:
+                if i not in self.jumps:
+                    return None
+            elif what in (D.B, D.COND):
+                target = flow.ops[i][3]
+                if not first <= (target - flow.base) // 4 < end and not self.takes_nothing(flow, target, needed):
+                    return None
+            elif effect.vector and effect.rn != 20:
+                pass
+            elif (effect.vector or 20 in read_registers(flow.words[i], effect)) and i not in saves:
+                return None
+            if i == end - 1 and what not in (D.B, D.BR, D.RET, D.TRAP):
+                return None  # the end of the function
+            if what not in (D.BL, D.BLR) and 20 in written and not effect.vector:
+                continue
+            pending += [j for j in after[i] if j is not None]
+        return needed
+
+    def saves(self, flow, number):
+        """§5.4: the saves of x20 of a function."""
+        first, end = flow.starts[number], flow.ends[number]
+        frame = [flow.accessed.get(flow.base + 4 * i) for i in range(first, end)]
+        restored, spoiled = set(), []
+        for access in frame:
+            if access is None or access[0] != 'load':
+                continue
+            _, at, registers, width, vector = access
+            for n, register in enumerate(registers):
+                if register == 20 and width == 8 and not vector:
+                    restored.add(at + 8 * n)
+                else:
+                    spoiled.append((at + width * n, at + width * (n + 1)))
+        found = set()
+        for i in range(first, end):
+            if i != first and i in self.leaders or flow.ops[i][0] in D.ENDS or flow.ops[i][0] in (D.BL, D.BLR, D.COND):
+                break
+            access = frame[i - first]
+            if access is None or access[0] == 'load' or flow.words[i] >> 5 & 31 not in (29, 31):
+                continue
+            _, at, registers, width, vector = access
+            places = [at + 8 * n for n, register in enumerate(registers) if register == 20]
+            if width == 8 and not vector and places and all(
+                    d in restored and not any(low < d + 8 and d < high for low, high in spoiled) for d in places):
+                found.add(i)
         return found
 
     def block_value(self, flow, v, regs):
@@ -3346,6 +3448,9 @@ class Reader:
                 found.update(held)
             elif held['closed']:
                 found = {'call': 'unstated', **held}
+                if all(self.no_context(flow, flow.function[int(a, 16)]) for a in held['targets']):
+                    found['context'] = 'none'
+
         return found
 
     def loads(self, term):

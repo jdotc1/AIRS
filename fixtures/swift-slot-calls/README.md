@@ -247,7 +247,9 @@ the form of a value witness call; they are scored by themselves, never as proven
 indicated calls and addresses of the frame that move, with `cases_v5.py` also
 `synthetic-uses`, for loaded words, the uses that prove metadata on every path,
 uses in a callee that is walked through, the mangled name helper and witness
-jumps, and `cases.json`. Each of the 362 cases changes bytes of one of them and states the
+jumps, with `cases_v6.py` also `synthetic-functions` and `synthetic-functions-arm64e`, for calls of function
+values, async returns and direct async calls, the check of the return address, values of an earlier run and
+landing pads, and `cases.json`. Each of the 453 cases changes bytes of one of them and states the
 rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
 for each image and case, and for 1296 copies of the images with a few bytes
 changed. A second reader must give the same.
@@ -267,7 +269,10 @@ whole-module optimization. Beside the slot calls, their truth states for each in
 The walk goes over the IR through direct calls, parameters, `phi`, `select`, aggregates, returned values and
 stack slots that do not escape. `nil` adds no function. A closed set can hold more than 64 functions, which the
 reader does not state (`crowd` has 65). `truth.py` has `score_functions` for the rows of these branches (§9.3),
-which changes no number of the score of the slot calls. A branch whose source line gives IR calls that differ,
+which changes no number of the score of the slot calls. It takes a `constantTarget` row at a call of a function
+value (a closure that the reader knows as one address) as right only when the truth's set is closed and is exactly
+that one function, and counts such rows again as `constant`, so that they never look like rows of the state
+`function`. A branch whose source line gives IR calls that differ,
 in kind or in set, is a gap, as is one of a body that serves functions with different calls.
 
 Identical functions are folded (`thinThen` into `after`, `thinValue` with `cValue`), and the compiler removes the
