@@ -5,8 +5,9 @@ The sources are compiled, linked and stripped, and are never executed or loaded.
 For each image the output folder receives the linked twin (NAME.full), the
 stripped copy (NAME.macho), the compiler IR (NAME.ll), the linker map
 (NAME.map), for an optimized image the module as it stands after the backend
-merges globals (NAME.merged.txt) and one manifest.json. With --install the
+merges globals (NAME.merged.txt), for the shapes the assembly (NAME.s), and one manifest.json. With --install the
 stripped copies and the manifest replace the committed ones beside this script.
+With --only as well, the other committed images and their records stay.
 
 The steps that are not particular to these images come from the build script of
 the metadata fixtures, which is loaded by path and not changed.
@@ -57,7 +58,8 @@ class Image:
 ONONE = ("-Onone",)
 OPTIMIZED = ("-O", "-whole-module-optimization")
 SIZE = ("-Osize", "-whole-module-optimization")
-SOURCES = (("keypaths", "KeyPaths"), ("closures", "Closures"), ("typenames", "TypeNames"))
+SOURCES = (("keypaths", "KeyPaths"), ("closures", "Closures"), ("typenames", "TypeNames"), ("shapes", "Shapes"),
+           ("conformances", "Conformances"))
 IMAGES = tuple(
     Image(f"{stem}-{suffix}", f"{module}.swift", module, options)
     for stem, module in SOURCES
@@ -65,6 +67,9 @@ IMAGES = tuple(
 ) + (
     Image("closures-arm64e", "Closures.swift", "Closures", OPTIMIZED, ARM64E),
     Image("keypaths-library", "KeyPaths.swift", "KeyPaths", (*OPTIMIZED, "-enable-library-evolution")),
+    Image("shapes-library", "Shapes.swift", "Shapes", (*OPTIMIZED, "-enable-library-evolution")),
+    Image("conformances-library", "Conformances.swift", "Conformances", (*OPTIMIZED, "-enable-library-evolution")),
+    Image("conformances-arm64e", "Conformances.swift", "Conformances", OPTIMIZED, ARM64E),
 )
 BY_NAME = {image.name: image for image in IMAGES}
 
@@ -122,6 +127,9 @@ def build_one(image: Image, output: Path) -> None:
                     "-Xllvm", "-print-module-scope"]).stderr
         merged = merged_module(dump)
     (output / f"{image.name}.merged.txt").write_text(merged)
+    if image.source == "Shapes.swift":
+        # The assembly alone says which symbol of the map an unnamed global of the IR became.
+        run([*common, "-emit-assembly", source, "-o", str(output / f"{image.name}.s")])
 
     full = output / f"{image.name}.full"
     stripped = output / f"{image.name}.macho"
@@ -151,8 +159,6 @@ def main() -> int:
     parser.add_argument("--only", action="append", choices=sorted(BY_NAME), help="build this image (repeatable)")
     parser.add_argument("--install", action="store_true", help="replace images/ and manifest.json beside this script")
     options = parser.parse_args()
-    if options.install and options.only:
-        parser.error("--install needs a build of every image")
     output = options.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
 
@@ -173,7 +179,11 @@ def main() -> int:
         (HERE / "images").mkdir(exist_ok=True)
         for image in wanted:
             shutil.copyfile(output / f"{image.name}.macho", HERE / "images" / f"{image.name}.macho")
-        shutil.copyfile(manifest, HERE / "manifest.json")
+        committed = HERE / "manifest.json"
+        kept = {record["name"]: record for record in json.loads(committed.read_text())["images"]} if options.only else {}
+        kept.update((record["name"], record) for record in records)
+        merged = [kept[image.name] for image in IMAGES if image.name in kept]
+        committed.write_text(json.dumps({"images": merged}, indent=1, sort_keys=True) + "\n")
     for record in records:
         print(f"{record['name']:18} {record['bytes']:8} {record['sha256']}")
     print(f"total {sum(record['bytes'] for record in records)} bytes")

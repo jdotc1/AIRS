@@ -295,6 +295,202 @@
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },
   {
+   "bytes": 94080,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Shapes",
+    "-Onone",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/shapes-onone"
+   ],
+   "name": "shapes-onone",
+   "sdk": "27.3",
+   "sha256": "d43b4cc37b609e650c865414a7a105834a15793c2243db0607e4ae38c1bf8458",
+   "sources": [
+    "sources/Shapes.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 77104,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Shapes",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/shapes-o"
+   ],
+   "name": "shapes-o",
+   "sdk": "27.3",
+   "sha256": "fcf527a239fa997c5470417c48f918d5d9e3d029e95fb82b8ae6dfdf80eb6623",
+   "sources": [
+    "sources/Shapes.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 77184,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Shapes",
+    "-Osize",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/shapes-osize"
+   ],
+   "name": "shapes-osize",
+   "sdk": "27.3",
+   "sha256": "e0553364858440c87cad2299a306a1fadb43df872be57fc199331a7e5fa888ed",
+   "sources": [
+    "sources/Shapes.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 116968,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Conformances",
+    "-Onone",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/conformances-onone"
+   ],
+   "name": "conformances-onone",
+   "sdk": "27.3",
+   "sha256": "9ad2613596251e51aba7d799c341b7dac78d59f9b7f4b0060bacde3963588e06",
+   "sources": [
+    "sources/Conformances.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 97432,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Conformances",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/conformances-o"
+   ],
+   "name": "conformances-o",
+   "sdk": "27.3",
+   "sha256": "0427b83894cbec9d54a5c1a563dfbf9ce638dd1f27dc9864c44150dfb12b8c5d",
+   "sources": [
+    "sources/Conformances.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 97448,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Conformances",
+    "-Osize",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/conformances-osize"
+   ],
+   "name": "conformances-osize",
+   "sdk": "27.3",
+   "sha256": "d6ae4aabe0574fcedbffce60f1193c4b83d133a69f83e0b858632f264ef2f984",
+   "sources": [
+    "sources/Conformances.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
    "bytes": 75816,
    "flags": [
     "swiftc",
@@ -358,6 +554,107 @@
    "sha256": "e5ba0f02425e8c3e1ea1a859453a8f18ddd389fdeedf5cd6079741663e12cd9a",
    "sources": [
     "sources/KeyPaths.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 72920,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Shapes",
+    "-O",
+    "-whole-module-optimization",
+    "-enable-library-evolution",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/shapes-library"
+   ],
+   "name": "shapes-library",
+   "sdk": "27.3",
+   "sha256": "002ed07e4da9e77c6d878246e6a0eb8126031bfc97bfb4bd867122ebffc1c893",
+   "sources": [
+    "sources/Shapes.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 98264,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Conformances",
+    "-O",
+    "-whole-module-optimization",
+    "-enable-library-evolution",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/conformances-library"
+   ],
+   "name": "conformances-library",
+   "sdk": "27.3",
+   "sha256": "be03b9a4e0b7669887de88d88ba29548abd0b88965556a728782de93e2c2caf6",
+   "sources": [
+    "sources/Conformances.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 97432,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Conformances",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/conformances-arm64e"
+   ],
+   "name": "conformances-arm64e",
+   "sdk": "27.3",
+   "sha256": "dfcda08f04d95803034ed10b1236d799357537f851f582462a003b7d24be4f8d",
+   "sources": [
+    "sources/Conformances.swift"
    ],
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   }

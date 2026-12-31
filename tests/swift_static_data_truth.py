@@ -35,9 +35,16 @@ FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "swift-static-d
 TRUTH = FIXTURES / "truth"
 EXPECTED = FIXTURES / "expected"
 KINDS = ("typeNameReference", "typeNameCell", "captureDescriptor", "boxMetadata", "keyPathPattern",
-         "keyPathOnceToken", "keyPathArgumentWitnesses", "genericEnvironment", "typeName", "metadataSource")
-# The roles whose word has bit 0 set when it leads to a pointer slot. The truth keeps the bit.
-INDIRECTABLE = ("fieldOffset", "propertyDescriptor", "requirementProtocol")
+         "keyPathOnceToken", "keyPathArgumentWitnesses", "genericEnvironment", "typeName", "metadataSource",
+         "existentialShape", "nonUniqueExistentialShape", "existentialShapeCache", "objcProtocolReference",
+         "conformanceDescriptor")
+# What a truth record, and the third member of one of its references, can say besides targets and counts.
+RECORD_FIELDS = ("components", "parameters", "requirements", "addressPoint", "firstCapture")
+REFERENCE_FIELDS = ("targetKind", "tag")
+# The roles whose word has bit 0 set when it leads to a pointer slot. The truth keeps the bit, and bit 1,
+# which a `requirementProtocol` sets for an Objective-C protocol (`tag` 2, or 3 through a slot).
+INDIRECTABLE = ("fieldOffset", "propertyDescriptor", "requirementProtocol", "protocol", "retroactiveContext",
+                "witnessRequirement", "globalActorConformance")
 ANSWERS = ("right", "wrong", "unknown", "unreached")
 
 
@@ -69,7 +76,9 @@ def wanted(truth: dict) -> dict[int, dict]:
         # With -Osize a record can stand inside a symbol for several merged ones.
         section = symbols[bisect.bisect_right(symbols, address, key=lambda item: item[0]) - 1][1]
         found[address] = {"kind": kind, "end": address + entry["size"], "section": section,
-                          "references": {offset: target for offset, target in entry["references"]},
+                          "references": {offset: target for offset, target, *_ in entry["references"]},
+                          "details": {offset: more[0] for offset, _, *more in entry["references"] if more},
+                          "fields": {key: entry[key] for key in RECORD_FIELDS if key in entry},
                           "lookup": entry.get("reference"), "counts": entry.get("counts")}
     return found
 
@@ -82,10 +91,10 @@ def source_offsets(entry: dict) -> list[int]:
 
 def target_of(item: dict) -> str:
     """Where the word of a reference leads, as the truth writes it: with the tag, and a symbol with its underscore."""
+    if item.get("indirect") and item["role"] in INDIRECTABLE:
+        return hex(int(item["slot"], 16) + 1 + (item.get("tag", 0) & 2))
     if item.get("tag"):
         return hex(int(item["address"], 16) + item["tag"])
-    if item.get("indirect") and item["role"] in INDIRECTABLE:
-        return hex(int(item["slot"], 16) + 1)
     if item["form"] == "bind":
         return "_" + item["symbol"]
     return item.get("slot") or item.get("address") or item.get("symbol")
@@ -101,11 +110,21 @@ def differences(record: dict, references: dict[int, dict], want: dict, slots: di
             found.append(f"{key} is {record.get(key)}, not {value}")
     if want["counts"] and [record.get(key, 0) for key in ("captures", "sources", "bindings")] != want["counts"]:
         found.append(f"the counts are not {want['counts']}")
-    slots = {**slots, **{hex(int(slot, 16) + 1): f"{target} with bit 0" for slot, target in slots.items()}}
+    for key, value in want["fields"].items():
+        if record.get(key) != value:
+            found.append(f"{key} is {record.get(key)}, not {value}")
+    for offset, detail in want["details"].items():
+        item = references.get(offset, {})
+        found += [f"{key} of the reference at {offset} is {item.get(key)}, not {detail[key]}"
+                  for key in REFERENCE_FIELDS if key in detail and item.get(key) != detail[key]]
+    slots = {**slots, **{hex(int(slot, 16) + bits): f"{target} with bits {bits}"
+                         for slot, target in slots.items() for bits in (1, 3)}}
     given = {offset: target_of(item) for offset, item in references.items()}
     if {k: slots.get(v, v) for k, v in given.items()} != {k: slots.get(v, v) for k, v in want["references"].items()}:
         found.append(f"references are {given}, not {want['references']}")
     for offset, item in references.items():
+        if item.get("role") in ("protocolSlot", "witnessTable"):
+            continue  # its target is the slot itself; the first word of a witness table is one, too
         if "slot" in item and "_" + item.get("symbol", "") != slots.get(item["slot"]) != item.get("address"):
             found.append(f"the slot {item['slot']} of the reference at {offset} leads to {slots.get(item['slot'])}")
         if ("slot" in item) != (want["references"].get(offset) in slots):
@@ -208,6 +227,9 @@ def unknown_table(names: list[str]) -> str:
 
 if __name__ == "__main__":
     chosen = sys.argv[1:] or image_names()
+    for chosen_name in [name for name in chosen if not (EXPECTED / f"{name}.json").exists()]:
+        print(chosen_name, "has no expected document")
+        chosen.remove(chosen_name)
     print(table(chosen), end="")
     print(unknown_table(chosen), end="")
     for chosen_name in chosen:

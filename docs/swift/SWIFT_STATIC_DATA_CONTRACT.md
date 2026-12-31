@@ -509,7 +509,8 @@ ends after the last:
 - **Resilient witnesses.** Each pair is the requirement (`witnessRequirement`), an indirectable reference,
   not null, and what satisfies it (`witness`), a direct reference into a segment, not null. When the word of
   the second has bit 0 set, that is a `tag`, as in a tagged name: the witness is then the encoded name of a
-  type or of a conformance and not a function. It reaches a `typeName` when a name starts there.
+  type, or of the function that gives a witness table (§6.2), and not a function itself. It reaches a
+  `typeName` when a name starts there.
 - **Generic witness table.** The first u16 is the size of the table in words, and the second twice the number
   of its private words, plus 1; an even number does not fit. `instantiator` is null or a code reference,
   `privateData` null or a direct reference into a segment.
@@ -630,7 +631,10 @@ left out when M gives none:
 M declines a reference with the control byte `0x0a`. Here it leads to the target of its word: the row has
 that `address`, the `targetKind` `data` and no `declined`, unless the word is null or the byte at the target
 is not mapped (M §2). The target needs no alignment and no further bytes, unlike the address that M gives a
-shape. The name still has M's `declined`. When a proven record of the kind `existentialShape`,
+shape. M declines one with `0x07`, too. The compiler writes it for the function that gives the witness table
+of an associated conformance, in the strings that a `witness` leads to. When its word leads to a code
+address, the row has that `address`, the `targetKind` `code` and no `declined`. In both cases the reference
+reaches its target, and the name still has M's `declined`. When a proven record of the kind `existentialShape`,
 `nonUniqueExistentialShape` or `objcProtocolReference` starts at the target of a symbolic reference, direct or
 indirect, its `targetKind` is that kind. `flags` of a shape is a hexadecimal number like an address.
 

@@ -847,6 +847,8 @@ class Reader:
                     row.update(address=hexadecimal(at + value), declined=None, targetKind='data')
                 if value and (control != OBJC_REFERENCE or found.get('declined') is None):
                     self.tries.append((control, at + value, address))
+            if control == 7 and self.in_code(at + self.image.i32(at)):
+                row.update(address=hexadecimal(at + self.image.i32(at)), declined=None, targetKind='code')
             if 'kind' in found:
                 row['targetKind'] = TARGET_KINDS.get(found['kind'], 'data')
             record['references'].append(row)
