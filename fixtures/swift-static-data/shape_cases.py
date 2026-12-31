@@ -712,6 +712,17 @@ fails("two-words-for-one-descriptor", "5.9 a later word reads none", "indirect",
       [aim(C, "proto.indirect", "static")], not_read("indirect"))
 
 
+def conformance_in_the_image(model):
+    entry = model["proven"]["actor"]
+    entry["references"] = [r for r in entry["references"] if r[1]["role"] != "globalActorConformance"]
+    entry["references"].append(C.reference(C.AT["actor.actorConformance"] - C.AT["actor"], "globalActorConformance",
+                                           "static", address=hex(C.AT["static"]), targetKind="conformanceDescriptor"))
+
+
+conformance_case("actor-conformance-in-the-image", "6.1 only the word of the section proves a descriptor",
+                 [aim(C, "actor.actorConformance", "static")], conformance_in_the_image)
+
+
 class Both:
     """Both images and their cases, as cases.py writes them."""
 

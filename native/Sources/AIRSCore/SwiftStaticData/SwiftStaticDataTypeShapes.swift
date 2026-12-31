@@ -11,7 +11,7 @@ extension SDShapes {
     }
 
     /// Room for a record of `size` bytes at `address` in `__TEXT,__const`.
-    private func isConstant(_ address: UInt64, _ size: UInt64) -> Bool {
+    func isConstant(_ address: UInt64, _ size: UInt64) -> Bool {
         guard address % 4 == 0, size <= UInt64(Int.max), let place = places.holding(address),
               place.name == "__TEXT,__const", place.end - address >= size else { return false }
         return image.isMapped(address, Int(size))
@@ -103,20 +103,26 @@ extension SDShapes {
         return result
     }
 
-    /// Reads the requirement `at` bytes into the shape at `start`; nil when it is not as stated, else whether
-    /// it takes a key argument.
-    private mutating func shapeRequirement(at start: UInt64, _ at: UInt64, parameters: Int, _ links: inout [SDLink],
-                                           _ resolver: inout SMResolver) throws -> Bool? {
+    /// Reads the requirement `at` bytes into the record at `start`; nil when it is not as stated, else whether
+    /// it takes a key argument. `parameters` is the count of the signature of a shape; nil for a conditional
+    /// requirement of a conformance (§5.9), which may also be a pack, a value or a same-shape requirement.
+    mutating func shapeRequirement(at start: UInt64, _ at: UInt64, parameters: Int?, _ links: inout [SDLink],
+                                   _ resolver: inout SMResolver) throws -> Bool? {
         try resolver.work.add(values: 1)
         let flags = try image.word(start + at)
         guard let subject = direct(start + at + 4), try nameLength(subject, &resolver) != nil else { return nil }
         links.append(.init(offset: at + 4, role: "requirementSubject", target: subject))
         let field = start + at + 8
-        switch flags {
+        let conditional = parameters == nil
+        let base = conditional ? flags & ~0x120 : flags
+        // A protocol requirement is never a value requirement.
+        if conditional, base == 0x80 || base == 0, flags & 0x100 != 0 { return nil }
+        switch base {
         case 0x80, 0x00:
             let word = try image.word(field)
-            let objectiveC = flags == 0
-            guard word != 0, (word & 2 != 0) == objectiveC,
+            let objectiveC = base == 0
+            // A word whose offset is 0 is null, whatever its tags.
+            guard word & ~3 != 0, (word & 2 != 0) == objectiveC,
                   let target = try? SMImage.add(field, Int(Int32(bitPattern: word & ~3))) else { return nil }
             var link: SDLink
             if word & 1 == 0 {
@@ -129,18 +135,19 @@ extension SDShapes {
             }
             if objectiveC { link.tag = 2 }
             links.append(link)
-        case 0x01, 0x02:
+        case 0x01, 0x02, 0x04:
+            guard base != 0x04 || conditional else { return nil }
             guard let type = direct(field), try nameLength(type, &resolver) != nil else { return nil }
             links.append(.init(offset: at + 8, role: "requirementType", target: type))
         case 0x05:
             let index = Int(try image.half(field)), set = try image.half(field + 2)
-            guard index == 0xffff ? set == 0xfffe || set == 0xfffd : index < parameters && (1...3).contains(set)
-            else { return nil }
+            guard index == 0xffff ? set == 0xfffe || set == 0xfffd
+                    : index < (parameters ?? .max) && (1...3).contains(set) else { return nil }
         case 0x1f:
             guard try image.word(field) == 0 else { return nil }
         default: return nil
         }
-        return flags == 0x80
+        return base == 0x80
     }
 
     func existentialShapeCache(at address: UInt64) -> SDCandidate? {

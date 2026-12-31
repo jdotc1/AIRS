@@ -502,15 +502,15 @@ ends after the last:
   is not empty, the name of an Objective-C class. A descriptor with another kind stays unknown.
 - **Conditional requirements.** Flags u32, a name as the subject (`requirementSubject`) and a second word,
   as the table of §5.7 says for the flags `0x80`, `0x00`, `0x01`, `0x02`, `0x05` and `0x1F`, and with these
-  changes: flags may also have bit `0x20`, and all but the first two also `0x100`; the kind 4, same shape,
+  changes: flags may also have bit `0x20`, and of every kind but 0 also `0x100`; the kind 4, same shape,
   has a name (`requirementType`) as second word; and an index of the kind 5 other than `0xFFFF` has no
-  upper limit, since a descriptor does not state the number of parameters. The compiler counts the requirements that suppress
-  `Copyable` or `Escapable` here, unlike in a generic environment (§5.5).
+  upper limit, since a descriptor does not state the number of parameters. The compiler counts the
+  requirements that suppress `Copyable` or `Escapable` here, unlike in a generic environment (§5.5).
 - **Resilient witnesses.** Each pair is the requirement (`witnessRequirement`), an indirectable reference,
-  not null, and what satisfies it (`witness`), a direct reference into a segment, not null. When the word of
-  the second has bit 0 set, that is a `tag`, as in a tagged name: the witness is then the encoded name of a
-  type, or of the function that gives a witness table (§6.2), and not a function itself. It reaches a
-  `typeName` when a name starts there.
+  not null, and what satisfies it (`witness`), a direct reference into a segment, not null. Bit 0 of the
+  second word is a `tag`, as in a tagged name, and no part of the offset, which is not 0 without it. With
+  the tag the witness is the encoded name of a type, or of the function that gives a witness table (§6.2),
+  and not a function itself. It reaches a `typeName` when a name starts there.
 - **Generic witness table.** The first u16 is the size of the table in words, and the second twice the number
   of its private words, plus 1; an even number does not fit. `instantiator` is null or a code reference,
   `privateData` null or a direct reference into a segment.
@@ -553,8 +553,8 @@ that ends a name is part of its record.
 `typeNameReference` and a `selfNamedTypeCell`, the name; of a `typeNameCell`, the calls that look it up
 and the `typeNameReference`; of a `captureDescriptor`, the start of the walk; of a `keyPathPattern`,
 the names of the root and value types; of a `boxMetadata`, the capture descriptor, or the calls that
-allocate with it when it has none; of any other, the records and the words of metadata sections that
-refer to it.
+allocate with it when it has none; of a `conformanceDescriptor`, the word of `__swift5_proto`; of any
+other, the records and the words of metadata sections that refer to it.
 
 `reason` of an unknown record is the first that applies:
 

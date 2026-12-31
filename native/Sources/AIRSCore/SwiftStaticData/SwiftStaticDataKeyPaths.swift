@@ -17,7 +17,7 @@ extension SDShapes {
     }
 
     /// The name that the tagged name at `field` leads to.
-    private mutating func taggedName(_ field: UInt64, _ resolver: inout SMResolver) throws -> UInt64? {
+    mutating func taggedName(_ field: UInt64, _ resolver: inout SMResolver) throws -> UInt64? {
         guard let word = try? image.word(field), word & 1 != 0,
               let target = try? SMImage.add(field, Int(Int32(bitPattern: word & ~1))),
               try nameLength(target, &resolver) != nil else { return nil }
@@ -36,7 +36,7 @@ extension SDShapes {
     }
 
     /// An indirectable reference (M §4.2) whose word is not zero.
-    private func indirectableLink(_ field: UInt64, _ offset: UInt64, _ role: String,
+    func indirectableLink(_ field: UInt64, _ offset: UInt64, _ role: String,
                                   _ resolver: inout SMResolver) throws -> SDLink? {
         guard let word = try? image.word(field), word != 0,
               let target = try? SMImage.add(field, Int(Int32(bitPattern: word & ~1))) else { return nil }

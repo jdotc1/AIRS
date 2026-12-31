@@ -34,7 +34,8 @@ final class SwiftStaticDataTypeShapesTests: XCTestCase {
             var spans = proven.map { ($0.address, $0.end ?? 0) } + document.unclaimed.map { ($0.address, $0.end) }
             spans.sort { $0.0 < $1.0 }
             var next = 0
-            for place in SDPlaces(try SMImage(bytes)).all.sorted(by: { $0.address < $1.address }) {
+            var work = SMWork()
+            for place in try SDPlaces(SMImage(bytes), &work).all.sorted(by: { $0.address < $1.address }) {
                 var at = place.address
                 while at < place.end, next < spans.count, spans[next].0 == at, spans[next].1 > at {
                     at = spans[next].1

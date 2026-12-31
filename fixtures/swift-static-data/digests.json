@@ -182,7 +182,8 @@
 "conformances-pack-last-not-zero":"a936719f782d2c1892b03d30dad957d7598510ab4110862907ef71fd48ece8d1",
 "conformances-class-name-empty":"11a152e5cfce5f07baaddd8900b212a2352b01176bb5f964cf299bdbd7235433",
 "conformances-descriptor-not-at-four":"36a29a467d1acb5f147bf809dec65bec0ccdafa2fafb51cb4a6e9aea078160ce",
-"conformances-two-words-for-one-descriptor":"4a7fdb1d441d3dea92b264cf3465800dbf1b822300e210ed44b5a7c00056b292"},
+"conformances-two-words-for-one-descriptor":"4a7fdb1d441d3dea92b264cf3465800dbf1b822300e210ed44b5a7c00056b292",
+"conformances-actor-conformance-in-the-image":"f2ad22b408f825a1dd3515d6e641825721d79320abfd5ffb1fb582959fbfc2c6"},
 "changed":[
 ["closures-arm64e",22672,"befaffff","739a5ea863a4872a3d290f546e197b47abc8c7bbeaf0d790b25ef6d4d0d0af3e"],
 ["closures-arm64e",2628,"14000000","malformedLoadCommands"],

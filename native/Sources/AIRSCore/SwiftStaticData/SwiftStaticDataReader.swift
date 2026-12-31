@@ -11,7 +11,8 @@ public struct SwiftStaticDataReader: Sendable {
         let info = metadata.image
         let code = try SDCode.read(&reading.resolver)
         var building = try SDBuilding(resolver: reading.resolver, info: info)
-        return try building.document(code, placed: SDMetadata.placed(metadata))
+        return try building.document(code, placed: SDMetadata.placed(metadata),
+                                     conformances: metadata.conformances)
     }
 }
 
@@ -39,6 +40,8 @@ private struct SDBuilding {
     private var allocated: [UInt64: Set<UInt64>] = [:]
     private var boxes = Set<UInt64>()
     private var walkStart: UInt64 = 0
+    /// The word of `__swift5_proto` that lists each conformance descriptor.
+    private var listed: [UInt64: UInt64] = [:]
     /// The shapes and Objective-C protocol references that symbolic references lead to and are still to be
     /// tried, and the addresses tried for each control byte.
     private var symbolicTargets: [(address: UInt64, control: UInt8)] = []
@@ -64,7 +67,8 @@ private struct SDBuilding {
         if reached[address]!.insert(use).inserted { try resolver.work.add(values: 1) }
     }
 
-    mutating func document(_ code: SDCode, placed: [SwiftStaticData.Start]) throws -> SwiftStaticData {
+    mutating func document(_ code: SDCode, placed: [SwiftStaticData.Start],
+                           conformances: [SwiftMetadataConformance]) throws -> SwiftStaticData {
         result.code = .init(functions: code.functions, words: code.words, refused: code.refused, data: code.data,
                             lookupFunctions: code.lookupFunctions, declined: code.declined)
         for use in code.uses { try reach(use.address, use.by, from: use.from, register: use.register) }
@@ -79,6 +83,7 @@ private struct SDBuilding {
             try reach(target, .metadata, from: word)
             try refer(toName: target, from: word)
         }
+        try conformanceRecords(conformances)
         descriptors = Set(candidates.filter { $0.kind == "captureDescriptor" }.map(\.address))
         for use in code.uses where use.by == .allocated { allocated[use.address, default: []].insert(use.from) }
         while !pending.isEmpty || !symbolicTargets.isEmpty {
@@ -116,6 +121,21 @@ private struct SDBuilding {
         result.json.measure(items: &items, strings: &strings)
         try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
         return result
+    }
+
+    /// Reaches and tries the descriptor of each word of `__swift5_proto` at which M reads one (§5.9). M reads
+    /// a descriptor once, at the first word that leads to it.
+    private mutating func conformanceRecords(_ read: [SwiftMetadataConformance]) throws {
+        guard let section = image.textSection("__swift5_proto"), section.address % 4 == 0 else { return }
+        var left = Dictionary(read.map { ($0.address, $0.traits) }, uniquingKeysWith: { first, _ in first })
+        for index in 0..<(section.size / 4) {
+            try resolver.work.add(values: 1)
+            let word = section.address + 4 * index
+            guard let target = shapes.direct(word), let traits = left.removeValue(forKey: target) else { continue }
+            listed[target] = word
+            try reach(target, .metadata, from: word)
+            if let found = try shapes.conformance(at: target, traits: traits, &resolver) { try recognize(found) }
+        }
     }
 
     /// The capture descriptors, walked from the start of their section (§5.2).
@@ -161,8 +181,12 @@ private struct SDBuilding {
             try reach(target, .record, from: candidate.address)
             switch link.role {
             case "name", "captureType", "sourceType", "rootType", "valueType", "componentType", "externalArgument",
-                 "requirementSubject", "requirementType", "existentialType", "typeExpression", "protocolName":
+                 "requirementSubject", "requirementType", "existentialType", "typeExpression", "protocolName",
+                 "globalActor":
                 try refer(toName: target, from: candidate.address)
+            case "witness":
+                // A tagged witness is an encoded name, when one starts there.
+                if link.tag == 1 { try refer(toName: target, from: candidate.address) }
             case "metadataSource":
                 if sources[target] == nil, let length = try shapes.sourceLength(target, &resolver) {
                     candidates.append(.init(address: target, end: target + UInt64(length) + 1,
@@ -215,6 +239,12 @@ private struct SDBuilding {
             if reference.control == 0x0a, let target = shapes.direct(reference.address), image.isMapped(target, 1) {
                 row.address = target
                 row.targetKind = "data"
+                row.declined = nil
+            }
+            // So it does the function that gives the witness table of an associated conformance.
+            if reference.control == 0x07, let target = shapes.direct(reference.address), shapes.isCode(target) {
+                row.address = target
+                row.targetKind = "code"
                 row.declined = nil
             }
             if let target = row.address { try reach(target, .record, from: address) }
@@ -338,6 +368,13 @@ private struct SDBuilding {
                 row.signatures = candidate.signatures
                 row.parameters = candidate.parameters
                 row.requirements = candidate.requirements
+            case "conformanceDescriptor":
+                row.provenBy = [listed[candidate.address]!]
+                row.requirements = candidate.requirements
+                row.traits = candidate.traits
+                row.packs = candidate.packs
+                row.witnesses = candidate.witnesses
+                row.instantiation = candidate.instantiation
             case "boxMetadata":
                 let point = candidate.address + 16
                 let descriptor = candidate.links.first { $0.role == "captureDescriptor" }?.target
@@ -363,11 +400,12 @@ private struct SDBuilding {
                 if candidate.kind == "keyPathArgumentWitnesses" {
                     reference.targetKind = "code"
                 } else if let target = link.target {
-                    reference.targetKind = switch link.role {
+                    let byRole: String = switch link.role {
                     case "propertyDescriptor": link.role
                     case "requirementProtocol": link.tag == 2 ? "data" : "protocolDescriptor"
                     default: shapes.isCode(target) ? "code" : "data"
                     }
+                    reference.targetKind = link.targetKind ?? byRole
                 }
                 result.references.append(reference)
             }
