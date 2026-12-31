@@ -45,6 +45,49 @@ struct SCRestores {
         return Word(step: step, stored: stored)
     }
 
+    /// Where the words with base SP keep x29 and what reads the frame there, on one function or way.
+    private struct Frame {
+        /// The distances at which a word stored x29.
+        private var kept: [Int64] = []
+        /// The loads and atomic words with base SP, with SP before each.
+        private var read: [(effect: ARM64Effect, before: Int64)] = []
+
+        mutating func add(_ effect: ARM64Effect, _ before: Int64) {
+            guard effect.rn == 31 else { return }
+            if effect.kind == .load || effect.kind == .update { read.append((effect, before)) }
+            guard effect.kind == .store, !effect.vector, let offset = effect.offset else { return }
+            for index in 0..<Int(effect.registerCount) where effect.register(index) == 29 {
+                kept.append(before + Int64(offset) + Int64(index * 8))
+            }
+        }
+
+        /// Whether a stored x29 comes out of the frame other than to x29 by a 64-bit load, or can.
+        func givesAway(_ resolver: inout SMResolver) throws -> Bool {
+            if kept.isEmpty { return false }
+            let slots = Set(kept).sorted()
+            for item in read {
+                guard let offset = item.effect.offset, item.effect.size > 0 else { return true }
+                let start = item.before + Int64(offset), end = start + Int64(item.effect.size)
+                var low = 0, high = slots.count
+                while low < high {
+                    let middle = (low + high) / 2
+                    if slots[middle] + 8 <= start { low = middle + 1 } else { high = middle }
+                }
+                while low < slots.count && slots[low] < end {
+                    try resolver.work.add(1)
+                    let effect = item.effect
+                    let back = effect.kind == .load && !effect.vector && effect.width == 8
+                        && (0..<Int(effect.registerCount)).contains {
+                            effect.register($0) == 29 && start + Int64($0 * 8) == slots[low]
+                        }
+                    if !back { return true }
+                    low += 1
+                }
+            }
+            return false
+        }
+    }
+
     /// Whether the function leaves its caller's frame alone: it is followed up to its first call, `RET` or branch
     /// other than a `B`.
     private func leavesFrame(_ index: Int, _ resolver: inout SMResolver) throws -> Bool {
@@ -52,6 +95,9 @@ struct SCRestores {
         var position = 0
         var delta: Int64 = 0
         var followed = Set<UInt64>()
+        var frame = Frame()
+        /// The way ends here, with SP where it may be.
+        func ends(_ passes: Bool) throws -> Bool { try passes && !frame.givesAway(&resolver) }
         while position < body.instructions.count {
             try resolver.work.add(1)
             let instruction = body.instructions[position]
@@ -59,20 +105,21 @@ struct SCRestores {
             guard !instruction.isData, let effect = instruction.effect, !readsFramePointer(instruction, effect)
             else { return false }
             switch effect.kind {
-            case .call, .callRegister, .branchIf, .branchRegister: return true
-            case .return: return delta == 0
+            case .call, .callRegister, .branchIf, .branchRegister: return try ends(delta <= 0)
+            case .return: return try ends(delta == 0)
             case .trap: return false
             case .branch:
                 guard followed.insert(body.address(position)).inserted, let target = effect.target else {
                     return false
                 }
-                if stubs[target] != nil { return delta == 0 }
+                if stubs[target] != nil { return try ends(delta == 0) }
                 guard let other = program.function(at: target), program.starts[other] == target else { return false }
                 body = program.body(other)
                 position = 0
             default:
                 guard let found = self.word(instruction, effect) else { return false }
                 if let stored = found.stored, delta + stored.offset + Int64(stored.size) > 0 { return false }
+                frame.add(effect, delta)
                 delta += found.step
                 position += 1
             }
@@ -88,6 +135,7 @@ struct SCRestores {
         var before: [Int64] = []
         var stored: [(position: Int, offset: Int64, size: Int)] = []
         var delta: Int64 = 0
+        var frame = Frame()
         var firstCall = count, lastCall = -1
         for (position, instruction) in body.instructions.enumerated() {
             try resolver.work.add(1)
@@ -107,9 +155,10 @@ struct SCRestores {
             effects.append(effect)
             before.append(delta)
             if let at = found.stored { stored.append((position, delta + at.offset, at.size)) }
+            frame.add(effect, delta)
             delta += found.step
         }
-        guard delta == 0 else { return 0 }
+        guard delta == 0, try !frame.givesAway(&resolver) else { return 0 }
         /// The place of the register in a 64-bit load or store with base SP.
         func slot(_ position: Int, _ register: Int) -> Int64? {
             let effect = effects[position]

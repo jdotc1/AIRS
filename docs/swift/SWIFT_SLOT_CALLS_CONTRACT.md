@@ -266,6 +266,7 @@ register `r`; a vector register of the same number is another one. `h` **restore
    that names `x29` reads it. Nor does `x29` come out of the frame elsewhere: no load and no atomic word with base `SP`
    overlaps the eight bytes where a word of `h` stored `x29`, but a 64-bit load, alone or in a pair, that gives them
    to `x29`, and when `h` stores `x29`, no such word has an offset or a size that is not known from the word.
+   Every such store of `h` stands before any word of `h` writes `x29`.
 4. `r` has a **save**: a store of the 64-bit general register `r`, alone or in a pair, with base `SP`, at the distance
    `e`, before any word of `h` writes `r` and before every `BL` and `BLR` of `h`. A store exclusive is no save.
 5. `r` has a **reload**: the last word of `h` that writes `r` is a 64-bit load of `r`, alone or in a pair, with base

@@ -455,6 +455,7 @@ struct SCFlow {
                     } else if states[to]!.meet(state, &reloads, terms) {
                         mark(to)
                     }
+                    try resolver.work.add(values: reloads.taken())
                 }
             }
             while unreached < blocks, states[unreached] != nil { unreached += 1 }
@@ -1078,9 +1079,8 @@ struct SCFlow {
                     let offset = stack &+ Int64(displacement) &+ Int64(index * 8)
                     guard let slot = state.slot(offset) else { continue }
                     var value = slot.value
-                    let before = reloads.without(value.kept[0], slot: offset, load: address)
-                    value.kept[0] = reloads.number(SCReload(slot: offset, load: address, stores: slot.stores,
-                                                            before: before))
+                    value.kept[0] = reloads.adding(value.kept[0], slot: offset, load: address, stores: slot.stores)
+                    try resolver.work.add(values: reloads.taken())
                     results.add(effect.register(index), value)
                 }
             } else if single, effect.registerCount <= 2, base.term != 0 {

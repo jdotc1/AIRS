@@ -147,6 +147,8 @@ def build(G):
          framed(0x910003FD, bl("v8inner")), inner=leaf(PUSH, ldr(0, SP), str_(9, 0, 24), POP))
     made("v8-helper-takes-x29-out-of-its-frame", "the same in the walked function itself",
          framed(ldr(0, SP), bl("stub.ext")))
+    made("v8-x29-stored-after-it-was-set", "the called function loads the address of the frame from there",
+         framed(0x910003FD, 0xA9007BFD, bl("v8inner")), inner=leaf(ldr(0, SP), str_(9, 0, 24)))
     made("v8-fragment-calls-above-its-entry", "the frame of the last call lies over the save",
          framed(bl("v8inner")), inner=leaf(addi(SP, SP, 32), bl("stub.ext"), subi(SP, SP, 32)))
     made("v8-fragment-writes-after-the-reload", "a call stands behind the reload",
