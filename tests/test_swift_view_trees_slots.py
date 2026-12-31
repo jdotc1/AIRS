@@ -259,6 +259,42 @@ class SavedByABodyReadThrough(unittest.TestCase):
             self.assertEqual(self.flow_into([self.PUSH] + after), ['usedByCall', 'usedByCall'], after)
 
 
+def strh(t, n, m):
+    return 0x78206800 | m << 16 | n << 5 | t      # strh wt, [xn, xm]
+
+
+class AModifierAndARegisterOffset(unittest.TestCase):
+    def test_a_modifier_moves_the_value_and_not_the_register(self):
+        # x20 still holds the buffer's address after the call, and x8 is taken from it
+        pair = [mov(19, 8), bl(TUPLE), mov(24, 0)]
+        take = lambda destination, source: [mov(0, destination), mov(1, source), mov(2, 24), ldur(9, 24, -8),
+                                            ldr(10, 9, 0x20), BLR_X10]
+        body = (pair + [ldrsw(9, 24, 0x30), add(21, 19, 9), buffer(), mov(8, 22), mov(0, 31), bl(BUTTON),
+                        mov(20, 22), add_imm(8, 31, 64), bl(MODIFIER), add_imm(23, 31, 64)] + take(19, 23)
+                + [mov(8, 20), mov(20, 24), mov(0, 31), bl(BUTTON)] + take(21, 22))
+        self.assertEqual([element(o) for o in flow(body)], [0, 1])
+
+    def test_a_store_at_a_register_that_is_no_loaded_offset_makes_the_region_unsafe(self):
+        body = PAIR + SECOND + built(19) + built(21) + [strh(31, 21, 10)]
+        self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'])
+
+    def test_a_store_at_a_loaded_offset_is_one_at_that_address(self):
+        elsewhere = [ldrsw(10, 20, 0x40), strh(31, 19, 10)]
+        self.assertEqual([element(o) for o in flow(PAIR + SECOND + built(19) + built(21) + elsewhere)], [0, 1])
+        there = [ldrsw(10, 20, 0x30), strh(31, 19, 10)]
+        self.assertEqual([element(o) for o in flow(PAIR + SECOND + built(19) + built(21) + there)],
+                         ['notATupleElement', 'writtenOver'])
+
+
+class ListedLoadsAndStores(unittest.TestCase):
+    def test_another_word_on_memory_is_not_modelled(self):
+        for word in (0xC8DFFC41, 0xC85F7C41, 0xF8210041, 0xA8000440):    # ldar, ldxr, ldadd, stnp
+            body = PAIR + SECOND + built(19) + built(21) + [mov(0, 31), word]
+            self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'], hex(word))
+        body = PAIR + SECOND + built(19) + built(21) + [mov(0, 31), 0xF9800040]    # prfm, a hint
+        self.assertEqual([element(o) for o in flow(body)], [0, 1])
+
+
 class Fixtures(unittest.TestCase):
     """Where a slot is stated, the element index and the shared instances agree with the source."""
 

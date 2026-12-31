@@ -536,11 +536,17 @@ Only these calls give metadata in `x0`:
   known. A load through metadata M: at −8, 8 bytes, the value witness table; a 4-byte load at k > 0, the
   loaded offset (M, k). An 8-byte load at s through M's table: the witness (M, s).
 - A store to a known address: every live value whose first 8 bytes it overlaps is lost
-  (`writtenOver`); its cells are forgotten; a store into the result region makes it dirty; an element it
+  (`writtenOver`); its cells are forgotten (each one that any of its bytes overlaps); a store into the result region makes it dirty; an element it
   writes is marked written. A 64-bit general store of a register then records what it holds in the
   cell. An address stored into a cell that is not in the frame (a dynamic region counts as outside)
   loses every value of the region it points into (`usedByCall`), and so does an address stored through
-  an unknown base.
+  an unknown base. Two addresses overlap only when they have the same region and the same loaded
+  offsets.
+- A load or store at `[Xn, Xm]` without shift or extension names the address that `ADD Xd, Xn, Xm` would
+  give: with an address and a loaded offset (M, k), it is one at that address with (M, k) added and
+  follows the rule for a known address. With any other `Xm`, or with a shift or an extension, a load
+  gives nothing known and a store makes the region of each address in `Xn` and `Xm` **unsafe**, as the
+  `ADD` would. No such word makes a tuple base; only the `ADD` does.
 - **What a body that is read through saves.** In such a body (case 6 below), a 64-bit general store of
   `x19` to `x30` only, through `sp`, all of it below the `sp` with which the body was entered, loses
   nothing by itself when every one of its registers is loaded again, 8 bytes through `sp`, from the
@@ -552,8 +558,14 @@ Only these calls give metadata in `x0`:
   stored outside the frame, or that makes its region unsafe, takes them with it. Another store to the
   place before the body ends loses them. A store that fails any of this, and the same words in F itself,
   follow the rule of the store above.
+- The **loads and stores** of these rules are all forms of `LDR`, `LDUR`, `LDP`, `LDPSW`, `LDRS*`, the
+  literal forms, `STR`, `STUR` and `STP` (byte and halfword forms included), of general and vector
+  registers, with every addressing form. Every other word that touches memory (exclusives, acquire and
+  release forms, atomics, vector structure loads and stores, `LDNP`, `STNP`, `LDTR`, `STTR`) is a word
+  that is **not modelled**. A prefetch is a hint.
 - Hints and the signing and authentication words keep every register. Every other word forgets the
-  registers it writes; a word whose effect is not modelled forgets `x0` to `x30`.
+  registers it writes; a word whose effect is not modelled forgets `x0` to `x30`, and `sp` too when it
+  writes `sp` back.
 - A word that reads a register holding an address and whose result is none of those above (`ADD` of an
   address and a register that is no loaded offset, a shifted `ADD`, a 32-bit or logical operation, a
   select, a bit field, a move into a vector register; a word that is not modelled counts as reading every
@@ -684,7 +696,8 @@ sense. A value returned in registers is not stated.
 `unlikeOnPaths`, `resultNotFollowed`) say how a value is lost; which loss comes first can depend on the
 way that a reader takes, so no row states it.
 
-**Evidence**, appended to the row's, before `sharedFunction`: `slot:` the word that last moved the value,
+**Evidence**, appended to the row's, before `sharedFunction`: `slot:` the word that last moved the value
+(also when that word is in a function that is read through),
 and for `slot` with j > 0, `offset:` the lowest 32-bit load of (M, 0x20 + 16·j) in F.
 
 **Limits.** More than 1,024 live values, or 1,024 dynamic regions, is `flowLimit` for every row of F.
