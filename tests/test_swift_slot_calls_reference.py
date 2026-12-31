@@ -88,7 +88,6 @@ class FixtureTests(unittest.TestCase):
                     by = said['by']
                     self.assertLessEqual(set(said) - {'by'}, keys.get(by, {'at'}))
                     self.assertEqual('condition' in said, by == 'notInternal')
-                    self.assertTrue(by != 'noSibling' or 'at' in said)
                     self.assertFalse('at' in said and said.get('condition') in (2, 4))
                     if unclosed and by != 'contextNotSet':
                         self.assertEqual(by, call['openReason'])

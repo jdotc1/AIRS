@@ -4617,8 +4617,8 @@ class Reader:
         if v is None:
             return {'by': 'targetUnknown'}
         x, mark = regs.get(20), mark_of(v)
-        paired = not witness_form(v) and self.siblings(flow, v, x)
-        if paired:
+        siblings = self.siblings(flow, v, x)
+        if siblings and not witness_form(v):
             unset = self.x20_unset(flow, index, number, v, x)
             if unset is not None:
                 return compact({'by': 'contextNotSet',
@@ -4633,8 +4633,9 @@ class Reader:
             else:
                 found['at'] = held.get('openDetail')
             return compact(found, ('by',))
-        if v[0] in ('load', 'word') and not paired and not witness_form(v):
-            return {'by': 'noSibling', 'at': hexadecimal(v[3] if v[0] == 'load' else v[1])}
+        if v[0] in ('load', 'word', 'stackArg') and not siblings:
+            at = {'load': 3, 'word': 1}.get(v[0])  # a stack argument does not say which word loaded it
+            return compact({'by': 'noSibling', 'at': at and hexadecimal(v[at])}, ('by',))
         return {'by': 'noRule'}
 
     def way_in(self, flow, function):

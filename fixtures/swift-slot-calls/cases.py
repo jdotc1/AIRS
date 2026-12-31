@@ -805,7 +805,7 @@ ARGUMENT_SITES = (0x100000960, 0x100000970, 0x10000097c, 0x10000098c, 0x10000099
 
 # §5.4: `refusal` in the rows of the cases that are older than it: {case: {address: keys}}, and in those of
 # the image before a case changes it: {image: {address: keys}}. The cases of version 12 state it beside the row.
-REFUSALS = json.loads((HERE / "case_refusals.json").read_text())
+REFUSALS = load("swift_slot_calls_cases_refusals", HERE / "cases_refusals.py").REFUSALS
 
 
 def said(image, rows):

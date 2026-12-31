@@ -208,6 +208,12 @@ def build(G):
           [site(blr(9), "blr", refused("untracked", "targetUnknown")), RET])
     probe("v12-loaded-target-without-its-context", "x20 holds what the caller left there",
           [bl("r12target"), At("t", ldr(8, 0)), site(blr(8), "blr", refused("untracked", "noSibling", "t")), RET])
+    subi, ldp, SP = G["subi"], G["ldp"], G["SP"]
+    probe("v12-target-and-context-side-by-side-in-the-frame", "words of the frame are no siblings, whatever x20 holds",
+          [subi(SP, SP, 32), At("t", ldp(9, 20, SP)),
+           site(blr(9), "blr", refused("untracked", "noSibling", "t")), addi(SP, SP, 32), RET])
+    probe("v12-target-on-the-stack-without-its-context", "a stack argument names no load",
+          [ldr(9, SP, 0), site(blr(9), "blr", refused("noTable", "noSibling")), RET])
     probe("v12-context-that-is-stored", "x0 and x1 are siblings, but x20 has another user",
           [At("x", mov(20, 1)), site(blr(0), "blr", refused("noTable", "contextNotSet", "x")), G["str_"](20, 2, 0), RET])
     probe("v12-argument-that-nobody-calls", "nothing branches to the function",

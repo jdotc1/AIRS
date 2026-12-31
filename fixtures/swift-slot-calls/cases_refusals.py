@@ -1,4 +1,6 @@
-{
+"""The `refusal` of the rows of the cases that are older than that key, by the name of the case or of the image. cases.py loads this file."""
+
+REFUSALS = {
 "synthetic-contexts-arm64e": {"0x1000005c4": {"by": "notInternal", "condition": 5}},
 "synthetic-contexts": {"0x1000005c4": {"by": "notInternal", "condition": 5}},
 "synthetic-flow": {"0x1000003d8": {"at": "0x1000003d4", "by": "noSibling"}},
@@ -147,7 +149,7 @@
 "v8-probe-reads-a-frame-address-in-x9": {"0x100000450": {"at": "0x10000044c", "by": "noSibling"}},
 "v11-indexed-load-from-an-argument": {"0x1000009c4": {"at": "0x1000009c0", "by": "noSibling"}, "0x1000009c8": {"by": "notInternal", "condition": 5}},
 "v11-argument": {"0x1000009c0": {"by": "notInternal", "condition": 5}, "0x1000009c4": {"by": "notInternal", "condition": 5}},
-"v11-argument-on-the-stack": {"0x1000009c4": {"by": "noRule"}, "0x1000009c8": {"by": "notInternal", "condition": 5}},
+"v11-argument-on-the-stack": {"0x1000009c4": {"by": "noSibling"}, "0x1000009c8": {"by": "notInternal", "condition": 5}},
 "v11-saved-register-restored": {"0x1000009d4": {"by": "notInternal", "condition": 5}, "0x1000009d8": {"by": "notInternal", "condition": 5}},
 "v11-x22-in-an-async-function": {"0x1000009e0": {"by": "notInternal", "condition": 5}, "0x1000009e4": {"by": "notInternal", "condition": 5}},
 "v11-record-that-the-caller-gave": {"0x1000009c8": {"by": "noRule"}, "0x1000009cc": {"by": "notInternal", "condition": 5}},

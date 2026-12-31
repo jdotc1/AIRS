@@ -288,7 +288,7 @@ state their context by what their targets read, with `cases_v8.py` also `synthet
 the context of a box destroyer, with `cases_v12.py` also `synthetic-records`, for words of proven records and for
 `refusal`, and `cases.json`. Each of the <!--cases-->758<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
-of the rows of the cases that are older than that key is in `case_refusals.json`, written from the reader's documents after
+of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document
 for each of the <!--images-->81<!--/--> images and each case, and for <!--copies-->1944<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph and the table of the refusals from the files. A second reader must give the same.

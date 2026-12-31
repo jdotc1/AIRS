@@ -900,8 +900,8 @@ decided and changes no other key.
 | `targetUnknown` | the target register holds nothing known | none |
 | `contextNotSet` | `v` and `x` are siblings, but `x20` is not set for this call | the lowest write of the site, a write of `x20`, that has a user which is neither a pair call for the same `v` and `x` nor a transparent call, or from which a way reaches a data word; none when a way from the start of the function has no write |
 | as `openReason` | `v` is `arg`, `returned` or `either`, with at most an `IA` mark: why its set is not closed, by the table above. That there is no pair is not said here | below |
-| `noSibling` | `v` is a `load` or a `word`: `x20` does not hold the word beside it | the load, `p` |
-| `noRule` | any other `v`: no rule gives such a term a pair or a set | none |
+| `noSibling` | `v` is a `load`, a `word` or a `stackArg`, and `v` and `x` are no siblings by the table of this section. It does not say what `x20` holds: two words that are loaded side by side from the frame are no siblings by that table either | the load of `v`, `p`; none for a `stackArg` |
+| `noRule` | any other `v`, for which this section has no rule, such as a `code`; and siblings where `v` has the form of §5.3 (a) and (b) | none |
 
 With `notInternal`, `condition` is the number that `openDetail` gives, and `at` is, for condition 1, the lowest pointer slot that leads to the function or to a
 record of it, else the lowest `ADR` that does, and none when it is only declared or given in another way; for condition 3, the lowest word outside the code that leads to it;
