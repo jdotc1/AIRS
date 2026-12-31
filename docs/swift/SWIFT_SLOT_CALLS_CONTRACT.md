@@ -536,7 +536,8 @@ symbol is fixed when the pointers are not all read (condition 4 of §5.2).
 full record symbol. For a full record symbol the flow holds the table as `load(import(s), 0)`, which is `load(m, −8)`
 of `m` = `plus(import(s), 8)`; on arm64e the address in its modifier is that of the slot, `m − 8`. In the whole of §5.3
 this `load(import(s), 0)` is `load(m, −8)`, as evidence for `stackSize` too, and nowhere else: `pointerAuth` of §4 and the
-witness call of §3 do not use it. An `import` with a mark, under `plus` or not, is no imported metadata. Imported metadata is
+witness call of §3 do not use it. An `import` with a mark, under `plus` or not, is no imported metadata. A word
+loaded out of imported metadata has no source in `metadataFrom`: it is no type here. Imported metadata is
 one value wherever the function has it, and its words do not change.
 
 **Box destroyers.** A *box record* at `p`, a multiple of 8, is: the word `0x400` (u64, no pointer slot) at `p`, a u32
@@ -544,7 +545,8 @@ one value wherever the function has it, and its words do not change.
 and at `p − 16` a rebasing pointer slot whose target is the start of a function `f` of F, the *destroyer* of the
 record. The *metadata words* of a record are `o + 8 i` for each metadata source of its descriptor whose source string
 is exactly `B` followed by the decimal number `i`, without a leading zero, `i` below the number of bindings, and whose
-type name, the first of the two references of the source, does not end in the two characters `QP`: such a name is a
+type name, the first of the two references of the source, does not end in the two characters `QP`, a symbolic
+reference behind them left out: such a name is a
 pack, and its word is a tagged pointer to an array of metadata. A type name is read to its closing zero, a symbolic
 reference (a byte from 1 to `0x17` with 4 bytes, one from `0x18` to `0x1F` with 8) passed as a whole and no character;
 when a type name of a metadata source of a descriptor cannot be read to its end, that descriptor has no metadata word.
