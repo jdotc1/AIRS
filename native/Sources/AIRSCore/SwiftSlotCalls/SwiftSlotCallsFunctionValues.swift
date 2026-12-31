@@ -130,8 +130,9 @@ extension SCBuilding {
     // MARK: x20 is set for this call
 
     /// Notes the sites whose two words are siblings and for which x20 is set.
-    mutating func findPairs(_ sites: inout [SCSite], _ tails: Set<UInt64>, _ body: SDBody, _ graph: SCGraph,
-                            _ flow: SCFlow, program: SDProgram, stubs: [UInt64: String]) throws {
+    mutating func findPairs(_ sites: inout [SCSite], _ tails: Set<UInt64>, _ body: SDBody, _ start: UInt64,
+                            _ uses: SCUses, _ flow: inout SCFlow, program: SDProgram, stubs: [UInt64: String]) throws {
+        let graph = uses.graph
         var calls: [UInt64: SCSite] = [:]
         for site in sites where !site.isJump || tails.contains(site.address) { calls[site.address] = site }
         var context: SCPairs?
@@ -147,7 +148,7 @@ extension SCBuilding {
                 }
                 context = SCPairs(body: body, graph: graph, before: before)
             }
-            guard try isSet(at, site, calls, context!, flow, program: program, stubs: stubs) else { continue }
+            guard try isSet(at, site, calls, context!, start, uses, &flow, program: program, stubs: stubs) else { continue }
             sites[position].pair = true
             sites[position].pairName = name
         }
@@ -170,7 +171,8 @@ extension SCBuilding {
     /// Whether there is a write of x20 on every way to the site, and every user of each of those writes is a
     /// call of the same pair or a call that takes nothing in x20.
     private mutating func isSet(_ at: Int, _ site: SCSite, _ calls: [UInt64: SCSite], _ context: SCPairs,
-                                _ flow: SCFlow, program: SDProgram, stubs: [UInt64: String]) throws -> Bool {
+                                _ start: UInt64, _ uses: SCUses, _ flow: inout SCFlow, program: SDProgram,
+                                stubs: [UInt64: String]) throws -> Bool {
         let body = context.body, graph = context.graph
         var writes: [Int] = []
         var seen = [Bool](repeating: false, count: graph.starts.count)
@@ -221,6 +223,16 @@ extension SCBuilding {
                         if let call = calls[address] {
                             allowed = instruction.word >> 5 & 31 != 20 && call.target.term == site.target.term
                                 && call.x20 == site.x20
+                            // A call of an imported C function through its pointer, or of a value witness, which
+                            // has the C convention.
+                            if !allowed && effect.kind == .callRegister {
+                                if case .imported(let symbol) = flow.terms[call.target.term] {
+                                    allowed = Self.takingNothing.contains(symbol)
+                                }
+                                if !allowed {
+                                    allowed = try row(call, start, open: false, uses, &flow).convention != nil
+                                }
+                            }
                         } else if effect.kind == .call, let target = effect.target {
                             allowed = try takesNothing(target, program, stubs)
                         }
@@ -239,12 +251,20 @@ extension SCBuilding {
         return true
     }
 
-    private static let takingNothing: Set<String> = [
-        "swift_retain", "swift_release", "swift_retain_n", "swift_release_n", "swift_bridgeObjectRetain",
-        "swift_bridgeObjectRelease", "swift_unknownObjectRetain", "swift_unknownObjectRelease",
-        "swift_errorRetain", "swift_errorRelease", "swift_allocObject", "swift_beginAccess", "swift_endAccess",
-        "__chkstk_darwin", "__stack_chk_fail"
-    ]
+    /// The C functions that take nothing in x20. The list is closed: `swift_willThrow` takes x20, and so does a
+    /// retain or release that is named after that register.
+    private static let takingNothing = Set("""
+        swift_retain swift_release swift_retain_n swift_release_n swift_bridgeObjectRetain swift_bridgeObjectRelease
+        swift_unknownObjectRetain swift_unknownObjectRelease swift_errorRetain swift_errorRelease swift_allocObject
+        swift_deallocObject swift_deallocClassInstance swift_initStackObject swift_setDeallocating swift_slowAlloc
+        swift_slowDealloc swift_allocBox swift_projectBox swift_isUniquelyReferenced_nonNull_native swift_beginAccess
+        swift_endAccess swift_once swift_getObjectType swift_getWitnessTable swift_getAssociatedTypeWitness
+        swift_getAssociatedConformanceWitness swift_checkMetadataState swift_getSingletonMetadata swift_getGenericMetadata
+        swift_getForeignTypeMetadata swift_getTypeByMangledNameInContext swift_getTypeByMangledNameInContext2
+        swift_getTypeByMangledNameInContextInMetadataState swift_getTypeByMangledNameInContextInMetadataState2
+        swift_arrayInitWithCopy swift_arrayDestroy objc_retain objc_release objc_opt_self memcpy memmove memset bzero
+        __chkstk_darwin __stack_chk_fail
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
 
     /// A transparent call: a listed runtime function, or a leaf of the image that does not name x20.
     private mutating func takesNothing(_ target: UInt64, _ program: SDProgram, _ stubs: [UInt64: String]) throws

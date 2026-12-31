@@ -331,8 +331,6 @@ struct SCBuilding {
                 }
                 if leaves { result.tails.insert(site.address) } else { result.entered = true }
             }
-            try findPairs(&result.sites, result.tails, program.body(index), result.uses.graph, flow,
-                          program: program, stubs: reader.stubSymbols)
             return result
         }
         var reads: [Read] = []
@@ -373,7 +371,13 @@ struct SCBuilding {
                 var items = 0
         for index in program.starts.indices {
             let start = program.starts[index]
-            for site in reads[index].sites {
+            var sites = reads[index].sites
+            // §5.4, after the fixed points: what a call through a witness leaves in x20 can hang on what is passed.
+            if !entered.contains(index) {
+                try findPairs(&sites, reads[index].tails, program.body(index), start, reads[index].uses, &flow,
+                              program: program, stubs: reader.stubSymbols)
+            }
+            for site in sites {
                 try resolver.work.add(values: 1)
                 if entered.contains(index) {
                     var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
