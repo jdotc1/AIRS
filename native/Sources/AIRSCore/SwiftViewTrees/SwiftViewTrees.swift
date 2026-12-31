@@ -31,6 +31,10 @@ public struct SwiftViewTrees: Sendable {
         /// What the action of a row without a function is read from, or why that is not known (§8.9).
         var source: SwiftViewTreeSources.Source?
         var sourceUnknown: String?
+        /// §8.10: `slot`, `result` or `slotUnknown`, with its value.
+        var flow: (key: String, value: SMJSON)?
+        /// Which step of the proof of a `slot` or `result` failed first; no document states it.
+        var flowDetail: String?
     }
 
     public enum Captures: Sendable {
@@ -88,6 +92,7 @@ public struct SwiftViewTrees: Sendable {
                 b.put("source", s.json)
             }
             b.text("sourceUnknown", row.sourceUnknown)
+            if let flow = row.flow { b.put(flow.key, flow.value) }
             rowValues.append(b.json)
         }
         var declinedValues: [SMJSON] = []
