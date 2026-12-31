@@ -352,7 +352,7 @@ def build(G):
          c2=[adr(5, "take")])
     made("taker-named-by-a-relative-word", "condition 3", rows=takes(opened("notInternal", 3)), c1=passes(),
          edits=[a.rel("relative", "take")])
-    made("caller-with-another-entry", "condition 5", rows={**takes(opened("notInternal", 5)),
+    made("function-value-caller-with-another-entry", "condition 5", rows={**takes(opened("notInternal", 5)),
                                                          "c2": other_entry()},
          c1=passes(), c2=[b("take"), site(br(3), "br", other_entry())])
     for name, why, words, index in (
