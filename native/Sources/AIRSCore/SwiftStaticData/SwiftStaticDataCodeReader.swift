@@ -35,6 +35,10 @@ struct SDCodeReader {
     /// One for each whole word of the code; empty without data-in-code entries.
     private var dataWords: [Bool] = []
     private var stubs: [UInt64: SDStubArguments] = [:]
+    /// The symbol that each import stub leads to.
+    private(set) var stubSymbols: [UInt64: String] = [:]
+    /// The larger instruction table of the slot calls contract.
+    var extendedTable = false
     /// The stubs that lead to a function that allocates an object with the metadata in x0.
     private var allocators = Set<UInt64>()
     private static let allocations: Set<String> = ["swift_allocObject", "swift_initStackObject"]
@@ -55,17 +59,24 @@ struct SDCodeReader {
             code.declined = declined
             return code
         }
-        let image = image, starts = starts, dataWords = dataWords
+        return try SDAddressFlow.read(program(), &resolver.work)
+    }
+
+    /// The functions and stubs that the flow reads; no functions when the code is declined.
+    func program() -> SDProgram {
+        let image = image, starts = declined == nil ? starts : [], dataWords = dataWords, extended = extendedTable
         let codeAddress = codeAddress, codeEnd = codeEnd, codeOffset = codeOffset
-        let program = SDProgram(starts: starts, body: { index in
+        return SDProgram(starts: starts, body: { index in
             let start = starts[index], end = index + 1 < starts.count ? starts[index + 1] : codeEnd
             let first = Int(start - codeAddress)
             return SDBody(start: start, count: Int((end - start) / 4),
                           word: { image.u32(file: codeOffset + first + $0 * 4) },
-                          isData: { !dataWords.isEmpty && dataWords[first / 4 + $0] })
+                          isData: { !dataWords.isEmpty && dataWords[first / 4 + $0] }, extended: extended)
         }, stubs: stubs, allocators: allocators, initializers: initializers, layouts: layouts, symbols: symbols)
-        return try SDAddressFlow.read(program, &resolver.work)
     }
+
+    /// Where the last function ends.
+    var functionsEnd: UInt64 { codeEnd }
 
     /// The first command of each kind: where it is and how long it is.
     private func linkeditCommands() -> (functions: (at: Int, size: Int)?, data: (at: Int, size: Int)?) {
@@ -188,6 +199,7 @@ struct SDCodeReader {
             guard address % 4 == 0, let slot = stubSlot(region.offset + index * stride, address, stride) else { continue }
             do {
                 if case .symbol(let name) = try resolver.resolve(slot) {
+                    stubSymbols[address] = name
                     if let arguments = Self.lookups[name] { stubs[address] = arguments }
                     if Self.allocations.contains(name) { allocators.insert(address) }
                     if name == "swift_initStaticObject" { initializers.insert(address) }
