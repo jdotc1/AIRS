@@ -22,7 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'fixtures/swift-slot-calls'
 KINDS = {'classMetadata': 'class', 'protocolWitness': 'protocolWitness', 'valueWitness': 'valueWitness'}
 TABLES = ('class', 'protocolWitness', 'valueWitness', 'noSlot', 'jumpTable', 'indicated')
-SETTINGS = ('onone', 'o', 'osize', 'arm64e', 'library', 'macos11', 'opcodes')
+SETTINGS = ('onone', 'o', 'osize', 'arm64e', 'library', 'macos11', 'opcodes', 'nowmo')
+# Accessors of types that a mangled name writes as a standard substitution.
+STANDARD = {'$sSqMa': 'Optional', '$sScPMa': 'TaskPriority'}
 # How the truth names the values of `contextFrom`. Its `neighbour` and `none` are no value of the contract, so
 # they equal none; `unsettled` says that the truth has no answer.
 CONTEXT_FROM = {'receiver': 'argument', 'own context': 'ownContext'}
@@ -80,7 +82,7 @@ def faults(row: dict, truth: dict, names: dict) -> list:
         # A type outside the image is named by the symbol of its accessor, not by a name of the image's types.
         outside = re.fullmatch(r'\$s.*?%d%s[VOC]Ma' % (len(truth['baseType'] or ''), re.escape(truth['baseType'] or '')),
                                str(stated))
-        if 'base' not in row and stated == '$sSqMa' and truth['baseType'] == 'Optional':  # a standard substitution
+        if 'base' not in row and STANDARD.get(stated) == truth['baseType']:  # a standard substitution
             stated = truth['baseType']
         if outside and 'base' not in row:
             stated = truth['baseType']
