@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import XCTest
 @testable import AIRSCore
@@ -37,5 +38,26 @@ final class SwiftViewTreesTests: XCTestCase {
 
     func testImagesGiveTheirDigests() throws {
         try SwiftTables.check(images: Self.digests, image: Self.image, Self.document)
+    }
+
+    /// Two rules that no image shows, by changed bytes of `views-o`; the Python reader gives the same bytes.
+    func testChangedCopiesGiveTheirDigests() throws {
+        // A second type conforms to `App`: the associated type record of a view names the app's protocol.
+        var apps = try Self.image("views-o")
+        apps.replaceSubrange(0x50cc..<0x50d0, with: [0x90, 0xfa, 0xff, 0xff])
+        // An initializer of `Button` that the table does not list: one byte of an imported name.
+        var unlisted = try Self.image("views-o")
+        let name = Array("ButtonV6action5label".utf8)
+        var changed = 0
+        for at in 0...(unlisted.count - name.count) where unlisted[at..<(at + name.count)].elementsEqual(name) {
+            unlisted[at + 13] = UInt8(ascii: "N")
+            changed += 1
+        }
+        XCTAssertEqual(changed, 2)
+        for (bytes, digest) in [(apps, "072c06f5492d9ced3a8dcad0a9d83afe73d7fa317ec5256eedc965a9c6d9e2b7"),
+                                (unlisted, "b9253884e37c9d79db4bd1dac92b86ca33e716968e8c54808f3b9f461ef8f75c")] {
+            let document = try Self.document(bytes)
+            XCTAssertEqual(SHA256.hash(data: document).map { String(format: "%02x", $0) }.joined(), digest)
+        }
     }
 }
