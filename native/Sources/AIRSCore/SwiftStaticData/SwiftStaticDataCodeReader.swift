@@ -25,6 +25,8 @@ struct SDCodeReader {
 
     private let image: SMImage
     var symbols: [UInt64: String] = [:]
+    /// What each pointer slot that resolves in the image resolves to.
+    var slotTargets: [UInt64: UInt64] = [:]
     private var initializers = Set<UInt64>()
     private var layouts: [UInt64: SDLayoutArguments] = [:]
     private var declined: String?
@@ -87,6 +89,13 @@ struct SDCodeReader {
                           isData: { !dataWords.isEmpty && dataWords[first / 4 + $0] })
         }, stubs: stubs, allocators: allocators, initializers: initializers, layouts: layouts, taskStarts: taskStarts,
            taskAllocations: taskAllocations, symbols: symbols)
+        program.slotTargets = slotTargets
+        program.number = { address, width in
+            guard image.isMapped(address, width), let at = try? image.offset(address, width) else { return nil }
+            var value: UInt64 = 0
+            for byte in 0..<width { value |= UInt64(image.bytes[at + byte]) << UInt64(8 * byte) }
+            return value
+        }
         if literalUses {
             program.literalUses = true
             program.literalStubs = literalStubs
