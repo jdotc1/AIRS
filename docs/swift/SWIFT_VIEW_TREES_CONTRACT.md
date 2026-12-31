@@ -8,7 +8,7 @@ modifier was given, or that nothing else is there. Whatever the type does not sa
 `unknown`. Nothing is run, nothing is taken from a symbol of the image's own functions, and nothing is
 inferred from names of values or from counting.
 
-- Document kind `airs.swift-view-trees`, schema 1, model `swift-view-trees-v2`.
+- Document kind `airs.swift-view-trees`, schema 1, model `swift-view-trees-v3`.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
   here, and on [SWIFT_FUNCTION_MAP_CONTRACT.md](SWIFT_FUNCTION_MAP_CONTRACT.md), called F. An image
   that M or F refuses is refused here with the same code.
@@ -184,7 +184,9 @@ of a scene's content is not stated.
 
 The values are those of M's address flow (the static data contract's) at the call, the same on every
 path to the call: a register that one path leaves unknown or gives another value has none. This holds
-for actions, closures, captures, titles and ids.
+for actions, closures, captures, titles and ids. Version 3 reads the flow of `swift-static-data-v11`: the
+address of a box or a word of the frame is not kept over a call of a function with a refused word, unless
+the function stores the register that holds the address (its 4.3).
 
 - `function`: the address given to the initializer, when it is one function start of the image. It is
   stated without saying what it is.
@@ -406,7 +408,7 @@ one root are three counts.
 
 §8.8 to §8.10 are new in `swift-view-trees-v2`. §8.8 adds rows; §8.9 and §8.10 add keys to `action`
 and `closure` rows and nothing else. No key of `swift-view-trees-v1` has another meaning, so the
-schema stays 1.
+schema stays 1. `swift-view-trees-v3` adds no row and no key (§8.3).
 
 ### 8.8 Places
 
