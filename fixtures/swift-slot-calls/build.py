@@ -5,9 +5,9 @@ The sources are compiled, linked and stripped, and are never executed or loaded.
 The output folder receives a folder comparison-fixtures/slot-calls. For each
 image that folder receives the stripped copy (NAME.macho), the linked twin
 (NAME.full) with its linker map (NAME.map) and debug symbols (NAME.dSYM), the
-compiler IR (NAME.ll) and SIL (NAME.sil), and one manifest.json. With --install
+compiler IR (NAME.ll), SIL (NAME.sil) and assembly (NAME.s), and one manifest.json. With --install
 the stripped copies and the manifest replace the committed ones beside this
-script.
+script; with --only as well, the other committed images and their records stay.
 
 Every image is compiled with -g and then stripped, so the published image has
 the code bytes of the twin that the line table describes. At -Onone and -Osize
@@ -33,6 +33,7 @@ HERE = Path(__file__).resolve().parent
 METADATA = HERE.parent / "swift-runtime-metadata"
 TARGET = "arm64-apple-macos27.0"
 ARM64E = "arm64e-apple-macos27.0"
+OLDER = "arm64-apple-macos11.0"
 sys.dont_write_bytecode = True
 
 
@@ -55,6 +56,7 @@ class Image:
     module: str
     options: tuple[str, ...]
     target: str = TARGET
+    executable: bool = False
 
 
 ONONE = ("-Onone",)
@@ -73,6 +75,15 @@ IMAGES = tuple(
     Image("receivers-arm64e", "Receivers.swift", "Receivers", OPTIMIZED, ARM64E),
     Image("classes-library", "Classes.swift", "Classes", LIBRARY),
     Image("protocols-library", "Protocols.swift", "Protocols", LIBRARY),
+) + tuple(
+    # The case of an app: an executable whose functions are entered only from inside.
+    Image(f"callers-{suffix}", "Callers.swift", "Callers", options, target, executable=True)
+    for suffix, options, target in (("onone", ONONE, TARGET), ("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET),
+                                    ("arm64e", OPTIMIZED, ARM64E))
+) + (
+    # An older target states pointers as rebase and bind opcodes. Concurrency is newer than it.
+    Image("callers-macos11", "Callers.swift", "Callers", (*OPTIMIZED, "-Xfrontend", "-disable-availability-checking"),
+          OLDER, executable=True),
 )
 BY_NAME = {image.name: image for image in IMAGES}
 
@@ -90,15 +101,19 @@ def compile_arguments(image: Image, cache: Path) -> list[str]:
             "-module-cache-path", str(cache), "-file-prefix-map", f"{HERE}=."]
 
 
+def output_kind(image: Image) -> str:
+    return "-emit-executable" if image.executable else "-emit-library"
+
+
 def link_arguments(image: Image) -> list[str]:
-    linker = ["-reproducible", "-install_name", f"@rpath/{image.name}"]
+    linker = ["-reproducible"] if image.executable else ["-reproducible", "-install_name", f"@rpath/{image.name}"]
     return [item for value in linker for item in ("-Xlinker", value)]
 
 
 def published_flags(image: Image) -> list[str]:
     flags = [value.replace(str(HERE), "@FIXTURES@")
              for value in compile_arguments(image, Path("@CACHE@"))[1:]]
-    return [*flags, "-emit-library", *link_arguments(image)]
+    return [*flags, output_kind(image), *link_arguments(image)]
 
 
 def build_one(image: Image, output: Path, cache: Path) -> None:
@@ -112,12 +127,14 @@ def build_one(image: Image, output: Path, cache: Path) -> None:
     linked = work / image.name
     full = output / f"{image.name}.full"
     run([*common, "-c", source, "-o", str(member)])
-    run([*common, "-emit-library", str(member), *link_arguments(image),
+    run([*common, output_kind(image), str(member), *link_arguments(image),
          "-Xlinker", "-map", "-Xlinker", str(output / f"{image.name}.map"), "-o", str(linked)])
     shutil.copyfile(linked, full)
     run(["xcrun", "dsymutil", str(full), "-o", str(output / f"{image.name}.dSYM")])
     run([*common, "-emit-ir", source, "-o", str(output / f"{image.name}.ll")])
     run([*common, "-emit-sil", source, "-o", str(output / f"{image.name}.sil")])
+    # The assembly states the entries of the tables of jumps.
+    run([*common, "-emit-assembly", source, "-o", str(output / f"{image.name}.s")])
 
     stripped = output / f"{image.name}.macho"
     shutil.copyfile(linked, stripped)
@@ -133,8 +150,6 @@ def main() -> int:
     parser.add_argument("--only", action="append", choices=sorted(BY_NAME), help="build this image (repeatable)")
     parser.add_argument("--install", action="store_true", help="replace images/ and manifest.json beside this script")
     options = parser.parse_args()
-    if options.install and options.only:
-        parser.error("--install needs a build of every image")
     output = options.output.resolve() / "comparison-fixtures" / "slot-calls"
     cache = options.output.resolve() / "module-cache"
     output.mkdir(parents=True, exist_ok=True)
@@ -160,7 +175,12 @@ def main() -> int:
         (HERE / "images").mkdir(exist_ok=True)
         for image in wanted:
             shutil.copyfile(output / f"{image.name}.macho", HERE / "images" / f"{image.name}.macho")
-        shutil.copyfile(manifest, HERE / "manifest.json")
+        # With --only, the other committed images and their records stay.
+        committed = HERE / "manifest.json"
+        kept = {record["name"]: record for record in json.loads(committed.read_text())["images"]} if options.only else {}
+        kept.update((record["name"], record) for record in records)
+        merged = [kept[image.name] for image in IMAGES if image.name in kept]
+        committed.write_text(json.dumps({"images": merged}, indent=1, sort_keys=True) + "\n")
     return 1 if failed else 0
 
 

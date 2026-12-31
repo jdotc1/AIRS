@@ -5,6 +5,7 @@
  "jumpTables": [
   "0xce0"
  ],
+ "openSwitches": [],
  "records": [
   {"address": "0x9ec", "async": false, "baseType": "Node", "branch": "blr", "chain": [["load", 0], ["load", 112]], "closed": true, "declaration": "Node.step", "demangled": "Receivers.Node.visit(Swift.Int) -> Swift.Int", "error": false, "exactType": false, "function": "$s9Receivers4NodeC5visityS2iF", "line": ["Receivers.swift", 8, 21], "offsetInTables": true, "self": true, "slotOffset": 112, "start": "0x9dc", "table": "classMetadata", "targets": [["0x9d0", "$s9Receivers4NodeC4stepyS2iF"], ["0xa80", "$s9Receivers4LeftC4stepyS2iF"], ["0xab4", "$s9Receivers5RightC4stepyS2iF"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
   {"address": "0xa48", "async": false, "baseType": "Node", "branch": "blr", "chain": [["load", 0], ["load", 128]], "closed": true, "declaration": "Node.check", "demangled": "Receivers.Node.tryVisit(Swift.Int) throws -> Swift.Int", "error": true, "exactType": false, "function": "$s9Receivers4NodeC8tryVisityS2iKF", "line": ["Receivers.swift", 13, 25], "offsetInTables": true, "self": true, "slotOffset": 128, "start": "0xa38", "table": "classMetadata", "targets": [["0x9fc", "$s9Receivers4NodeC5checkyS2iKF"], ["0xabc", "$s9Receivers5RightC5checkyS2iKF"]], "throughSlot": true, "throws": true, "tiedBy": "call"},

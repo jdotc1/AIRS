@@ -15,6 +15,7 @@ The images are built in `BUILD/comparison-fixtures/slot-calls`.
 | `Protocols.swift` | calls through existential, opaque and generic arguments, class-bound and inherited protocols, associated types, a conditional conformance, async and throwing requirements, an internal protocol |
 | `Values.swift` | value witness calls of unspecialized generic code: copy, destroy, assign, take, enum tags |
 | `Functions.swift` | closures, function values and C function pointers, which go through no slot |
+| `Callers.swift` | the case of an app, linked as an executable (`callers-*`, one of them for macOS 11 with rebase and bind opcodes): internal functions whose callers pass tables, types, class objects and metatypes, handing on and recursion, ways in other than a direct call, existentials, async and throwing functions, merged functions, a switch over all cases |
 
 Every image is a dynamic library whose entry points are public and
 `@inline(never)`, so the optimizer cannot know the arguments. All images are
@@ -28,6 +29,22 @@ the branches of jump tables) and `irCallsWithoutBranch` (IR functions with
 indirect calls and no indirect branch), one record per line with sorted keys.
 Every indirect branch of `__TEXT,__text` is in `records`, `gaps` or
 `jumpTables`.
+
+`openSwitches` lists the tables of jumps that no check and no clamp bounds, from
+the assembly of the module: the branch (`address`), `function`, `table`, the
+number of entries (`count`), their `width` and the addresses of the `cases`.
+
+In a `callers-*` image a record whose table comes from an argument of its
+function has `passed`: `argument` (the type parameter, the parameter index or
+`self`), `kind` (`types`, `conformances` or `classes`), `list` of
+`{type, exact}`, `targets` (`[address, symbol]`), and `complete`. It is taken
+from the SIL and IR of the whole module alone: every direct call, followed back
+through parameters, struct fields and block arguments. `outsideImage` names the
+passed types whose table is not in the image, such as a class or a standard
+library type for a value witness, so that the call also reaches code outside.
+When `complete` is false, `incompleteBecause` names each cause (`why`,
+`function`, `detail`): a caller passes something that the walk does not settle,
+an entry other than a direct call, or a function that nothing calls.
 
 A record has `address`, `branch` (the mnemonic), `function`, `start`,
 `demangled`, `line` (file, line, column), `throughSlot`, `table` and `chain`.
@@ -107,7 +124,12 @@ rows through no slot, the gaps and the jump table branches.
 | `receivers-arm64e` | `-O, arm64e` | 8 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 |
 | `classes-library` | `-O, library evolution` | 37 | 0 | 8 | 1 | 0 | 4 | 9 | 1 | 0 |
 | `protocols-library` | `-O, library evolution` | 1 | 27 | 14 | 2 | 0 | 4 | 14 | 1 | 0 |
-| all | | 138 | 95 | 228 | 45 | 3 | 20 | 127 | 28 | 16 |
+| `callers-onone` | `-Onone`, executable | 28 | 22 | 11 | 50 | 1 | 0 | 15 | 2 | 4 |
+| `callers-o` | `-O`, executable | 18 | 22 | 13 | 40 | 0 | 0 | 7 | 6 | 1 |
+| `callers-osize` | `-Osize`, executable | 2 | 6 | 6 | 8 | 0 | 0 | 4 | 18 | 1 |
+| `callers-arm64e` | `-O, arm64e`, executable | 18 | 22 | 13 | 40 | 0 | 0 | 7 | 6 | 1 |
+| `callers-macos11` | `-O`, executable, macOS 11 | 18 | 22 | 13 | 40 | 0 | 0 | 7 | 27 | 1 |
+| all | | 222 | 189 | 284 | 223 | 4 | 20 | 167 | 87 | 24 |
 
 ## Scores
 
