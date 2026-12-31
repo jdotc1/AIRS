@@ -13,6 +13,7 @@ import sys
 import swift_function_map_reference as F
 import swift_metadata_reference as M
 import swift_view_trees_code as C
+import swift_view_trees_slots as S
 
 MODEL = 'swift-view-trees-v1'
 ROW_LIMIT = 1_000_000
@@ -332,6 +333,8 @@ def read_image(data: bytes, version2: bool = False) -> dict:
     mark, orders = len(walk.rows), dict(walk.orders)
     try:
         C.rows_from_code(data, walk, reader, metadata.get('types', []) if version2 else None)
+        if version2:
+            S.add_slots(data, walk.rows[mark:], reader, metadata.get('types', []))
     except (TooLarge, C.D.Refusal, C.D.Declined) as error:
         del walk.rows[mark:]
         walk.orders = orders

@@ -1,0 +1,761 @@
+#!/usr/bin/env python3
+"""The slot flow of the view tree reader: docs/swift/SWIFT_VIEW_TREES_CONTRACT.md, section 8.10.
+
+One flow over the control-flow graph of one function says where the value of an initializer's
+result goes: into an element of a tuple, or out as the function's whole result. Inspected bytes are
+data: nothing is loaded or executed.
+"""
+from __future__ import annotations
+
+from bisect import bisect_right
+import collections
+import json
+from pathlib import Path
+import re
+import struct
+
+import swift_static_data_reference as D
+import swift_view_trees_code as C
+
+A = D.A
+
+MOVES_FILE = Path(__file__).resolve().parents[1] / 'docs' / 'swift' / 'swift_view_trees_moves.json'
+WORD_LIMIT, VISIT_LIMIT, VALUE_LIMIT, REGION_LIMIT = 16_384, 16, 1_024, 1_024
+STACK_ARGUMENTS = 8
+RECEIVED = (0, 1, 2, 3, 4, 5, 6, 7, 8, 20)
+REASONS = ('functionNotRead', 'flowLimit', 'resultNotFollowed', 'usedByCall', 'writtenOver',
+           'severalElements', 'unlikeOnPaths', 'notATupleElement')
+# Runtime functions of a fixed C signature, with the number of registers they take.
+RUNTIME = {
+    'swift_getTupleTypeMetadata': 6, 'swift_getTupleTypeMetadata2': 5, 'swift_getTupleTypeMetadata3': 6,
+    'swift_getOpaqueTypeMetadata2': 4, 'swift_getOpaqueTypeConformance2': 3, 'swift_getWitnessTable': 3,
+    'swift_getForeignTypeMetadata': 2, 'swift_getSingletonMetadata': 2, 'swift_getAssociatedTypeWitness': 5,
+    'swift_getTypeByMangledNameInContext2': 4, 'swift_getTypeByMangledNameInContextInMetadataState2': 5,
+    'swift_getKeyPath': 2, 'swift_getObjectType': 1, 'swift_getEnumCaseMultiPayload': 2,
+    'swift_storeEnumTagMultiPayload': 3, 'swift_allocObject': 3, 'swift_deallocObject': 3,
+    'swift_setDeallocating': 1, 'swift_initStackObject': 2, 'swift_allocBox': 1, 'swift_projectBox': 1,
+    'swift_beginAccess': 4, 'swift_endAccess': 1, 'swift_once': 3, 'swift_slowAlloc': 2,
+    'swift_slowDealloc': 3, 'memcpy': 3, 'memmove': 3, 'memset': 3, 'bzero': 2,
+}
+RETAINS = ('swift_retain', 'objc_retain', 'swift_unknownObjectRetain', 'swift_bridgeObjectRetain')
+RELEASES = ('swift_release', 'objc_release', 'swift_unknownObjectRelease', 'swift_bridgeObjectRelease')
+METADATA_CALLS = re.compile(r'swift_get(TupleTypeMetadata[23]?|OpaqueTypeMetadata2|ForeignTypeMetadata|'
+                            r'SingletonMetadata|TypeByMangledNameInContext(InMetadataState)?2)$|\$s.*Ma$')
+# Value witnesses beside copy, take and destroy, by their offset: the registers they take.
+WITNESSES = {0x30: (0, 1, 2), 0x38: (0, 1, 2, 3)}
+# `__swift_instantiateConcreteTypeFromMangledName` with a {name, length} reference, word for word;
+# None is its one call, of the runtime's lookup by mangled name.
+MANGLED_HELPERS = tuple(tuple(None if w == 'BL' else int(w, 16) for w in text.split()) for text in (
+    # -Onone
+    'd100c3ff a9027bfd 910083fd f90007e0 f9000be1 f9400008 f81f83a8 92400108 f1000508 54000160 '
+    '14000001 f85f83a8 aa0803e0 f90003e0 b40000c8 14000001 f94003e0 a9427bfd 9100c3ff d65f03c0 '
+    'f9400be8 f9400109 9360fd21 8b29c100 d2800003 aa0303e2 BL f94007e9 aa0003e8 f9000128 f90003e0 '
+    '17fffff1',
+    # -O
+    'a9be4ff4 a9017bfd 910043fd aa0003f3 f9400000 92400008 f100001f fa401900 54000120 f9400029 '
+    '9360fd28 8b29c020 aa0803e1 d2800002 d2800003 BL f9000260 a9417bfd a8c24ff4 d65f03c0',
+    # -Osize
+    'a9be4ff4 a9017bfd 910043fd aa0003f3 f9400000 b4000040 36000120 f9400029 9360fd28 8b29c020 '
+    'aa0803e1 d2800002 d2800003 BL f9000260 a9417bfd a8c24ff4 d65f03c0',
+    # arm64e
+    'd503237f a9be4ff4 a9017bfd 910043fd aa0003f3 f9400000 92400008 f100001f fa401900 54000120 '
+    'f9400029 9360fd28 8b29c020 aa0803e1 d2800002 d2800003 BL f9000260 a9417bfd a8c24ff4 d65f0fff',
+))
+
+
+def address(region, constant=0, loaded=()):
+    """('a', region, constant, loaded offsets): `region` is 'res', 'frame' or ('dynamic', word)."""
+    return ('a', region, constant, loaded)
+
+
+def shift(value, amount):
+    return address(value[1], value[2] + amount, value[3])
+
+
+class Image:
+    """What the flow reads from the image beside the function's own words."""
+
+    def __init__(self, data: bytes, reader, types: list, modifiers=None):
+        self.types_reader = reader  # M's reader, for mangled names
+        self.code = D.Reader(data)
+        declined, self.words, starts, self.data = self.code.functions()
+        if declined:
+            raise D.Declined(declined)
+        self.base, self.starts = self.code.code[0], list(starts)
+        self.startset = set(starts)
+        if modifiers is None:
+            modifiers = json.loads(MOVES_FILE.read_text())['modifiers']
+        self.modifiers = frozenset(modifiers)
+        self.accessors = {}  # address of a metadata accessor: the registers it takes
+        for entry in types:
+            registers = self.accessor_registers(entry)
+            if registers:
+                self.accessors[int(entry['accessor'], 16)] = registers
+        self.kinds: dict = {}
+        self.texts: dict = {}
+
+    def accessor_registers(self, entry):
+        """The registers that a type's metadata accessor takes, from its descriptor: the request, then
+        the key arguments, or one pointer to them when there are more than three. None when not read."""
+        if 'accessor' not in entry:
+            return None
+        if not entry.get('flags', 0) & 0x80:
+            return (0,)
+        header = int(entry['address'], 16) + 36  # the generic header of a struct or an enum
+        if entry.get('kind') not in ('struct', 'enum') or not self.code.image.mapped(header, 8):
+            return None
+        keys = struct.unpack('<HHHH', self.code.image.read(header, 8))[2]
+        return tuple(range(1 + keys)) if keys <= 3 else (0, 1)
+
+    def end(self, function):
+        i = bisect_right(self.starts, function)
+        return self.starts[i] if i < len(self.starts) else self.base + 4 * len(self.words)
+
+    def word(self, place):
+        return self.words[(place - self.base) // 4]
+
+    def decode(self, place):
+        if (place - self.base) // 4 in self.data:
+            return D.DATA, None
+        what, effect, _, _ = D.classify(self.word(place), place)
+        return what, effect
+
+    def symbol(self, target):
+        name = self.code.stub_symbol(target)
+        return name.lstrip('_') if name else None
+
+    def is_mangled_helper(self, function):
+        if function not in self.kinds:
+            first, end = (function - self.base) // 4, (self.end(function) - self.base) // 4
+            found = False
+            for template in MANGLED_HELPERS:
+                if end - first < len(template):
+                    continue
+                words = self.words[first:first + len(template)]
+                if all(word == want for word, want in zip(words, template) if want is not None):
+                    place = function + 4 * template.index(None)
+                    what, effect = self.decode(place)
+                    name = effect is not None and effect.kind == 'call' and self.symbol(effect.target)
+                    found = found or bool(name and name.startswith('swift_getTypeByMangledNameInContext'))
+            self.kinds[function] = found
+        return self.kinds[function]
+
+    def type_at(self, reference):
+        """(spelled name, element names) of the mangled name that a cache reference gives, or None.
+        Element names are None for a type that is no tuple."""
+        if reference not in self.texts:
+            found = None
+            if self.code.image.mapped(reference, 8):
+                relative = struct.unpack('<ii', self.code.image.read(reference, 8))[0]
+                record, node = self.types_reader.type_ref(reference + relative)
+                if node is not None:
+                    try:
+                        text = node.text()
+                        parts = None
+                        if text.startswith('(') and text.endswith(')') and ' -> ' not in text:
+                            parts = [part.text() for part in node.parts if not isinstance(part, str)]
+                        found = (text, parts)
+                    except Exception:  # M declines a name it cannot spell
+                        found = None
+            self.texts[reference] = found
+        return self.texts[reference]
+
+
+class State:
+    """What holds at one place on every path to it."""
+
+    def __init__(self):
+        self.regs: dict = {}
+        self.cells: dict = {}   # address: the value that a store of a register left there
+        self.live: dict = {}    # address: (place of the initializer, path, word that moved it there)
+        self.tuples: dict = {}  # tuple base: metadata
+        self.spent = self.written = frozenset()
+        self.dirty = False      # something else was written into the result region
+
+    def copy(self):
+        other = State()
+        other.regs, other.cells = dict(self.regs), dict(self.cells)
+        other.live, other.tuples = dict(self.live), dict(self.tuples)
+        other.spent, other.written, other.dirty = self.spent, self.written, self.dirty
+        return other
+
+    def meet(self, other, lost) -> bool:
+        changed = False
+        for key in [k for k, v in self.regs.items() if other.regs.get(k) != v]:
+            del self.regs[key]
+            changed = True
+        for key in [k for k, v in self.cells.items() if other.cells.get(k) != v]:
+            del self.cells[key]
+            changed = True
+        for key, value in list(self.live.items()):
+            theirs = other.live.get(key)
+            if theirs is None or theirs[:2] != value[:2]:
+                lost(value[0], 'unlikeOnPaths')
+                del self.live[key]
+                changed = True
+            elif theirs[2] < value[2]:
+                self.live[key] = theirs
+                changed = True
+        for key, value in other.live.items():
+            if key not in self.live:
+                lost(value[0], 'unlikeOnPaths')
+        for key, value in other.tuples.items():  # a base is a fact of the addresses formed
+            if key not in self.tuples:
+                self.tuples[key] = value
+                changed = True
+        if not (other.spent <= self.spent and other.written <= self.written and other.dirty <= self.dirty):
+            self.spent |= other.spent
+            self.written |= other.written
+            self.dirty |= other.dirty
+            changed = True
+        return changed
+
+
+class Declined(Exception):
+    pass
+
+
+class FunctionFlow:
+    """The flow of one function, and what it says about the places in it."""
+
+    def __init__(self, image: Image, function: int, places):
+        self.image, self.function, self.places = image, function, frozenset(places)
+        self.end = image.end(function)
+        self.reasons = collections.defaultdict(set)    # place: reasons
+        self.consumed = collections.defaultdict(set)   # place: {(point, metadata, element, path, moved)}
+        self.results: dict = {}                        # exit: {place: (path, moved)}
+        self.exits: set = set()
+        self.loads: dict = {}                          # (metadata key, k): lowest load of that offset
+        self.regions: set = set()
+        self.at = function
+        self.declined = None
+        try:
+            self.run()
+        except Declined as error:
+            self.declined = str(error)
+
+    def lost(self, place, reason):
+        self.reasons[place].add(reason)
+
+    # ---- the graph (§8.4.1)
+    def blocks(self):
+        image, start, end = self.image, self.function, self.end
+        if (end - start) // 4 > WORD_LIMIT:
+            raise Declined('flowLimit')
+        reached, pending, leaders = set(), [start], {start}
+        while pending:
+            place = pending.pop()
+            while start <= place < end and place not in reached:
+                reached.add(place)
+                what, effect = image.decode(place)
+                kind = effect.kind if effect is not None else None
+                if what == D.BR:
+                    raise Declined('functionNotRead')
+                if kind in ('branch', 'branch_if'):
+                    leaders.add(place + 4)
+                    if start <= effect.target < end:
+                        leaders.add(effect.target)
+                        pending.append(effect.target)
+                if kind in ('branch', 'return', 'trap') or what in (D.RET, D.TRAP, D.DATA):
+                    break
+                place += 4
+        for place in range(start, end, 4):  # what is not reached only traps or does nothing
+            if place not in reached and image.word(place) != 0xD503201F:
+                what, effect = image.decode(place)
+                if what not in (D.TRAP, D.DATA) and not (effect is not None and effect.kind == 'trap'):
+                    raise Declined('functionNotRead')
+        self.reached, self.leaders = reached, leaders & reached
+
+    def entry(self) -> State:
+        entry = State()
+        entry.regs.update({31: address('frame'), 8: address('res')})
+        return entry
+
+    def run(self):
+        self.blocks()
+        entry = self.entry()
+        states, work, visits = {self.function: entry}, [self.function], collections.Counter()
+        while work:
+            leader = work.pop(0)
+            visits[leader] += 1
+            if visits[leader] > VISIT_LIMIT:
+                raise Declined('flowLimit')
+            state = states[leader].copy()
+            for successor in self.block(leader, state):
+                if successor not in self.reached:
+                    continue
+                if successor not in states:
+                    states[successor] = state.copy()
+                    work.append(successor)
+                elif states[successor].meet(state, self.lost) and successor not in work:
+                    work.append(successor)
+        # What is stated is read from the states that no longer change.
+        self.consumed.clear()
+        self.results.clear()
+        self.exits.clear()
+        for leader, state in sorted(states.items()):
+            self.block(leader, state.copy())
+
+    def block(self, leader, state):
+        image, place = self.image, leader
+        while True:
+            self.at = place
+            what, effect = image.decode(place)
+            kind = effect.kind if effect is not None else None
+            if what in (D.TRAP, D.DATA) or kind == 'trap':
+                return []
+            if what == D.RET or kind == 'return':
+                self.leave(state, place, True)
+                return []
+            if kind == 'branch':
+                if self.function <= effect.target < self.end:
+                    return [effect.target]
+                given = state.regs.get(8) == address('res')
+                self.call(state, effect.target, place, 0)
+                self.leave(state, place, given)
+                return []
+            if kind == 'branch_if':
+                return [t for t in (effect.target, place + 4) if self.function <= t < self.end]
+            self.word(state, what, effect, place, 0)
+            place += 4
+            if place in self.leaders:
+                return [place]
+            if place >= self.end:
+                return []
+
+    def word(self, state, what, effect, place, depth):
+        kind = effect.kind if effect is not None else None
+        if kind == 'call':
+            self.call(state, effect.target, place, depth)
+        elif what == D.BLR:
+            self.indirect(state, effect.rn)
+        elif effect is not None:
+            self.step(state, effect, place)
+        else:
+            word = self.image.word(place)
+            if word & 0xFFFFF01F == 0xD503201F:  # a hint
+                return
+            if word >> 16 == 0xDAC1:  # §8.4.2: signing and authentication keep an address
+                return
+            for register in range(31):  # a word that is not modelled
+                state.regs.pop(register, None)
+
+    # ---- tuples
+    def element(self, state, at):
+        """(base, element) when `at` is exactly an element of a tuple."""
+        if at in state.tuples:
+            return at, 0
+        _, region, constant, loaded = at
+        for index, term in enumerate(loaded):
+            metadata, k = term
+            if k < 0x30 or (k - 0x20) % 16:
+                continue
+            base = address(region, constant, loaded[:index] + loaded[index + 1:])
+            if base in state.tuples and state.tuples[base][1] == metadata:
+                return base, (k - 0x20) // 16
+        return None
+
+    def within(self, state, at, base):
+        found = self.element(state, at)
+        return bool(found) and found[0] == base
+
+    def consume(self, state, base):
+        metadata = state.tuples[base]
+        for at, value in list(state.live.items()):
+            if self.within(state, at, base):
+                if base not in state.spent:
+                    element = self.element(state, at)[1]
+                    self.consumed[value[0]].add((self.at, metadata, element, value[1], value[2]))
+                del state.live[at]
+        state.spent |= {base}
+
+    def leave(self, state, place, given):
+        self.exits.add(place)
+        self.at = place
+        if given:
+            for base in list(state.tuples):
+                if base[1] == 'res':
+                    self.consume(state, base)
+        value = state.live.get(address('res'))
+        if value and not state.dirty and address('res') not in state.tuples:
+            self.results.setdefault(place, {})[value[0]] = (value[1], value[2])
+
+    # ---- values
+    def drop(self, state, at, reason):
+        value = state.live.pop(at, None)
+        if value:
+            self.lost(value[0], reason)
+
+    def put(self, state, at, value):
+        """A value arrives at an address."""
+        old = state.live.get(at)
+        if old and old[0] != value[0]:
+            self.lost(old[0], 'writtenOver')
+        self.write(state, at)
+        state.live[at] = value
+        if len(state.live) > VALUE_LIMIT:
+            raise Declined('flowLimit')
+
+    def write(self, state, at):
+        """Something is written at an address."""
+        found = self.element(state, at)
+        if found:
+            if at in state.written:
+                state.spent |= {found[0]}
+            state.written |= {at}
+        if at[1] == 'res' and at != address('res'):
+            state.dirty = True
+
+    def overwrite(self, state, at, size):
+        """Bytes are stored: every value whose first word they touch is gone."""
+        for start in list(state.live):
+            if start[1] == at[1] and start[3] == at[3] and at[2] < start[2] + 8 and start[2] < at[2] + size:
+                self.drop(state, start, 'writtenOver')
+
+    def forget_region(self, state, region):
+        for at in list(state.live):
+            if at[1] == region:
+                self.drop(state, at, 'usedByCall')
+
+    def clobber(self, state):
+        for register in (*range(19), 30):
+            state.regs.pop(register, None)
+
+    # ---- calls
+    def received(self, state, registers):
+        given = [state.regs.get(r) for r in registers]
+        if registers is RECEIVED:
+            top = state.regs.get(31)
+            if top and top[0] == 'a':
+                given += [state.cells.get(shift(top, 8 * n)) for n in range(STACK_ARGUMENTS)]
+        return [v for v in given if v and v[0] == 'a']
+
+    def taken(self, state, registers):
+        """A callee reads or writes what these registers point to."""
+        metadata = [v[1] for v in (state.regs.get(r) for r in registers) if v and v[0] == 'meta']
+        for value in self.received(state, registers):
+            if registers is not RECEIVED and value in state.tuples and state.tuples[value][1] in metadata:
+                self.consume(state, value)
+            self.forget_region(state, value[1])
+            if value[1] == 'res':
+                state.dirty = True
+            if value[1] == 'frame':  # an address in a frame cell that the callee can read
+                for cell, held in list(state.cells.items()):
+                    if cell[1] == 'frame' and cell[2] >= value[2] and held[0] == 'a':
+                        self.forget_region(state, held[1])
+
+    def metadata(self, place, proof, name=None):
+        """('meta', identity, proof, call, spelled name, element names)."""
+        text, parts = name if name else (None, None)
+        identity = ('type', text) if text else ('call', place)
+        return ('meta', identity, proof, place, text, tuple(parts) if parts else None)
+
+    def call(self, state, target, place, depth):
+        image, regs = self.image, state.regs
+        name = image.symbol(target)
+        if place in self.places:
+            for at, value in list(state.live.items()):
+                if value[0] == place:
+                    del state.live[at]
+            result, dirty = regs.get(8), state.dirty
+            self.taken(state, RECEIVED)
+            if result == address('res'):  # what the initializer writes there is the value
+                state.dirty = dirty
+            self.clobber(state)
+            if result and result[0] == 'a':
+                self.put(state, result, (place, (), place))
+            else:
+                self.lost(place, 'resultNotFollowed')
+        elif name in image.modifiers:
+            x20, x8 = regs.get(20), regs.get(8)
+            value = state.live.get(x20) if x20 else None
+            if value and x8 and x8[0] == 'a':
+                del state.live[x20]
+                del regs[8], regs[20]
+                self.taken(state, RECEIVED)
+                self.clobber(state)
+                self.put(state, x8, (value[0], value[1] + ('modifier:' + name,), self.at))
+            else:
+                self.taken(state, RECEIVED)
+                self.clobber(state)
+        elif name in RELEASES:
+            self.clobber(state)
+        elif name in RETAINS:
+            x0 = regs.get(0)
+            self.clobber(state)
+            if x0:
+                regs[0] = x0
+        elif name is not None:
+            count = RUNTIME.get(name)
+            self.taken(state, RECEIVED if count is None else tuple(range(count)))
+            made = None
+            if name.startswith('swift_getTupleTypeMetadata'):
+                elements = None
+                if name[-1] in '23':  # the element metadata is in x1 and on
+                    given = [regs.get(1 + n) for n in range(int(name[-1]))]
+                    if all(v and v[0] == 'meta' and v[4] for v in given):
+                        elements = [v[4] for v in given]
+                text = '(%s)' % ', '.join(elements) if elements else None
+                made = ('meta', ('type', text) if text else ('call', place), 'tupleCall', place,
+                        text, tuple(elements or ()))
+            elif METADATA_CALLS.match(name):
+                made = self.metadata(place, 'call')
+            self.clobber(state)
+            if made:
+                regs[0] = made
+        elif target in image.startset and image.is_mangled_helper(target):
+            reference = regs.get(1)
+            found = image.type_at(reference[1]) if reference and reference[0] == 'c' else None
+            self.taken(state, (0, 1))
+            self.clobber(state)
+            regs[0] = self.metadata(place, 'mangledName', found)
+        elif target in image.accessors:
+            self.taken(state, image.accessors[target])
+            self.clobber(state)
+            regs[0] = self.metadata(place, 'call')
+        elif not (target in image.startset and depth < 3 and self.through(state, target, depth + 1)):
+            self.taken(state, RECEIVED)
+            self.clobber(state)
+
+    def through(self, state, function, depth):
+        """§8.4.2: outlined code, one straight run to its `RET` or final `B`."""
+        trial = state.copy()
+        for place in range(function, self.image.end(function), 4):
+            what, effect = self.image.decode(place)
+            kind = effect.kind if effect is not None else None
+            if what == D.RET or kind == 'return':
+                break
+            if kind == 'branch':
+                if function <= effect.target < self.image.end(function):
+                    return False
+                self.call(trial, effect.target, place, depth)
+                break
+            if kind in ('trap', 'branch_if') or what in (D.TRAP, D.DATA, D.BR):
+                return False
+            try:
+                self.word(trial, what, effect, place, depth)
+            except Declined as error:
+                if str(error) == 'flowLimit':
+                    raise
+                return False
+        else:
+            return False
+        state.__dict__.update(trial.__dict__)
+        return True
+
+    def indirect(self, state, register):
+        regs = state.regs
+        target = regs.get(register)
+        if not (target and target[0] == 'witness'):
+            self.taken(state, RECEIVED)
+            self.clobber(state)
+            return
+        slot, x0, x1, x2 = target[2], regs.get(0), regs.get(1), regs.get(2)
+        if slot == 0x8:  # destroy: never a consumption
+            if x0 and x0[0] == 'a':
+                state.live.pop(x0, None)
+                if x0 in state.tuples and x1 and x1[0] == 'meta' and state.tuples[x0][1] == x1[1]:
+                    for at in list(state.live):
+                        if self.within(state, at, x0):
+                            del state.live[at]
+                    state.spent |= {x0}
+            self.clobber(state)
+        elif slot in (0x10, 0x18, 0x20, 0x28):
+            value, whole = None, False
+            if x1 and x1[0] == 'a':
+                if x1 in state.tuples and x2 and x2[0] == 'meta':
+                    tuple_ = state.tuples[x1]
+                    name = tuple_[1][1] if tuple_[1][0] == 'type' else None
+                    whole = x2[1] == tuple_[1] or bool(name) and x2[4] == 'SwiftUI.TupleView<%s>' % name
+                if whole:
+                    self.consume(state, x1)
+                else:
+                    value = state.live.get(x1)
+                    if slot >= 0x20:
+                        state.live.pop(x1, None)
+                        if x1 in state.tuples:
+                            state.spent |= {x1}
+            if x0 and x0[0] == 'a':
+                if value:
+                    self.put(state, x0, (value[0], value[1], self.at))
+                else:
+                    self.drop(state, x0, 'writtenOver')
+                    self.write(state, x0)
+                    if x0 == address('res'):
+                        state.dirty = True
+            self.clobber(state)
+            if x0:
+                regs[0] = x0
+        elif slot in WITNESSES:
+            self.taken(state, WITNESSES[slot])
+            self.clobber(state)
+        else:
+            self.taken(state, RECEIVED)
+            self.clobber(state)
+
+    # ---- words
+    def dynamic(self, state, place):
+        region = ('dynamic', place)
+        self.regions.add(region)
+        if len(self.regions) > REGION_LIMIT:
+            raise Declined('flowLimit')
+        for table in (state.live, state.cells, state.tuples):
+            for key in [k for k in table if k[1] == region]:
+                del table[key]
+        state.spent = frozenset(k for k in state.spent if k[1] != region)
+        state.written = frozenset(k for k in state.written if k[1] != region)
+        return address(region)
+
+    def step(self, state, effect, place):
+        regs, kind = state.regs, effect.kind
+        if kind in ('load', 'store', 'update'):
+            return self.memory(state, effect, place)
+        word, value, rd = self.image.word(place), None, effect.rd
+        if word & 0x7F20FC00 in (0x4B000000, 0x6B000000) and word >> 31 and word & 31 != 31:
+            one = regs.get(word >> 5 & 31)  # SUB or SUBS of two registers
+            if one and one[0] == 'a' and one[1] != 'res':
+                regs[word & 31] = self.dynamic(state, place)
+                return
+        if kind == 'constant':
+            value = ('c', effect.value)
+        elif kind == 'move':
+            value = None if effect.rm == 31 else regs.get(effect.rm)
+        elif kind == 'add':
+            source = regs.get(effect.rn)
+            if source and source[0] == 'a':
+                value = shift(source, A._signed(effect.value & ((1 << 64) - 1), 64))
+            elif source and source[0] == 'c':
+                value = ('c', source[1] + effect.value)
+        elif kind in ('add_shifted', 'add_extended') and effect.operation == 'add' and not effect.value:
+            one = regs.get(effect.rn)
+            two = regs.get(effect.rm)
+            for base, offset in ((one, two), (two, one)):
+                if base and base[0] == 'a' and offset and offset[0] == 'offset':
+                    metadata, k = offset[1], offset[2]
+                    term = metadata[1], k
+                    value = address(base[1], base[2], tuple(sorted(base[3] + (term,), key=repr)))
+                    if metadata[5] is not None and k >= 0x30 and not (k - 0x20) % 16:
+                        state.tuples[base] = metadata
+        for register in effect.writes:
+            regs.pop(register, None)
+        if effect.writes_sp:
+            regs.pop(31, None)
+        if value is not None and rd is not None and (rd != 31 or kind in ('add', 'add_extended', 'logical')):
+            regs[rd] = value
+
+    def memory(self, state, effect, place):
+        regs = state.regs
+        base = regs.get(effect.rn) if effect.rn is not None else None
+        at = shift(base, effect.offset) if base and base[0] == 'a' and effect.offset is not None else None
+        loaded = {}
+        if effect.kind == 'load':
+            for i, register in enumerate(effect.registers):
+                value = None
+                if at is not None:
+                    value = state.cells.get(shift(at, i * effect.width))
+                elif base is not None and effect.offset is not None and not effect.vector:
+                    offset = effect.offset + i * effect.width
+                    if base[0] == 'meta' and offset == -8 and effect.width == 8:
+                        value = ('table', base)
+                    elif base[0] == 'meta' and effect.width == 4 and offset > 0:
+                        value = ('offset', base, offset)
+                        key = base[1], offset
+                        self.loads[key] = min(place, self.loads.get(key, place))
+                    elif base[0] == 'table' and effect.width == 8:
+                        value = ('witness', base[1], offset)
+                loaded[register] = value
+        elif at is not None:
+            size = len(effect.registers) * effect.width if effect.kind == 'store' else max(effect.size, 1)
+            self.overwrite(state, at, size)
+            for k in range(0, size, 8):
+                cell = shift(at, k)
+                state.cells.pop(cell, None)
+                self.write(state, cell)
+            if at[1] == 'res':
+                state.dirty = True
+            if effect.kind == 'store' and not effect.vector and effect.width == 8:
+                for i, register in enumerate(effect.registers):
+                    value = regs.get(register) if register != 31 else None
+                    if value is not None:
+                        cell = shift(at, 8 * i)
+                        state.cells[cell] = value
+                        if value[0] == 'a' and cell[1] != 'frame':  # stored outside the frame
+                            self.forget_region(state, value[1])
+        elif effect.kind == 'store' and not effect.vector:
+            for register in effect.registers:
+                value = regs.get(register) if register != 31 else None
+                if value and value[0] == 'a':
+                    self.forget_region(state, value[1])
+        for register in effect.writes:
+            regs.pop(register, None)
+        if effect.rn is not None and effect.step != 0 and base is not None:
+            if effect.step is not None and base[0] == 'a':
+                regs[effect.rn] = shift(base, effect.step)
+            else:
+                regs.pop(effect.rn, None)
+        for register, value in loaded.items():
+            if value is not None and register != 31:
+                regs[register] = value
+
+    # ---- what a row states
+    def outcome(self, place) -> tuple[dict, list]:
+        """(the key of the row, the entries added to its evidence)."""
+        if self.declined:
+            return {'slotUnknown': self.declined}, []
+        consumed = self.consumed.get(place)
+        if consumed:
+            if len({(m[1], e, path) for _, m, e, path, _ in consumed}) != 1:
+                return {'slotUnknown': 'severalElements'}, []
+            points = sorted({point for point, *_ in consumed})
+            _, metadata, element, path, moved = min(consumed, key=lambda one: (one[0], one[4], one[1][3]))
+            slot = {'function': '0x%x' % self.function, 'element': element,
+                    'tuple': {'proof': metadata[2], 'metadata': '0x%x' % metadata[3]},
+                    'instance': ['0x%x' % p for p in points], 'path': list(path)}
+            if metadata[4] and metadata[5] and element < len(metadata[5]):
+                slot['tuple']['type'] = metadata[4]
+                slot['elementType'] = metadata[5][element]
+            evidence = ['slot:0x%x' % moved]
+            if element:
+                evidence.append('offset:0x%x' % self.loads[metadata[1], 0x20 + 16 * element])
+            return {'slot': slot}, evidence
+        if self.exits and all(place in self.results.get(x, {}) for x in self.exits):
+            found = [self.results[x][place] for x in sorted(self.exits)]
+            if len({path for path, _ in found}) == 1:
+                return ({'result': {'function': '0x%x' % self.function, 'path': list(found[0][0])}},
+                        ['slot:0x%x' % min(moved for _, moved in found)])
+        for reason in REASONS:
+            if reason in self.reasons.get(place, ()):
+                return {'slotUnknown': reason}, []
+        return {'slotUnknown': 'notATupleElement'}, []
+
+
+def add_slots(data: bytes, rows: list, reader, types: list) -> None:
+    """Add `slot`, `result` or `slotUnknown` to every `action` and `closure` row. `reader` is M's
+    reader of the image and `types` the types of its document."""
+    targets = []  # (row, place of the initializer, function, reached through a shared tail)
+    for row in rows:
+        if row['kind'] not in ('action', 'closure'):
+            continue
+        entries = dict(e.split(':', 1) for e in row.get('evidence', ()) if ':' in e)
+        if 'call' in entries and 'function' in entries:
+            targets.append((row, int(entries['call'], 16), int(entries['function'], 16), 'through' in entries))
+    if not targets:
+        return
+    image = Image(data, reader, types)
+    places = collections.defaultdict(set)
+    for _, place, function, through in targets:
+        if not through:
+            places[function].add(place)
+    flows = {}
+    for row, place, function, through in targets:
+        if through:
+            row['slotUnknown'] = 'sharedTail'
+            continue
+        if function not in flows:
+            flows[function] = FunctionFlow(image, function, places[function])
+        keys, evidence = flows[function].outcome(place)
+        row.update(keys)
+        if evidence:
+            entries = row['evidence']
+            at = len(entries) - 1 if entries and entries[-1] == 'sharedFunction' else len(entries)
+            entries[at:at] = evidence
