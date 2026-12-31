@@ -1177,10 +1177,11 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
                 "records": sorted(records, key=lambda r: int(r["address"], 16)),
                 "gaps": sorted(gaps, key=lambda r: int(r["address"], 16)),
                 "jumpTables": [hex(address) for address, _ in jumps], "irCallsWithoutBranch": lost}
-    if not name.startswith("closures-"):
+    if not name.startswith(("closures-", "passing-")):
         return document
     probes_through_pointer(twin, document)
-    return closure_records(folder, name, document, ties, linked)
+    document = closure_records(folder, name, document, ties, linked)
+    return passing_records(folder, name, document, ties) if name.startswith("passing-") else document
 
 
 # ---------------------------------------------------------------- the stacks images
@@ -1757,7 +1758,13 @@ class Flow:
 
 def closure_records(folder: Path, name: str, document: dict, ties: dict, linked) -> dict:
     """State for each branch of a closures image that is no slot call what it is."""
-    flow = Flow((folder / f"{name}.ll").read_text(errors="replace"))
+    text = (folder / f"{name}.ll").read_text(errors="replace")
+    if name.startswith("passing-"):
+        # These arrays list async functions for debuggers, and an async record names its own function: neither
+        # line is a way to call it from elsewhere. The lines are emptied, not removed: the ties count lines.
+        text = "\n".join("" if line.startswith("@__swift_async_") or "%swift.async_func_pointer <{" in line
+                          and line.startswith("@") else line for line in text.split("\n"))
+    flow = Flow(text)
     records, gaps = [], []
     # Functions with the same code can share one body. It then does what each of them does.
     at = defaultdict(set)
@@ -1830,6 +1837,79 @@ def closure_records(folder: Path, name: str, document: dict, ties: dict, linked)
                 record["why"] = sorted(opened or unsettled)
             records.append(record)
     return {**document, "records": records, "gaps": gaps}
+
+
+# ---------------------------------------------------------------- the passing images
+# Beside the call and the set of a closures image, these state where the context of each call of a function value
+# comes from, and tell a Swift function without context (`thin`) from a C pointer (`unstated`).
+def paired(flow: Flow, function: dict, callee: str, context: str, seen: frozenset = frozenset()) -> bool:
+    """Whether the context is the word that stands beside the function: the next argument, the second element of
+    one aggregate, the word loaded 8 bytes behind it, or that on each way into a `phi`."""
+    callee, context = flow.strip(function, callee), flow.strip(function, context)
+    if callee in function["parameters"]:
+        return context in function["parameters"] \
+            and function["parameters"].index(context) == function["parameters"].index(callee) + 1
+    one, other = function["values"].get(callee, ""), function["values"].get(context, "")
+    element = rf"extractvalue .*? ({LOCAL}), (\d+)(?:, !dbg.*)?$"
+    if (first := re.match(element, one)) and (second := re.match(element, other)):
+        return first[1] == second[1] and int(second[2]) == int(first[2]) + 1
+    if (first := flow.loaded(function, callee)) and (second := flow.loaded(function, context)):
+        (base, offset), (beside, behind) = first, second
+        if base != beside:
+            return False
+        if isinstance(behind, tuple):
+            before = ("0",) * len(behind) if offset == 0 else offset
+            return isinstance(before, tuple) and before[:-1] == behind[:-1] \
+                and int(behind[-1]) == int(before[-1]) + 1
+        return isinstance(offset, int) and behind == offset + 8
+    if one.startswith("phi ") and other.startswith("phi "):
+        if (callee, context) in seen:
+            return True
+        ways = [dict((label, value) for value, label in re.findall(r"\[ (\S+), (%[\w.$-]+) \]", text))
+                for text in (one, other)]
+        return ways[0].keys() == ways[1].keys() and all(
+            value in ("null", "undef", "poison") or ways[1][label] in ("null", "undef", "poison")
+            or paired(flow, function, value, ways[1][label], seen | {(callee, context)})
+            for label, value in ways[0].items())
+    return False
+
+
+def passed_context(flow: Flow, name: str, number: int) -> tuple[str, str]:
+    """(call, where the context comes from) of the indirect call at one line of the IR."""
+    function, line = flow.functions[name], flow.lines[number].strip()
+    callee, args = called(line)
+    argument = next((a for a in args if re.search(r"\bswiftself\b", a)), None)
+    context = operand_of(argument) if argument else None
+    if context in (None, "null", "undef", "poison"):
+        return ("thin" if re.search(r"\bcall (?:\w+ )*?swift(?:tail)?cc ", line) else "unstated"), "none"
+    record = flow.record_of(function, callee)
+    if paired(flow, function, record or callee, context):
+        return "swift", "neighbour"
+    if argument and context in function["parameters"]:
+        own = [a for a in arguments_of(function["header"][function["header"].index("(") + 1:])
+               if operand_of(a) == context]
+        return "swift", "own context" if own and re.search(r"\bswiftself\b", own[0]) else "receiver"
+    text = function["values"].get(flow.strip(function, context), "")
+    if re.search(r"call .*@swift_(?:allocObject|initStackObject)\(", text):
+        return "swift", "new"
+    return "swift", "loaded" if text.startswith("load ") else "receiver"
+
+
+def passing_records(folder: Path, name: str, document: dict, ties: dict) -> dict:
+    """Add the call and the source of the context to each record of a call of a function value."""
+    flow = Flow((folder / f"{name}.ll").read_text(errors="replace"))
+    for record in document["records"]:
+        if record.get("kind") != "function" or record["call"] == "block":
+            continue
+        owner = record["function"]
+        found = {passed_context(flow, owner, candidate["text"])
+                 for candidate in ties.get(int(record["address"], 16), [])
+                 if owner in flow.functions and called(flow.lines[candidate["text"]].strip())}
+        calls, sources = {call for call, _ in found}, {source for _, source in found}
+        if len(calls) == 1:
+            record["call"] = calls.pop()
+        record["contextFrom"] = sources.pop() if len(sources) == 1 else "unsettled"
+    return document
 
 
 def score_functions(document: dict, truth: dict) -> dict:

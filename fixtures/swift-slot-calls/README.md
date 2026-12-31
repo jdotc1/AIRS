@@ -275,3 +275,45 @@ pair of functions that only call each other. The cases that need hand-made words
 
 
 The stack probe of arm64e, a call through a signed import pointer, is stated as `stackProbe` in these images.
+
+## Passing images
+
+`sources/Passing.swift`, images `passing-{o,osize,arm64e}`: function values that are received and then called.
+Their truth is that of a closures image with two differences. `call` is `thin` for a Swift function that takes
+no context and stays `unstated` for a C pointer; a row that says `unstated` is right for both. `contextFrom`
+says where the context comes from: `neighbour` (the word beside the function), `receiver`, `own context`,
+`loaded`, `new`, `none`, or `unsettled` when the IR calls of one branch differ. For these images the walk does
+not count the debuggers' lists of async functions, or the self reference of an async record, as a way to reach a
+function.
+
+Internal functions have every caller inside the image, so their sets can be closed; the exported twin of each is
+open. No pass is turned off: every closure comes from a function that makes it, and two different closures
+arrive at each function.
+
+Function sites per build (`-O`, `-O` arm64e, `-Osize`):
+
+| Shape | `-O` | arm64e | `-Osize` |
+| --- | ---: | ---: | ---: |
+| loops over a closure argument, pair in registers, catching, appending, handed on | 10 | 10 | 10 |
+| loops with the target kept in the frame | 4 | 4 | 0 |
+| target without context (`thin`) | 3 | 3 | 3 |
+| context `receiver` | 3 | 3 | 0 |
+| context `own context` | 3 | 3 | 0 |
+| context `loaded` | 3 | 3 | 3 |
+| context `new` | 2 | 2 | 0 |
+| async argument called last | 4 | 4 | 0 |
+| generic map and filter | 4 | 4 | 4 |
+| thunks, context out of a box | 2 | 2 | 2 |
+
+What the compiler did not produce:
+
+- A parameter of type `@convention(thin)` for which a function can be passed: the compiler reports "nontrivial
+  thin function reference". The `thin` sites are in a function that it merged from two that differ only in the
+  helper they call; the context register then holds the object. All `thin` sets are closed.
+- A merged pair of free functions that differ in their helper (`walkHalved`, `walkSquared`): it kept both.
+- Contexts of the kinds `receiver`, `own context`, `loaded` and `new` come from merged functions too. Their sets
+  are closed, also where the object comes from an exported function.
+- In the loops with many live values the target lies in a frame slot and is loaded in each round; in the
+  non-throwing ones the context can stay in `x20`.
+- At `-Osize` the outliner takes the branches of the loops with many live values and of the async calls into
+  functions of its own, and three merged functions have branches that cannot be tied. These are gaps.
