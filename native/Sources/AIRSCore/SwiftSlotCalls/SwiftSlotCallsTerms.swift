@@ -1,4 +1,4 @@
-/// The terms of `swift-slot-flow-v4` (contract §3), each known by its number so that a state holds numbers.
+/// The terms of `swift-slot-flow-v5` (contract §3), each known by its number so that a state holds numbers.
 /// Number 0 is nothing known.
 
 /// The type of a `metadata` or `object` term.
@@ -18,6 +18,8 @@ enum SCTerm: Hashable {
     case arg(Int)
     /// What the eight bytes at `d` above the stack pointer held at the entry: an argument on the stack.
     case stackArg(Int64)
+    /// What the load at `at` gave its register number `index`, when nothing else is known of it.
+    case word(at: UInt64, index: Int)
     case load(base: Int32, offset: Int64, at: UInt64)
     case plus(Int32, Int64)
     case blend(Int32, UInt64)
@@ -73,6 +75,31 @@ struct SCTerms {
     static func stackArgument(_ index: Int) -> Int32 { Int32(index + 1) }
 
     subscript(number: Int32) -> SCTerm { values[Int(number)] }
+
+    /// Whether the term has a number.
+    func has(_ term: SCTerm) -> Bool { positions[term] != nil }
+
+    /// Whether `term` is built on one of the words of the load at `at`.
+    func isBuilt(_ term: Int32, on at: UInt64) -> Bool {
+        var current = term
+        while current != 0 {
+            let value = values[Int(current)]
+            if case .word(at, _) = value { return true }
+            current = value.child ?? 0
+        }
+        return false
+    }
+
+    /// Whether `term` is a word or is built on one.
+    func hasWord(_ term: Int32) -> Bool {
+        var current = term
+        while current != 0 {
+            let value = values[Int(current)]
+            if case .word = value { return true }
+            current = value.child ?? 0
+        }
+        return false
+    }
 
     /// A term of more than 8 steps is nothing known, and so is one that holds nothing known.
     mutating func number(_ term: SCTerm) -> Int32 {

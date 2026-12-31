@@ -196,7 +196,7 @@ extension SCBuilding {
                            _ flow: inout SCFlow) -> Bool {
         guard case .load(let metadata, -8, _) = flow.terms[t], Self.operations.contains(offset) else { return false }
         switch flow.terms[metadata] {
-        case .arg, .load: break
+        case .arg, .load, .word: break
         default: return false
         }
         if mark != 0 {
@@ -235,7 +235,7 @@ extension SCBuilding {
         case .code(let term):
             isCode = true
             if case .load = flow.terms[term] { gave = term; steps = 2 } else { call.reason = "noTable" }
-        case .unknown, .constant, .aligned: call.reason = "untracked"
+        case .unknown, .constant, .aligned, .word: call.reason = "untracked"
         case .isa: call.reason = "noTable"
         default: call.reason = "noTable"
         }
@@ -252,6 +252,11 @@ extension SCBuilding {
         var offset: Int64 = 0
         var proven: Proof?
         var formOnly = false
+        // A table of which only the load is known says nothing: as when nothing is known.
+        if gave != 0, case .load(let base, _, _) = flow.terms[gave], case .word = flow.terms[base] {
+            call.reason = "untracked"
+            return call
+        }
         if gave != 0, case .load(let base, let o, _) = flow.terms[gave] {
             t = base
             offset = o

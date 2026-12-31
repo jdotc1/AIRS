@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v4"
-    public static let flowModel = "swift-slot-flow-v4"
+    public static let model = "swift-slot-calls-v5"
+    public static let flowModel = "swift-slot-flow-v5"
 
     public struct Load: Equatable, Sendable {
         public var address: UInt64
@@ -29,6 +29,7 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             public var symbol: String?
             public var function: UInt64?
             public var address: UInt64?
+            public var index: Int?
             public var loads: [Int64] = []
 
             var json: SMJSON {
@@ -37,6 +38,7 @@ public struct SwiftSlotCalls: Equatable, Sendable {
                 if let slot { b.put("slot", SwiftSlotCalls.signed(slot)) }
                 b.text("symbol", symbol)
                 b.address("function", function); b.address("address", address)
+                b.number("index", index)
                 b.put("loads", .list(loads) { SwiftSlotCalls.signed($0) })
                 return b.json
             }
