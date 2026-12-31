@@ -12,8 +12,8 @@ from airs.macho import parse_macho
 from airs.macho_stubs import attribute_import_stubs
 from airs.no_return import NAMES, never_returns
 from airs.types import FunctionRange, Limits
-from airs.unwind_check import BODY, CALL_SITES, MAX_TABLE, ImageCheck, TableUse, read_table
-from airs.unwind_flow import CONVENTION, Callee, Flow, FlowRefusal, Function, State, call, join
+from airs.unwind_check import BODY, CALL_SITES, MAX_TABLE, ImageCheck, TableUse, table_entries, table_places
+from airs.unwind_flow import BEHIND, CONVENTION, Callee, Flow, FlowRefusal, Function, State, call, join
 from airs.unwind_rules import FrameTable, RuleRefusal
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -115,8 +115,8 @@ class TableTests(unittest.TestCase):
     def read(self, data, count=None, objects=()):
         use = TableUse(9, 0x1040, 0x2000, 1, False, 2, count)
 
-        return read_table(use, self.FUNCTION, 4, sorted(objects),
-                          lambda address, size: data[address - 0x2000:address - 0x2000 + size])
+        entries = table_entries(use, sorted(objects), lambda address, size: data[address - 0x2000:address - 0x2000 + size])
+        return table_places(use, entries, self.FUNCTION, 4)
 
     def test_where_a_table_ends(self):
         data = bytes([0, 1, 2, 200])
@@ -125,6 +125,7 @@ class TableTests(unittest.TestCase):
         self.assertEqual(self.read(data, count=2), (0x1040, 0x1044))
         self.assertEqual(self.read(data, count=3, objects=[0x2002]), (0x1040, 0x1044, 0x1048))
         self.assertEqual(self.read(bytes([1, 0, 1])), (0x1044, 0x1040))
+        self.assertEqual(self.read(bytes([0, 200, 1])), (0x1040, 0x1044))  # a case that cannot occur
         self.assertEqual(self.read(bytes(MAX_TABLE - 1)), (0x1040,))
         self.assertEqual(self.read(bytes(MAX_TABLE), count=MAX_TABLE), (0x1040,))
 
@@ -133,8 +134,8 @@ class TableTests(unittest.TestCase):
         self.assertIsNone(self.read(bytes([0, 1, 2]), count=4))        # the section ends
         self.assertIsNone(self.read(bytes(MAX_TABLE)))                 # no end in sight
         self.assertIsNone(self.read(bytes(MAX_TABLE + 1), count=MAX_TABLE + 1))
-        self.assertEqual(self.read(bytes([200, 201]), count=2), ())
-        self.assertEqual(self.read(bytes([200, 0])), ())
+        self.assertIsNone(self.read(bytes([200, 201]), count=2))       # all of them lead out
+        self.assertIsNone(self.read(bytes([200, 201])))
 
 
 class FlowTests(unittest.TestCase):
@@ -170,16 +171,16 @@ class FlowTests(unittest.TestCase):
         state.registers[31] = 'stack', -32
         state.slots, state.fresh = {-16: ('entry', 19), -32: ('entry', 20)}, {-16, -32}
         call(state, CONVENTION)
-        self.assertEqual([state[n] for n in (0, 18, 30)], [None] * 3)
+        self.assertEqual([state[n] for n in (0, 18, 30)], [None, None, BEHIND])
         self.assertEqual([state[n] for n in (19, 29, 72, 79)], [('entry', n) for n in (19, 29, 72, 79)])
         self.assertEqual((state.slot(-16), state.exposed(-16), state.assumed), (('entry', 19), False, frozenset()))
-        call(state, Callee(reach=16))  # the slot at the stack pointer is within its reach
-        self.assertEqual((state.slots, state.reach), ({-16: ('entry', 19)}, 0))
+        call(state, Callee(reach=(0, 16)))  # the slot at the stack pointer is within its reach
+        self.assertEqual((state.slots, state.reach), ({-16: ('entry', 19)}, None))
         state.registers[0] = 'stack', -32
         call(state, CONVENTION)
         self.assertTrue(state.exposed(-16))
-        call(state, Callee(reach=40))
-        self.assertEqual((state.slots, state.reach), ({}, 8))
+        call(state, Callee(reach=(0, 40)))
+        self.assertEqual((state.slots, state.reach), ({}, (0, 8)))
 
     def test_large_frames_with_many_calls_meet_the_limit(self):
         push, bl = 0xf81f0fe0, 0x94000000  # str x0, [sp, #-16]!

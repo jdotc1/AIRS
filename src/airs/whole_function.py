@@ -30,6 +30,7 @@ REASONS = {
     'no_supported_observation': "The function has no instruction at which the rule can be compared",
     'overlapping_records': "Another DWARF record covers part of the same range",
     'register_not_given_back': "The function does not restore a register that the rule gets wrong, so it promises its caller nothing about it",
+    'release_not_clear': "Part of the frame is released before the function goes on",
     'runs_past_end': "Control runs past the end of the function",
     'set_up_after_branch': "The frame is made after a branch",
     'unknown_recovery_value': "What the rule gives back for a register is not known",
@@ -38,10 +39,10 @@ REASONS = {
 
 
 ASSUMPTIONS = {
-    CALLEE_KEEPS: "Taken as given: code of the image that could not be followed, or only on an assumption, keeps what the calling convention promises",
+    CALLEE_KEEPS: "Taken as given: code of the image that could not be followed, or only on an assumption, or that writes at an address that is not known, keeps what the calling convention promises",
     POINT_REACHED: "Taken as given: the instruction is reached",
     RUN_TIME_SPACE: "Taken as given: the size computed for a run-time stack allocation is not negative",
-    SLOTS_KEPT: "Taken as given: code that got a stack address did not overwrite the saved registers",
+    SLOTS_KEPT: "Taken as given: a write whose address is not known, or code that got a stack address, did not overwrite the saved registers",
     SWIFT_ERROR: "Taken as given: x21 carries a Swift error out of this function, so its caller does not expect it back",
 }
 LEFT_OUT = "The Swift calling convention does not preserve this register here, so it is not compared"
@@ -53,7 +54,7 @@ def register_name(number: int) -> str:
 
 def value_text(value: Value) -> str:
     """A value in the words older models use, which comparisons of reports read."""
-    if value is None or value[0] in ('somewhere', 'below'):
+    if value is None or value[0] not in ('entry', 'stack', 'number', 'marked'):
         return 'unknown'
     if value == MARKED:
         return 'original x29 with bit 60 set'

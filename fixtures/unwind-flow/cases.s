@@ -4,7 +4,7 @@
 // worked out from the instructions and the .cfi lines, not taken from the analyzer:
 //
 //   expect agreement [assumption ...] [leaves xN ...]
-//   expect inconsistency xN|sp [assumption ...]
+//   expect inconsistency xN|dN|sp [assumption ...]
 //   expect unresolved REASON
 //
 // A wrong rule is made by a .cfi line that says something the code does not do.
@@ -279,7 +279,7 @@ BEGIN calls_the_one_that_jumps_there
 END
 
 // The function it calls jumps to an address that is not known, with x19 changed.
-// expect agreement callee_keeps_registers
+// expect agreement callee_keeps_registers saved_slots_not_overwritten
 BEGIN calls_one_that_was_not_followed
     stp x29, x30, [sp, #-16]!
     mov x29, sp
@@ -293,7 +293,7 @@ BEGIN calls_one_that_was_not_followed
 END
 
 // So whether that one gives x19 back is not certain either.
-// expect agreement callee_keeps_registers
+// expect agreement callee_keeps_registers saved_slots_not_overwritten
 BEGIN calls_the_caller_of_that_one
     FRAME
     PAIR
@@ -329,7 +329,7 @@ BEGIN gives_x19_back_after_a_write
 END
 
 // The number read back is 1 only if the write did not change it. Otherwise x19 is 5 at the call.
-// expect agreement saved_slots_not_overwritten
+// expect unresolved unknown_recovery_value
 BEGIN branch_on_a_number_read_back
     FRAME
     sub sp, sp, #16
@@ -480,8 +480,8 @@ BEGIN has_its_frame_overwritten
     ret
 END
 
-// 0 plus a stack address is a stack address.
-// expect agreement saved_slots_not_overwritten
+// 0 plus a stack address is that address, here the slot of x20.
+// expect unresolved unknown_recovery_value
 BEGIN writes_at_number_plus_stack
     FRAME
     PAIR
@@ -489,6 +489,224 @@ BEGIN writes_at_number_plus_stack
     mov x10, sp
     str xzr, [x9, x10]
     bl _outside
+    UNFRAME
+    ret
+END
+
+// ---- what a callee writes into its caller's frame
+
+// x19 of a caller with the usual frame is 8 bytes below x29.
+// expect agreement
+BEGIN clears_a_slot_through_x29
+    str xzr, [x29, #-8]
+    ret
+END
+
+// expect unresolved unknown_recovery_value
+BEGIN calls_one_that_clears_a_slot
+    FRAME
+    PAIR
+    mov x19, x0
+    bl _clears_a_slot_through_x29
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// expect agreement
+BEGIN jumps_to_the_one_that_clears_a_slot
+    b _clears_a_slot_through_x29
+END
+
+// expect unresolved unknown_recovery_value
+BEGIN calls_the_one_that_jumps_to_it
+    FRAME
+    PAIR
+    mov x19, x0
+    bl _jumps_to_the_one_that_clears_a_slot
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// expect agreement
+BEGIN writes_24_below_x29
+    stur xzr, [x29, #-24]
+    ret
+END
+
+// The stack pointer is 16 below x29, so nothing that is still needed is there.
+// expect agreement
+BEGIN calls_one_that_writes_24_below
+    FRAME
+    PAIR
+    mov x19, x0
+    bl _writes_24_below_x29
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// expect agreement
+BEGIN writes_at_an_index_of_the_stack
+    str xzr, [sp, x0]
+    ret
+END
+
+// expect agreement callee_keeps_registers
+BEGIN calls_one_that_writes_at_an_index
+    FRAME
+    PAIR
+    mov x19, x0
+    bl _writes_at_an_index_of_the_stack
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// expect agreement
+BEGIN gives_a_stack_address_away
+    add x0, sp, #8
+    b _outside
+END
+
+// The other code gets the address, and may still have it at the second call.
+// expect agreement callee_keeps_registers saved_slots_not_overwritten
+BEGIN calls_one_that_gives_an_address
+    FRAME
+    PAIR
+    mov x19, x0
+    bl _gives_a_stack_address_away
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// expect agreement
+BEGIN gives_x29_away
+    mov x0, x29
+    b _outside
+END
+
+// The other code gets the address, and may still have it at the second call.
+// expect agreement callee_keeps_registers saved_slots_not_overwritten
+BEGIN calls_one_that_gives_x29
+    FRAME
+    PAIR
+    mov x19, x0
+    bl _gives_x29_away
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// expect agreement
+BEGIN returns_a_stack_address
+    add x0, sp, #8
+    ret
+END
+
+// The second call gets the address of the slot of x19 in x0.
+// expect agreement saved_slots_not_overwritten
+BEGIN hands_that_address_on
+    FRAME
+    PAIR
+    bl _returns_a_stack_address
+    bl _outside
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// expect agreement
+BEGIN stores_x29_in_memory
+    str x29, [x0]
+    ret
+END
+
+// The callee writes at an address that is not known, and other code can find x29 there.
+// expect agreement callee_keeps_registers saved_slots_not_overwritten
+BEGIN calls_one_that_stores_x29
+    FRAME
+    PAIR
+    bl _stores_x29_in_memory
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// The unwinder runs while the call is in progress, when the slot may have been changed already.
+// expect agreement saved_slots_not_overwritten
+BEGIN gives_the_address_of_a_slot
+    FRAME
+    PAIR
+    sub x0, x29, #8
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// The same with a call that never returns.
+// expect agreement saved_slots_not_overwritten
+BEGIN gives_its_frame_and_aborts
+    FRAME
+    PAIR
+    mov x0, sp
+    bl _abort
+END
+
+// expect agreement
+BEGIN writes_above_and_aborts
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    .cfi_def_cfa w29, 16
+    .cfi_offset w30, -8
+    .cfi_offset w29, -16
+    str xzr, [x29, #24]
+    bl _abort
+END
+
+// While abort runs, the slot of x19 holds zero.
+// expect unresolved unknown_recovery_value
+BEGIN calls_one_that_writes_above_and_aborts
+    FRAME
+    PAIR
+    cbz x0, 1f
+    bl _writes_above_and_aborts
+1:  UNFRAME
+    ret
+END
+
+// The call may set the number, and then x19 is 5 at the second call.
+// expect unresolved unknown_recovery_value
+BEGIN branch_on_a_number_the_call_may_set
+    FRAME
+    sub sp, sp, #16
+    str xzr, [sp, #8]
+    add x0, sp, #8
+    bl _outside
+    ldr x8, [sp, #8]
+    cbz x8, 1f
+    mov x19, #5
+1:  bl _outside
+    add sp, sp, #16
+    UNFRAME
+    ret
+END
+
+// The stack pointer read back is taken to be unchanged, like a saved register.
+// expect agreement saved_slots_not_overwritten
+BEGIN stack_pointer_read_back
+    FRAME
+    PAIR
+    sub sp, sp, #16
+    mov x9, sp
+    str x9, [sp, #8]
+    str xzr, [x0]
+    ldr x9, [sp, #8]
+    mov sp, x9
+    bl _outside
+    add sp, sp, #16
     UNFRAME
     ret
 END
@@ -544,6 +762,64 @@ BEGIN frame_pointer_used_until_a_trap
     ret
 END
 
+// x29 is 16 too low until it is put back, so the rule finds x20 where it looks for x29.
+// expect inconsistency x29
+BEGIN frame_pointer_moved_and_put_back
+    FRAME
+    PAIR
+    mov x29, sp
+    ldr x0, [x0]
+    add x29, sp, #16
+    add x0, x0, #1
+    UNFRAME
+    ret
+END
+
+// The store goes to the caller's memory. It saves nothing and is no part of a set-up.
+// expect inconsistency x19
+BEGIN store_above_the_entry_stack_pointer
+    mov x9, x19
+    mov x19, x0
+    add x0, x0, x19
+    mov x19, x9
+    str x21, [sp]
+    ret
+END
+
+// expect unresolved unknown_recovery_value
+BEGIN frame_pointer_used_until_the_end
+    FRAME
+    PAIR
+    mov x29, x0
+    ldr x0, [x29]
+    UNFRAME
+    ret
+END
+
+// What is pushed and popped is not part of the frame. The rule says nothing about x19, which is 7.
+// expect inconsistency x19
+BEGIN push_and_pop_in_the_body
+    FRAME
+    str x0, [sp, #-16]!
+    ldr x1, [sp], #16
+    mov x19, #7
+    add x0, x1, x19
+    UNFRAME
+    ret
+END
+
+// Without x29 the code does not show whether the body goes on after the pop.
+// expect unresolved release_not_clear
+BEGIN push_and_pop_without_a_frame_pointer
+    sub sp, sp, #16
+    .cfi_def_cfa_offset 16
+    str x0, [sp, #-16]!
+    ldr x1, [sp], #16
+    add x0, x0, x1
+    add sp, sp, #16
+    ret
+END
+
 // ---- branches through a register
 
 // Not a tail call: x19 is not given back, and the address is a label of the function.
@@ -576,6 +852,105 @@ BEGIN jumps_to_a_known_function
     adrp x9, _leaf_with_room@PAGE
     add x9, x9, _leaf_with_room@PAGEOFF
     br x9
+END
+
+// expect unresolved branch_target_not_known
+BEGIN jumps_to_one_of_two_places_inside
+    .cfi_def_cfa_offset 0
+    cbz x0, 1f
+    adr x9, 1f
+    adr x10, 2f
+    cmp x1, #0
+    csel x9, x9, x10, eq
+    br x9
+1:  add x0, x0, #1
+2:  ret
+END
+
+// expect unresolved branch_target_not_known
+BEGIN jumps_a_computed_way_back
+    .cfi_def_cfa_offset 0
+1:  add x0, x0, #1
+    cbz x0, 2f
+    adr x9, 1b
+    add x9, x9, x1, lsl #2
+    br x9
+2:  ret
+END
+
+// Which of the two is called is not followed. That it keeps the caller's registers is assumed; here neither does.
+// expect agreement callee_keeps_registers saved_slots_not_overwritten
+BEGIN calls_one_of_two_functions
+    FRAME
+    PAIR
+    adrp x9, _loses_x23@PAGE
+    add x9, x9, _loses_x23@PAGEOFF
+    adrp x10, _jumps_to_the_one_that_loses_x23@PAGE
+    add x10, x10, _jumps_to_the_one_that_loses_x23@PAGEOFF
+    cmp x0, #0
+    csel x9, x9, x10, eq
+    blr x9
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// expect agreement
+BEGIN returns_to_another_function
+    adrp x9, _loses_x23@PAGE
+    add x9, x9, _loses_x23@PAGEOFF
+    ret x9
+END
+
+// It goes on in the function that loses x23.
+// expect unresolved unknown_recovery_value
+BEGIN calls_the_one_that_returns_there
+    FRAME
+    PAIR
+    bl _returns_to_another_function
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// expect unresolved branch_target_not_known
+BEGIN returns_one_instruction_later
+    add x9, x30, #4
+    br x9
+END
+
+// After a call, x30 holds the address behind it.
+// expect unresolved branch_target_not_known
+BEGIN jumps_ahead_of_its_last_call
+    FRAME
+    PAIR
+    cbz x0, 1f
+    bl _outside
+    add x9, x30, #16
+    UNFRAME
+    br x9
+1:  bl _outside
+    UNFRAME
+    ret
+END
+
+// The same by way of a vector register.
+// expect unresolved branch_target_not_known
+BEGIN jumps_back_to_its_last_call
+    FRAME
+    PAIR
+    bl _outside
+    fmov d0, x30
+    fmov x9, d0
+    sub x9, x9, #4
+    UNFRAME
+    br x9
+END
+
+// expect agreement
+BEGIN returns_by_a_branch
+    ldr x0, [x0]
+    br x30
 END
 
 // ---- jump tables
@@ -738,6 +1113,88 @@ Lsecond_1:
     mov x19, #1
     bl _outside
 9:  UNFRAME
+    ret
+END
+
+// No bounds check. The second entry leads out; the third leads to code where x29 is 16 too high.
+// expect unresolved unknown_recovery_value
+BEGIN table_with_a_gap
+    FRAME
+    PAIR
+    cbz x1, Lgap_2
+    add x29, x29, #16
+    adrp x9, Lgap@PAGE
+    add x9, x9, Lgap@PAGEOFF
+    adr x10, Lgap_base
+    ldrsw x11, [x9, x0, lsl #2]
+    add x10, x10, x11
+    br x10
+Lgap_base:
+    sub x29, x29, #16
+    bl _outside
+    b 9f
+Lgap_2:
+    bl _outside
+9:  UNFRAME
+    ret
+END
+
+// A checked table with an entry into the middle of the next function.
+// expect unresolved branch_target_not_known
+BEGIN table_into_another_function
+    FRAME
+    PAIR
+    mov w8, w0
+    cmp w8, #1
+    b.hi 9f
+    adrp x9, Linto@PAGE
+    add x9, x9, Linto@PAGEOFF
+    adr x10, Linto_base
+    ldrsw x11, [x9, x8, lsl #2]
+    add x10, x10, x11
+    br x10
+Linto_base:
+    bl _outside
+9:  UNFRAME
+    ret
+END
+
+// expect unresolved entered_inside
+BEGIN entered_by_a_table
+    FRAME
+    PAIR
+    bl _outside
+Linto_1:
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// No bounds check, and the second entry leads into the middle of the next function.
+// expect agreement
+BEGIN unchecked_table_into_another_function
+    FRAME
+    PAIR
+    adrp x9, Lbeyond@PAGE
+    add x9, x9, Lbeyond@PAGEOFF
+    adr x10, Lbeyond_base
+    ldrsw x11, [x9, x0, lsl #2]
+    add x10, x10, x11
+    br x10
+Lbeyond_base:
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// expect unresolved entered_inside
+BEGIN entered_by_an_unchecked_table
+    FRAME
+    PAIR
+    bl _outside
+Lbeyond_1:
+    bl _outside
+    UNFRAME
     ret
 END
 
@@ -1236,6 +1693,12 @@ Lentered:
     .long 0, Lentered_1 - Lentered_base
 Lsecond:
     .long 0, Lsecond_1 - Lsecond_base
+Lgap:
+    .long 0, _loop_with_calls - Lgap_base, Lgap_2 - Lgap_base
+Linto:
+    .long 0, Linto_1 - Linto_base
+Lbeyond:
+    .long 0, Lbeyond_1 - Lbeyond_base
 Lleading_out:
     .long 0, Lout_1 - Lout_base, _loop_with_calls - Lout_base
 

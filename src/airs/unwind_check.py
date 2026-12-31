@@ -16,8 +16,8 @@ from .arm64_effects import Effect
 from .macho_stubs import StubTable
 from .no_return import never_returns
 from .types import FunctionRange, MachOImage, UnwindEntry
-from .unwind_flow import (CONVENTION, FAR, UNSEEN, FP, LR, MARK, MARKED, MAX_REACH, PRESERVED, SLOTS_KEPT, SP, Callee, Exit, Flow, FlowRefusal,
-                          Function, State, Value, decode_body, entry_value, is_stack)
+from .unwind_flow import (CONVENTION, UNSEEN, FP, LR, MARK, MARKED, PRESERVED, SLOTS_KEPT, SP, Callee, Exit, Flow, FlowRefusal,
+                          Function, State, Value, decode_body, entry_value, is_stack, moved, span)
 from .unwind_rules import FrameTable, Rule, RuleRefusal, compact_rule, dwarf_offset, rule_at
 
 SWIFT_ERROR = 'swift_error_register'
@@ -114,14 +114,12 @@ def _index_count(effects: Sequence[Optional[Effect]], words: Sequence[int], load
     return None, load
 
 
-def read_table(use: TableUse, function: FunctionRange, set_up_end: int, objects: Sequence[int],
-               read: Callable[[int, int], bytes]) -> Optional[tuple[int, ...]]:
-    """The different targets of a table; () when it leads only out of the function, None when not all are known.
+def table_entries(use: TableUse, objects: Sequence[int],
+                  read: Callable[[int, int], bytes]) -> Optional[tuple[int, list[int]]]:
+    """How many entries a table may have, and where each that could be read leads. None for a table that is too large.
 
     Without a bounds check (a switch over a Swift enum has none) the table ends at
-    the next address that code of the image refers to, or before an entry that
-    leads outside the function or into its set-up. An entry too many can only add
-    a path, which can make facts unknown.
+    the next address that code of the image refers to, at the latest.
     """
     size = MAX_TABLE if use.count is None else use.count
     if size > MAX_TABLE:
@@ -131,52 +129,72 @@ def read_table(use: TableUse, function: FunctionRange, set_up_end: int, objects:
         if following < len(objects):
             size = min(size, (objects[following] - use.table + use.width - 1) // use.width)
     data = read(use.table, size * use.width)
-    targets = [use.anchor + (int.from_bytes(data[i:i + use.width], 'little', signed=use.signed) << use.shift)
-               for i in range(0, len(data) - use.width + 1, use.width)]
-    body = function.start + 4 * set_up_end
-    lost = next((i for i, target in enumerate(targets) if target % 4 or not body <= target < function.end), None)
-    if use.count is None:
-        if lost is None and len(targets) == MAX_TABLE:
-            return None
-        targets = targets[:lost]
-    elif len(targets) < size or lost is not None:
-        return None if len(targets) < size or any(function.start <= target < function.end for target in targets) else ()
-    return tuple(dict.fromkeys(targets))
+    return size, [use.anchor + (int.from_bytes(data[i:i + use.width], 'little', signed=use.signed) << use.shift)
+                  for i in range(0, len(data) - use.width + 1, use.width)]
 
 
-def formed_addresses(effects: Sequence[Optional[Effect]]) -> Iterable[int]:
-    """Addresses that adr, or adrp with a later add, puts into a register within straight code."""
+def table_places(use: TableUse, entries: Optional[tuple[int, list[int]]], function: FunctionRange,
+                 set_up_end: int) -> Optional[tuple[int, ...]]:
+    """The different targets of a table, or None when not all of them are known or one is outside the function.
+
+    Without a bounds check, entries that lead nowhere in the function are passed
+    over: they are data after the table, or stand for a case that cannot occur.
+    An entry too many can only add a path, which can make facts unknown. One that
+    leads into the set-up is not understood.
+    """
+    if entries is None:
+        return None
+    size, targets = entries
+    inside = [target for target in targets if target % 4 == 0 and function.start <= target < function.end]
+    if len(inside) < size and use.count is not None or len(inside) == MAX_TABLE and use.count is None:
+        return None
+    found = tuple(dict.fromkeys(inside))
+    return found if found and min(found) >= function.start + 4 * set_up_end else None
+
+
+def formed_addresses(effects: Sequence[Optional[Effect]], words: Sequence[int]) -> Iterable[tuple[int, int]]:
+    """(index, address) for each address that adr, or adrp with a later add, puts into a register within straight code."""
     pages: dict[int, int] = {}
-    for effect in effects:
+    for i, effect in enumerate(effects):
         if effect is None or effect.kind in ('branch', 'branch_register', 'return', 'trap'):
             pages.clear()
             continue
-        value = None
-        if effect.kind == 'constant':
-            value = effect.value
+        value, page = None, False
+        if effect.kind == 'constant' and words[i] >> 24 & 31 == 16:
+            value, page = effect.value, bool(words[i] >> 31)
         elif effect.kind == 'add' and effect.rn in pages:
             value = pages[effect.rn] + effect.value
         elif effect.kind in ('call', 'call_register'):
             pages.clear()
         for register in effect.writes:
             pages.pop(register, None)
-        if value is not None and effect.rd is not None:
+        if value is not None:
             pages[effect.rd] = value
-            if value % 4096 or effect.kind == 'add':
-                yield value
+            if not page:
+                yield i, value
 
 
 # ------------------------------------------------------------------ points to check
 
-def _sets_up(effect: Effect, state: State) -> bool:
-    """Whether an instruction makes the frame or saves a register of the caller."""
-    if effect.kind == 'store':
-        saves = any((state.registers[n + 24] == entry_value(n + 64) if 8 <= n < 16 else False) if effect.vector
-                    else 19 <= n < 31 and state.registers[n] in (entry_value(n), MARKED) for n in effect.registers)
-        if saves and is_stack(state.registers[effect.rn]):
-            return True
+def _saves(effect: Effect, state: State) -> bool:
+    """Whether an instruction stores a register of the caller in the frame, which ends where SP was on entry."""
+    if effect.kind != 'store' or effect.offset is None:
+        return False
+    base, sp = state.registers[effect.rn], state.registers[SP]
+    if sp is None or base is None or base[0] != 'stack' and base != sp:
+        return False
+    start, bottom = base[1] + effect.offset, sp[1] + (effect.step or 0 if effect.writes_sp else 0)
+    return bottom <= start < 0 and any(
+        (state.registers[n + 24] == entry_value(n + 64) if 8 <= n < 16 else False) if effect.vector
+        else 19 <= n < 31 and state.registers[n] in (entry_value(n), MARKED) for n in effect.registers)
+
+
+def _sets_up(effect: Effect, state: State, framed: bool) -> bool:
+    """Whether an instruction makes the frame or saves a register of the caller. `framed`: x29 has been set."""
+    if _saves(effect, state):
+        return True
     if FP in effect.writes and effect.kind in ('add', 'move', 'logical'):
-        return not (effect.kind == 'logical' and state.registers[FP] == MARKED)
+        return not framed and not (effect.kind == 'logical' and state.registers[FP] == MARKED)
     if effect.writes_sp:
         moved = effect.value if effect.kind == 'add' and effect.rn == SP else effect.step
         return moved is None or moved < 0 or effect.kind not in ('add', 'load', 'store')
@@ -202,20 +220,24 @@ class Points(NamedTuple):
 def points_to_check(flow: Flow) -> Points:
     """Every reached call; without calls, the instructions between set-up and tear-down.
 
-    Tear-down is the code that has changed x29 or raised the stack pointer and
-    from which control only leaves the function. Code that changes them for a
-    while, or never leaves, is part of the body.
+    Tear-down is the code that has given x29 back or raised the stack pointer above
+    the frame and from which control only leaves the function. Code that changes
+    them for a while, puts something else into x29, or never leaves, is part of the
+    body. In a function with x29 as its frame pointer, the frame begins where x29
+    was set or the last register saved; what is pushed later may go again.
     """
-    calls, frames, last_set_up, prefix = set(), {}, -1, True
-    later_set_up = False
+    calls, frames, last_set_up, last_save, prefix = set(), {}, -1, -1, True
+    later_set_up = framed = False
     for i, effect, state in flow.states():
         if effect.kind in ('call', 'call_register'):
             calls.add(i)
         prefix = prefix and i == len(frames)
         frames[i] = state.registers[SP], state.registers[FP]
-        if _sets_up(effect, state):
+        if _sets_up(effect, state, framed):
+            framed = framed or FP in effect.writes and effect.kind in ('add', 'move')
             if prefix:
                 last_set_up = i
+                last_save = last_save if effect.writes_sp and not _saves(effect, state) else i
             else:
                 later_set_up = True
         if effect.kind in ENDS:
@@ -228,20 +250,28 @@ def points_to_check(flow: Flow) -> Points:
     if body is None or body[0] is None:
         return Points(BODY, frozenset())
 
-    def in_place(frame: tuple[Value, Value]) -> bool:
-        sp, fp = frame
-        return fp == body[1] and (sp == body[0] or is_stack(fp) and sp is not None and sp[1] <= body[0][1])
-
+    framed = is_stack(body[1])
+    top = (frames[last_save + 1][0] if framed else None) or body[0]
+    given_back = {i for i, (_, fp) in frames.items() if framed and fp == entry_value(FP)}
+    raised = {i for i, (sp, _) in frames.items() if sp is not None and sp[1] > top[1]}
     function = flow.function
-    placed = {i for i, frame in frames.items() if i > last_set_up and in_place(frame)}
+    placed = frames.keys() - given_back - raised - set(range(last_set_up + 1))
     last_placed = {first: max((i for i in range(first, block.end) if i in placed), default=-1)
                    for first, block in function.blocks.items()}
     before_body = function.leading_to(first for first, last in last_placed.items() if last >= 0)
     before_exit = function.leading_to(first for first, block in function.blocks.items() if block.exits)
-    return Points(BODY, frozenset(
+    points = frozenset(
         i for first, block in function.blocks.items() for i in range(max(first, last_set_up + 1), block.end)
         if i in frames and (i <= last_placed[first] or first not in before_exit
-                            or any(successor in before_body for successor in block.successors))))
+                            or any(successor in before_body for successor in block.successors)))
+    for i in sorted(raised - given_back - points):
+        effect = function.effects[i]
+        if i > last_set_up and frames[i][0][1] < 0 and not (
+                effect.kind == 'none' or effect.kind in ENDS or effect.writes_sp
+                or effect.kind == 'load' and effect.rn == SP):
+            raise FlowRefusal('release_not_clear', 'Part of the frame is released before the function goes on',
+                              function.start + 4 * i)
+    return Points(BODY, points)
 
 
 # ------------------------------------------------------------------ registers Swift does not preserve
@@ -403,7 +433,10 @@ class ImageCheck:
         self.functions = {function.start: function for function in image.functions}
         self._stubs = {address: stub.symbol for address, stub in stubs.attributed.items()} if stubs.complete else {}
         self._code = [s for s in image.sections if s.segment == '__TEXT' and s.flags & 0x80000400]
+        self._code_range = min((s.address for s in self._code), default=0), max((s.end for s in self._code), default=0)
         self._constants = [s for s in image.sections if s.segment == '__TEXT']
+        self._entered_inside: set[int] = set()  # functions with a place in their middle that other code goes to or names
+        self._own_places: dict[int, int] = {}   # index of an instruction that forms such an address in its own function
         self._thunks: dict[int, Optional[Callee | int]] = {}
         self._bodies: dict[int, tuple[Sequence[int], list[Optional[Effect]]]] = {}
         self._graphs: dict[int, Function] = {}
@@ -453,10 +486,12 @@ class ImageCheck:
             entered = {(effect.target - start) // 4 for effect in effects
                        if effect is not None and effect.kind in ('branch', 'branch_if')}
             uses[start] = [use for use in found if use is not None], entered
-        objects = sorted({address for start in uses for address in formed_addresses(self._bodies[start][1])})
+        formed = {start: list(formed_addresses(effects, words)) for start, (words, effects) in self._bodies.items()}
+        objects = sorted({address for found in formed.values() for _, address in found})
         self._tables: dict[int, dict[int, tuple[int, ...]]] = {}
         self._table_uses: dict[int, list[TableUse]] = {}
-        self._lost_tables: dict[int, set[int]] = {}  # branches that lead into the function, but not all places are known
+        self._lost_tables: dict[int, set[int]] = {}  # branches by a table of which not all places are known
+        leading_out: set[int] = set()
         for start, (group, entered) in uses.items():
             if not group:
                 continue
@@ -464,18 +499,37 @@ class ImageCheck:
             set_up_end, places, read = _set_up_end(effects), len(words), {}
             for use in group:
                 self._charge(MAX_TABLE if use.count is None else min(use.count, MAX_TABLE))
-                targets = read_table(use, self.functions[start], set_up_end, objects, self._constant_bytes)
+                function, entries = self.functions[start], table_entries(use, objects, self._constant_bytes)
+                targets = table_places(use, entries, function, set_up_end)
+                if entries:
+                    leading_out.update(place for place in entries[1] if not function.start <= place < function.end)
                 places -= len(targets or ())
                 read[use] = None if places < 0 else targets  # together no more places than the function has instructions
             entered |= {(target - start) // 4 for targets in read.values() for target in targets or ()}
             for use, targets in read.items():
-                if targets == ():
-                    continue
                 if targets is None or use.called or not entered.isdisjoint(range(use.straight + 1, use.index + 1)):
                     self._lost_tables.setdefault(start, set()).add(use.index)
                 else:
                     self._tables.setdefault(start, {})[use.index] = targets
                     self._table_uses.setdefault(start, []).append(use)
+        for start, found in formed.items():
+            parts = {address for use in uses[start][0] for address in (use.anchor, use.table)}
+            for i, address in found:
+                if address not in parts:
+                    self._name_place(start, i, address)
+        for address in leading_out:
+            self._name_place(-1, 0, address)
+
+    def _name_place(self, start: int, index: int, address: int) -> Optional[int]:
+        """Note an address that code forms, if it lies in the middle of a function. The function, if it is another."""
+        function = self._function_at(address)
+        if function is None or function.start == address or address % 4 or function.start not in self._bodies:
+            return None
+        if function.start == start:
+            self._own_places.setdefault(start, index)
+            return None
+        self._entered_inside.add(function.start)
+        return function.start
 
     def _constant_bytes(self, address: int, size: int) -> bytes:
         """The bytes at an address, as many of them as its section has."""
@@ -496,8 +550,8 @@ class ImageCheck:
                         and not start < effect.target < self.functions[start].end:
                     callers[effect.target].add(start)
         self._callers = callers
-        self._entered_inside = {function.start for target in callers if target not in self.functions
-                                and (function := self._function_at(target)) is not None}
+        self._entered_inside |= {function.start for target in callers if target not in self.functions
+                                 and (function := self._function_at(target)) is not None}
         pending, queued = deque(self._bodies), set(self._bodies)
         while pending:
             start = pending.popleft()
@@ -579,8 +633,9 @@ class ImageCheck:
             self._queued.discard(start)
             flow, summary = self._follow(start)
             old = self._summaries.get(start, CONVENTION)
-            summary = Callee(old.changes | summary.changes, max(old.reach, summary.reach),
-                             old.shown and summary.shown)
+            summary = Callee(old.changes | summary.changes, span(old.reach, summary.reach),
+                             old.shown and summary.shown, span(old.frame, summary.frame),
+                             old.gives or summary.gives, old.names_code or summary.names_code)
             if flow is not None:
                 self.checks[start] = self._check(self.functions[start], flow)
             if summary != old:
@@ -595,7 +650,7 @@ class ImageCheck:
 
     def _flow(self, start: int) -> Flow:
         self._following = start
-        flow = Flow(self._graphs[start], self._callee, min(self._work, 1 << 20))
+        flow = Flow(self._graphs[start], self._callee, min(self._work, 1 << 20), self._code_range)
         self._charge(flow.steps)
         return flow
 
@@ -610,42 +665,54 @@ class ImageCheck:
             self._charge(refusal.steps)
             self.refused[start] = refusal
             self.checks[start] = Check(refusal=refusal.code, refused_at=refusal.address)
-            return None, Callee(shown=False)
+            return None, UNSEEN
+        for address in flow.formed:
+            if (other := self._name_place(start, 0, address)) is not None and other not in self.refused:
+                self._queue(other)
         self.exits[start] = exits
-        changes, shown, reach = set(), True, flow.reach
+        changes, reach, frame = set(), flow.reach, flow.frame
+        shown, gives = not flow.loose and not flow.rests_on, flow.given
         for leaving in exits:
             changes |= leaving.changes
-            shown = shown and not leaving.assumed | flow.rests_on
+            shown = shown and not leaving.assumed and not leaving.gives and not leaving.lost
             if leaving.target is not None:
                 callee = self._callee(leaving.target)
                 if callee is None:
                     shown = False
                 else:
                     changes |= callee.changes
-                    shown = shown and callee.shown
-                    if callee.reach:
-                        above = callee.reach + (leaving.sp[1] if leaving.sp is not None else FAR)
-                        reach = max(reach, above if above <= MAX_REACH else FAR)
-        return flow, Callee(frozenset(changes - {LR}), reach, shown and LR not in changes)
+                    shown, gives = shown and callee.shown, gives or callee.gives
+                    if callee.frame is not None:
+                        frame = span(frame, callee.frame)
+                        shown = shown and FP not in leaving.changes
+                    if callee.reach is not None:
+                        low, high = moved(callee.reach, leaving.sp)
+                        reach = span(reach, (max(low, 0), high)) if high > 0 else reach
+        return flow, Callee(frozenset(changes - {LR}), reach, shown and LR not in changes, frame, gives,
+                            any(leaving.names_code for leaving in exits))
 
     def _admit_branches(self, flow: Flow, exits: Sequence[Exit]) -> None:
         """Refuse a branch that may lead to code of the function that was not followed.
 
         A branch through a register is a tail call only where the function has given
-        back every register, its address is not known to lie inside and no code is
-        left over that it could lead to. In Swift, x20 and x22 may differ, and an
-        async function may leave arguments below its entry stack pointer. A table
-        whose end is not in the instructions must account for all the code too, and
-        the addresses it was read with must hold on every path. One that leads into
-        the function must have been read completely.
+        back every register, its address does not lie inside and is not made from the
+        address of code in a way not followed, and no code is left over that it could
+        lead to. In Swift, x20 and x22 may differ, and an async function may leave
+        arguments below its entry stack pointer. A table whose end is not in the
+        instructions must account for all the code too, and the addresses it was read
+        with must hold on every path. A function that forms an address in its own
+        middle for anything but such a table may go there in a way not seen.
         """
         function = flow.function
         left_over = any(function.effects[i] is None or function.effects[i].kind != 'trap' for i in function.left_over())
         free = {20, 22, SP} if self._swift else set()
-        doubtful = [leaving.index for leaving in exits if function.effects[leaving.index].kind == 'branch_register'
-                    and (left_over or leaving.changes - free or leaving.sp is None or leaving.sp[0] != 'stack'
+        doubtful = [leaving.index for leaving in exits if leaving.jumps
+                    and (left_over or leaving.lost or leaving.changes - free
+                         or leaving.sp is None or leaving.sp[0] != 'stack'
                          or leaving.target is not None and function.inside(leaving.target)
                          or leaving.index in self._lost_tables.get(function.start, ()))]
+        if function.start in self._own_places:
+            doubtful.append(self._own_places[function.start])
         tables = self._table_uses.get(function.start, ())
         if left_over:
             doubtful += [use.index for use in tables if use.count is None]
@@ -682,7 +749,9 @@ class ImageCheck:
             assumed: set[str] = set()
             for i, effect, state in flow.states():
                 if i in points.indices:
-                    self._compare(function, function.start + 4 * i, effect, state, check, assumed)
+                    if effect.kind in ('call', 'call_register'):
+                        flow.enter_call(i, state)
+                    self._compare(function, function.start + 4 * i, state, check, assumed)
             check.addresses = tuple(function.start + 4 * i for i in sorted(points.indices))
             check.assumed = frozenset(assumed)
         except FlowRefusal as refusal:
@@ -710,10 +779,7 @@ class ImageCheck:
             raise RuleRefusal('no_record', 'The record has no row for the instruction')
         return found
 
-    def _compare(self, function: FunctionRange, address: int, effect: Effect, state: State,
-                 check: Check, assumed: set[str]) -> None:
-        if effect.kind in ('call', 'call_register'):
-            state.registers[LR] = 'number', address + 4  # the call itself replaces x30
+    def _compare(self, function: FunctionRange, address: int, state: State, check: Check, assumed: set[str]) -> None:
         found = recover(self.rule(function, address), state)
         assumed |= state.assumed
         for number in PRESERVED:
@@ -724,7 +790,7 @@ class ImageCheck:
                 continue
             if number == FP and value == MARKED:
                 check.marked_frame = True
-            elif value is None or value[0] in ('somewhere', 'below'):
+            elif value is None or value[0] not in ('entry', 'stack', 'number', 'marked'):
                 check.unknown.append(Mismatch(address, number, value, rests_on))
             else:
                 check.different.append(Mismatch(address, number, value, rests_on))

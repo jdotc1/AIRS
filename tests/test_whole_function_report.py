@@ -13,7 +13,8 @@ from airs.report import dumps, render_html, validate_report
 from airs.report_summary import summarize_report
 from airs.report_summary_text import render_summary_text
 from airs.types import InputError
-from airs.whole_function import ASSUMPTIONS, REASONS
+from airs.unwind_flow import BEHIND, CODE, MARKED, SOMEWHERE
+from airs.whole_function import ASSUMPTIONS, REASONS, value_text
 from test_unwind_check import DATA, STATED
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +46,12 @@ class WholeFunctionReportTests(unittest.TestCase):
             path = Path(directory) / 'cases.dylib'
             path.write_bytes(DATA)
             return validate_report(audit_path(path))
+
+    def test_values_in_words(self):
+        for value in (None, SOMEWHERE, CODE, BEHIND, ('below', 0), ('recalled', -16), ('frame', 8)):
+            self.assertEqual(value_text(value), 'unknown', value)
+        self.assertEqual([value_text(value) for value in (('entry', 19), ('entry', 72), MARKED)],
+                         ['original x19', 'original d8', 'original x29 with bit 60 set'])
 
     def test_the_audit_reports_every_stated_conclusion(self):
         self.assertEqual(self.report['generator']['analysis_model_version'], ANALYSIS_MODEL_VERSION)

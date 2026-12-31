@@ -11,27 +11,34 @@ A register or an 8-byte stack slot holds one of these values, or None (unknown):
     ('entry', n)    what register n held on entry (DWARF numbers: 0-30, 72-79)
     ('stack', k)    the address k bytes from the stack pointer on entry
     ('below', k)    a stack address at most k
+    ('recalled', k) the address k, read from a slot that may have been written since
+    ('frame', k)    the address k bytes from the caller's x29; k is not 0
     SOMEWHERE       a value made from a stack address in a way not followed
     ('number', v)   the 64-bit constant v
+    CODE            a value made from the address of code in a way not followed
+    BEHIND          a value made from x30, the address behind a call, in a way not followed
     MARKED          the caller's x29 with bit 60 set, the mark of a Swift async frame
 
 What cannot be shown is not hidden. A state carries the assumptions its facts
 rest on, by name:
 
     saved_slots_not_overwritten   a saved register was read back from a slot after
-        a write whose address is not known, or after a call that could reach the
-        frame through a stack address the function gave away. (A slot that a callee
-        is seen to reach from its own stack pointer is not read back at all.)
+        a write whose address is not known, or during or after a call that could
+        reach the frame through a stack address the function gave away. Only saved
+        registers, and the stack pointer, are taken to be unchanged there; a number
+        or a pointer is not. (A slot that a callee is seen to reach from its own
+        stack pointer or from the caller's x29 is not read back at all.)
     run_time_stack_space          the stack pointer was moved by an amount that is
         not known; it is taken to make room, not to release it
     callee_keeps_registers        code of the same image was called that could not be
-        followed to its exits, or only under one of these assumptions; it is taken
-        to follow the calling convention
+        followed to its exits, or only under one of these assumptions, or that
+        writes at an address that is not known; it is taken to follow the calling
+        convention
 
-That code of other images, and code called through a pointer whose value is not
-known, follows the calling convention (x19 to x29, SP and d8 to d15 survive a call,
-and it writes to the caller's frame only through an address it was given) is the
-basis of the whole analysis.
+That code of other images, and code called through a pointer that was passed in or
+read from memory, follows the calling convention (x19 to x29, SP and d8 to d15
+survive a call, and it writes to the caller's frame only through an address it was
+given) is the basis of the whole analysis.
 """
 from __future__ import annotations
 
@@ -52,11 +59,13 @@ CALLEE_KEEPS = 'callee_keeps_registers'
 ASSUMPTIONS = (CALLEE_KEEPS, RUN_TIME_SPACE, SLOTS_KEPT)
 
 Value = Optional[tuple]
+Range = Optional[tuple[int, int]]                           # the first byte and the one after the last
 SOMEWHERE = ('somewhere',)
+CODE, BEHIND = ('code',), ('behind',)
 MARKED = ('marked',)
 MARK = 1 << 60
 _MASK64 = (1 << 64) - 1
-_STACK_KINDS = ('stack', 'below', 'somewhere')
+_STACK_KINDS = ('stack', 'below', 'recalled', 'frame', 'somewhere')
 
 
 class FlowRefusal(Exception):
@@ -71,19 +80,41 @@ class Callee(NamedTuple):
     """What a call may do beyond what the calling convention allows."""
 
     changes: frozenset[int] = frozenset()  # registers of PRESERVED it may not give back
-    reach: int = 0                         # bytes above its own entry stack pointer that it may write
-    shown: bool = True                     # False: not all its exits could be followed, or only under an assumption
+    reach: Range = None                    # the bytes it may write above its own entry stack pointer, from there
+    shown: bool = True                     # False: it could not be followed, or only under an assumption,
+    #                                        or it writes at an address that is not known
+    frame: Range = None                    # the bytes it may write, from its caller's x29
+    gives: bool = False                    # other code may get an address in its caller's frame from it
+    names_code: bool = False               # its caller may get an address of its own code from it
 
 
 FAR = 1 << 64                              # a reach that is not bounded
 MAX_REACH = 1 << 12
 COPY_STEPS = 4                             # what copying a state without slots counts for
 CONVENTION = Callee()
-UNSEEN = Callee(shown=False)
+UNSEEN = Callee(shown=False, gives=True, names_code=True)
 
 
 def is_stack(value: Value) -> bool:
     return value is not None and value[0] in _STACK_KINDS
+
+
+def leads_to_stack(value: Value) -> bool:
+    """Whether a value is a stack address or the caller's x29, which is one too."""
+    return value is not None and (value[0] in _STACK_KINDS or value == ('entry', FP))
+
+
+def is_outside(value: Value) -> bool:
+    """Whether a value may be an address in the frame of the caller."""
+    return leads_to_stack(value) and (value[0] in ('frame', 'entry', 'somewhere') or value[1] >= 0)
+
+
+def span(first: Range, second: Range) -> Range:
+    """The smallest range of bytes with both, or unbounded at an end that is far away."""
+    if first is None or second is None:
+        return first or second
+    low, high = min(first[0], second[0]), max(first[1], second[1])
+    return low if low >= -MAX_REACH else -FAR, high if high <= MAX_REACH else FAR
 
 
 def cell(number: int) -> int:
@@ -101,29 +132,56 @@ class State:
     `slots`: 8-byte stack slots by offset, none of them below the stack pointer.
     `fresh`: those written after the last write whose place is not known.
     `escaped`: a stack address was stored or passed to a call.
-    `reach`: how many bytes above the stack pointer on entry may have been written.
+    `given`: so was one that may lie in the frame of the caller.
+    `hidden`: an address made from x30 was put where it is not followed.
+    `reach`: which bytes above the stack pointer on entry may have been written, from there.
+    `frame`: which bytes may have been written, counted from the caller's x29.
+    `loose`: something was written, or may have been, at a place that is not known.
+    `code`: the first address of the image's code and the one after its last.
     """
 
-    __slots__ = ('registers', 'slots', 'fresh', 'escaped', 'reach', 'assumed')
+    __slots__ = ('registers', 'slots', 'fresh', 'escaped', 'given', 'hidden', 'reach', 'frame', 'loose', 'assumed', 'code')
 
     def __init__(self, registers: list[Value], slots: dict[int, tuple], fresh: set[int],
-                 escaped: bool, reach: int, assumed: frozenset[str]):
+                 escaped: bool, given: bool, hidden: bool,
+                 reach: Range, frame: Range, loose: bool, assumed: frozenset[str], code: tuple[int, int]):
         self.registers, self.slots, self.fresh = registers, slots, fresh
-        self.escaped, self.reach, self.assumed = escaped, reach, assumed
+        self.escaped, self.given, self.hidden = escaped, given, hidden
+        self.reach, self.frame, self.loose = reach, frame, loose
+        self.assumed, self.code = assumed, code
 
     @classmethod
-    def at_entry(cls) -> State:
-        return cls([entry_value(n) for n in (*range(32), *SAVED_VECTORS)], {}, set(), False, 0, frozenset())
+    def at_entry(cls, code: tuple[int, int] = (0, 0)) -> State:
+        return cls([entry_value(n) for n in (*range(32), *SAVED_VECTORS)], {}, set(), False, False, False, None, None, False,
+                   frozenset(), code)
 
     def copy(self) -> State:
-        return State(self.registers[:], dict(self.slots), set(self.fresh), self.escaped, self.reach, self.assumed)
+        return State(self.registers[:], dict(self.slots), set(self.fresh), self.escaped, self.given, self.hidden,
+                     self.reach, self.frame, self.loose, self.assumed, self.code)
 
     def __getitem__(self, number: int) -> Value:
         return self.registers[cell(number)]
 
     def slot(self, offset: int) -> Value:
-        """The eight bytes at an offset, unless they may lie below the stack pointer."""
-        return self.slots.get(offset) if self.holds(offset) else None
+        """The eight bytes at an offset, unless they may lie below the stack pointer.
+
+        After a write whose place is not known only a saved register is still
+        there, by assumption. A number or a pointer may have been changed.
+        """
+        value = self.slots.get(offset) if self.holds(offset) else None
+        if value is None or offset in self.fresh or value[0] in ('entry', 'marked'):
+            return value
+        return ('recalled', value[1]) if value[0] == 'stack' else self.made_from(value)
+
+    def made_from(self, *values: Value) -> Value:
+        """What is known of a value that is one of these, or was made from them in a way not followed."""
+        if any(map(leads_to_stack, values)):
+            return SOMEWHERE
+        if any(v in (BEHIND, ('entry', LR)) for v in values):
+            return BEHIND
+        first, last = self.code
+        return CODE if any(v is not None and (v == CODE or v[0] == 'number' and first <= v[1] < last)
+                           for v in values) else None
 
     def holds(self, offset: int) -> bool:
         """Whether an offset is certainly not below the stack pointer."""
@@ -134,27 +192,38 @@ class State:
         """Whether a slot was there at a write whose place is not known."""
         return offset in self.slots and offset not in self.fresh
 
-    def expose(self) -> None:
-        self.fresh = set()
+    def share(self, *values: Value) -> None:
+        """Note that other code gets these values, or may find them."""
+        self.escaped = self.escaped or any(map(leads_to_stack, values))
+        self.given = self.given or any(map(is_outside, values))
+        self.hidden = self.hidden or any(value in (BEHIND, ('entry', LR)) for value in values)
 
-    def reached(self, limit: int) -> None:
-        """Note a write below `limit`, an offset from the stack pointer on entry."""
-        self.reach = max(self.reach, limit if limit <= MAX_REACH else FAR)
+    def expose(self) -> None:
+        """Note a write whose place is not known."""
+        self.fresh, self.loose = set(), True
+
+    def reached(self, start: int, end: int) -> None:
+        """Note a write between two offsets from the stack pointer on entry."""
+        if end > 0:
+            self.reach = span(self.reach, (max(start, 0), end))
+
+    def forget(self, start: int, end: int) -> None:
+        """Note a write of unknown bytes between two offsets."""
+        self.reached(start, end)
+        for offset in [k for k in self.slots if start - 8 < k < end]:
+            del self.slots[offset]
+            self.fresh.discard(offset)
 
     def assume(self, name: str) -> None:
         if name not in self.assumed:
             self.assumed |= {name}
 
 
-def _merge(first: Value, second: Value) -> Value:
-    return SOMEWHERE if is_stack(first) or is_stack(second) else None
-
-
 def join(old: State, new: State) -> State:
     """What holds in both; `old` itself when `new` adds nothing."""
     registers = old.registers
     if registers != new.registers:
-        registers = [a if a == b else _merge(a, b) for a, b in zip(registers, new.registers)]
+        registers = [a if a == b else old.made_from(a, b) for a, b in zip(registers, new.registers)]
         a, b = old.registers[SP], new.registers[SP]
         if a != b:
             registers[SP] = None if a is None or b is None else ('below', max(a[1], b[1]))
@@ -166,11 +235,13 @@ def join(old: State, new: State) -> State:
     elif slots != new.slots:
         slots = {k: v for k, v in slots.items() if new.slots.get(k) == v}
     fresh = {k for k in old.fresh & new.fresh if k in slots}
-    flags = old.escaped or new.escaped, max(old.reach, new.reach), old.assumed | new.assumed
+    flags = (old.escaped or new.escaped, old.given or new.given, old.hidden or new.hidden,
+             span(old.reach, new.reach), span(old.frame, new.frame),
+             old.loose or new.loose, old.assumed | new.assumed)
     if registers is old.registers and slots == old.slots and fresh == old.fresh \
-            and flags == (old.escaped, old.reach, old.assumed):
+            and flags == (old.escaped, old.given, old.hidden, old.reach, old.frame, old.loose, old.assumed):
         return old
-    return State(registers, slots, fresh, *flags)
+    return State(registers, slots, fresh, *flags, old.code)
 
 
 # ------------------------------------------------------------------ one instruction
@@ -185,7 +256,10 @@ def _set_sp(state: State, value: Value) -> None:
     old = state.registers[SP]
     if value == SOMEWHERE and old is not None:
         value = 'below', old[1]
-    if not is_stack(value) or value == SOMEWHERE or value[0] == 'below' and (old is None or value[1] > 0):
+    elif value is not None and value[0] == 'recalled':  # like a saved register
+        value = 'stack', value[1]
+        state.assume(SLOTS_KEPT)
+    if value is None or value[0] not in ('stack', 'below') or value[0] == 'below' and (old is None or value[1] > 0):
         value = None
     elif value[0] == 'below':
         state.assume(RUN_TIME_SPACE)
@@ -206,11 +280,16 @@ def _release(state: State, limit: int) -> None:
 def _plus(value: Value, amount: int) -> Value:
     if value is None or amount == 0:
         return value
-    if value[0] in ('stack', 'below'):
+    if value[0] in ('stack', 'below', 'recalled'):
         return value[0], value[1] + amount
     if value[0] == 'number':
         return 'number', (value[1] + amount) & _MASK64
-    return SOMEWHERE if value == SOMEWHERE else None
+    if value[0] == 'frame' or value == ('entry', FP):
+        amount += value[1] if value[0] == 'frame' else 0
+        return ('frame', amount) if amount else ('entry', FP)
+    if value == ('entry', LR):
+        return BEHIND
+    return value if value in (SOMEWHERE, CODE, BEHIND) else None
 
 
 def _sources(word: int) -> tuple[int, ...]:
@@ -237,10 +316,6 @@ def _stored(word: int) -> tuple[int, ...]:
     return tuple(n for n in fields if n != 31)
 
 
-def _reads_stack(state: State, fields: Sequence[int]) -> bool:
-    return any(is_stack(state.registers[n]) for n in fields)
-
-
 def _moves_general_to_vector(word: int) -> bool:
     return (word & 0x5f20fc00 == 0x1e200000        # fmov, scvtf, ucvtf from a general register
             or word & 0xbfe0fc00 == 0x0e000c00     # dup from a general register
@@ -248,16 +323,21 @@ def _moves_general_to_vector(word: int) -> bool:
 
 
 def _write(state: State, base: Value, offset: Optional[int], size: int, value: Value) -> None:
-    if is_stack(value):
-        state.escaped = True
-    if base is not None and base[0] == 'number' and offset is not None:
+    known = base[0] if base is not None and offset is not None else None
+    if is_stack(value) or known != 'stack':
+        state.share(value)
+    if known == 'number':
         return  # an address of the image, never the stack
-    if base is None or base[0] != 'stack' or offset is None:
+    if known == 'frame' or known == 'entry' and base[1] == FP:
+        start = offset + (base[1] if known == 'frame' else 0)
+        state.frame = span(state.frame, (start, start + size))
+        state.fresh = set()  # whether that is far enough above is not known
+        return
+    if known != 'stack':
         state.expose()
         return
     start = base[1] + offset
-    if start + size > 0:
-        state.reached(start + size)
+    state.reached(start, start + size)
     for k in range(start - 7, start + size):
         if k in state.slots:
             del state.slots[k]
@@ -272,9 +352,27 @@ def _read(state: State, base: Value, offset: Optional[int]) -> Value:
         return None
     start = base[1] + offset
     value = state.slot(start)
-    if value is not None and state.exposed(start):
+    if value is not None and value[0] in ('entry', 'marked') and state.exposed(start):
         state.assume(SLOTS_KEPT)
     return value
+
+
+def _place(state: State, effect: Effect, word: int) -> tuple[Value, Optional[int]]:
+    """The base and the offset of a load or store. A known number in an index register is an offset."""
+    base = state.registers[effect.rn] if effect.rn is not None else None
+    if effect.offset is not None or effect.rn is None:
+        return base, effect.offset
+    register, extend, shift = word >> 16 & 31, word >> 13 & 7, (effect.width.bit_length() - 1) * (word >> 12 & 1)
+    index = state.registers[register] if register != 31 else ('number', 0)
+    if extend & 3 == 3 and not shift and base is not None and base[0] == 'number':
+        base, index = index, base
+    if index is None or index[0] != 'number':
+        return base, None
+    amount = index[1] & (_MASK64 if extend & 1 else _MASK64 >> 32)
+    if extend == 6 and amount >> 31:
+        amount -= 1 << 32
+    amount = amount << shift & _MASK64
+    return base, amount - (1 << 64) if amount >> 63 else amount
 
 
 def _step_base(state: State, effect: Effect, base: Value) -> None:
@@ -302,7 +400,7 @@ def step(state: State, effect: Effect, word: int) -> None:
         return
     registers = state.registers
     if kind in ('load', 'store'):
-        base = registers[effect.rn] if effect.rn is not None else None
+        base, place = _place(state, effect, word)
         width = effect.width
         whole = width == 8 and effect.operation != 'structure'  # a register holds these eight bytes in order
         if kind == 'store':
@@ -312,12 +410,12 @@ def step(state: State, effect: Effect, word: int) -> None:
                 values = [registers[n] if n != 31 else ('number', 0) for n in effect.registers]
             _step_base(state, effect, base)  # first, so that a push stores above the stack pointer
             for i, value in enumerate(values):
-                offset = None if effect.offset is None else effect.offset + i * width
-                if not whole and is_stack(value):
-                    state.escaped = True
+                offset = None if place is None else place + i * width
+                if not whole:
+                    state.share(value)
                 _write(state, base, offset, width, value if whole else None)
             return
-        values = [_read(state, base, None if effect.offset is None else effect.offset + i * width)
+        values = [_read(state, base, None if place is None else place + i * width)
                   if whole else None for i in range(len(effect.registers))]
         _clear(state, effect)
         _step_base(state, effect, base)
@@ -342,16 +440,15 @@ def step(state: State, effect: Effect, word: int) -> None:
     elif kind == 'logical':
         _logical(state, effect)
     elif kind == 'vector':
-        if _moves_general_to_vector(word) and word >> 5 & 31 != 31 and is_stack(registers[word >> 5 & 31]):
-            state.escaped = True
+        if _moves_general_to_vector(word) and word >> 5 & 31 != 31:
+            state.share(registers[word >> 5 & 31])
         _clear(state, effect)
     elif kind == 'compute':
-        _clear(state, effect, SOMEWHERE if _reads_stack(state, _sources(word)) else _computed(state, effect, word))
+        _clear(state, effect, _computed(state, effect, word))
         if effect.writes_sp:
             _set_sp(state, None)
     elif kind == 'update':
-        if _reads_stack(state, _stored(word)):
-            state.escaped = True
+        state.share(*(registers[n] for n in _stored(word)))
         _write(state, registers[effect.rn], effect.offset, effect.size, None)
         _clear(state, effect)
     else:
@@ -359,6 +456,14 @@ def step(state: State, effect: Effect, word: int) -> None:
 
 
 def _computed(state: State, effect: Effect, word: int) -> Value:
+    """What an instruction makes of its operands: a number from known numbers, else what those leave to say."""
+    if word & 0xffe00c00 == 0x9a800000:  # csel gives one of two registers
+        first, second = (state.registers[n] if n != 31 else ('number', 0) for n in (word >> 5 & 31, word >> 16 & 31))
+        return first if first == second else state.made_from(first, second)
+    return _calculated(state, effect, word) or state.made_from(*(state.registers[n] for n in _sources(word)))
+
+
+def _calculated(state: State, effect: Effect, word: int) -> Value:
     """The result of arithmetic on known numbers, from the interpreter of single instructions."""
     known = [value is not None and value[0] == 'number' for value in state.registers[:31]]
     operands = _sources(word)
@@ -391,15 +496,17 @@ def _add(state: State, effect: Effect) -> None:
     left = state.registers[effect.rn] if extended or effect.rn != 31 else ('number', 0)
     right = state.registers[effect.rm] if effect.rm != 31 else ('number', 0)
     subtract = effect.operation == 'sub'
+    if not extended and not subtract and not effect.value and left is not None and left[0] == 'number':
+        left, right = right, left
     if not extended and right is not None and right[0] == 'number' and left is not None \
-            and left[0] in ('stack', 'below', 'number'):
+            and (left[0] == 'number' or leads_to_stack(left)):
         amount = right[1] << effect.value & _MASK64
         amount = amount - (1 << 64) if amount >> 63 else amount
         value = _plus(left, -amount if subtract else amount)
-    elif subtract and left is not None and left[0] in ('stack', 'below') and not is_stack(right):
+    elif subtract and left is not None and left[0] in ('stack', 'below') and not leads_to_stack(right):
         value = 'below', left[1]
     else:
-        value = SOMEWHERE if is_stack(left) or is_stack(right) else None
+        value = state.made_from(left, right)
     if effect.rd != 31:
         state.registers[effect.rd] = value
     elif extended:
@@ -409,7 +516,7 @@ def _add(state: State, effect: Effect) -> None:
 def _logical(state: State, effect: Effect) -> None:
     source = state.registers[effect.rn] if effect.rn != 31 else ('number', 0)
     mask, operation = effect.value, effect.operation
-    value: Value = SOMEWHERE if is_stack(source) else None
+    value = state.made_from(source)
     if source is not None:
         if source[0] == 'number':
             value = 'number', {'and': source[1] & mask, 'orr': source[1] | mask, 'eor': source[1] ^ mask}[operation]
@@ -425,27 +532,53 @@ def _logical(state: State, effect: Effect) -> None:
         state.registers[effect.rd] = value
 
 
-def call(state: State, callee: Callee) -> None:
-    """Apply a call that returns."""
-    if _reads_stack(state, range(29)):  # arguments, Swift's context registers and what a callee may read
-        state.escaped = True
+def enter(state: State, callee: Callee) -> None:
+    """Apply what a call may do to memory. This holds while the callee runs, and after it."""
+    # Arguments, Swift's context registers and what else a callee may read.
+    state.share(*(value for value in state.registers[:FP] if leads_to_stack(value)))
     if state.escaped:
         state.expose()
-    if callee.reach:  # the arguments on the stack are the callee's to change
-        limit = state.registers[SP]
-        above = FAR if limit is None else limit[1] + callee.reach
-        _release(state, above)
-        if above > 0:
-            state.reached(above)
+    if callee.frame is not None:
+        _write_from_frame(state, *callee.frame)
+    if callee.reach is not None:  # the arguments on the stack are the callee's to change
+        state.forget(*moved(callee.reach, state.registers[SP]))
+    if not callee.shown:
+        state.assume(CALLEE_KEEPS)
+        state.loose = True
+
+
+def moved(reach: tuple[int, int], sp: Value) -> tuple[int, int]:
+    """A range counted from a stack pointer, counted from the one on entry."""
+    if sp is None:
+        return -FAR, FAR
+    return reach[0] + sp[1] if sp[0] == 'stack' else -FAR, reach[1] + sp[1]
+
+
+def _write_from_frame(state: State, low: int, high: int) -> None:
+    """Forget what a callee may write from `low` to `high` bytes from x29."""
+    pointer = state.registers[FP]
+    if pointer is not None and pointer[0] == 'stack':
+        state.forget(low + pointer[1], high + pointer[1])
+    elif pointer is not None and (pointer[0] == 'frame' or pointer == ('entry', FP)):
+        base = pointer[1] if pointer[0] == 'frame' else 0
+        state.frame = span(state.frame, (low + base, high + base))
+        state.fresh = set()
+    else:
+        state.expose()
+
+
+def call(state: State, callee: Callee) -> None:
+    """Apply a call that returns."""
+    enter(state, callee)
     if SP in callee.changes:
         _set_sp(state, None)
-    for n in (*range(19), LR):
-        state.registers[n] = None
+    state.escaped, state.given = state.escaped or callee.gives, state.given or callee.gives
+    state.hidden = state.hidden or callee.names_code
+    state.registers[:19] = [BEHIND if callee.names_code else None] * 19
+    state.registers[LR] = BEHIND  # where the call returned to, unless the callee changed it
     for n in callee.changes:
         if n != SP:
             state.registers[cell(n)] = None
-    if not callee.shown:
-        state.assume(CALLEE_KEEPS)
 
 
 # ------------------------------------------------------------------ the whole function
@@ -576,6 +709,10 @@ class Exit(NamedTuple):
     changes: frozenset[int]          # registers of PRESERVED that do not hold the caller's value
     target: Optional[int]            # of a branch, where it is known
     assumed: frozenset[str]          # what these facts rest on
+    jumps: bool = False              # through a register, and not back to the caller
+    lost: bool = False               # such a jump to an address made from others in a way not followed
+    gives: bool = False              # a stack address to the code it goes to
+    names_code: bool = False         # its caller may get an address of its own code
 
 
 class Flow:
@@ -586,12 +723,15 @@ class Flow:
     joined, so that the limit bounds memory and time.
     """
 
-    def __init__(self, function: Function, calls: Callable[[int], Optional[Callee]], step_limit: int = 1 << 20):
+    def __init__(self, function: Function, calls: Callable[[int], Optional[Callee]], step_limit: int = 1 << 20,
+                 code: tuple[int, int] = (0, 0)):
         self.function, self._calls = function, calls
         self.steps, self._step_limit = 0, step_limit
         self.rests_on: frozenset[str] = frozenset()
-        self.reach = 0  # known once exits() has run
-        self.entries: dict[int, State] = {0: State.at_entry()}
+        # What it may write outside its own frame, known once exits() has run: see State.
+        self.reach, self.frame, self.loose, self.given = None, None, False, False
+        self.formed: set[int] = set()  # addresses of code made from a page and an offset
+        self.entries: dict[int, State] = {0: State.at_entry(code)}
         try:
             self._follow()
         except FlowRefusal as refusal:
@@ -646,17 +786,30 @@ class Flow:
             yield i
             effect = function.effects[i]
             kind = effect.kind
-            pointer = state.registers[effect.rn] if kind == 'call_register' else None
-            if kind == 'call' or pointer is not None and pointer[0] == 'number':
-                callee = self._calls(effect.target if kind == 'call' else pointer[1])
-                if callee is None:
-                    raise FlowRefusal('cfg_call_target_not_modeled', 'A call goes to no known function or stub',
-                                      function.start + 4 * i)
-                call(state, callee)
-            elif kind == 'call_register':
-                call(state, CONVENTION)
+            if kind in ('call', 'call_register'):
+                call(state, self._callee(i, state))
             elif kind not in ('branch', 'branch_if', 'branch_register', 'return', 'trap'):
+                if kind == 'add' and (page := state.registers[effect.rn]) is not None and page[0] == 'number' \
+                        and page[1] and not page[1] & 4095 and state.code[0] <= page[1] + effect.value < state.code[1]:
+                    self.formed.add(page[1] + effect.value)
                 step(state, effect, function.words[i])
+
+    def _callee(self, index: int, state: State) -> Callee:
+        """What the call at an index may do."""
+        effect = self.function.effects[index]
+        pointer = ('number', effect.target) if effect.kind == 'call' else state.registers[effect.rn]
+        if pointer is None or pointer[0] != 'number':
+            return UNSEEN if pointer in (CODE, BEHIND) or leads_to_stack(pointer) else CONVENTION
+        callee = self._calls(pointer[1])
+        if callee is None:
+            raise FlowRefusal('cfg_call_target_not_modeled', 'A call goes to no known function or stub',
+                              self.function.start + 4 * index)
+        return callee
+
+    def enter_call(self, index: int, state: State) -> None:
+        """Change the state before a call into the one while the callee runs."""
+        enter(state, self._callee(index, state))
+        state.registers[LR] = 'number', self.function.start + 4 * index + 4
 
     def states(self) -> Iterator[tuple[int, Effect, State]]:
         """Every reached instruction with the state before it, which the next step changes."""
@@ -668,15 +821,34 @@ class Flow:
 
     def exits(self) -> Iterator[Exit]:
         function = self.function
-        ends = {function.blocks[first].end - 1 for first in self.entries if function.blocks[first].exits}
-        self.reach = 0
-        for i, effect, state in self.states():
-            if i in ends:
-                self.reach = max(self.reach, state.reach)
-                changes = {n for n in PRESERVED if state[n] != entry_value(n)}
-                if effect.kind == 'return' and state[effect.rn] != ('entry', LR):
-                    changes.add(LR)
-                target = effect.target
-                if effect.kind == 'branch_register' and (value := state.registers[effect.rn]) and value[0] == 'number':
-                    target = value[1]
-                yield Exit(i, state.registers[SP], frozenset(changes), target, state.assumed)
+        self.reach, self.frame, self.loose, self.given = None, None, False, False
+        for first in sorted(self.entries):
+            block = function.blocks[first]
+            state = self.entries[first].copy()
+            state.assumed |= self.rests_on
+            for i in self._run(first, block.end, state):
+                if block.exits and i == block.end - 1:
+                    yield self._exit(i, state)
+            self.reach, self.frame = span(self.reach, state.reach), span(self.frame, state.frame)
+            self.loose, self.given = self.loose or state.loose, self.given or state.given
+
+    def _exit(self, index: int, state: State) -> Exit:
+        effect, held = self.function.effects[index], state.registers[:FP]
+        state.given = state.given or any(map(is_outside, held))
+        changes = {n for n in PRESERVED if state[n] != entry_value(n)}
+        target, jumps, lost, returns = effect.target, False, False, False
+        if effect.kind in ('branch_register', 'return'):
+            pointer = state.registers[effect.rn]
+            returns = pointer == ('entry', LR)
+            lost = pointer in (CODE, BEHIND) or leads_to_stack(pointer) or pointer is None and state.hidden
+            if pointer is not None and pointer[0] == 'number':
+                target = pointer[1]
+            jumps = effect.kind == 'branch_register' and not returns or target is not None or lost
+            if returns:
+                changes.discard(LR)
+            elif not jumps:  # a return to an address that is not known
+                changes.add(LR)
+                returns = True
+        return Exit(index, state.registers[SP], frozenset(changes), target, state.assumed, jumps, lost,
+                    not returns and (state.escaped or any(map(leads_to_stack, held))),
+                    state.hidden or any(v in (BEHIND, ('entry', LR)) for v in held))

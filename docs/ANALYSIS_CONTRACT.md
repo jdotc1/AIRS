@@ -19,7 +19,7 @@ v52 they hold with these changes:
 - **No rule.** A function that the metadata gives no rule stays unresolved and in the
   denominator. `no_rule_count` says how many there are.
 - **Callees.** Functions of the same image are followed too. Only code outside the image,
-  and code called through a pointer whose value is not known, is taken to keep the calling
+  and code called through a pointer that was passed in or read from memory, is taken to keep the calling
   convention without a name for it.
 - **Ranges.** A function under several metadata ranges is compared at each instruction
   with the range that covers it.
