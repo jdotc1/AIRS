@@ -62,7 +62,7 @@ class SlotCallTruthTests(unittest.TestCase):
         original = T.R.read_slot_calls((T.FIXTURES / 'images/passing-o.macho').read_bytes())
         result = T.score(original, truth)
         self.assertEqual(result['wrong'], [])
-        self.assertEqual(result['contexts'], {'right': 11, 'wider': 0, 'wrong': 0, 'untied': 0})
+        self.assertEqual(result['contexts'], {'right': 13, 'wider': 0, 'wrong': 0, 'untied': 0})
         index = {row.get('contextFrom'): i for i, row in enumerate(original['calls'])}
         for source, other in (('argument', 'loaded'), ('ownContext', 'argument'), ('loaded', 'new'), ('new', 'loaded')):
             for key, value in (('contextFrom', other), ('context', 'x0'), ('targets', [])):

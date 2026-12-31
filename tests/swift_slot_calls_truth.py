@@ -289,11 +289,11 @@ def table(names: list, results: dict | None = None) -> str:
 
 
 def function_table(names: list, results: dict) -> str:
-    """The score of the function rows of the closures and passing images, as the fixtures' README states it."""
+    """The score of the function rows of the closures, passing and restored images, as the fixtures' README states it."""
     lines = ['| Image | %s |' % ' | '.join(FUNCTION_COLUMNS.values()),
              '| --- |%s' % (' ---: |' * len(FUNCTION_COLUMNS))]
     for name in names:
-        if name.startswith(('closures-', 'passing-')):
+        if name.startswith(('closures-', 'passing-', 'restored-')):
             counts = results[name]['functions']
             lines.append('| %s | %s |' % (name, ' | '.join(str(counts[column]) for column in FUNCTION_COLUMNS)))
     return '\n'.join(lines) + '\n'
