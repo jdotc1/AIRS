@@ -137,6 +137,7 @@ struct SCRestores {
         var delta: Int64 = 0
         var frame = Frame()
         var firstCall = count, lastCall = -1
+        var framePointerSet = false
         for (position, instruction) in body.instructions.enumerated() {
             try resolver.work.add(1)
             guard !instruction.isData, let effect = instruction.effect,
@@ -155,6 +156,10 @@ struct SCRestores {
             effects.append(effect)
             before.append(delta)
             if let at = found.stored { stored.append((position, delta + at.offset, at.size)) }
+            // What the function stores of x29 is its caller's, never an address in its own frame.
+            if framePointerSet && effect.kind == .store && !effect.vector && effect.rn == 31
+                && (0..<Int(effect.registerCount)).contains(where: { effect.register($0) == 29 }) { return 0 }
+            if effect.writes & 1 << 29 != 0 { framePointerSet = true }
             frame.add(effect, delta)
             delta += found.step
         }
