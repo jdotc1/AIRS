@@ -15,6 +15,7 @@ inspected as data. Nothing here is loaded or executed.
 | `layouts-onone`, `-o`, `-osize`, `layouts-library`, `layouts-arm64e` | `TypeLayouts.swift` | Generic and resilient types whose metadata code completes with type layouts |
 | `typenames-macos11`, `closures-macos11`, `-macos11-onone`, `-macos11-osize`, `-macos11-executable`, `keypaths-macos11`, `shapes-macos11`, `conformances-macos11`, `-macos11-onone`, `arrays-macos11`, `layouts-macos11` | the same sources, and `ClosuresMain.swift` | Built for macOS 11, for which the linker states pointers as rebase and bind opcodes and not as chained fixups; one is an executable, so that its base address is not 0 |
 | `jumps-onone`, `-o`, `-osize`, `jumps-arm64e`, `jumps-macos11` | `Jumps.swift` | Switches that become tables of jumps, with entries of 1, 2 and 4 bytes: checked, clamped and neither, one behind a check that is wider than the table; and async functions, closures and methods, with coroutine accessors. The image for macOS 11 is built without the async part |
+| `strings-onone`, `-o`, `-osize`, `strings-arm64e`, `strings-macos11` | `Strings.swift` | String literals in code and in constant data: returned, passed, chosen by a condition, interpolated, static, not ASCII, with a zero byte, of equal or tail-sharing text, of more than 4095 bytes; short literals and other strings beside them; and an address of a global, minus 32 with the top bit set, that is no literal |
 | `synthetic-*` | `cases.py`, `pattern_cases.py`, `shape_cases.py`, `object_cases.py`, `pointer_cases.py` (assembled, no compiler) | Base images for the cases of `cases.json` |
 
 `manifest.json` records each compiled image's source, flags, size, SHA-256 and toolchain.
@@ -142,7 +143,18 @@ with their bytes there.
 | `symbols` | Every data symbol of the map: address, name, kind and section |
 | `slots` | What the loader writes at each address that has a fixup: an address or an imported symbol |
 | `gaps` | What the script could not account for. Empty for every image |
-| `covers` | Which of `jumpTable`, `asyncFunctionPointer` and `coroutineFunctionPointer` the file states. Without it, proven records of the first two are not scored |
+| `covers` | Which of `jumpTable`, `asyncFunctionPointer`, `coroutineFunctionPointer` and `stringLiteral` the file states. Without it, proven records of these, except the coroutine pointers, are not scored |
+| `cstrings` | In the truth of the string images: every byte range of `__TEXT,__cstring`, and what it is: a literal, the empty string, another string, zero padding, or a string of a linked library |
+
+A `stringLiteral` is a `.str` constant of the IR of more than 15 bytes, or of 1 to 15 bytes that a
+`string_literal` of the SIL has: the address of its first byte, `size` without the terminating zero, `ascii`
+(only when true), `section`, and `users`, the functions and data of the IR that
+name it. In `__cstring` it is the only string of the linker map whose bytes in the linked twin are all of the
+constant's. A literal that holds a zero byte stands in `__TEXT,__const` under its own name. `inSIL` says that a
+`string_literal` instruction of the SIL has the same text. `notReachedBy` says why no use of the contract's §5.15
+leads to a literal, where the IR says: `inConst`, `cStringOnly`, `staticStringOnly` or `chosen` (the address minus 32
+is only one of several of a select or phi). The scorer counts the literals that are not reached by these, and the
+rest as `other`.
 
 A target is the address of the symbol that the IR names plus the IR's addend, so a flag in the low
 bits of a word stays visible, or the name of an imported symbol.
