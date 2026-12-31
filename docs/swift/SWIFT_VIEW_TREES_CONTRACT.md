@@ -201,8 +201,10 @@ A signed function pointer (`arm64e`) is no address to the flow: the row then has
 
 #### 8.4.1 The run
 
-The call is a `BL` or `BLR` of a function that the literal reader reads (otherwise `noCall`, or that
-reader's reason for the function). Blocks end after every `B`, conditional branch, `RET`, trap and
+The call is a `BL` or `BLR` inside a function, otherwise `noCall`. The literal reader reads no
+function for which it has one of these reasons: following the direct branches from the start,
+`indirectBranch` when a `BR` is reached; then `unreachedCode` when a word that is not reached is neither
+a `NOP`, a trap nor a data word. Blocks end after every `B`, conditional branch, `RET`, trap and
 data word, and begin at every target of a `B` or conditional branch of the function. A conditional
 branch whose target is a trap word does not end a block and is passed over. The run is the words of
 the call's block from its beginning to the call. At the beginning of the function `x0` to `x8` and
@@ -228,7 +230,9 @@ address or box pointer; adding 0 copies any value); `ORR` of an immediate; `ORR`
 copy when one is the zero register, or of two constants); loads and stores of one register with an
 unsigned, unscaled, pre- or post-indexed offset, of 1, 2, 4, 8 or 16 bytes, general or SIMD; pairs
 with an offset, pre- or post-index (not `LDPSW`, not the no-allocate forms); loads and stores at a
-register offset; `FMOV` to a general register; `MOVI` (only zero is followed); add, subtract and
+register offset; `FMOV` to a general register; `MOVI` and `MVNI` (only a zero from `MOVI` of the
+`cmode` 1110 is followed; any other leaves the register not known, and a store of it is a stored value
+that is not known); add, subtract and
 logical operations on registers, `AND` and `EOR` of an immediate, bit fields and selects (the result is
 not known); the `PAC` instructions of one register, which keep an address. A box or frame pointer used
 by arithmetic is `computedWith`. A 32-bit write keeps the low half of a constant or address and no
@@ -278,7 +282,13 @@ Of the stores that overlap a capture's bytes, in the order of their offsets, the
 5. `String`: the stores are two of 8 bytes at 0 and 8, else `valueNotKnown`. Two constants or addresses
    are read as the small or large form of 8.5, and the two halves of one initializer call as its form:
    `string`, or the string reader's reason (`unusedBytesNotZero`, `notAString`, `flags`, `count`,
-   `notInAConstantSection`, `notTerminatedAtCount`, `asciiFlag`, `notUtf8`). Two words that are
+   `notInAConstantSection`, `notTerminatedAtCount`, `asciiFlag`, `notUtf8`). Addresses count as
+   constants. The second word decides: its top four bits `0xE` or `0xA` make a small string, a top
+   byte `0x80` a large one, anything else is `notAString`. Small: `unusedBytesNotZero`. Large: `flags`,
+   then `count` (15 or less), `notInAConstantSection`, `notTerminatedAtCount`. Initializer:
+   `notInAConstantSection` (also for a count of 2^20 or more, or an ASCII flag other than 0 or 1),
+   then `notTerminatedAtCount`; without a flag the bytes decide it. Last in every form: `asciiFlag`,
+   then `notUtf8`. Two words that are
    arguments or loaded through them: `argument`. Otherwise `valueNotKnown`.
 6. All arguments or loaded through arguments: `argument`; `valueNotKnown` when a loaded width is not
    the stored width, or an argument is stored wider than 8.
