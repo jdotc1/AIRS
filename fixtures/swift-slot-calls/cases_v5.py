@@ -211,8 +211,8 @@ def build(G):
     def switch(second, row, words_before):
         """The word, its use and the site, then a switch of two cases; `second` is the last word."""
         words = [*words_before, 0xF100041F, 0x9A800000 | XZR << 16 | 9 << 12, adr(9, "anchor"), adrp(8, "jt"),
-                 lo(8, 8, "jt"), 0xB8A07800 | 8 << 5 | 10, add(10, 9, 10),
-                 site(br(10), "br", {"state": "jumpTable", "jumpTable": "jt", "targets": ["anchor", "c1"]}),
+                 lo(8, 8, "jt"), 0xB8A07800 | 8 << 5 | 10, add(9, 9, 10),
+                 site(br(9), "br", {"state": "jumpTable", "jumpTable": "jt", "targets": ["anchor", "c1"]}),
                  At("anchor", RET), At("c1", second)]
         labels = {item.name: i for i, item in enumerate(words) if isinstance(item, At)}
         table = a.write("jt", b"".join(struct.pack("<i", 4 * (labels[t] - labels["anchor"]))
