@@ -688,7 +688,9 @@
 "v8-fragment-that-leaves-the-frame-alone":"b7a3d6442ebcff507b4e657babfb9af138666ad236694bf7da85fef67d480f04",
 "v8-frame-pointer-given-back":"dc1e4fc74bb005419015b1ecd98abf45a552b17b7e9fbe46086451fbf117624b",
 "v8-kept-table-with-a-constant-added":"ceae794f0de9734ef04ae969492e97e62dcd6b8fbd213b62779509e549cd6c36",
-"v8-kept-table-on-one-of-two-paths":"edaa9ec69e6c3fe4cbed78d457cee2f2db84cb876b5dc942722fa46cdbb5360e"},
+"v8-kept-table-on-one-of-two-paths":"edaa9ec69e6c3fe4cbed78d457cee2f2db84cb876b5dc942722fa46cdbb5360e",
+"v8-probe-reads-a-frame-address-in-x9":"f9a25165005e358eaf56cbe559fddad2bc52615b3e1c4c9554370a839bc302a3",
+"v8-probe-with-its-size-in-x9":"cf7d8b08f005143a80deab0b76d9623a717e1c19e01bda2c0aebb964414c3520"},
 "changed":[
 ["callers-arm64e",25952,"38fcffff","d0dbfbe248e972ee2d4eb2ec487f29d0da0fa40355d08a2e5c0daf2843b8244a"],
 ["callers-arm64e",25900,"46fbffff","948fdd7c06f931d810a574eedef234a2a86f76697ed2b25411195360d596d6e7"],

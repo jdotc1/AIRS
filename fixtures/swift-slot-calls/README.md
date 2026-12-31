@@ -252,7 +252,7 @@ jumps, with `cases_v6.py` also `synthetic-functions` and `synthetic-functions-ar
 values, async returns and direct async calls, the check of the return address, values of an earlier run and
 landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contexts-arm64e`, for closed sets that
 state their context by what their targets read, with `cases_v8.py` also `synthetic-restored` and
-`synthetic-restored-arm64e`, for registers that a walked callee restores or does not, and `cases.json`. Each of the <!--cases-->614<!--/--> cases changes bytes of one of
+`synthetic-restored-arm64e`, for registers that a walked callee restores or does not, and `cases.json`. Each of the <!--cases-->616<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
 for each of the <!--images-->74<!--/--> images and each case, and for <!--copies-->1776<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.
