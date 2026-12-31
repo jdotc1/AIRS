@@ -37,8 +37,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v9'
-FLOW_MODEL = 'swift-address-flow-v7'
+MODEL = 'swift-static-data-v10'
+FLOW_MODEL = 'swift-address-flow-v8'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
 CSTRING_LITERALS, SYMBOL_STUBS = 2, 8
@@ -276,6 +276,66 @@ def computes(word):
     return sources
 
 
+def source_registers(word, effect):
+    """§4.4: the general registers that the architecture gives a word as source operands, 31 for SP and the
+    zero register alike. The registers of a call or a jump are none: such a word does not count as a read."""
+    d, n, a, m = word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31
+    group = word >> 25 & 15
+    if effect.kind == 'trap':  # UDF
+        return ()
+    if group in (8, 9):  # an immediate
+        family = word >> 23 & 7
+        if family in (0, 1):  # ADR, ADRP
+            return ()
+        if family == 5:  # MOVK keeps bits of Rd; MOVN and MOVZ read nothing
+            return (d,) if word >> 29 & 3 == 3 else ()
+        if family == 6:  # BFM keeps bits of Rd
+            return (n, d) if word >> 29 & 3 == 1 else (n,)
+        return (n, m) if family == 7 else (n,)  # EXTR
+    if group in (5, 13):  # registers
+        if word >> 28 & 1 == 0:
+            return (n, m)
+        if word >> 24 & 1:  # Ra of SMULH and UMULH is no operand
+            return (n, m) if word >> 21 & 3 == 2 else (n, m, a)
+        family = word >> 21 & 7
+        if family == 2 and word >> 11 & 1:  # CCMP and CCMN of an immediate
+            return (n,)
+        if family == 6 and word >> 30 & 1:  # one source; the PAC, AUT and XPAC words change Rd
+            return (n, d) if m == 1 else (n,)
+        return (n, m)
+    if group in (7, 15):  # a vector register, or from a general one: SCVTF, UCVTF, FMOV, DUP, INS
+        if word & 0x5F000000 == 0x1E000000:
+            if not word >> 21 & 1:
+                return (n,) if word >> 16 & 31 in (2, 3) else ()
+            return (n,) if word >> 10 & 63 == 0 and word >> 16 & 31 in (2, 3, 7, 15) else ()
+        lane = m & 15
+        if word & 0xBFE0FC00 == 0x0E000C00:
+            return (n,) if lane and (lane != 8 or word >> 30 & 1) else ()
+        return (n,) if word & 0xFFE0FC00 == 0x4E001C00 and lane else ()
+    if group in (10, 11):  # CBZ, CBNZ, TBZ, TBNZ and MSR
+        return (d,) if word & 0x7C000000 == 0x34000000 or word >> 20 == 0xD51 else ()
+    family, vector = word >> 27 & 7, word >> 26 & 1
+    if family == 3 and not word >> 24 & 1:  # a literal
+        return ()
+    given = () if vector or effect.kind != 'store' else effect.registers
+    if family == 7 and word >> 21 & 1 and not word >> 24 & 1:
+        if word >> 10 & 3 == 2:  # a register offset
+            return (n, m, *given)
+        return (n, m) if effect.kind == 'update' else (n,)  # an atomic memory operation
+    if family == 1 and vector:  # a structure, after which the base is changed by a register
+        return (n, m) if word >> 23 & 1 else (n,)
+    if effect.kind == 'update':
+        if word >> 23 & 1:  # CAS
+            return (n, m, d)
+        if word >> 21 & 1 and word >> 31 == 0:  # CASP
+            return (n, m, m + 1, d, d + 1)
+        return (n, d, a) if word >> 21 & 1 else (n, d)  # STXP and STXR; Rs is the status
+    return (n, *given)
+
+
+CHECK_WORD = 0xCA1E07D0  # EOR X16, X30, X30, LSL #1 of a check of the return address
+
+
 BELOW = -(1 << 62)  # §4.2: `low` below every slot
 
 
@@ -382,6 +442,8 @@ class Flow:
         self.memo: dict = {}
         self.shorts: dict = {}
         self.summaries: dict = {}
+        self.givers = None  # §4.4: the functions that hand out their return address
+        self.entries = None  # §4.4: {number of a function: the words that are entered another way}
         self.refused = 0
         for index in range(self.starts[0] if self.starts else len(words), len(words)):
             self.ops[index] = self.decode(index)
@@ -889,11 +951,13 @@ class Flow:
         # §4.4: an address inside the function that a slot holds, or that code forms and does not
         # use up as the anchor of a table that was read, says that a `BR` can go to unknown words.
         # So does a word of the function that gives its own start: a sum can lead on from there.
+        # And so does the return address of one of its calls that becomes a value.
         used_up = {self.base + 4 * word for facts in found for anchor in facts.anchors
                    if (word := self.anchor_word(*anchor)) is not None}
         # A table in the code holds no instruction, so its own address is none to go to.
         tables = {table[0] for facts in found for table in facts.tables}
         if (any(low < address < high for address in self.pointed.values())
+                or self.own_return(number) is not None
                 or any(self.gives(use, low) and use[2] not in used_up for facts in found for use in facts.uses)
                 or any(low < use[0] < high and use[1] in ('formed', 'moved') and use[2] not in used_up
                        and use[0] not in tables
@@ -906,6 +970,185 @@ class Flow:
                 kept.tables.append((*table[:2], None, False, *table[4:]))
             return self.follow(number, alone=True) + [kept]
         return found
+
+    # §4.4 The return address.
+    def link_read(self, index):
+        """How a word reads x30: 0 not, or for a use that hands it to nobody, 1 to store it in the frame, 2 otherwise."""
+        what, effect = self.ops[index][:2]
+        word = self.words[index]
+        if what in (DATA, RET, B, BL, TRAP) or word == CHECK_WORD:
+            return 0
+        if what in (BR, BLR):  # the target, and the modifier of the signed forms
+            return 2 if word >> 5 & 31 == 30 or word >> 24 & 1 and word & 31 == 30 else 0
+        if word >> 16 == 0xDAC1 and word >> 10 & 63 <= 17:  # PAC, AUT and XPAC change Rd
+            return 2 if word >> 5 & 31 == 30 else 0
+        if effect is None:
+            return 2 if 30 in (word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31) else 0
+        if 30 not in source_registers(word, effect):
+            return 0
+        return 1 if (effect.kind == 'store' and not effect.vector and effect.rn in (29, 31)
+                     and effect.offset is not None) else 2
+
+    def link_ways(self, number, calls):
+        """{word: the words of the function that run next}. A `BR` leads to every word that nothing else leads to;
+        with `calls` a `BL` into the function leads there, too."""
+        first, end = self.starts[number], self.ends[number]
+        ways: dict = {i: [] for i in range(first, end)}
+        for i in range(first, end):
+            op = self.ops[i]
+            if i + 1 < end and op[0] not in NO_PASS:
+                ways[i].append(i + 1)
+            if op[0] in (B, COND) or calls and op[0] == BL:
+                target = (op[3] - self.base) // 4
+                if first <= target < end:
+                    ways[i].append(target)
+        led = {j for several in ways.values() for j in several}
+        free = [i for i in range(first + 1, end) if i not in led and self.ops[i][0] != DATA]
+        for i in range(first, end):
+            if self.ops[i][0] == BR:
+                ways[i] = free
+        return ways
+
+    def frame_places(self, number):
+        """{word: (what SP holds before it, what x29 holds)}, each as its distance from SP at the start, None when it
+        is not known, or for x29 'other' when it holds the frame register of a caller."""
+        first = self.starts[number]
+        ways, entered = self.link_ways(number, False), self.entered_words(number)
+        places = {first: (0, 'other'), **{i: (None, None) for i in entered}}
+        pending = [first, *entered]
+        while pending:
+            i = pending.pop()
+            sp, fp = places[i]
+            what, effect, writes, _ = self.ops[i]
+            word = self.words[i]
+            if effect is not None and what not in BRANCHES and what != DATA:
+                formed = None
+                if word & 0xBF800000 == 0x91000000 and word >> 5 & 31 in (29, 31):  # ADD, SUB of an immediate
+                    by = (word >> 10 & 0xFFF) << (12 if word >> 22 & 1 else 0)
+                    from_ = sp if word >> 5 & 31 == 31 else fp
+                    if type(from_) is int:
+                        formed = from_ - by if word >> 30 & 1 else from_ + by
+                moves = effect.kind in ('load', 'store') and effect.step != 0
+                based = {31: sp, 29: fp}.get(effect.rn) if moves else None
+                stepped = based + effect.step if type(based) is int and effect.step is not None else None
+                if effect.writes_sp:
+                    sp = stepped if moves and effect.rn == 31 else formed
+                if effect.kind == 'load' and not effect.vector and 29 in effect.registers:
+                    fp = 'other'
+                elif moves and effect.rn == 29:
+                    fp = stepped
+                elif 29 in writes:
+                    fp = formed
+            for j in ways[i]:
+                before = places.get(j)
+                joined = (sp, fp) if before is None else tuple(a if a == b else None for a, b in zip(before, (sp, fp)))
+                if joined != before:
+                    places[j] = joined
+                    pending.append(j)
+        return places
+
+    def link_given(self, number):
+        """§4.4: whether the words of a function hand out its return address."""
+        words = range(self.starts[number], self.ends[number])
+        reads = {i: self.link_read(i) for i in words}
+        if 2 in reads.values():
+            return True
+        stores = [i for i in words if reads[i]]
+        loads = [i for i in words if self.ops[i][0] == MEMORY and self.ops[i][1].kind in ('load', 'update')
+                 and self.ops[i][1].rn in (29, 31)] if stores else []
+        if not loads:
+            return False
+        places = self.frame_places(number)
+
+        def held(i):
+            return places.get(i, (None, None))[self.ops[i][1].rn == 29]
+
+        kept = set()  # where x30 stands
+        for i in stores:
+            effect, at = self.ops[i][1], held(i)
+            for n, r in enumerate(effect.registers):
+                if r == 30:
+                    kept.add(at + effect.offset + effect.width * n if type(at) is int else None)
+        for i in loads:
+            effect, at = self.ops[i][1], held(i)
+            if at == 'other':
+                continue
+            if effect.vector or effect.kind == 'update':
+                parts = [(0, effect.size)]
+            else:
+                parts = [(effect.width * n, effect.width) for n, r in enumerate(effect.registers) if r not in (30, 31)]
+            if not parts:
+                continue
+            if at is None or effect.offset is None or None in kept:
+                return True
+            for part, size in parts:
+                low = at + effect.offset + part
+                if any(low < place + 8 and place < low + size for place in kept):
+                    return True
+        return False
+
+    def entered_words(self, number):
+        """§4.4: the words behind the start of a function to which a `BL` of any function or a `B` or conditional branch of
+        another leads."""
+        if self.entries is None:
+            self.entries = {}
+            for source, first in enumerate(self.starts):
+                for op in self.ops[first:self.ends[source]]:
+                    if op[0] in (B, BL, COND):
+                        into, target = self.number_of(op[3]), (op[3] - self.base) // 4
+                        if into is not None and (into != source or op[0] == BL) and target != self.starts[into]:
+                            self.entries.setdefault(into, set()).add(target)
+        return self.entries.get(number, frozenset())
+
+    def number_of(self, address):
+        """The number of the function in which an address of code stands, or None."""
+        index = (address - self.base) // 4
+        if not self.starts or not self.starts[0] <= index < len(self.words):
+            return None
+        return bisect_right(self.starts, index) - 1
+
+    def link_givers(self):
+        """§4.4: the functions that hand out their return address, by their words or by a branch to such a one."""
+        if self.givers is None:
+            found = self.givers = {n for n in range(len(self.starts)) if self.link_given(n)}
+            into: dict = {}
+            for number, first in enumerate(self.starts):
+                for op in self.ops[first:self.ends[number]]:
+                    if op[0] in (B, COND):
+                        into.setdefault(self.number_of(op[3]), set()).add(number)
+            pending = list(found)
+            while pending:
+                for number in into.get(pending.pop(), ()):
+                    if number not in found:
+                        found.add(number)
+                        pending.append(number)
+        return self.givers
+
+    def own_return(self, number):
+        """§4.4: the address of a word by which a return address inside the function can become a value in it: a `BL`
+        to a function that hands it out, or a word that reads x30 behind one of the function's own calls. Or None."""
+        for i in range(self.starts[number], self.ends[number]):
+            if self.ops[i][0] == BL and self.number_of(self.ops[i][3]) in self.link_givers():
+                return self.base + 4 * i
+        return next((self.base + 4 * i for i in sorted(self.behind_calls(number)) if self.link_read(i)), None)
+
+    def behind_calls(self, number):
+        """§4.4: the words of a function before which x30 can hold what one of its own calls put there. Where it is
+        entered another way, nothing is known of x30."""
+        calls = [i for i in range(self.starts[number], self.ends[number]) if self.ops[i][0] in (BL, BLR)]
+        entered = self.entered_words(number)
+        ways = self.link_ways(number, True) if calls or entered else {}
+        pending, seen = [*(j for i in calls for j in ways[i]), *entered], set()
+        while pending:
+            i = pending.pop()
+            if i in seen:
+                continue
+            seen.add(i)
+            # PAC, AUT and XPAC leave the address; a hint does one of these or nothing.
+            signs = self.words[i] >> 16 == 0xDAC1 or self.words[i] & 0xFFFFF01F == 0xD503201F
+            if self.ops[i][0] not in (BL, BLR) and (signs or 30 not in self.ops[i][2]):
+                pending.extend(ways[i])
+        return seen
 
     def table_after(self, address):
         """The address of the next table that any function reads, or None."""
@@ -956,7 +1199,8 @@ class Flow:
 
     def follow(self, number: int, edges=None, alone=False, first_look=False, loose=()) -> list[Facts]:
         """The facts from the states that stand at the end. `edges` lead from a `BR` to words,
-        where blocks begin, too; from a `BR` in `loose` they are entries with nothing known; `alone` says that nothing passes from one word to the next.
+        where blocks begin, too; from a `BR` in `loose` they are entries with nothing known, as the words are
+        that a `BL` or another function enters; `alone` says that nothing passes from one word to the next.
         `first_look` keeps what a block that nothing reaches passes on from those reached before."""
         edges = edges or {}
         first, end = self.starts[number], self.ends[number]
@@ -972,6 +1216,9 @@ class Flow:
                 if (what == B or what == COND) and low_address <= ops[index][3] < high_address:
                     leaders.add((ops[index][3] - base) // 4)
                     targets.add((ops[index][3] - base) // 4)
+        entered = self.entered_words(number)
+        leaders |= entered
+        targets |= entered
         leaders.update(range(first, end) if alone else set().union(*edges.values()))
         leaders.discard(end)
         order = sorted(leaders)
@@ -983,8 +1230,9 @@ class Flow:
         # §4.5: for a block with a call, the state that each block before it passes on.
         shared = {block for block in order if self.calls_out(block, limits[block], low_address, high_address)}
         incoming: dict = {}
-        if not first_look and not alone:
-            for entry in sorted(set().union(*(edges.get(branch, ()) for branch in loose))):
+        if not alone:
+            nothing = set().union(*(edges.get(branch, ()) for branch in loose)) if not first_look else set()
+            for entry in sorted(nothing | entered):
                 if entry < end:
                     if entry in states:
                         states[entry].meet(State())
@@ -992,6 +1240,7 @@ class Flow:
                         states[entry] = State()
                         pending.append(entry)
                         queued.add(entry)
+                        fresh.append(entry)
             heapq.heapify(pending)
         while True:
             while pending:

@@ -50,6 +50,9 @@ extension SCBuilding {
             return
         }
 
+        // What a call gave as a witness table is no type metadata.
+        if case .witness = flow.terms[metadata] { call.conventionReason = "typeNotProven"; return }
+
         let own = valueWitnesses[start]
         var values: [SCPlaced: String?] = [:]
         var proofs: [String: Bool] = [:]
@@ -111,6 +114,10 @@ extension SCBuilding {
             case .load(_, let offset, _) where !of.marked && isSelfArgument(of.term, start, flow):
                 result = "g\(offset)"
             case .load(let base, let offset, let at):
+                // A type is one value only when every load below it is once.
+                if flow.terms.contains(of.term, {
+                    if case .word(let word, _) = $0 { !uses.graph.isOnce(word) } else { false }
+                }) { break }
                 let below = SCPlaced(term: base, source: of.source, marked: of.marked)
                 if let inner = try value(below), try holds(below) { result = "\(inner) \(offset)" }
                 else if uses.graph.isOnce(at) { result = "t\(of.term)" }

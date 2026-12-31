@@ -1,4 +1,4 @@
-/// Slot flow `swift-slot-flow-v7` (contract §3): the blocks, order, meet, stack slots and calls of the
+/// Slot flow `swift-slot-flow-v8` (contract §3): the blocks, order, meet, stack slots and calls of the
 /// static data flow with other values.
 
 struct SCFlow {
@@ -151,7 +151,7 @@ struct SCFlow {
         let restores: UInt32
     }
 
-    private let program: SDProgram
+    let program: SDProgram
     /// The metadata accessors of the descriptors, the symbols of the stubs and the metadata addresses.
     private let accessors: [UInt64: SCType?]
     private let stubs: [UInt64: String]
@@ -1068,7 +1068,9 @@ struct SCFlow {
                 if effect.kind == .store, single {
                     for index in 0..<Int(effect.registerCount) {
                         let register = effect.register(index)
+                        // A constant is no term of §3, so the slot holds nothing known and its reload is a word.
                         if register != 31 {
+                            if case .constant = terms[state.registers[register].term] { continue }
                             state.keep(state.registers[register], at: offset &+ Int64(index * 8), store: address)
                         }
                     }
@@ -1133,6 +1135,38 @@ struct SCFlow {
     }
 
     // MARK: Calls
+
+    /// Whether the flow goes through the function at `target` (D §4.3): it is short and the table does not list it.
+    mutating func goesThrough(_ target: UInt64, _ resolver: inout SMResolver) throws -> Bool {
+        guard let other = program.function(at: target), returned(target, 0, 0).listed != true else { return false }
+        return try callee(other, &resolver).short != nil
+    }
+
+    /// The words of the functions that the flow of the function at `index` walks through (D §4.3).
+    mutating func walkedFrom(_ index: Int, _ resolver: inout SMResolver) throws -> [Range<UInt64>] {
+        var found = Set<Int>(), front = [index]
+        for _ in 0..<4 {
+            var next: [Int] = []
+            for number in front {
+                let body = program.body(number)
+                try resolver.work.add(body.instructions.count)
+                for instruction in body.instructions {
+                    guard let effect = instruction.effect, let target = effect.target,
+                          effect.kind == .call || effect.kind == .branch || effect.kind == .branchIf,
+                          let other = program.function(at: target), !found.contains(other),
+                          try goesThrough(target, &resolver)
+                    else { continue }
+                    found.insert(other)
+                    next.append(other)
+                }
+            }
+            front = next
+        }
+        return found.map { other in
+            let body = program.body(other)
+            return body.address(0)..<body.address(body.instructions.count)
+        }
+    }
 
     private mutating func callee(_ index: Int, _ resolver: inout SMResolver) throws -> Callee {
         if let known = callees[index] { return known }

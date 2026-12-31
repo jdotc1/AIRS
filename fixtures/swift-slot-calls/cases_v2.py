@@ -5,6 +5,12 @@ are worked out from the contract."""
 import struct
 
 
+class Full(list):
+    """A function that fills its room."""
+
+    full = True
+
+
 def build(G):
     B, At, site, unknown, proven = G["B"], G["At"], G["site"], G["unknown"], G["proven"]
     imported, constant, other_entry, case = G["imported"], G["constant"], G["other_entry"], G["case"]
@@ -356,6 +362,95 @@ def build(G):
     probe = [adr(3, "probe"), At("l", ldr(16, 1)), site(br(16), "br", unknown("otherEntry")), RET]
     flow("v9-own-start-as-a-value", "3 closed inside", "offsets from the start lead inside", probe,
          {("probe", 2): unknown("otherEntry")})
+    # x3 is the start of `probe`, x2 a number: BR X16 can lead to the BLR, behind the word that forms its x9.
+    push, pop = 0xA9BF7BFD, 0xA8C17BFD  # stp x29, x30, [sp, #-16]!; ldp x29, x30, [sp], #16
+    helper = Full([adr(3, "probe"), *[NOP] * 14, RET])
+    probe = [push, bl("other"), add(4, 3, 2), G["str_"](4, 1), ldr(16, 1), pop, cbz(5, "L"),
+             site(br(16), "br", shut), At("L", adr(9, "other")), site(blr(9), "blr", shut), RET]
+    flow("v12-own-start-from-a-walked-callee", "3 closed inside", "the callee hands the start back", probe,
+         {("probe", 7): shut, ("probe", 9): shut}, helper)
+
+    def from_callee(name, why, given, middle, rule="3 jumps with a whole target", row=shut):
+        """`other` gives x0 for the BR of `probe`; `middle` stands between the prologue and the epilogue."""
+        last = shut if row is shut else G["constant"]("other")
+        words = [push, *middle, pop, cbz(5, "L"), site(br(0), "br", row), At("L", adr(9, "other")),
+                 site(blr(9), "blr", last), RET]
+        at = {("probe", len(middle) + 3): row, ("probe", len(middle) + 5): last}
+        flow(name, rule, why, words, at, Full([*given, *[NOP] * (15 - len(given)), RET]))
+
+    lower, raise_, spilled = 0xD10043FF, 0x910043FF, [add(0, 20, 1), G["str_"](0, SP)]  # sub, add sp, sp, #16
+    from_callee("v12-target-loaded-in-a-walked-callee", "the load is none of the function's own", [ldr(0, 20, 16)],
+                [bl("other")])
+    from_callee("v12-sum-spilled-for-a-walked-callee", "the callee loads the sum from the frame of its caller",
+                [ldr(0, SP)], [lower, *spilled, bl("other"), raise_])
+    from_callee("v12-walked-callee-loads-from-the-frame-of-its-caller", "what stands there is not known",
+                [ldr(0, SP, 8)], [bl("other")])
+    from_callee("v12-walked-callee-loads-through-a-passed-frame-address", "x0 is an address in the frame",
+                [ldr(0, 0)], [G["addi"](0, SP, 8), bl("other")])
+    from_callee("v12-walked-callee-sets-the-target-on-one-of-two-paths", "no call sets it: the callee loads the sum",
+                [ldr(0, SP)], [lower, *spilled, cbz(2, "call"), ldr(0, 20, 16), G["b"]("on"),
+                               At("call", bl("other")), At("on", raise_)])
+    from_callee("v12-sum-of-a-walked-callee", "no call sets it: the callee adds", [add(0, 20, 1)], [bl("other")])
+
+    # The return address of a call of `probe` is an address inside it. A branch in `other` keeps the flow out of it.
+    inner = "3 closed inside"
+    branch = [cbz(1, "other", 4)]
+    kept = unknown("receiverNotProven", [("l", "slot", 16)], tailCall=True)
+    from_callee("v12-return-address-from-a-walked-callee", "the callee stores x30 where a load can find it",
+                [G["str_"](30, 1)], [bl("other"), ldr(0, 20, 16)], inner)
+    from_callee("v12-return-address-through-x20", "the callee copies x30 to a register that a call keeps", [mov(20, 30)],
+                [bl("other"), mov(0, 20)], inner)
+    from_callee("v12-return-address-from-a-callee-not-walked", "the words of every callee count", [mov(0, 30), *branch],
+                [bl("other")], inner)
+    from_callee("v12-return-address-stored-and-loaded-by-a-callee", "the callee loads the frame word that holds x30",
+                [0xF81F0FFE, *branch, 0xF84107E0], [bl("other")], inner)  # str x30, [sp, #-16]!; ldr x0, [sp], #16
+    from_callee("v12-return-address-of-an-own-call", "x30 is read behind a call", [NOP],
+                [bl("other"), G["str_"](30, 1), ldr(0, 20, 16)], inner)
+    from_callee("v12-return-address-kept-by-a-callee", "a prologue and an epilogue hand x30 to nobody", [push, pop],
+                [mov(9, 30), bl("other"), mov(30, 9), At("l", ldr(0, 20, 16))], inner, kept)
+    from_callee("v12-return-address-tested-by-a-callee", "TBZ reads x30", [0x36000020 | 30], [bl("other"), ldr(0, 20, 16)],
+                inner)  # tbz w30, #0 to the next word
+    from_callee("v12-callee-with-a-condition", "B.cond reads no register", [0x54000020],
+                [bl("other"), At("l", ldr(0, 20, 16))], inner, kept)
+    from_callee("v12-return-address-from-behind-a-branch", "the callee leaves to a function that copies x30",
+                [*branch, NOP, G["b"]("probe")], [bl("other"), mov(9, 30), mov(30, 9), ldr(0, 20, 16)], inner)
+
+    # A constant target behind the start of a function, and a constant jump that leaves with x30 pointing behind a call.
+    entry = "3 other entries"
+    other = G["constant"]("other")
+    flow("v12-blr-to-an-address-inside", entry, "the BLR comes back above itself with another state",
+         [push, adr(8, "probe", 8), mov(0, 8), site(blr(8), "blr", shut), pop, RET],
+         {("probe", 3): shut})
+    inner_word = G["constant"](hex(f.at["other"] + 8))
+    flow("v12-blr-to-an-address-inside-another-function", entry, "that function is entered in its middle",
+         [push, adr(8, "other", 8), site(blr(8), "blr", inner_word), pop, RET],
+         {("probe", 2): inner_word, ("other", 3): shut},
+         Full([ldr(8, 0), ldr(8, 8, 8), NOP, site(blr(8), "blr", shut), *[NOP] * 11, RET]))
+    flow("v12-bl-to-an-address-inside", entry, "a BL of the function itself enters it in its middle",
+         [push, bl("probe", 12), ldr(8, 0), NOP, site(blr(8), "blr", shut), pop, RET], {("probe", 4): shut})
+    leaving = {**other, "tailCall": True}
+    for name, why, body, row in (
+            ("behind-a-call", "x30 still points behind the BL", [bl("other"), adr(9, "other")], shut),
+            ("behind-a-call-and-an-autibsp", "AUTIBSP leaves the address in x30",
+             [bl("other"), 0xD50323FF, adr(9, "other")], shut),
+            ("behind-a-call-with-the-frame-loaded", "x30 is the caller's again",
+             [push, bl("other"), pop, adr(9, "other")], leaving),
+            ("with-the-frame-standing", "SP does not hold what it held at the start", [push, adr(9, "other")], shut)):
+        last = shut if row is shut else other
+        flow(f"v12-constant-jump-{name}", "3 tail calls", why,
+             [cbz(5, "L"), *body, site(br(9), "br", row), At("L", adr(9, "other")), site(blr(9), "blr", last), RET],
+             {("probe", len(body) + 1): row, ("probe", len(body) + 3): last})
+
+    # A pointer slot that resolves to the start of `probe`, which the words of `probe` load.
+    own = [f.rebase("spare", "probe")]
+    slot = lambda r: [adrp(r, "spare"), G["ldr_lo"](r, r, "spare")]
+    flow("v12-own-start-from-a-pointer-slot", "3 closed inside", "a use of a slot gives the start",
+         [cbz(5, "L"), *slot(9), site(br(9), "br", shut), At("L", adr(9, "other")), site(blr(9), "blr", shut), RET],
+         {("probe", 3): shut, ("probe", 5): shut}, edits=own)
+    flow("v12-own-start-from-a-pointer-slot-and-a-walked-callee", "3 closed inside", "the callee adds 8 to the start",
+         [push, *slot(0), bl("other"), pop, cbz(5, "L"), site(br(0), "br", shut), At("L", adr(9, "other")),
+          site(blr(9), "blr", shut), RET], {("probe", 6): shut, ("probe", 8): shut},
+         Full([0xD2800101, add(0, 0, 1), *[NOP] * 13, RET]), edits=own)
     between("v9-anchor-register-stored-by-casp", "CASP x4, x5, x8, x9 stores x9, which no field names", 0x48247C08)
 
     # The form of arm64e: the anchor is the ADR itself, and the ADD leaves its register.

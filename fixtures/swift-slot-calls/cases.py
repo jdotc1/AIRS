@@ -724,6 +724,8 @@ def row_of(a, name, index, form, stated, words):
             row[key] = [hex(v) for v in found] + sorted(v for v in value if v not in known)
         elif key in ("base", "target", "jumpTable"):
             row[key] = target(value)
+        elif key == "refusal":
+            row[key] = {k: hex(known[v] if v in known else a.va(v)) if k == "at" else v for k, v in value.items()}
         elif value is not False or key in ("exact", "closed"):
             row[key] = value
     return row
@@ -762,8 +764,8 @@ def document(rows, outside=1):
                 counts["functionComplete"] += 1
         elif "closed" in call and call["state"] == "proven":
             counts["closed" if call["closed"] else "open"] += 1
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v11",
-            "flowModel": "swift-slot-flow-v7", "slotModel": "swift-dispatch-slots-v3",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v12",
+            "flowModel": "swift-slot-flow-v8", "slotModel": "swift-dispatch-slots-v3",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
 
@@ -801,8 +803,20 @@ OWN_METADATA_HELD_BACK = (0x100000808, 0x100000830, 0x100000844, 0x100000858, 0x
 ARGUMENT_SITES = (0x100000960, 0x100000970, 0x10000097c, 0x10000098c, 0x10000099c, 0x1000009ac)
 
 
+# §5.4: `refusal` in the rows of the cases that are older than it: {case: {address: keys}}, and in those of
+# the image before a case changes it: {image: {address: keys}}. The cases of version 12 state it beside the row.
+REFUSALS = load("swift_slot_calls_cases_refusals", HERE / "cases_refusals.py").REFUSALS
+
+
 def said(image, rows):
-    """The rows with what §5.3 says at those sites and at the value witness sites of `synthetic-passed`."""
+    """The rows with what §5.3 says at those sites and at the value witness sites of `synthetic-passed`, and with the
+    `refusal` that a row of the image has."""
+    rows = dict(rows)
+    for address, keys in REFUSALS.get(image, {}).items():
+        row = rows.get(int(address, 16))
+        if row and "refusal" not in row and (row.get("reason") in ("untracked", "noTable")
+                                             or row["state"] == "function" and row.get("closed") is False):
+            rows[int(address, 16)] = {**row, "refusal": dict(keys)}
     if image != "synthetic-values":
         rows = dict(rows)
         for address in (0x100000d84, 0x100000d8c, 0x100000d90, 0x100000eb4, 0x100000ec0):
@@ -872,6 +886,8 @@ def case(name: str, rule: str, why: str, bodies=None, edits=(), rows=None, outsi
         first, second = ({r["address"]: r for r in d["calls"]} for d in (old, new))
         for address, keys in CONVENTIONS.get(name, {}).items():
             second[hex(address)] = {**second[hex(address)], **copy.deepcopy(keys)}  # rows share objects
+        for address, keys in REFUSALS.get(name, {}).items():
+            second[address] = {**second[address], "refusal": dict(keys)}
         changed = {k: second.get(k) for k in sorted(set(first) | set(second)) if first.get(k) != second.get(k)}
         if changed:
             difference["calls"] = changed
@@ -1563,6 +1579,7 @@ load("swift_slot_calls_cases_v8", HERE / "cases_v8.py").build(globals())
 load("swift_slot_calls_cases_v9", HERE / "cases_v9.py").build(globals())
 load("swift_slot_calls_cases_v10", HERE / "cases_v10.py").build(globals())
 load("swift_slot_calls_cases_v11", HERE / "cases_v11.py").build(globals())
+load("swift_slot_calls_cases_v12", HERE / "cases_v12.py").build(globals())
 
 
 def files():

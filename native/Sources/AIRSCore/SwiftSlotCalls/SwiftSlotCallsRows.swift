@@ -214,6 +214,8 @@ extension SCBuilding {
     private func loads(_ v: Int32, _ flow: SCFlow, gave: Int32 = 0, table t: Int32 = 0, kind proven: String? = nil)
         -> [SwiftSlotCalls.Load] {
         var loads: [SwiftSlotCalls.Load] = []
+        // The rounded size of a stack block is no term, and names no load.
+        if case .aligned = flow.terms[v] { return loads }
         var current = v
         while current != 0 {
             let term = flow.terms[current]

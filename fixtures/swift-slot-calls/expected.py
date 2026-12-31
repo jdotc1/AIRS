@@ -153,7 +153,31 @@ def rendered(parts: dict) -> bytes:
     return ("\n".join(text) + "\n").encode()
 
 
-def readme(copies: int) -> bytes:
+def refusals(written: dict) -> str:
+    """The table of the README: the rows of the compiled images by why they have no pair or no closed set."""
+    found: dict = {}
+    for entry in json.loads((HERE / "manifest.json").read_text())["images"]:
+        name = f"expected/{entry['name']}.json"
+        for call in json.loads(written.get(name) or (HERE / name).read_bytes())["calls"]:
+            said = call.get("refusal")
+            if said:
+                column = 2 if call["state"] == "function" else ("untracked", "noTable").index(call["reason"])
+            elif call.get("closed") is False:
+                said, column = {"by": call["openReason"]}, 3
+            else:
+                continue
+            row = found.setdefault((said["by"], said.get("condition", 0)), [0, 0, 0, 0, 0])
+            row[column] += 1
+            row[4] += "at" in said
+    lines = ["| `by` | Condition | `untracked` | `noTable` | Open `function` | Open slot | With `at` |",
+             "| --- | --- | ---: | ---: | ---: | ---: | ---: |"]
+    for (by, condition), row in sorted(found.items()):
+        lines.append(f"| `{by}` | {condition or ''} | " + " | ".join(map(str, row)) + " |")
+    lines.append("| all | | " + " | ".join(str(sum(column)) for column in zip(*found.values())) + " |")
+    return "\n".join(lines)
+
+
+def readme(copies: int, written: dict) -> bytes:
     """The README with its numbers, which stand between marks, counted from the files."""
     counted = {"cases": len(json.loads((HERE / "cases.json").read_text())["cases"]),
                "images": len(list((HERE / "images").glob("*.macho"))), "copies": copies}
@@ -162,6 +186,10 @@ def readme(copies: int) -> bytes:
         text, found = re.subn(rf"(<!--{key}-->)\d*(<!--/-->)", rf"\g<1>{number}\g<2>", text)
         if not found:
             raise SystemExit(f"README.md has no mark for the number of {key}")
+    text, found = re.subn(r"(?s)(<!--refusals-->\n).*?(\n<!--/refusals-->)",
+                          lambda marks: marks[1] + refusals(written) + marks[2], text)
+    if not found:
+        raise SystemExit("README.md has no marks for the refusals")
     return text.encode()
 
 
@@ -169,7 +197,7 @@ def files(only: str | None, processes: int, same: bool) -> dict[str, bytes]:
     written = {}
     pinned = json.loads((HERE / "digests.json").read_text())
     if only == "readme":
-        return {"README.md": readme(len(pinned["changed"]))}
+        return {"README.md": readme(len(pinned["changed"]), {})}
     parts = {part: pinned[part] for part in PARTS}
     wanted, before, progress = (only,) if only else PARTS, reader_files(), Progress()
     names = sorted(path.stem for path in (HERE / "images").glob("*.macho"))
@@ -216,7 +244,7 @@ def files(only: str | None, processes: int, same: bool) -> dict[str, bytes]:
     if reader_files() != before:
         raise SystemExit("the reader changed during the run: nothing is written")
     written["digests.json"] = rendered(parts)
-    written["README.md"] = readme(len(parts["changed"]))
+    written["README.md"] = readme(len(parts["changed"]), written)
     return written
 
 

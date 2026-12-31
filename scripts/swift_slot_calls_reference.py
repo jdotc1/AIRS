@@ -14,6 +14,7 @@ import argparse
 from bisect import bisect_right
 import heapq
 import importlib.util
+import itertools
 from pathlib import Path
 import re
 import struct
@@ -39,8 +40,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v11'
-FLOW_MODEL = 'swift-slot-flow-v7'
+MODEL = 'swift-slot-calls-v12'
+FLOW_MODEL = 'swift-slot-flow-v8'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
@@ -220,63 +221,6 @@ def read_registers(word, effect):
     if word & 0x7F800000 in (0x33000000, 0x72800000) or word >> 16 == 0xDAC1:
         return (n, m, a, d)
     return (n, m, a)
-
-
-def source_registers(word, effect):
-    """§5.4: the general registers that the architecture gives a word as source operands, 31 for SP and the
-    zero register alike. The registers of a call or a jump are none: such a word does not count as a read."""
-    d, n, a, m = word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31
-    group = word >> 25 & 15
-    if effect.kind == 'trap':  # UDF
-        return ()
-    if group in (8, 9):  # an immediate
-        family = word >> 23 & 7
-        if family in (0, 1):  # ADR, ADRP
-            return ()
-        if family == 5:  # MOVK keeps bits of Rd; MOVN and MOVZ read nothing
-            return (d,) if word >> 29 & 3 == 3 else ()
-        if family == 6:  # BFM keeps bits of Rd
-            return (n, d) if word >> 29 & 3 == 1 else (n,)
-        return (n, m) if family == 7 else (n,)  # EXTR
-    if group in (5, 13):  # registers
-        if word >> 28 & 1 == 0:
-            return (n, m)
-        if word >> 24 & 1:  # Ra of SMULH and UMULH is no operand
-            return (n, m) if word >> 21 & 3 == 2 else (n, m, a)
-        family = word >> 21 & 7
-        if family == 2 and word >> 11 & 1:  # CCMP and CCMN of an immediate
-            return (n,)
-        if family == 6 and word >> 30 & 1:  # one source; the PAC, AUT and XPAC words change Rd
-            return (n, d) if m == 1 else (n,)
-        return (n, m)
-    if group in (7, 15):  # a vector register, or from a general one: SCVTF, UCVTF, FMOV, DUP, INS
-        if word & 0x5F000000 == 0x1E000000:
-            if not word >> 21 & 1:
-                return (n,) if word >> 16 & 31 in (2, 3) else ()
-            return (n,) if word >> 10 & 63 == 0 and word >> 16 & 31 in (2, 3, 7, 15) else ()
-        lane = m & 15
-        if word & 0xBFE0FC00 == 0x0E000C00:
-            return (n,) if lane and (lane != 8 or word >> 30 & 1) else ()
-        return (n,) if word & 0xFFE0FC00 == 0x4E001C00 and lane else ()
-    if group in (10, 11):  # CBZ, CBNZ, TBZ, TBNZ and MSR
-        return (d,) if word & 0x7C000000 == 0x34000000 or word >> 20 == 0xD51 else ()
-    family, vector = word >> 27 & 7, word >> 26 & 1
-    if family == 3 and not word >> 24 & 1:  # a literal
-        return ()
-    given = () if vector or effect.kind != 'store' else effect.registers
-    if family == 7 and word >> 21 & 1 and not word >> 24 & 1:
-        if word >> 10 & 3 == 2:  # a register offset
-            return (n, m, *given)
-        return (n, m) if effect.kind == 'update' else (n,)  # an atomic memory operation
-    if family == 1 and vector:  # a structure, after which the base is changed by a register
-        return (n, m) if word >> 23 & 1 else (n,)
-    if effect.kind == 'update':
-        if word >> 23 & 1:  # CAS
-            return (n, m, d)
-        if word >> 21 & 1 and word >> 31 == 0:  # CASP
-            return (n, m, m + 1, d, d + 1)
-        return (n, d, a) if word >> 21 & 1 else (n, d)  # STXP and STXR; Rs is the status
-    return (n, *given)
 
 
 # §3 Terms ---------------------------------------------------------------------
@@ -520,6 +464,8 @@ class Flow(D.Flow):
         tag = term[0]
         if tag == 'block':
             return term
+        if tag == 'amount':
+            return term if not k else None
         if tag in ('p', 'a'):
             value = (term[1] + k) & MASK
             if facts is not None:
@@ -726,7 +672,7 @@ class Flow(D.Flow):
             return None
         arms = [('zero',) if r == 31 else take(r) for r in (n, m)]
         for arm in arms:
-            if arm is None or mark_of(arm) is not None or arm[0] not in ('arg', 'a', 'zero', 'load', 's', 'returned', 'either'):
+            if arm is None or marked_within(arm) or arm[0] not in ('arg', 'a', 'zero', 'load', 's', 'returned', 'either'):
                 return None
             if arm[0] == 'either' and any(inner[0] == 'either' for inner in arm[3:]):
                 return None
@@ -752,7 +698,7 @@ class Flow(D.Flow):
             if found is not None:
                 return bounded(('load', ('a', found), v - found + a, place))
             return None
-        if tag in ('s', 'block'):
+        if tag in ('s', 'block', 'amount'):
             return None
         if base == ('import', ISA_MASK) and a == 0:
             return ('mask',)
@@ -809,7 +755,7 @@ class Flow(D.Flow):
                             results.append((r, state.slots.get(base[1] + offset + 8 * i)))
                         else:
                             results.append((r, self.loaded(base, offset + 8 * i, place)))
-                elif effect.width == 4 and offset == 0 and not unsettled(base):
+                elif effect.width == 4 and offset == 0 and base[0] != 'amount' and not unsettled(base):
                     # LDRSW and LDURSW give offset(t). The other loads that extend a sign
                     # (LDPSW, LDTRSW, LDAPURSW) give nothing.
                     named = (word & 0xFF800000 in (0xB9800000, 0xB8800000)
@@ -850,7 +796,7 @@ class Flow(D.Flow):
             return False
         d, n, m = number
         first, second = state.regs.get(n), state.regs.get(m) if m != 31 else None
-        return ((n == 31 or first is not None and (first[0] == 'block' or first == state.regs.get(31)))
+        return (first is not None and (first[0] == 'block' or first[0] == 's' and first == state.regs.get(31))
                 and m != 31 and not (second is not None and second[0] in ('c', 'zero'))
                 and self.becomes_sp((place - self.base) // 4, d, effect))
 
@@ -1280,7 +1226,7 @@ class Flow(D.Flow):
     @staticmethod
     def reads_frame_register(word, effect):
         """Whether the word reads x29 and is no store of the pair x29, x30 with base SP."""
-        return 29 in source_registers(word, effect) and not (
+        return 29 in D.source_registers(word, effect) and not (
             effect.kind == 'store' and effect.rn == 31 and not effect.vector
             and tuple(effect.registers) == (29, 30))
 
@@ -1524,6 +1470,13 @@ def join(a, b):
     return NOTHING
 
 
+# §5.2: what the witness of a requirement is, by the end of the symbol of the requirement and by its kind.
+# M §3: the lists whose entries lead to records, and what stands there.
+RECORD_LISTS = {'__swift5_types': 'type', '__swift5_types2': 'type', '__swift5_protos': 'protocol',
+                '__swift5_proto': 'conformance'}
+WITNESS_SYMBOLS = {'Tl': 'type', 'Tb': 'conformance', 'Tn': 'conformance'}
+WITNESS_KINDS = {0: 'conformance', **dict.fromkeys(range(1, 5), F.Declaration('open')), 7: 'type', 8: 'conformance'}
+
 # §5.3, imported metadata: the names that state a type, at the symbol or 8 bytes behind it.
 FULL_RECORDS = re.compile(r'\$s(ytN|ypN|yXlN|B[A-Za-z0-9_]+N)')
 ADDRESS_POINTS = re.compile(r'\$s(S[JSWbdfisuvw]N|(?!B)[A-Za-z0-9_]*(VN|ON|CN))')
@@ -1657,6 +1610,9 @@ class Reader:
         self.based: dict = {}
         self.open_functions: dict = {}
         self.words_inside = None
+        self.failing: dict = {}  # f: the place by which it fails condition 3 or 5 of §5.2
+        self.ways = None  # f: the slot or the word that gives its address
+        self.own_read = None  # the words that count from their own address alone
         self.anchors_formed = None
         self.tails: set = set()  # word indices of the tail calls
         self.data = data
@@ -1985,7 +1941,9 @@ class Reader:
                 given.update(leads_to(value))
         # §3: the words that form the anchor of a table jump for that jump state nothing for "closed inside".
         forming = self.anchor_words(flow)
-        own_start: set = set()  # the functions whose own words give their start as a value
+        starts = [flow.base + 4 * start for start in flow.starts]
+        # by the number of a function, the starts of functions that its words give as a value
+        starts_given: list = [set() for _ in starts]
         for number, start in enumerate(flow.starts):
             end = flow.ends[number]
             pages, immediates, counted = set(), set(), set()
@@ -2005,8 +1963,7 @@ class Reader:
                     value = A.decode_effect(word, flow.base + 4 * index).value
                     if index not in forming:
                         stated.add(value)
-                        if value == flow.base + 4 * start:
-                            own_start.add(number)
+                        starts_given[number].add(value)
                     given.update(leads_to(value))
             self.m.work(len(pages) * len(immediates))
             for page in pages:
@@ -2014,12 +1971,10 @@ class Reader:
                     named.add((page + immediate) & MASK)
                     if immediate in counted:
                         stated.add((page + immediate) & MASK)
-                        if (page + immediate) & MASK == flow.base + 4 * start:
-                            own_start.add(number)
+                        starts_given[number].add((page + immediate) & MASK)
                     given.update(leads_to((page + immediate) & MASK))
         uses = DataFlow(flow.base, flow.words, [flow.base + 4 * start for start in flow.starts], flow.data,
                         self.stubs.stub_symbol, self.bound_symbol).facts()[0]
-        starts = [flow.base + 4 * start for start in flow.starts]
         slots_to = {slot: found[1] for slot, found in self.entry_pointers() if found[0] == 'local'}
         named.update(use[0] for use in uses)
         for use in uses:
@@ -2027,8 +1982,8 @@ class Reader:
             if not (index in forming or use[1] == 'table' and index in self.tables_read):
                 stated.add(use[0])
                 number = bisect_right(flow.starts, index) - 1
-                if number >= 0 and starts[number] in (use[0], slots_to.get(use[0])):
-                    own_start.add(number)
+                if number >= 0:
+                    starts_given[number].update((use[0], slots_to.get(use[0])))
         for address in {use[0] for use in uses}:
             given.update(leads_to(address))
         self.declared = declared | set(methods)
@@ -2037,14 +1992,18 @@ class Reader:
         self.pointed, self.given = led_all, given
         ordered = sorted(stated)
         unread = self.unread = self.pointers_unread()
-        self.m.work(len(ordered) + len(flow.starts) + len(self.edges))
+        self.m.work(len(ordered) + len(flow.starts) + len(self.edges) + len(flow.words))
         for number, start in enumerate(starts):
             end = flow.base + 4 * flow.ends[number]
             index = bisect_right(ordered, start)
             if unread or index < len(ordered) and ordered[index] < end:
                 self.open_functions[number] = None if unread else ordered[index]
-            elif number in own_start:
+            elif start in starts_given[number] or any(start in starts_given[n] for n in self.walked_from(flow, number)):
                 self.open_functions[number] = start
+            elif any(flow.ops[i][0] == D.BR for i in range(flow.starts[number], flow.ends[number])):
+                back = flow.own_return(number)  # only a BR asks whether the function is closed inside
+                if back is not None:
+                    self.open_functions[number] = back
 
         def conditions(function):
             """§5: conditions 3 and 4 of a receiver."""
@@ -2119,7 +2078,7 @@ class Reader:
                     if f in records and slot not in naming[f]:
                         others.add(f)
         if records:
-            others |= self.word_led(records, slots)  # and those that a relative word leads to
+            others.update(self.word_led(records, slots))  # and those that a relative word leads to
         entries, thread = self.entry_points()
         found = {}
         for f, named in records.items():
@@ -2154,7 +2113,11 @@ class Reader:
         None, or None when the reference is null or the string cannot be read to its end."""
         if not self.image.mapped(at, 4) or not self.image.i32(at):
             return None
-        position, found = at + self.image.i32(at), []
+        return self.reference_text_at(at + self.image.i32(at))
+
+    def reference_text_at(self, position):
+        """The mangled string at an address, as `reference_text` gives it."""
+        found = []
         while len(found) <= 4096:
             if position < 0 or not self.image.mapped(position, 1):
                 return None
@@ -2365,7 +2328,8 @@ class Reader:
                 self.tails.add(index)
                 self.direct[index] = found_record
                 continue
-            leaves = v is not None and (v[0] == 'import' or v[0] == 'a' and not low <= v[1] < high)
+            leaves = (v is not None and (v[0] == 'import' or v[0] == 'a' and not low <= v[1] < high)
+                      and regs.get(31) == ('s', 0) and index not in flow.behind_calls(number))
             loaded = v is not None and (v[0] == 'load' or v[0] == 'code' and v[1][0] == 'load')
             if leaves or number not in self.open_functions and self.loaded_jump(flow, index, number, v, loaded):
                 self.tails.add(index)
@@ -2377,16 +2341,21 @@ class Reader:
                 self.tails.add(index)
             else:
                 found.setdefault(number, []).append(('br', index, None if v is None else v[0]))
+        for index, _ in sites:  # a constant target behind the start of a function
+            register = branch_form(flow.words[index])[1]
+            v = None if register == 31 else flow.sites.get(flow.base + 4 * index, {}).get(register)
+            v = v[1] if v is not None and v[0] == 'code' else v
+            into = flow.number_of(v[1]) if v is not None and v[0] == 'a' else None
+            if into is not None and v[1] != flow.base + 4 * flow.starts[into]:
+                found.setdefault(into, []).append(('middle', index, None))
         for number, start in enumerate(flow.starts):
             for index in range(start, flow.ends[number]):
                 op = flow.ops[index]
                 if op[0] not in (D.B, D.BL, D.COND):
                     continue
                 target = (op[3] - flow.base) // 4
-                if not flow.starts[0] <= target < len(flow.words):
-                    continue
-                into = bisect_right(flow.starts, target) - 1
-                if into != number and target != flow.starts[into]:
+                into = flow.number_of(op[3])
+                if into is not None and (into != number or op[0] == D.BL) and target != flow.starts[into]:
                     found.setdefault(into, []).append(('middle', index, None))
         for number in self.handler_functions(flow):
             found.setdefault(number, []).append(('handler', None, None))
@@ -2402,8 +2371,15 @@ class Reader:
             return False
         if loaded:
             taken = v[1] if v[0] == 'code' else v
-            return (taken[3] - flow.base) // 4 not in self.frame_based(flow, number)
+            return self.unframed(flow, number, taken[3])
         return True
+
+    def unframed(self, flow, number, address):
+        """§3: whether the load at an address is one of the function's own whose base holds no frame address.
+        A load that the flow takes from a callee is none: nothing is said of its base."""
+        index = (address - flow.base) // 4
+        return (flow.starts[number] <= index < flow.ends[number]
+                and index not in self.frame_based(flow, number))
 
     def frame_based(self, flow, number):
         """§3: the loads of the function whose base can hold a frame address. A register can when a
@@ -2476,13 +2452,29 @@ class Reader:
             taken = v[1] if v[0] == 'code' else v
             if taken[0] == 'word':
                 # A word of the frame can be a sum that was spilled.
-                if (taken[1] - flow.base) // 4 in self.frame_based(flow, number):
+                if not self.unframed(flow, number, taken[1]):
                     return False
             elif taken[0] not in ('arg', 'stackArg', 'returned', 'load'):
                 return False
-            elif taken[0] == 'load' and (taken[3] - flow.base) // 4 in self.frame_based(flow, number):
+            elif taken[0] == 'load' and not self.unframed(flow, number, taken[3]):
                 return False
         return self.restored(flow, index, number, preds)
+
+    @staticmethod
+    def goes_through(flow, target):
+        """Whether the flow goes through the function at an address (D §4.3)."""
+        return (target in flow.function and flow.short(target) is not None
+                and not flow.result(target, None)[0])
+
+    def walked_from(self, flow, number):
+        """The numbers of the functions that the flow of a function walks through (D §4.3)."""
+        found, front = set(), {number}
+        for _ in range(D.SHORT_DEPTH):
+            called = {op[3] for n in front for op in flow.ops[flow.starts[n]:flow.ends[n]]
+                      if op[0] in (D.BL, D.B, D.COND)}
+            front = {flow.function[target] for target in called if self.goes_through(flow, target)} - found
+            found |= front
+        return found
 
     def led_inside(self, flow):
         """§3: the functions that a signed 32-bit word outside the code leads into behind their start."""
@@ -2538,11 +2530,12 @@ class Reader:
                     continue
                 seen.add((i, register))
                 self.m.work(1)
-                what, effect, written, writeback = flow.ops[i]
+                op = what, effect, written, writeback = flow.ops[i]
                 word = flow.words[i]
                 if what in (D.BL, D.BLR):
                     if register <= 17 or register == 30:
-                        if register > 1:
+                        # What a callee that the flow goes through does to the register is known: no call sets it.
+                        if register > 1 or what == D.BL and self.goes_through(flow, op[3]):
                             return False
                     else:
                         stack.append((i, register))
@@ -2865,10 +2858,10 @@ class Reader:
 
     def word_led(self, candidates, slots=(), passed=(), named=()):
         """§5.2 condition 3: the candidates that a signed 32-bit word outside the code leads to.
-        A word that stands in one of `slots` is part of a pointer and is passed over, as is one at a `passed` address."""
-        found: set = set()
+        A word that stands in one of `slots` is part of a pointer and is passed over, as is one at a `passed` address. {candidate: the lowest such word}."""
+        found: dict = {}
         image = self.image
-        raw = self.s.f.targets.sections.raw
+        raw, own = self.s.f.targets.sections.raw, self.own_words()
         for segment in image.segments:
             for (name, _, _), (address, size, flags) in zip(segment.sections, raw[id(segment)]):
                 typeref = name == b'__swift5_typeref'
@@ -2888,14 +2881,244 @@ class Reader:
                     if (start + at) & ~7 in slots or start + at in passed:
                         continue
                     value = int.from_bytes(blob[at:at + 4], 'little', signed=True)
-                    targets = [(start + at + value) & MASK, (image.base + value) & MASK]
-                    before = bisect_right(named, start + at) - 1
-                    if before >= 0 and named[before] >= address:  # relative to a table that starts there
-                        targets.append((named[before] + value) & MASK)
+                    targets = [(start + at + value) & MASK]
+                    if start + at not in own:
+                        targets.append((image.base + value) & MASK)
+                        before = bisect_right(named, start + at) - 1
+                        if before >= 0 and named[before] >= address:  # relative to a table that starts there
+                            targets.append((named[before] + value) & MASK)
                     for target in targets:
                         if target in candidates:
-                            found.add(target)
+                            found[target] = min(start + at, found.get(target, start + at))
         return found
+
+    # §5.2 condition 3: the words that count from their own address alone -------
+
+    def own_words(self):
+        """§5.2: the addresses of the words of proven records, which count from their own address alone."""
+        if self.own_read is None:
+            self.own_read = self.words_of_records()
+        return self.own_read
+
+    def words_of_records(self):
+        document, image = self.s.metadata, self.image
+        slots = dict(self.entry_pointers())
+        proven, extents = [], []
+        for known in document['types']:
+            at = int(known['address'], 16)
+            size = 44 if known['kind'] == 'class' else 28
+            extents.append((at, at + size, ('type', at)))
+            fields = image.direct(at + 16)
+            if fields is not None and image.mapped(fields, 16):
+                extents.append((fields, fields + 16 + image.u16(fields + 10) * image.u32(fields + 12),
+                                ('fields', fields)))
+            size = self.type_header(known, at, size)
+            if size:
+                proven.append((at, at + size, ('type', at)))
+        for known in document['protocols']:
+            at = int(known['address'], 16)
+            extents.append((at, at + 24 + 12 * image.u32(at + 12) + 8 * image.u32(at + 16),
+                            ('protocol', at)))
+        for known in document['conformances']:
+            at = int(known['address'], 16)
+            extents.append((at, at + 16, ('conformance', at)))
+            size = self.conformance_size(known, at, slots)
+            if size:
+                proven.append((at, at + size, ('conformance', at)))
+        for name, (address, size) in image.record_sections.items():
+            extents.append((address, address + size, None))
+            # What an entry of a list leads to counts as a record of the list, also when M declines it.
+            if name in RECORD_LISTS:
+                self.m.work(size // 4)
+                for entry in range(address, address + size - size % 4, 4):
+                    if not image.mapped(entry, 4):
+                        break
+                    value = image.i32(entry)
+                    target = entry + (value & ~3)
+                    if value & 3:
+                        found = slots.get(target)
+                        target = found[1] if found and found[0] == 'local' else None
+                    if value and target is not None:
+                        extents.append((target, target + 1, (RECORD_LISTS[name], target)))
+        for slot in slots:
+            extents.append((slot, slot + 8, None))
+        # An address that M states behind the start of a record is another thing in it.
+        starts, pending = {start for start, _, _ in proven}, [document]
+        while pending:
+            item = pending.pop()
+            self.m.work(1)
+            if isinstance(item, dict):
+                if isinstance(item.get('address'), str):
+                    at = int(item['address'], 16)
+                    if at not in starts:
+                        extents.append((at, at + 1, None))
+                pending.extend(item.values())
+            elif isinstance(item, list):
+                pending.extend(item)
+        extents += proven
+        extents.sort(key=lambda extent: extent[:2])
+        found: set = set()
+        refused, reach, before = set(), -1, None
+        # Two extents that share a byte refuse both, unless they are of one record.
+        for start, end, record in extents:
+            if start < reach and record != before:
+                refused.update((record, before))
+            if end > reach or start >= reach:
+                reach, before = max(end, reach), record
+        for start, end, record in proven:
+            if record not in refused:
+                self.m.work((end - start) // 4)
+                found.update(range(start, end, 4))
+        return found
+
+    def in_data(self, address, writable=False):
+        """Whether 4 aligned bytes stand in a section without code, or in a data segment behind its bytes in the file;
+        with `writable` in a data segment."""
+        if address is None or address % 4:
+            return False
+        for segment in self.image.segments:
+            if segment.address <= address and address + 4 <= segment.address + segment.size:
+                data = segment.name.startswith(b'__DATA')
+                if not self.image.mapped(address, 4):
+                    return data
+                flags = self.s.f.targets.sections.flags(address)
+                return flags is not None and not flags & F.INSTRUCTIONS and (data or not writable)
+        return False
+
+    def leads_to_code(self, at, null=True):
+        """Whether the direct word at `at` is null or leads to a function or an async record."""
+        if self.image.direct(at) is None:
+            return null
+        return 'function' in self.s.f.targets.word(at)
+
+    @staticmethod
+    def without_refusal(item):
+        pending = [item]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, dict):
+                if 'declined' in item:
+                    return False
+                pending.extend(item.values())
+            elif isinstance(item, list):
+                pending.extend(item)
+        return True
+
+    def type_header(self, known, at, size):
+        """§5.2: the length of the fixed part of a type descriptor and the two pointers behind it, or 0."""
+        image, traits = self.image, known.get('traits', ())
+        if (known.get('declined') or known.get('unrecognizedFlags') or not known.get('module')
+                or not image.i32(at + 4) or not image.i32(at + 8) or not self.leads_to_code(at + 12)):
+            return 0
+        if image.i32(at + 16) and known['fieldMetadata'] != 'read':
+            return 0
+        if known['kind'] == 'class':
+            if image.i32(at + 20) and not self.without_refusal(known.get('superclass', {'declined': ''})):
+                return 0
+            if 'resilientSuperclass' in traits and (
+                    not self.in_data(image.direct(at + 24)) or image.u32(at + 28) > 1):
+                return 0
+        if 'generic' in traits:
+            pattern = image.direct(at + size + 4)
+            if (not self.in_data(image.direct(at + size), True) or not self.in_data(pattern)
+                    or not image.mapped(pattern, 8) or not self.leads_to_code(pattern, False)
+                    or not self.leads_to_code(pattern + 4)):
+                return 0
+            size += 8
+            return size
+        if 'resilientSuperclass' in traits:  # one word more, the superclass
+            if not image.mapped(at + size, 4) or not self.superclass_word(at + size, known['flags'] >> 25 & 7):
+                return 0
+            size += 4
+        if 'singletonInitialization' in traits:
+            # A cache, the incomplete metadata or its pattern, and the function that completes it.
+            if (not image.mapped(at + size, 12) or not self.in_data(image.direct(at + size), True)
+                    or not self.in_data(image.direct(at + size + 4)) or not self.leads_to_code(at + size + 8, False)):
+                return 0
+            size += 12
+        return size
+
+    def superclass_word(self, at, kind):
+        """Whether the word at `at` leads to a class descriptor, `kind` 0, or to a slot that holds one, 1."""
+        target = self.image.direct(at)
+        if target is None or kind > 1:
+            return False
+        if kind:
+            try:
+                form, target = self.fixups.resolve(target)
+            except D.M.Declined:
+                return False
+            if form == 'import':
+                return target.startswith('$s') and target.endswith('Mn')
+        return self.s.types.get(target, {}).get('kind') == 'class'
+
+    def conformance_size(self, known, at, slots):
+        """§5.2: the length of a conformance descriptor whose every word is proven, or 0."""
+        image, flags = self.image, known['flags']
+        if not self.without_refusal(known) or known.get('unrecognizedFlags') or flags >> 24 or flags & 0x80000:
+            return 0
+        table = image.direct(at + 8)
+        if table is not None and slots.get(table) != ('local', at):
+            return 0
+        position = at + 16 + (4 if flags & 0x40 else 0) + 12 * (flags >> 8 & 0xFF)
+        if flags & 0x10000:
+            if not image.mapped(position, 4):
+                return 0
+            count = image.u32(position)
+            position += 4
+            if not image.mapped(position, 8 * count):
+                return 0
+            self.m.work(count)
+            for pair in range(position, position + 8 * count, 8):
+                if not self.witness_word(self.requirement_kind(known, pair), pair + 4):
+                    return 0
+            position += 8 * count
+        if flags & 0x20000:
+            if not image.mapped(position, 12) or not self.leads_to_code(position + 4):
+                return 0
+            private = image.direct(position + 8)
+            if private is not None and not self.in_data(private, True):
+                return 0
+            position += 12
+        return position - at
+
+    def requirement_kind(self, known, at):
+        """What the requirement asks for that the word at `at` leads to, by the symbol that its slot binds or by its
+        place in the protocol of the image: F's declaration of a method, `type`, `conformance` or None."""
+        value, image = self.image.i32(at), self.image
+        if value & 1:
+            try:
+                found = self.fixups.resolve(at + (value & ~1))
+            except D.M.Declined:
+                return None
+            if found[0] != 'import' or not found[1].startswith('$s'):
+                return None
+            return WITNESS_SYMBOLS.get(found[1][-2:]) or (
+                F.imported_declaration(found[1]) if found[1].endswith('Tq') else None)
+        protocol = known['protocol']
+        if not value or protocol.get('form') != 'direct' or 'address' not in protocol:
+            return None
+        start = int(protocol['address'], 16)
+        if not image.mapped(start, 24):
+            return None
+        first = start + 24 + 12 * image.u32(start + 12)
+        if not first <= at + value < first + 8 * image.u32(start + 16) or (at + value - first) % 8:
+            return None
+        return WITNESS_KINDS.get(image.u32(at + value) & 15) if image.mapped(at + value, 4) else None
+
+    def witness_word(self, kind, at):
+        """Whether the word at `at` is a witness of this kind."""
+        if isinstance(kind, F.Declaration):  # a method: null, a function or an async record
+            found = self.s.f.targets.word(at, kind)
+            return not found or 'function' in found
+        target, image = self.image.direct(at), self.image
+        if kind is None or target is None or not target & 1:
+            return False
+        target -= 1  # the low bit marks a name
+        if kind == 'type':
+            return bool(self.reference_text_at(target))
+        return (image.mapped(target, 6) and image.read(target, 2) == b'\xff\x07'
+                and self.leads_to_code(target + 2, False))
 
     def passes(self, flow, sites):
         """§5.2 and §5.4: {(start of an internal function, register): what is passed}, solved together
@@ -2913,27 +3136,30 @@ class Reader:
             else:
                 candidates[f] = number
         led = self.word_led(candidates, named=sorted(self.named_addresses))
+        self.failing = {}  # f: the word outside the code, or the branch, by which it fails
         for f in candidates:
             if f in led:
-                failed[f] = 3
+                failed[f], self.failing[f] = 3, led[f]
                 continue
             if self.unread:
                 failed[f] = 4
                 continue
-            calls = []
+            calls, wrong = [], []
             for source in self.branches_to.get(f, ()):
                 self.m.work(1)
                 index = (source - flow.base) // 4
                 caller = bisect_right(flow.starts, index) - 1
                 if (caller < 0 or not 0 <= index < len(flow.words) or caller in self.other
                         or source not in flow.calls):
-                    calls = []
-                    break
-                calls.append((source, caller))
-            if calls:
+                    wrong.append(source)
+                else:
+                    calls.append((source, caller))
+            if calls and not wrong:
                 internal[f] = calls
             else:
                 failed[f] = 5
+                if wrong:
+                    self.failing[f] = min(wrong)
         self.internal, self.not_internal = internal, failed
 
         # A node is ('p', f, register) or ('r', number of a function, i). Its inputs are values,
@@ -3562,7 +3788,20 @@ class Reader:
         # arm64e: the table in front of `m` is authenticated, or the call would not be looked at.
         return 'signedTable' if signed and once else None, sized
 
-    def convention(self, v, regs, came, form, target_register, k, function, place):
+    @staticmethod
+    def signs_slot(v, form, modifier):
+        """§5.3 (a): whether the pointer `v` is authenticated with the key IA and, as the modifier, the address
+        of its slot with the discriminator of the witness, by the branch or by an AUTIA before it."""
+        t, offset = tuple(v[1]), v[2]
+        if form in ('blr', 'br'):
+            key, modifier = mark_of(v) or (None, None)
+            if key != 'IA':
+                return False
+        elif form not in ('blraa', 'braa'):
+            return False
+        return modifier == ('blend', ('plus', t, offset) if offset else t, ROLE_DISCRIMINATORS.get(offset))
+
+    def convention(self, v, regs, came, form, target_register, modifier, function, place):
         """(convention or None, conventionReason or None) of a call of `v`; None when `v` is no
         value witness call."""
         if v is None or v[0] != 'load' or v[1][0] != 'load':
@@ -3580,7 +3819,7 @@ class Reader:
         signed = struct.unpack_from('<I', self.image.data, 8)[0] & 0xFFFFFF == 2
         mark = mark_of(t)
         expected = ('DA', ('blend', ('plus', m, -8), VALUE_DIVERSITY)) if signed else None
-        if signed and (not form.startswith(('blraa', 'braa')) or k != ROLE_DISCRIMINATORS.get(offset)):
+        if signed and not self.signs_slot(v, form, modifier):
             return None, 'slotNotAFunction'
         if signed and m[0] == 'plus' and t[1][0] == 'import':  # the address of the slot is that of the symbol
             expected = ('DA', ('blend', t[1], VALUE_DIVERSITY))
@@ -3984,10 +4223,9 @@ class Reader:
             pair = pair or line
         return True, pair
 
-    def x20_set(self, flow, index, number, v, x):
-        """§5.4: whether x20 is set for this call."""
+    def before(self, number):
+        """The words of a function that lead to each of its words."""
         after, _ = self.graph(number)
-        first, end = flow.starts[number], flow.ends[number]
         before = self.predecessors.get(number)
         if before is None:
             before = self.predecessors[number] = {}
@@ -3995,13 +4233,23 @@ class Reader:
                 for j in following:
                     if j is not None:
                         before.setdefault(j, []).append(i)
+        return before
 
-        def writes(i):
-            what, effect, written, _ = flow.ops[i]
-            return effect is not None and 20 in written and not (effect.vector and effect.rn != 20)
+    @staticmethod
+    def writes(flow, i, register):
+        _, effect, written, _ = flow.ops[i]
+        return effect is not None and register in written and not (effect.vector and effect.rn != register)
 
+    def x20_set(self, flow, index, number, v, x):
+        """§5.4: whether x20 is set for this call."""
+        return self.x20_unset(flow, index, number, v, x) is None
+
+    def x20_unset(self, flow, index, number, v, x):
+        """§5.4: None when x20 is set for this call. Else (the lowest write of x20 with a user that is neither
+        a pair call nor transparent,), or () when a way from the start of the function has no write."""
+        first, before = flow.starts[number], self.before(number)
         if index == first or index not in before:
-            return False
+            return ()
         sources, seen, pending = [], set(), list(before[index])
         while pending:
             i = pending.pop()
@@ -4009,23 +4257,18 @@ class Reader:
                 continue
             seen.add(i)
             self.m.work(1)
-            if writes(i):
+            if self.writes(flow, i, 20):
                 sources.append(i)
             elif i == first or i not in before:
-                return False
+                return ()
             else:
                 pending += before[i]
-        if not sources:
-            return False
-
-        for source in sources:
+        for source in sorted(sources):
             found = self.users(flow, number, source)
-            if found is None:
-                return False
-            for key, users in found.items():
-                if key != (v, x) and not all(self.transparent(flow, i) for i in users):
-                    return False
-        return True
+            if found is None or any(key != (v, x) and not all(self.transparent(flow, i) for i in users)
+                                    for key, users in found.items()):
+                return (source,)
+        return None if sources else ()
 
     def users(self, flow, number, source):
         """§5.4: the users of the write of x20 at `source`, found once per write: by the target and the context of
@@ -4049,7 +4292,7 @@ class Reader:
 
         def user(i):
             what, effect, _, _ = flow.ops[i]
-            if effect is None or what == D.REFUSED or 20 in source_registers(flow.words[i], effect):
+            if effect is None or what == D.REFUSED or 20 in D.source_registers(flow.words[i], effect):
                 return True
             if what in (D.BL, D.BLR, D.RET):
                 return True
@@ -4165,11 +4408,11 @@ class Reader:
                     return None
             elif what in (D.B, D.COND):
                 target = flow.ops[i][3]
-                if what == D.COND and 20 in source_registers(flow.words[i], effect):
+                if what == D.COND and 20 in D.source_registers(flow.words[i], effect):
                     return None  # CBZ, CBNZ, TBZ and TBNZ of x20 read it
                 if not first <= (target - flow.base) // 4 < end and not self.takes_nothing(flow, target, needed):
                     return None
-            elif 20 in source_registers(flow.words[i], effect):
+            elif 20 in D.source_registers(flow.words[i], effect):
                 return None
             elif effect.kind in ('load', 'update') and not effect.vector and 20 in written \
                     and flow.words[i] >> 5 & 31 in (29, 31):
@@ -4202,7 +4445,7 @@ class Reader:
             word = flow.words[i]
             # In a store to the frame the stored registers do not count: read as a load, it has none.
             framed = effect.kind == 'store' and word >> 5 & 31 in (29, 31)
-            if 20 in source_registers(word, effect._replace(kind='load') if framed else effect):
+            if 20 in D.source_registers(word, effect._replace(kind='load') if framed else effect):
                 return True
             if 20 in written:
                 continue
@@ -4359,6 +4602,51 @@ class Reader:
                         found['contextFrom'] = source
         return found
 
+    def refusal(self, flow, index, number, regs, v):
+        """§5.4: the first condition that leaves this call without a pair or a closed set, and where it fails."""
+        function = flow.base + 4 * flow.starts[number]
+        if v is None:
+            return {'by': 'targetUnknown'}
+        x, mark = regs.get(20), mark_of(v)
+        siblings = self.siblings(flow, v, x)
+        if siblings and not witness_form(v):
+            unset = self.x20_unset(flow, index, number, v, x)
+            if unset is not None:
+                return compact({'by': 'contextNotSet',
+                                'at': hexadecimal(flow.base + 4 * unset[0]) if unset else None}, ('by',))
+        if v[0] in ('arg', 'returned', 'either') and (mark is None or mark[0] == 'IA'):
+            held = self.closed_set(flow, v, function)
+            found = {'by': held['openReason']}
+            if found['by'] == 'notInternal':
+                found['condition'] = held['openDetail']
+                at = self.way_in(flow, function) if held['openDetail'] == 1 else self.failing.get(function)
+                found['at'] = None if at is None else hexadecimal(at)
+            else:
+                found['at'] = held.get('openDetail')
+            return compact(found, ('by',))
+        if v[0] in ('load', 'word', 'stackArg') and not siblings:
+            at = {'load': 3, 'word': 1}.get(v[0])  # a stack argument does not say which word loaded it
+            return compact({'by': 'noSibling', 'at': at and hexadecimal(v[at])}, ('by',))
+        return {'by': 'noRule'}
+
+    def way_in(self, flow, function):
+        """§5.2 condition 1: the lowest pointer slot that leads to the function or to a record of it; else the
+        lowest `ADR` that does; else None."""
+        if self.ways is None:
+            slots, words = {}, {}
+            for place, value, found in itertools.chain(
+                    ((slot, found[1], slots) for slot, found in self.entry_pointers() if found[0] == 'local'),
+                    ((address, A.decode_effect(word, address).value, words) for address, word in self.code_words()
+                     if word & 0x9F000000 == 0x10000000)):
+                self.m.work(1)
+                led = [value]
+                if self.image.mapped(value, 4):
+                    led.append(value + self.image.i32(value))
+                for target in led:
+                    found[target] = min(place, found.get(target, place))
+            self.ways = {**words, **slots}
+        return self.ways.get(function)
+
     def loads(self, term):
         """The loads of a term, the innermost first, as (address, offset)."""
         if term is None:
@@ -4390,6 +4678,8 @@ class Reader:
             row['tailCall'] = True
         regs = flow.sites.get(place, {})
         v = None if target_register == 31 else regs.get(target_register)
+        if v is not None and v[0] == 'amount':  # §3: the rounded size is no term, and names no load
+            v = None
         raw = v
         if v is not None:  # §3: a `word`, or a table that is one, is nothing known to a call
             given = v[1] if v[0] == 'code' else v
@@ -4468,7 +4758,7 @@ class Reader:
             refused = row['state'] == 'unknown' and row.get('reason') in (
                 'otherEntry', 'tableExtent', 'noTable', 'noSlot', 'recordDisagrees', 'discriminatorDisagrees')
             found = None if refused else self.convention(
-                None if unsettled(v) else v, regs, flow.reached.get(place, {}), form, target_register, k, function, place)
+                None if unsettled(v) else v, regs, flow.reached.get(place, {}), form, target_register, held, function, place)
             if found:
                 convention, why = found
                 if convention is None:
@@ -4479,6 +4769,9 @@ class Reader:
                         for key in ('reason', 'basis'):
                             row.pop(key, None)
                         row.update(state='convention', table='valueWitness', offset=v[2])
+
+        if row.get('reason') in ('untracked', 'noTable') or row['state'] == 'function' and row.get('closed') is False:
+            row['refusal'] = self.refusal(flow, index, number, regs, raw)
 
         if row['state'] == 'function' and v is None and raw[0] == 'load' and raw[1][0] == 'returned':
             v = given = raw  # §3: the rule of §5.4 explains it, so its load is listed
