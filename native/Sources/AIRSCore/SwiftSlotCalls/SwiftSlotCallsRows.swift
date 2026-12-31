@@ -209,6 +209,29 @@ extension SCBuilding {
         return site.last.count == 3 && site.last[register - 1].term == metadata
     }
 
+    /// The loads of the term `v`, the innermost first. `gave` is the load that gave the target or its record,
+    /// and `table` the term of the table, of a `proven` row of the kind `kind`.
+    private func loads(_ v: Int32, _ flow: SCFlow, gave: Int32 = 0, table t: Int32 = 0, kind proven: String? = nil)
+        -> [SwiftSlotCalls.Load] {
+        var loads: [SwiftSlotCalls.Load] = []
+        var current = v
+        while current != 0 {
+            let term = flow.terms[current]
+            var at: UInt64?, o: Int64 = 0
+            if case .load(_, let displacement, let address) = term { at = address; o = displacement }
+            if case .isa(_, let address) = term { at = address }
+            if let at {
+                var kind = "load"
+                if current == gave || (current == v && gave == 0) { kind = "slot" }
+                else if current == t, proven == "class" { kind = "isa" }
+                else if current == t, proven == "valueWitness" { kind = "valueWitnessTable" }
+                loads.append(.init(address: at, kind: kind, offset: o))
+            }
+            current = term.child ?? 0
+        }
+        return loads.reversed()
+    }
+
     mutating func row(_ site: SCSite, _ start: UInt64, open: Bool, _ uses: SCUses, jump: Bool = false,
                       _ flow: inout SCFlow) throws -> SwiftSlotCalls.Call {
         var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
@@ -218,6 +241,18 @@ extension SCBuilding {
         if let modifier = site.modifier, case .blend(_, let k) = flow.terms[modifier] {
             discriminator = k
             call.discriminator = Int(k)
+        }
+
+        // §3: an async return and a direct async call come before the rows of §4.
+        if !open && (site.asyncReturn || site.direct != nil) {
+            call.state = "notSlot"
+            if let target = site.direct {
+                call.reason = "constantTarget"; call.target = target; call.record = "async"
+            } else {
+                call.reason = "asyncReturn"
+            }
+            call.loads = loads(site.target.term, flow)
+            return call
         }
 
         // §4: the table of the target.
@@ -235,7 +270,7 @@ extension SCBuilding {
         case .code(let term):
             isCode = true
             if case .load = flow.terms[term] { gave = term; steps = 2 } else { call.reason = "noTable" }
-        case .unknown, .constant, .aligned, .word: call.reason = "untracked"
+        case .unknown, .constant, .aligned, .word, .returned, .either: call.reason = "untracked"
         case .isa: call.reason = "noTable"
         default: call.reason = "noTable"
         }
@@ -252,12 +287,18 @@ extension SCBuilding {
         var offset: Int64 = 0
         var proven: Proof?
         var formOnly = false
-        // A table of which only the load is known says nothing: as when nothing is known.
-        if gave != 0, case .load(let base, _, _) = flow.terms[gave], case .word = flow.terms[base] {
-            call.reason = "untracked"
-            return call
+        // A table of which only the load, the call or the select is known says nothing: as when nothing is
+        // known.
+        var opaque = false
+        if gave != 0, case .load(let base, _, _) = flow.terms[gave] {
+            switch flow.terms[base] {
+            case .word, .returned, .either:
+                call.reason = "untracked"
+                opaque = true
+            default: break
+            }
         }
-        if gave != 0, case .load(let base, let o, _) = flow.terms[gave] {
+        if !opaque, gave != 0, case .load(let base, let o, _) = flow.terms[gave] {
             t = base
             offset = o
             let mark = site.target.marks[steps]
@@ -298,23 +339,7 @@ extension SCBuilding {
         }
 
         // §8: the loads of the term of the target, the innermost first.
-        var loads: [SwiftSlotCalls.Load] = []
-        var current = v
-        while current != 0 {
-            let term = flow.terms[current]
-            var at: UInt64?, o: Int64 = 0
-            if case .load(_, let displacement, let address) = term { at = address; o = displacement }
-            if case .isa(_, let address) = term { at = address }
-            if let at {
-                var kind = "load"
-                if current == gave || (current == v && gave == 0) { kind = "slot" }
-                else if current == t, proven?.table == "class" { kind = "isa" }
-                else if current == t, proven?.table == "valueWitness" { kind = "valueWitnessTable" }
-                loads.append(.init(address: at, kind: kind, offset: o))
-            }
-            current = term.child ?? 0
-        }
-        call.loads = loads.reversed()
+        call.loads = loads(v, flow, gave: gave, table: t, kind: proven?.table)
 
         // §5.3, whatever proves the row; none for one that a check turned unknown.
         if !failed, gave == v, gave != 0 { try convention(&call, site, start, uses, jump: jump, &flow) }
@@ -325,6 +350,11 @@ extension SCBuilding {
             call.offset = offset
             return call
         }
+
+        // §5.4, after the lines that prove a table kind.
+        if proven == nil && !failed && !open && functionRow(&call, site, start, flow) { return call }
+        // Such a site with nothing else to say is one with nothing known.
+        if opaque { call.loads = [] }
 
         if formOnly {
             call.state = "indicated"

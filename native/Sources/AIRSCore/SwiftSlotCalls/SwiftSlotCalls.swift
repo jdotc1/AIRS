@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v5"
-    public static let flowModel = "swift-slot-flow-v5"
+    public static let model = "swift-slot-calls-v6"
+    public static let flowModel = "swift-slot-flow-v6"
 
     public struct Load: Equatable, Sendable {
         public var address: UInt64
@@ -83,6 +83,10 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var state = "unknown"
         public var tailCall = false
         public var reason: String?
+        /// Of a `function` row (§5.4).
+        public var pair: String?
+        public var call: String?
+        public var context: String?
         public var table: String?
         public var basis: String?
         public var offset: Int64?
@@ -97,6 +101,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var targets: [String] = []
         public var closed: Bool?
         public var openReason: String?
+        /// An address for every reason but `notInternal`, which has the number of a condition.
+        public var openDetail: UInt64?
         public var convention: Convention?
         public var conventionReason: String?
         public var record: String?
@@ -110,7 +116,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         var json: SMJSON {
             var b = SMBuilder()
             b.address("address", address); b.address("function", function); b.put("form", .string(form))
-            b.put("state", .string(state)); b.flag("tailCall", tailCall); b.text("reason", reason); b.text("table", table); b.text("basis", basis)
+            b.put("state", .string(state)); b.flag("tailCall", tailCall); b.text("reason", reason)
+            b.text("pair", pair); b.text("call", call); b.text("context", context); b.text("table", table); b.text("basis", basis)
             if let offset { b.put("offset", SwiftSlotCalls.signed(offset)) }
             b.address("base", base)
             b.list("bases", bases) { .string("0x" + String($0, radix: 16)) }
@@ -118,9 +125,13 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             if let exact { b.put("exact", .bool(exact)) }
             b.list("loads", loads) { $0.json }
             b.address("jumpTable", jumpTable)
-            if state == "proven" || state == "jumpTable" { b.put("targets", .list(targets) { .string($0) }) }
+            if state == "proven" || state == "jumpTable" || closed != nil { b.put("targets", .list(targets) { .string($0) }) }
             if let closed { b.put("closed", .bool(closed)) }
             b.text("openReason", openReason)
+            if let openDetail {
+                if openReason == "notInternal" { b.put("openDetail", .integer(openDetail)) }
+                else { b.address("openDetail", openDetail) }
+            }
             if let convention { b.put("convention", convention.json) }
             b.text("conventionReason", conventionReason); b.text("record", record); b.flag("self", isSelf)
             b.flag("errorCleared", errorCleared); b.flag("errorTested", errorTested)
@@ -137,12 +148,17 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var table: [String: Int] = [:]
         public var closed = 0
         public var open = 0
+        public var function: [String: Int] = [:]
+        public var functionClosed = 0
+        public var functionOpen = 0
 
         var json: SMJSON {
             func map(_ values: [String: Int]) -> SMJSON { .object(values.mapValues { .integer(UInt64($0)) }) }
             return .object(["sites": .integer(UInt64(sites)), "outsideFunctions": .integer(UInt64(outsideFunctions)),
                             "state": map(state), "reason": map(reason), "table": map(table),
-                            "closed": .integer(UInt64(closed)), "open": .integer(UInt64(open))])
+                            "closed": .integer(UInt64(closed)), "open": .integer(UInt64(open)),
+                            "function": map(function), "functionClosed": .integer(UInt64(functionClosed)),
+                            "functionOpen": .integer(UInt64(functionOpen))])
         }
     }
 

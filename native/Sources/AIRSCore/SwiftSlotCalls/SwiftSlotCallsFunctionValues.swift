@@ -1,0 +1,343 @@
+/// §5.4: calls through function values. Which two words are one value, whether x20 is set for the call, and
+/// which functions a value can be.
+
+/// Where a function returns or leaves (the exits of §5.4).
+enum SCExit {
+    /// A `RET` form, with the terms of x0 and x1; 0 is nothing known, and so is a term with a mark.
+    case returns(Int32, Int32)
+    /// A branch to the start of another function.
+    case goes(UInt64)
+    /// A branch that leaves for a stub or for an address that is no function start.
+    case unknown
+}
+
+/// What a function gives back in x0 or x1.
+struct SCResult: Hashable {
+    let function: UInt64
+    let index: Int
+}
+
+/// One unknown of the least solution of `passed` and `results`.
+enum SCNode: Hashable {
+    case argument(SCArgument)
+    case result(SCResult)
+}
+
+/// What a term stands for: values, and unknowns that it takes its values from. With `functionsOnly` an unknown
+/// that turns out to be of another kind gives nothing known.
+struct SCFed {
+    var values: [SCPassed] = []
+    var nodes: [(node: SCNode, functionsOnly: Bool)] = []
+}
+
+/// What the pair search asks about one function.
+struct SCPairs {
+    let body: SDBody
+    let graph: SCGraph
+    let before: [[Int]]
+}
+
+extension SCBuilding {
+    /// `Set(t)` in the flow of the function at `start`.
+    func functionSet(_ term: Int32, _ start: UInt64, _ flow: SCFlow, _ fed: inout SCFed) {
+        switch flow.terms[term] {
+        case .address(let address) where functionAddresses.contains(address):
+            fed.values.append(.functions([address]))
+        case .either(_, _, let first, let second):
+            functionSet(first, start, flow, &fed)
+            functionSet(second, start, flow, &fed)
+        case .arg(let register) where internalStarts.contains(start) && SCCall.registers.contains(register):
+            fed.nodes.append((.argument(SCArgument(function: start, register: register)), true))
+        case .returned(let place, let index):
+            if let target = flow.returnedTargets[place] {
+                fed.nodes.append((.result(SCResult(function: target, index: index)), true))
+            } else {
+                fed.values.append(.nothing)
+            }
+        default:
+            fed.values.append(.nothing)
+        }
+    }
+
+    /// The functions that a term can be at the end of the solution; nil for nothing known.
+    func solved(_ term: Int32, _ start: UInt64, _ flow: SCFlow) -> Set<UInt64>? {
+        var fed = SCFed()
+        functionSet(term, start, flow, &fed)
+        var all = Set<UInt64>()
+        for value in fed.values {
+            guard case .functions(let found) = value else { return nil }
+            all.formUnion(found)
+        }
+        for item in fed.nodes {
+            let value: SCPassed? = switch item.node {
+            case .argument(let argument): passed[argument]
+            case .result(let result): returnedValues[result]
+            }
+            guard case .functions(let found)? = value else { return nil }
+            all.formUnion(found)
+        }
+        return all
+    }
+
+    // MARK: Siblings
+
+    /// The name of the line of the table by which `v` and `x` are two words of one value, no name for two arms
+    /// none of which is one by a line of its own, and nil when they are none.
+    private func siblings(_ v: Int32, _ x: Int32, _ flow: SCFlow) -> String?? {
+        func line(_ v: Int32, _ x: Int32) -> String? {
+            switch (flow.terms[v], flow.terms[x]) {
+            case (.arg(let i), .arg(let j)) where i <= 6 && j == i + 1: return "arguments"
+            case (.stackArg(let d), .stackArg(let e)) where e == d + 8: return "stackArguments"
+            case (.load(let t, let o, let p), .load(let u, let q, let r)) where t == u && q == o &+ 8 && p == r:
+                return "loaded"
+            case (.word(let p, 0), .word(let r, 1)) where p == r && !flow.framedPairs.contains(p): return "loaded"
+            case (.returned(let p, 0), .returned(let r, 1)) where p == r: return "returned"
+            default: return nil
+            }
+        }
+        if let found = line(v, x) { return .some(found) }
+        guard case .either(let f, let n, let a, let b) = flow.terms[v],
+              case .either(let g, let m, let c, let d) = flow.terms[x], f == g, n == m else { return nil }
+        var name: String?
+        for (one, other) in [(a, c), (b, d)] {
+            if let found = line(one, other) {
+                name = name ?? found
+                continue
+            }
+            guard case .address = flow.terms[one] else { return nil }
+            switch flow.terms[other] {
+            case .zero, .stack, .returned: break
+            default: return nil
+            }
+        }
+        return .some(name)
+    }
+
+    /// Whether `term` is `load(load(m, -8), o)` with the `o` of a function witness: §5.3 (a) and (b).
+    func isWitnessForm(_ term: Int32, _ flow: SCFlow) -> Bool {
+        guard case .load(let table, let offset, _) = flow.terms[term], SCTerms.witnesses.contains(offset),
+              case .load(_, -8, _) = flow.terms[table] else { return false }
+        return true
+    }
+
+    /// Whether the term has no mark but, on itself, one of the key IA.
+    func plainButIA(_ value: SCValue, _ flow: SCFlow) -> Bool {
+        var marks = value.marks
+        if marks[0] != 0 && flow.marks[Int(marks[0])].key == 0 { marks[0] = 0 }
+        return marks == SIMD8<Int32>()
+    }
+
+    // MARK: x20 is set for this call
+
+    /// Notes the sites whose two words are siblings and for which x20 is set.
+    mutating func findPairs(_ sites: inout [SCSite], _ tails: Set<UInt64>, _ body: SDBody, _ graph: SCGraph,
+                            _ flow: SCFlow, program: SDProgram, stubs: [UInt64: String]) throws {
+        var calls: [UInt64: SCSite] = [:]
+        for site in sites where !site.isJump || tails.contains(site.address) { calls[site.address] = site }
+        var context: SCPairs?
+        for position in sites.indices {
+            let site = sites[position]
+            guard calls[site.address] != nil, !site.x20Marked, plainButIA(site.target, flow),
+                  let name = siblings(site.target.term, site.x20, flow),
+                  let at = graph.position(of: site.address) else { continue }
+            if context == nil {
+                var before = [[Int]](repeating: [], count: graph.starts.count)
+                for block in graph.starts.indices {
+                    for to in graph.successors[block] { before[to].append(block) }
+                }
+                context = SCPairs(body: body, graph: graph, before: before)
+            }
+            guard try isSet(at, site, calls, context!, flow, program: program, stubs: stubs) else { continue }
+            sites[position].pair = true
+            sites[position].pairName = name
+        }
+    }
+
+    /// Whether the word reads x20 by its operands. A call or a jump does not count.
+    private func readsContext(_ instruction: SDBody.Instruction) -> Bool {
+        guard let effect = instruction.effect else { return true }
+        switch effect.kind {
+        case .call, .callRegister, .branch, .branchRegister: return false
+        case .return: return instruction.word >> 5 & 31 == 20
+        default: return SCStack.reads(instruction, 20)
+        }
+    }
+
+    private func writesContext(_ effect: ARM64Effect) -> Bool {
+        effect.kind != .call && effect.kind != .callRegister && effect.writes & (1 << 20) != 0
+    }
+
+    /// Whether there is a write of x20 on every way to the site, and every user of each of those writes is a
+    /// call of the same pair or a call that takes nothing in x20.
+    private mutating func isSet(_ at: Int, _ site: SCSite, _ calls: [UInt64: SCSite], _ context: SCPairs,
+                                _ flow: SCFlow, program: SDProgram, stubs: [UInt64: String]) throws -> Bool {
+        let body = context.body, graph = context.graph
+        var writes: [Int] = []
+        var seen = [Bool](repeating: false, count: graph.starts.count)
+        var waiting = [(block: graph.block(at: at), end: at)]
+        while let (block, end) = waiting.popLast() {
+            var found = false
+            var position = end - 1
+            while position >= graph.starts[block] {
+                try resolver.work.add(1)
+                let instruction = body.instructions[position]
+                guard !instruction.isData, let effect = instruction.effect else { return false }
+                if writesContext(effect) {
+                    writes.append(position)
+                    found = true
+                    break
+                }
+                position -= 1
+            }
+            if found { continue }
+            // The start of the function, or a block that nothing leads to, comes first.
+            if block == 0 || context.before[block].isEmpty { return false }
+            for from in context.before[block] where !seen[from] {
+                seen[from] = true
+                waiting.append((from, graph.end(of: from)))
+            }
+        }
+        if writes.isEmpty { return false }
+        for write in Set(writes) {
+            var entered = [Bool](repeating: false, count: graph.starts.count)
+            var paths = [(block: graph.block(at: write), from: write + 1)]
+            while let (block, from) = paths.popLast() {
+                var ended = false
+                var position = from
+                while position < graph.end(of: block) {
+                    try resolver.work.add(1)
+                    let instruction = body.instructions[position]
+                    guard !instruction.isData, let effect = instruction.effect else { return false }
+                    let address = body.address(position)
+                    let outside = effect.target.map { $0 == body.address(0) || body.index(of: $0) == nil } ?? true
+                    let user = switch effect.kind {
+                    case .call, .callRegister, .return: true
+                    case .branchRegister: tableJumps[address] == nil && !flow.openSwitches.contains(address)
+                    case .branch, .branchIf: outside || readsContext(instruction)
+                    default: readsContext(instruction)
+                    }
+                    if user {
+                        var allowed = false
+                        if let call = calls[address] {
+                            allowed = instruction.word >> 5 & 31 != 20 && call.target.term == site.target.term
+                                && call.x20 == site.x20
+                        } else if effect.kind == .call, let target = effect.target {
+                            allowed = try takesNothing(target, program, stubs)
+                        }
+                        if !allowed { return false }
+                    }
+                    if writesContext(effect) { ended = true; break }
+                    position += 1
+                }
+                if ended { continue }
+                for to in graph.successors[block] where !entered[to] {
+                    entered[to] = true
+                    paths.append((to, graph.starts[to]))
+                }
+            }
+        }
+        return true
+    }
+
+    private static let takingNothing: Set<String> = [
+        "swift_retain", "swift_release", "swift_retain_n", "swift_release_n", "swift_bridgeObjectRetain",
+        "swift_bridgeObjectRelease", "swift_unknownObjectRetain", "swift_unknownObjectRelease",
+        "swift_errorRetain", "swift_errorRelease", "swift_allocObject", "swift_beginAccess", "swift_endAccess",
+        "__chkstk_darwin", "__stack_chk_fail"
+    ]
+
+    /// A transparent call: a listed runtime function, or a leaf of the image that does not name x20.
+    private mutating func takesNothing(_ target: UInt64, _ program: SDProgram, _ stubs: [UInt64: String]) throws
+        -> Bool {
+        if let symbol = stubs[target] { return Self.takingNothing.contains(symbol) }
+        if let known = leaves[target] { return known }
+        var result = false
+        if let index = program.function(at: target), program.starts[index] == target {
+            let body = program.body(index)
+            try resolver.work.add(body.instructions.count)
+            result = body.instructions.last?.effect?.kind == .return && body.instructions.allSatisfy { instruction in
+                guard !instruction.isData, let effect = instruction.effect else { return false }
+                switch effect.kind {
+                case .call, .callRegister, .branchRegister: return false
+                case .branch, .branchIf:
+                    if effect.target.flatMap({ body.index(of: $0) }) == nil { return false }
+                default: break
+                }
+                return !writesContext(effect) && !readsContext(instruction)
+            }
+        }
+        leaves[target] = result
+        return result
+    }
+
+    // MARK: The row
+
+    /// Gives the row the state `function` when §5.4 says so. `v` is the term of the target.
+    func functionRow(_ call: inout SwiftSlotCalls.Call, _ site: SCSite, _ start: UInt64, _ flow: SCFlow) -> Bool {
+        let v = site.target.term
+        var block = false
+        if case .load(let base, 16, _) = flow.terms[v], case .returned(let place, 0) = flow.terms[base],
+           flow.blockCopies.contains(place), site.x0 == base {
+            block = true
+        }
+        let pair = !block && site.pair && !isWitnessForm(v, flow)
+        var held = false
+        switch flow.terms[v] {
+        case .arg, .returned, .either: held = plainButIA(site.target, flow)
+        default: break
+        }
+        let found = held ? solved(v, start, flow) : nil
+        let closed = found.map { !$0.isEmpty && $0.count <= 64 } ?? false
+        guard block || pair || closed else { return false }
+        call.state = "function"
+        call.reason = nil
+        if block {
+            call.call = "block"; call.context = "x0"
+        } else if pair {
+            call.call = "swift"; call.context = "x20"; call.pair = site.pairName
+        } else {
+            call.call = "unstated"
+        }
+        guard held else { return true }
+        call.closed = closed
+        /// `v`, or the arms of its selects.
+        func arms(_ term: Int32) -> [Int32] {
+            if case .either(_, _, let first, let second) = flow.terms[term] { return arms(first) + arms(second) }
+            return [term]
+        }
+        let ends = arms(v)
+        if closed, let found {
+            call.targets = found.sorted().map { "0x" + String($0, radix: 16) }
+            call.basis = ends.contains { if case .arg = flow.terms[$0] { true } else { false } }
+                ? "arguments" : "returned"
+            return true
+        }
+        call.openReason = "candidateUnknown"
+        guard let leaf = ends.first(where: { solved($0, start, flow) == nil }) else { return true }
+        switch flow.terms[leaf] {
+        case .arg(let register):
+            if internalStarts.contains(start) {
+                call.openReason = "callerUnknown"
+                call.openDetail = (passingCalls[start] ?? []).filter { item in
+                    guard let position = SCCall.registers.firstIndex(of: register) else { return false }
+                    let fed = given(item.call.terms[position], item.caller, flow)
+                    let values = fed.values.map(Optional.some) + fed.nodes.map { node -> SCPassed? in
+                        switch node.node {
+                        case .argument(let argument): passed[argument]
+                        case .result(let result): returnedValues[result]
+                        }
+                    }
+                    return values.contains { if case .functions? = $0 { false } else { true } }
+                }.map(\.call.at).min()
+            } else {
+                call.openReason = "notInternal"
+                call.openDetail = UInt64(notInternal[start] ?? 5)
+            }
+        case .returned(let place, _):
+            call.openReason = "resultUnknown"
+            call.openDetail = place
+        default: break
+        }
+        return true
+    }
+}
