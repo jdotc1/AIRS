@@ -894,9 +894,10 @@ struct SCFlow {
         var stack: Int64?
         if case .stack(let value) = terms[base.term] { stack = value }
 
-        if stack != nil, writes && effect.offset == nil || effect.step == nil && Self.writesBase(word) {
-            state.low = State.below
+        let moved = SDAddressFlow.movedByRegister(effect, word) {
+            if case .stack = terms[state.registers[$0].term] { true } else { false }
         }
+        if moved { state.low = State.below }
 
         if case .block = terms[base.term] {
             // A block lies below every slot: a store at it changes none, and a load from it is unknown.

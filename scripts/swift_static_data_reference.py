@@ -232,6 +232,8 @@ def computes(word):
         return ()
     if word >> 26 & 7 == 4:  # with an immediate
         form, flags = word >> 23 & 7, word >> 29 & 3
+        if form == 5 and flags == 3 and word >> 21 & 3 != 3 and word & 31 != 31:
+            return [word & 31]  # MOVK keeps a part of Xd, unless it writes the high 16 bits
         if form in (0, 1, 5) or form == 2 and not flags & 1:  # ADR, MOVZ and their like, ADD, SUB
             return ()
         zero = form in (6, 7) or form == 2 or form == 4 and flags == 3  # 31 is not SP as the result
@@ -240,6 +242,8 @@ def computes(word):
         sources = [word >> 5 & 31] if form in (2, 3) or word >> 5 & 31 != 31 else []
         if form == 7 and word >> 16 & 31 != 31:  # EXTR
             sources.append(word >> 16 & 31)
+        if form == 6 and flags == 1:  # BFM and its aliases keep a part of Xd
+            sources.append(word & 31)
         return sources
     if word & 31 == 31 and word >> 21 & 0xFF != 0x59:
         return ()
@@ -260,6 +264,21 @@ def computes(word):
 
 
 BELOW = -(1 << 62)  # §4.2: `low` below every slot
+
+
+def moved_by_register(word, effect, number, regs):
+    """§4.2, addresses that move: a store whose offset is a register, or a load or store that changes its
+    base by a register, when the base or that register holds a `stack(d)`."""
+    changed = bool(number) and effect.step is None
+    offset = effect.kind != 'load' and effect.offset is None
+    if not (changed or offset):
+        return False
+    base, index = regs.get(effect.rn), word >> 16 & 31
+    if base is not None and base[0] == 's':
+        return True
+    # A register offset, or the post-index register of a structure; 31 is no register there.
+    indexed = changed or word & 0x3B200C00 == 0x38200800
+    return indexed and index != 31 and index in regs and regs[index][0] == 's'
 
 
 class State:
@@ -471,8 +490,7 @@ class Flow:
             return
         base = regs.get(rn)
         tag = base[0] if base else ''
-        # §4.2, addresses that move: a register offset of a store, or a base changed by a register.
-        if tag == 's' and (offset is None and kind != 'load' or number and effect.step is None):
+        if moved_by_register(self.words[(place - self.base) // 4], effect, number, regs):
             state.low = BELOW
         if offset is not None and (tag == 'p' or tag == 'a'):
             facts.uses.append(((base[1] + offset) & MASK, 'accessed', place, rn))

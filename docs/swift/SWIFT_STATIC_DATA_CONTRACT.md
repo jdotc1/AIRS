@@ -186,9 +186,9 @@ base register that the same instruction loads and changes.
 **Addresses that move.** Code can go back in an array from an address that it made in the middle or at the end, so an address in the frame says nothing about the slots below it once it moves by an amount that the flow does not know. `low` is then *below every slot*,
 so that a call, and a store that cannot be placed, forget all of them. This happens at each of these:
 
-- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit word that computes with an immediate (bits 26 to 28 are 4), writes a general register or `SP` and has a source that holds a `stack(d)`. `MOV` of a register, `ADR`, `ADRP` and the moves of an immediate are none, nor is `ADD` or `SUB` of an immediate that sets no flags, nor a word that the table refuses; `ADDS` and `SUBS` are;
-- a store whose offset is a register and whose base holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
-- a load or store changes a base that holds a `stack(d)` by a register;
+- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit word that computes with an immediate (bits 26 to 28 are 4), writes a general register or `SP` and has a source that holds a `stack(d)`. The register that it writes is a source, too, when the word keeps a part of it: `BFM` with its aliases, and `MOVK` unless it writes the high 16 bits. `MOV` of a register, `ADR`, `ADRP` and the other moves of an immediate are none, nor is `ADD` or `SUB` of an immediate that sets no flags, nor a word that the table refuses; `ADDS` and `SUBS` are;
+- a store whose offset is a register, when its base or that register holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
+- a load or store changes a base by a register, when either holds a `stack(d)`;
 - where paths meet, a register other than `x29` and `SP`, or a slot, holds a `stack(d)` on one and not the same on the other.
 
 ### 4.3 Calls

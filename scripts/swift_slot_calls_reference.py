@@ -450,8 +450,7 @@ class Flow(D.Flow):
 
         if what == D.MEMORY:
             base = regs.get(effect.rn) if effect.rn is not None else None
-            if base is not None and base[0] == 's' and (
-                    effect.offset is None and effect.kind != 'load' or number and effect.step is None):
+            if effect.rn is not None and D.moved_by_register(self.words[(place - self.base) // 4], effect, number, regs):
                 state.low = BELOW
             self.memory(state, effect, writes, number, place, facts)
         elif what == BLOCK:

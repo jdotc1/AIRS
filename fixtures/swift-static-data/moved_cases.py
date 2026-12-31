@@ -75,6 +75,14 @@ def case(name, why, *words, change=forgotten):
 case("by-sub-of-a-register", "it can go back", ("p1", 0xCB010129))  # sub x9, x9, x1
 case("by-a-mask", "AND of an immediate goes down", ("p1", 0x927CED29))  # and x9, x9, #~15
 case("store-with-a-register-offset", "the store itself can go back", ("p2", 0xF8216922))  # str x2, [x9, x1]
+case("by-a-bfc", "BFM keeps the other bits of x9, also with XZR as its source", ("p1", 0xB37C0FE9))  # bfc x9, #4, #4
+case("by-a-bfxil", "BFM keeps the upper bits of x9", ("p1", 0xB3401C29))  # bfxil x9, x1, #0, #8
+case("by-a-movk", "MOVK keeps the other bits of x9", ("p1", 0xF2800029))  # movk x9, #1
+# movk x9, #1, lsl #48: the high 16 bits that it replaces say nothing of where x9 points.
+case("by-a-movk-of-the-high-bits", "MOVK of the high 16 bits moves nothing", ("p1", 0xF2E00029), ("p3", H.bl("far")),
+     change=None)
+# str x2, [x1, x9]
+case("store-with-the-address-as-the-index", "the address is the register offset of the store", ("p2", 0xF8296822))
 case("by-a-post-index-register", "a load moves its base by a register", ("p1", 0x4CC17D20))  # ld1, [x9], x1
 case("in-a-loop-that-goes-down", "x9 holds two addresses where the paths meet",
      ("p1", THROUGH), ("p2", 0xD1002129), ("p3", H.cbnz(1, "p1")))  # sub x9, x9, #8

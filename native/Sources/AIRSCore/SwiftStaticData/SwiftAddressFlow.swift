@@ -740,8 +740,7 @@ struct SDAddressFlow {
         let at = effect.offset.map { base.bits &+ UInt64(bitPattern: Int64($0)) }
         if base.tag == .page || base.tag == .address, let at { use(at, .accessed, address, rn) }
 
-        // A register offset of a store, or a base changed by a register (§4.2, addresses that move).
-        if base.tag == .stack, writes && effect.offset == nil || effect.step == nil && Self.writesBase(word) {
+        if Self.movedByRegister(effect, word, inFrame: { state.registers[$0].tag == .stack }) {
             state.low = State.below
         }
 
@@ -821,11 +820,14 @@ struct SDAddressFlow {
             return register != 31 || counts31 ? 1 << register : 0
         }
         if word >> 26 & 7 == 4 {  // with an immediate
+            // A word that keeps a part of Xd has it as a source: BFM with its aliases, and MOVK below LSL #48.
+            let kept = noResult ? 0 : UInt32(1) << (word & 31)
             switch word >> 23 & 7 {
+            case 5: return word >> 29 & 3 == 3 && word >> 21 & 3 != 3 ? kept : 0
             case 2: return word >> 29 & 1 != 0 && !noResult ? bit(5, true) : 0  // ADDS, SUBS
             case 3: return bit(5, true)  // ADDG, SUBG: a result of 31 is SP
             case 4: return noResult && word >> 29 & 3 == 3 ? 0 : bit(5)  // logical, 31 is SP but for ANDS
-            case 6: return noResult ? 0 : bit(5)
+            case 6: return noResult ? 0 : bit(5) | (word >> 29 & 3 == 1 ? kept : 0)
             case 7: return noResult ? 0 : bit(5) | bit(16)
             default: return 0
             }
@@ -838,6 +840,18 @@ struct SDAddressFlow {
         if form != 0xd6 || word >> 30 & 1 == 0 { sources |= bit(16) }
         if word >> 24 & 31 == 0x1b { sources |= bit(10) }  // MADD, MSUB and their like
         return sources
+    }
+
+    /// A store whose offset is a register, or a load or store that changes its base by a register, when the base
+    /// or that register holds an address in the frame (§4.2, addresses that move).
+    static func movedByRegister(_ effect: ARM64Effect, _ word: UInt32, inFrame: (Int) -> Bool) -> Bool {
+        let changed = effect.step == nil && writesBase(word)
+        let offset = effect.kind != .load && effect.offset == nil
+        guard changed || offset, let base = effect.rn.map(Int.init) else { return false }
+        if inFrame(base) { return true }
+        // A register offset, or the post-index register of a structure; 31 is no register there.
+        let index = Int(word >> 16 & 31)
+        return (changed || word & 0x3b20_0c00 == 0x3820_0800) && index != 31 && inFrame(index)
     }
 
     /// A pre-index or post-index form: the base register is changed, if only by zero.
