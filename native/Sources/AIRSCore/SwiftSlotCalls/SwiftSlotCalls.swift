@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v1"
-    public static let flowModel = "swift-slot-flow-v1"
+    public static let model = "swift-slot-calls-v2"
+    public static let flowModel = "swift-slot-flow-v2"
 
     public struct Load: Equatable, Sendable {
         public var address: UInt64
@@ -21,11 +21,13 @@ public struct SwiftSlotCalls: Equatable, Sendable {
     }
 
     /// One site. The keys of a proven row are written when `state` is `proven`.
+    /// A row with the state `jumpTable` has its table and the addresses of its cases.
     public struct Call: Equatable, Sendable {
         public var address: UInt64
         public var function: UInt64
         public var form: String
         public var state = "unknown"
+        public var tailCall = false
         public var reason: String?
         public var table: String?
         public var basis: String?
@@ -35,6 +37,7 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var baseReason: String?
         public var exact: Bool?
         public var loads: [Load] = []
+        public var jumpTable: UInt64?
         public var targets: [String] = []
         public var closed: Bool?
         public var openReason: String?
@@ -49,12 +52,13 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         var json: SMJSON {
             var b = SMBuilder()
             b.address("address", address); b.address("function", function); b.put("form", .string(form))
-            b.put("state", .string(state)); b.text("reason", reason); b.text("table", table); b.text("basis", basis)
+            b.put("state", .string(state)); b.flag("tailCall", tailCall); b.text("reason", reason); b.text("table", table); b.text("basis", basis)
             if let offset { b.put("offset", SwiftSlotCalls.signed(offset)) }
             b.address("base", base); b.text("baseSymbol", baseSymbol); b.text("baseReason", baseReason)
             if let exact { b.put("exact", .bool(exact)) }
             b.list("loads", loads) { $0.json }
-            if state == "proven" { b.put("targets", .list(targets) { .string($0) }) }
+            b.address("jumpTable", jumpTable)
+            if state == "proven" || state == "jumpTable" { b.put("targets", .list(targets) { .string($0) }) }
             if let closed { b.put("closed", .bool(closed)) }
             b.text("openReason", openReason); b.text("record", record); b.flag("self", isSelf)
             b.flag("errorCleared", errorCleared); b.flag("errorTested", errorTested)

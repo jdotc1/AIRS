@@ -61,6 +61,8 @@ public enum SwiftMetadataReason {
         "noChainedFixups": "the image has no chained fixups to resolve the pointer",
         "fixupHeader": "the fixup information is damaged",
         "fixupSegment": "the fixup information for this segment is damaged",
+        "fixupOpcodes": "the fixup information in the older format is damaged",
+        "noFixups": "the image has no fixup information",
         "slotNotAFixup": "a pointer the loader does not fill in",
         "taggedPointer": "a tagged pointer",
         "importIndex": "names an import that does not exist",
