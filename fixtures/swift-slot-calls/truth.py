@@ -1917,7 +1917,8 @@ def score_functions(document: dict, truth: dict) -> dict:
     calls, which this does not change. A closed row that holds more than the truth's set counts as `wider`, one
     that lacks a member as wrong. A row whose set the truth leaves unsettled is `untied` when closed. A
     `constantTarget` row at a call of a function value is right only when the truth's set is closed and is
-    exactly that one target; `constant` counts these rows again under their own name, so that they never look
+    exactly that one target. A `complete` row, whose members can be outside the image, lacks no function of the
+    truth's set, and that set may be open only because of another image; `constant` counts these rows again under their own name, so that they never look
     like rows of the state `function`. Where the truth's set is open or unsettled and holds the target, the row
     is `untied`, never right."""
     counts = dict.fromkeys(("right", "wider", "wrong", "unknown", "notFound", "untied", "constant"), 0)
@@ -1962,6 +1963,15 @@ def score_functions(document: dict, truth: dict) -> dict:
             elif (row.get("call"), row.get("context")) != (record["call"], record["context"]) \
                     and not (row.get("call") == "unstated" and row.get("context") in (None, "none")):
                 bad(address, f'{row.get("call")} {row.get("context")} at a {record["call"]} call')
+            elif row.get("complete"):
+                if record["set"] == "unsettled":
+                    counts["untied"] += 1
+                elif record["set"] == "open" and set(record.get("why", ())) != {"a function of another image"}:
+                    bad(address, "complete, the truth's set is open for a cause in the image")
+                elif not set(record["targets"]) <= set(row["targets"]):
+                    bad(address, "a target is missing")
+                else:
+                    counts["right"] += 1
             elif not row.get("closed"):
                 counts["right"] += 1
             elif record["set"] == "unsettled":

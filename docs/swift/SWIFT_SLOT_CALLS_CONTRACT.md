@@ -31,7 +31,9 @@ and `RETAB` are no sites. A *term* is what the flow of §3 knows about a registe
    from it.
 4. `closed` true says: `targets` holds every function that this site can reach, as long as the program
    changes no table, no isa and no signed pointer at run time. `closed` false says that `targets`, empty or
-   not, can be incomplete. A list without `closed` true is never complete.
+   not, can be incomplete. `closed` admits calls inside the image only. A row with `symbols` has members outside it: it
+   has no `closed` and says `complete` true, which claims that every pointer that reaches the call is one of `targets`
+   or `symbols`. No other list without `closed` true is complete.
 5. `indicated` says that the call has the form that the compiler gives to a call through this kind of table, and that code of another origin could have it too. It is no proof, has no
    targets, and counts apart from `proven` everywhere.
 6. `function` says that the call goes through a function value and no table (§5.4): how the call is made, which functions it can reach, or both. It counts apart from `proven`.
@@ -816,8 +818,8 @@ is nothing known, and `candidateUnknown` when there is no such leaf:
   `brabz`, `call` is `swift`, `context` `x20` and `contextBy` `targets`, with no `pair`; such a row is a
   **context row**. Else `call` is `unstated` and there is no `context`.
 - Neither applies, the row would be open, the form is `blr` or `br`, `v` is an `arg(q)` without a mark and **every caller
-  states the pointer** (below): `state` `function`, `call` `unstated`, `closed` true, `basis` `arguments`, `targets`
-  and `symbols`, and no `context`.
+  states the pointer** (below): `state` `function`, `call` `unstated`, `complete` true, `basis` `arguments`, `targets`
+  and `symbols`, no `closed` and no `context`.
 - Neither applies and the row would be open otherwise: the row stays as §4 and §3.1 say (`untracked`, `noTable`).
 
 Every caller states the pointer of `arg(q)` of `g` when `g` is internal, `q` is a register of §5.2, and each call of
@@ -828,7 +830,7 @@ a mark or a `word` in it states nothing, nor does anything else. A circle of cal
 Without a symbol the row is that of the sets above. A row with `symbols` says nothing about `x20`: what an import
 reads of it is not known here.
 
-`basis` is `arguments` when `closed` is true and a leaf of `v` is `arg`, `returned` when `closed` is true and
+`basis` is `arguments` when `closed` or `complete` is true and a leaf of `v` is `arg`, `returned` when `closed` is true and
 none is; else left out. `function` rows stand after the lines of §4 that prove a table kind, and before
 `indicated` and `unknown`. A `convention` row stays.
 
@@ -907,12 +909,12 @@ Neither error key says that the callee throws.
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
 call      address! function! form! state! tailCall reason pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
-          jumpTable targets symbols closed openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target
+          jumpTable targets symbols closed complete openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target
 convention  role! origin! stackSize register! metadataFrom! kept!
 metadataFrom  root! register slot symbol function address loads!
 kept      value! slot! stores! load!
 load      address! kind! offset!
-counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen!
+counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete!
 ```
 
 | Key | Value |
@@ -921,6 +923,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one; the loads of `mask` and of `half` are not listed. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
 | `table`, `basis`, `offset`, `targets`, `closed` | of a `proven` row; the first three also of an `indicated` one, the last three also of a `function` row (§5.4). `targets` is written also when empty. The base keys of §5 are of a `proven` row, too |
 | `symbols` | of a `function` row where every caller states the pointer and one states an import (§5.4): the names, as `symbol` writes them |
+| `complete` | true, and no `closed`, in a row with `symbols`: every pointer that reaches the call is one of `targets` or `symbols` |
 | `tailCall` | true for a `BR` form that is a tail call (§3), in every state but `otherEntry` rows |
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
@@ -938,6 +941,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `counts.closed`, `counts.open` | `proven` rows with `closed` true and false |
 | `counts.function` | from each `call` that occurs to its number of `function` rows, except that a context row counts under `swiftContext` and not under `swift` |
 | `counts.functionClosed`, `counts.functionOpen` | `function` rows with `closed` true and false |
+| `counts.functionComplete` | `function` rows with `complete`, which are in neither of the two |
 
 A row has the error keys in every state but `jumpTable`, and a row with `otherEntry` has only `address`, `function`, `form`,
 `state` and `reason`. Lines are as in S §7, with `row` `image` and `call`.
@@ -962,7 +966,7 @@ Limits are those of M §3.1, an item being an element of any list.
    row is `unknown` is *unknown*, one without a row *not found*. A proven row at a gap is *untied* and counts for
    nothing. The fixtures' README states these numbers by setting and table kind, and apart from them
    the closed rows, right and wrong. A wrong row fails the tests.
-   A `function` row is right when the truth's call at its branch is one of a function value with the same `call` and `context`, and, with `closed` true, the truth's set is closed and `targets` holds all of it. A target more than that counts apart, as *wider*, and only a fixture that declares it may have one.
+   A `function` row is right when the truth's call at its branch is one of a function value with the same `call` and `context`, and, with `closed` true, the truth's set is closed and `targets` holds all of it. A target more than that counts apart, as *wider*, and only a fixture that declares it may have one. With `complete`, `targets` holds all of the truth's set, which may be open only because of a function of another image; such rows are counted in their own column.
    A context row is scored as any other `function` row. Where the row and the truth both have `contextFrom`, the two are the same, else the row is wrong. The README counts context rows apart.
    A `convention` is right when the truth's value witness call at its branch has the same role, register and source of the metadata; any other is a wrong row.
 4. **Two readers** give the same bytes for every fixture, every case and a table of changed copies.

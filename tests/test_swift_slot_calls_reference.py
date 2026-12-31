@@ -62,9 +62,12 @@ class FixtureTests(unittest.TestCase):
                 self.assertEqual(counts.get('function', {}), kinds)
                 self.assertEqual((counts['functionClosed'], counts['functionOpen']),
                                  tuple(sum(call.get('closed') is state for call in values) for state in (True, False)))
+                self.assertEqual(counts['functionComplete'], sum('complete' in call for call in values))
                 for call in calls:
-                    stated = call['state'] == 'function' and 'closed' in call  # §5.4: the site is known
-                    self.assertEqual('closed' in call, call['state'] == 'proven' or stated)
+                    known = call['state'] == 'function' and 'closed' in call  # §5.4: the site is known
+                    stated = known or 'complete' in call
+                    self.assertFalse('complete' in call and ('closed' in call or not call.get('symbols')))
+                    self.assertEqual('closed' in call, call['state'] == 'proven' or known)
                     self.assertEqual('targets' in call, call['state'] in ('proven', 'jumpTable') or stated)
                     self.assertEqual('jumpTable' in call, call['state'] == 'jumpTable')
                     self.assertEqual('openReason' in call, call.get('closed') is False)

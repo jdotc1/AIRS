@@ -382,7 +382,7 @@ def build(G):
         return {"rows": {}, "take": [site(blr(0), "blr", row), RET]}
 
     def stated(*targets, symbols=("other",)):
-        return taken({"state": "function", "call": "unstated", "closed": True, "targets": list(targets),
+        return taken({"state": "function", "call": "unstated", "complete": True, "targets": list(targets),
                       "symbols": list(symbols), "basis": "arguments", "loads": []})
 
     def word(register, name="ext"):

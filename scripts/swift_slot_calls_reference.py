@@ -4249,7 +4249,7 @@ class Reader:
         return found
 
     def stated_by_callers(self, flow, function, register):
-        """§5.4, a pointer that every caller states: the keys `targets` and `symbols` when the values
+        """§5.4, a pointer that every caller states: the keys `targets`, `symbols` and `complete` when the values
         of `register` at every entry of `function` are imported symbols and functions, one symbol at
         least; else None."""
         targets, symbols = set(), set()
@@ -4281,7 +4281,7 @@ class Reader:
                         return None
         if not symbols or len(targets) + len(symbols) > 64:
             return None
-        return {'targets': [hexadecimal(a) for a in sorted(targets)], 'symbols': sorted(symbols),
+        return {'targets': [hexadecimal(a) for a in sorted(targets)], 'symbols': sorted(symbols), 'complete': True,
                 'basis': 'arguments'}
 
     def function_row(self, flow, index, number, regs, raw, form):
@@ -4303,7 +4303,7 @@ class Reader:
                 and not self.closed_set(flow, raw, function)['closed']:
             stated = self.stated_by_callers(flow, function, raw[1])
             if stated is not None:
-                return {'call': 'unstated', 'closed': True, **stated}
+                return {'call': 'unstated', **stated}
         if raw[0] in ('arg', 'returned', 'either') and (mark is None or mark[0] == 'IA'):
             held = self.closed_set(flow, raw, function)
             if found is not None:
@@ -4464,7 +4464,7 @@ class Reader:
         row['self'] = self.rule_self(proven, basis, t, regs.get(20))
         row['errorCleared'] = self.rule_error_cleared(regs.get(21))
         row['errorTested'] = self.rule_error_tested(flow, index, number, form)
-        keep = tuple(key for key in ('exact', 'closed', 'targets', 'symbols', 'bases', 'convention') if key in row)
+        keep = tuple(key for key in ('exact', 'closed', 'complete', 'targets', 'symbols', 'bases', 'convention') if key in row)
         return compact(row, keep)
 
     def bound_symbol(self, slot):
@@ -4623,7 +4623,7 @@ class Reader:
         high = base + 4 * len(words) if flow.starts else 0
         counts = {'sites': len(calls), 'outsideFunctions': self.outside_functions(low, high),
                   'state': {}, 'reason': {}, 'table': {}, 'closed': 0, 'open': 0,
-                  'function': {}, 'functionClosed': 0, 'functionOpen': 0}
+                  'function': {}, 'functionClosed': 0, 'functionOpen': 0, 'functionComplete': 0}
         for call in calls:
             for key in ('state', 'reason', 'table'):
                 if key in call and (key != 'table' or call['state'] == 'proven'):
@@ -4633,6 +4633,8 @@ class Reader:
                 counts['function'][named] = counts['function'].get(named, 0) + 1
                 if 'closed' in call:
                     counts['functionClosed' if call['closed'] else 'functionOpen'] += 1
+                elif 'complete' in call:  # it can reach outside the image, so it is neither
+                    counts['functionComplete'] += 1
             elif 'closed' in call and call['state'] == 'proven':
                 counts['closed' if call['closed'] else 'open'] += 1
         slots = self.slot_document

@@ -29,9 +29,9 @@ STANDARD = {'$sSqMa': 'Optional', '$sScPMa': 'TaskPriority'}
 # they equal none; `unsettled` says that the truth has no answer.
 CONTEXT_FROM = {'receiver': 'argument', 'own context': 'ownContext'}
 CONTEXT_COLUMNS = ('right', 'wider', 'wrong', 'untied')
-# The answers at the branches that go through no slot: the first five add up to the right ones.
+# The answers at the branches that go through no slot: the first six add up to the right ones.
 FUNCTION_COLUMNS = {'closed': 'Function, closed: right', 'context': 'Context rows: right',
-                    'open': 'Function, open: right', 'jumps': 'Jumps: right', 'constant': 'Constant',
+                    'complete': 'Function, complete: right', 'open': 'Function, open: right', 'jumps': 'Jumps: right', 'constant': 'Constant',
                     'wider': 'Wider', 'wrong': 'Wrong', 'untied': 'Untied', 'unknown': 'Unknown',
                     'notFound': 'Not found'}
 COLUMNS = ('right', 'wrong', 'unknown', 'notFound', 'closedRight', 'closedWrong', 'untied')
@@ -185,12 +185,15 @@ def function_columns(document: dict, truth: dict, functions: dict, contexts: dic
         failed.add(address)
     apart = failed | wider
     rows = {row['address']: row for row in document['calls']}
-    found = {'closed': 0, 'context': contexts['right'], 'open': 0, 'jumps': 0, 'constant': total['constant']}
+    found = {'closed': 0, 'context': contexts['right'], 'complete': 0, 'open': 0, 'jumps': 0,
+             'constant': total['constant']}
     for record in truth['records']:
         row = rows.get(record['address'], {})
         if row.get('address') in apart or record.get('kind') not in ('function', 'asyncReturn', 'asyncDirect'):
             continue
-        if row.get('state') == 'function' and not row.get('closed'):
+        if row.get('state') == 'function' and row.get('complete'):
+            found['complete'] += record['set'] != 'unsettled'
+        elif row.get('state') == 'function' and not row.get('closed'):
             found['open'] += 1
         elif row.get('state') == 'function' and record['set'] != 'unsettled' and 'contextBy' not in row:
             found['closed'] += 1

@@ -282,8 +282,9 @@ site is such a row: `makerCallers` in `closures-o-nowmo` (`0x3cb0`). The callee 
 machine code settles the target, while the walk over the IR finds no caller of the callee and leaves the set open. A branch whose source line gives IR calls that differ,
 in kind or in set, is a gap, as is one of a body that serves functions with different calls.
 
-The rows of the closures, passing and restored images score so. *Right* is in five columns that add up: function rows that
-are closed and are no context rows, context rows, function rows that are open, the jumps of async functions, and
+The rows of the closures, passing and restored images score so. *Right* is in six columns that add up: function rows that
+are closed and are no context rows, context rows, function rows that are complete (they name imports, so they
+are neither closed nor open), function rows that are open, the jumps of async functions, and
 `constant`. *Unknown* and *untied* are never counted as right.
 
 | Image | Function, closed: right | Context rows: right | Function, open: right | Jumps: right | Constant | Wider | Wrong | Untied | Unknown | Not found |
