@@ -163,7 +163,7 @@ class FlowTests(unittest.TestCase):
         words += [0xA9BE7BFD, 0xA9014FF4, move(19, 0), load(8, 1), 0x8B28C020, 0x9360FD01,
                   0, store(0, 19), 0xA9414FF4, 0xA8C27BFD, RET]
         words[first + 6] = branch(first + 6, STUB)
-        _, roles, lookups = flow(words, (0, first), 'swift_getTypeByMangledNameInContext2').facts()
+        _, roles, lookups, _ = flow(words, (0, first), 'swift_getTypeByMangledNameInContext2').facts()
         self.assertEqual(roles, {BASE + 4 * first: {(0, 1)}})
         self.assertEqual(lookups, {(DATA + 0x100, DATA + 0x200): {BASE + 16}})
 
