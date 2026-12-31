@@ -1831,9 +1831,10 @@ class Reader:
     # §5 The base type ----------------------------------------------------------
 
     def anchor_words(self, flow):
-        """§3: the words that only form the anchor or the table of a table jump or open switch for that
-        jump: an ADR, or the ADD behind an ADRP, in the block of the BR, whose register nothing reads but
-        the jump's ADD (the anchor) or table load (the table)."""
+        """§3: the words that form the anchor or the table of a table jump or open switch for that jump
+        alone: an ADR, or the ADD behind an ADRP, whose register the jump's ADD (the anchor) or table load
+        (the table) writes over, with nothing between that reads it. An ADR that gives its own address as
+        the anchor, as arm64e code does, need not be written over: no label of the source stands there."""
         found = self.anchors_formed
         if found is not None:
             return found
@@ -1861,76 +1862,24 @@ class Reader:
                     if formed is None:
                         continue
                     word, address = flow.words[formed], flow.base + 4 * formed
+                    own = consumer == add and value == address and word & 0x9F000000 == 0x10000000
+                    if flow.words[consumer] & 31 != register and not own:
+                        continue
                     if not (word & 0x9F000000 == 0x10000000 and A.decode_effect(word, address).value == value
                             or word & 0xFFC00000 == 0x91000000 and word >> 10 & 0xFFF == value & 0xFFF):
                         continue
-                    if not any(self.reads(flow, i, register) for i in range(formed + 1, consumer)) \
-                            and self.unread_behind(flow, number, consumer, register):
+                    if not any(self.may_read(flow, i, register) for i in range(formed + 1, consumer)):
                         found.add(formed)
                         if consumer == load:
                             self.tables_read.add(load)
         return found
 
-    def reads(self, flow, index, register):
-        """§3: whether the word can read the general register: a field that can name a register holds it."""
-        what, effect, _, _ = flow.ops[index]
-        word = flow.words[index]
-        if what == D.MEMORY and effect.kind != 'load' and register in effect.registers:
-            return True
-        if (word & 0x1F000000 == 0x10000000  # ADR, ADRP
-                or word & 0x7C000000 == 0x14000000  # B, BL
-                or word & 0xFF000010 == 0x54000000  # B.cond
-                or word & 0xFFFFF01F == 0xD503201F  # hints
-                or word & 0x7F800000 in (0x52800000, 0x12800000)):  # MOVZ, MOVN
-            return False
-        if word & 0x7C000000 == 0x34000000:  # CBZ, CBNZ, TBZ, TBNZ
-            return word & 31 == register
-        if word & 0x7F800000 == 0x72800000:  # MOVK
-            return word & 31 == register
-        if word >> 5 & 31 == register:
-            return True
-        # Bits 16-20 are a part of the number in an ADD or SUB of an immediate and in a load or store
-        # with an immediate offset.
-        if word & 0x1F000000 == 0x11000000 or word & 0x3B000000 == 0x39000000:
-            return False
-        return word >> 16 & 31 == register
-
-    def unread_behind(self, flow, number, consumer, register):
-        """§3: whether no way behind `consumer` reads the register before it is written."""
-        if register in flow.ops[consumer][2]:
-            return True
-        first, end = flow.starts[number], flow.ends[number]
-        stack, seen = [consumer + 1], set()
-        while stack:
-            at = stack.pop()
-            if at in seen:
-                continue
-            if not first <= at < end:
-                return False
-            seen.add(at)
-            self.m.work(1)
-            what, effect, written, _ = flow.ops[at]
-            word = flow.words[at]
-            if self.reads(flow, at, register):
-                return False
-            if register in written or what in (D.BL, D.BLR) and register <= 17:
-                continue
-            if what == D.TRAP:
-                continue
-            if at in self.edges:
-                stack += [(target - flow.base) // 4 for target in self.edges[at][1]]
-                continue
-            # A jump or return out of the function passes on no register of x9 to x17.
-            if what in (D.BR, D.RET) or what in (D.B, D.COND) and not first <= (effect.target - flow.base) // 4 < end:
-                if not 8 <= register <= 17:
-                    return False
-                if what != D.COND:
-                    continue
-            if what in (D.B, D.COND) and first <= (effect.target - flow.base) // 4 < end:
-                stack.append((effect.target - flow.base) // 4)
-            if what not in (D.B, D.BR, D.RET, D.DATA):
-                stack.append(at + 1)
-        return True
+    def may_read(self, flow, index, register):
+        """§3: whether a word between the forming word and its use can give the register away."""
+        what, word = flow.ops[index][0], flow.words[index]
+        return (what in (D.B, D.COND, D.BR, D.RET, D.TRAP, D.BL, D.BLR, D.REFUSED, D.DATA)
+                or index in self.leaders
+                or any(word >> at & 31 == register for at in (0, 5, 10, 16)))
 
     def prepare_receivers(self, flow):
         mapped = self.s.map

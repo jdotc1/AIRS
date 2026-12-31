@@ -247,6 +247,13 @@ def build(G):
     def jumping(targets, table="jt"):
         return site(br(10), "br", {"state": "jumpTable", "jumpTable": table, "targets": targets})
 
+    def over(row):
+        """The same jump as clang and swiftc write it: the ADD writes over the anchor."""
+        return site(br(9), "br", row.row)
+
+    def onto(words):
+        return [add(9, 9, 10) if word == add(10, 9, 10) else word for word in words]
+
     def switch(before, rest, row, table="jt", last=1):
         words = dispatch([NOP], before, table, last)[:-1]
         return [*words, row, At("anchor", NOP), *rest]
@@ -295,7 +302,8 @@ def build(G):
          edits=[entries(probe, ["anchor", "c1"])])
 
     tail = unknown("untypedTable", [("l", "slot", 0)], tailCall=True)
-    probe = switch(NOP, [At("l", ldr(16, 1)), site(br(16), "br", tail), At("c1", RET)], jumping(["anchor", "c1"]))
+    probe = onto(switch(NOP, [At("l", ldr(16, 1)), site(br(16), "br", tail), At("c1", RET)],
+                        over(jumping(["anchor", "c1"]))))
     flow("anchor-does-not-count", "3 closed inside", "the ADR of the anchor does not open the function", probe,
          {("probe", 8): {"state": "jumpTable", "jumpTable": "jt", "targets": ["anchor", "c1"]}, ("probe", 11): tail},
          edits=[entries(probe, ["anchor", "c1"])])
@@ -304,7 +312,7 @@ def build(G):
     # 0 and 8: the cases are the words at the anchor, index 11, and two words behind it.
     after = unknown("untypedTable", [("anchor", "slot", 0)], tailCall=True)
     probe = [NOP, 0xF100041F, 0x9A800000 | XZR << 16 | 9 << 12, adr(9, "anchor"), adrp(8, "table"),
-             lo(8, 8, "table"), 0xB8A07800 | 8 << 5 | 10, add(10, 9, 10), jumping(["anchor", "c1"], "table"),
+             lo(8, 8, "table"), 0xB8A07800 | 8 << 5 | 8, add(9, 9, 8), over(jumping(["anchor", "c1"], "table")),
              At("table", 0), 8, At("anchor", ldr(16, 1)), site(br(16), "br", after), At("c1", RET)]
     flow("table-in-the-code-does-not-count", "3 closed inside", "neither the anchor nor the table opens the function",
          probe, {("probe", 8): {"state": "jumpTable", "jumpTable": "table", "targets": ["anchor", "c1"]},
@@ -315,8 +323,9 @@ def build(G):
     shut = unknown("otherEntry")
 
     def anchored(name, why, *words, edits=(), lost=True):
-        probe = switch(NOP, [At("l", ldr(16, 1)), *words, site(br(16), "br", shut if lost else tail), At("c1", RET)],
-                       site(br(10), "br", shut) if lost else jumping(["anchor", "c1"]))
+        probe = onto(switch(NOP, [At("l", ldr(16, 1)), *words, site(br(16), "br", shut if lost else tail),
+                                  At("c1", RET)],
+                            over(site(br(10), "br", shut) if lost else jumping(["anchor", "c1"]))))
         rows = {("probe", 8): shut, ("probe", len(words) + 11): shut} if lost else \
             {**switched, ("probe", len(words) + 11): tail}
         flow(name, "3 closed inside", why, probe, rows, edits=[entries(probe, ["anchor", "c1"]), *edits])
@@ -325,9 +334,40 @@ def build(G):
              edits=[f.rebase("spare", ("probe", 36))])
     anchored("v9-anchor-from-a-second-adr", "another ADR states the anchor", adr(3, "anchor"))
     anchored("v9-anchor-from-adrp-and-add", "an ADRP and ADD state the anchor", adrp(3, "anchor"), lo(3, 3, "anchor"))
-    anchored("v9-anchor-register-read-behind-the-jump", "the word that forms the anchor gives it to a case too",
-             mov(3, 9))
     anchored("v9-anchor-stated-by-its-own-word", "only the word of the jump names it", lost=False)
+
+    def between(name, why, word):
+        """`word` stands between the ADR of the anchor and the ADD of the jump."""
+        probe = onto(switch(NOP, [At("l", ldr(16, 1)), site(br(16), "br", shut), At("c1", RET)],
+                            over(site(br(10), "br", shut))))
+        probe.insert(4, word)
+        flow(name, "3 closed inside", why, probe, {("probe", 9): shut, ("probe", 12): shut},
+             edits=[entries(probe, ["anchor", "c1"])])
+
+    between("v9-anchor-register-read-before-the-add", "the anchor goes to another register", mov(3, 9))
+    between("v9-anchor-register-stored-by-stlr", "STLR reads the register that bits 0-4 name", 0xC89FFC29)
+
+    # The form of arm64e: the anchor is the ADR itself, and the ADD leaves its register.
+    probe = [NOP, 0xF100041F, 0x9A800000 | XZR << 16 | 9 << 12, adrp(8, "jt"), lo(8, 8, "jt"),
+             0xB8A07800 | 8 << 5 | 10, At("anchor", adr(9, "anchor")), add(10, 9, 10), jumping(["l", "c1"]),
+             At("l", ldr(16, 1)), site(br(16), "br", tail), At("c1", RET)]
+    flow("v9-anchor-that-is-the-adr-itself", "3 closed inside", "no label of a source stands at the ADR", probe,
+         {("probe", 8): {"state": "jumpTable", "jumpTable": "jt", "targets": ["l", "c1"]}, ("probe", 10): tail},
+         edits=[entries(probe, ["l", "c1"])])
+    probe = switch(NOP, [At("l", ldr(16, 1)), bl("other"), site(br(16), "br", shut), At("c1", RET)],
+                   site(br(10), "br", shut))
+    flow("v9-anchor-register-read-by-a-called-function", "3 closed inside", "an outlined function reads any register",
+         probe, {("probe", 8): shut, ("probe", 12): shut}, [mov(0, 9), RET],
+         edits=[entries(probe, ["anchor", "c1"])])
+    # The anchor moved to x20 by a case: a call gets it there.
+    probe = onto(switch(NOP, [At("l", ldr(16, 1)), mov(20, 9), site(blr(1), "blr", shut),
+                              site(br(16), "br", shut), At("c1", RET)], over(site(br(10), "br", shut))))
+    flow("v9-anchor-in-x20-at-a-call", "3 closed inside", "a call gets the anchor in the context register", probe,
+         {("probe", 8): shut, ("probe", 12): shut, ("probe", 13): shut}, edits=[entries(probe, ["anchor", "c1"])])
+    probe = switch(NOP, [At("l", ldr(16, 1)), site(br(16), "br", shut), At("c1", RET)],
+                   site(br(10), "br", shut))
+    flow("v9-anchor-register-that-the-add-leaves", "3 closed inside", "the anchor is still in its register", probe,
+         {("probe", 8): shut, ("probe", 11): shut}, edits=[entries(probe, ["anchor", "c1"])])
 
     # -------------------------------------------------------------- §3, tail calls
 
