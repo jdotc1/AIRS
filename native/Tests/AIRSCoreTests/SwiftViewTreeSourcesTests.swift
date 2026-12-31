@@ -179,6 +179,27 @@ final class SwiftViewTreeSourcesTests: XCTestCase {
         XCTAssertEqual(outlined, "notALoad")
     }
 
+    /// No source is followed across a call of a function that holds a word that the decoder refuses. Changed
+    /// bytes of `stored-o`; the Python reader states the same.
+    func testNoSourceAcrossACalledFunctionWithARefusedWord() throws {
+        var bytes = Array(try Data(contentsOf: Self.folder.appendingPathComponent("images/stored-o.macho")))
+        func source() throws -> NSDictionary? {
+            let document = try SwiftViewTreesReader().read(bytes).canonicalData()
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: document) as? [String: Any])
+            let rows = try XCTUnwrap(object["rows"] as? [[String: Any]])
+            let row = try XCTUnwrap(rows.first { $0["id"] as? Int == 279 })
+            return (row["source"] as? [String: Any]).map {
+                ["type": $0["type"], "field": $0["field"], "optional": $0["optional"]] as NSDictionary
+            }
+        }
+        // `bl swift_retain` becomes a `bl` of the 29-word function at 0x100000dd0.
+        bytes.replaceSubrange(0x17d0..<0x17d4, with: [0x80, 0xfd, 0xff, 0x97])
+        XCTAssertEqual(try source(), ["type": "Stored.Panel", "field": "cancel", "optional": false] as NSDictionary)
+        // A `bl` of that function becomes `ldraa x10, [x12]`.
+        bytes.replaceSubrange(0xdf0..<0xdf4, with: [0x8a, 0x05, 0x20, 0xf8])
+        XCTAssertNil(try source())
+    }
+
     func testTheStatedReasons() {
         XCTAssertEqual(["unlikeOnPaths", "notALoad", "offsetNotFromMetadata", "metadataNotProven", "functionNotRead",
                         "flowLimit", "notAFunctionField"].map(SwiftViewTreeSources.stated),
