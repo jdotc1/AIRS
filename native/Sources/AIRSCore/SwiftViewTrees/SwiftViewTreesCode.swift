@@ -153,7 +153,7 @@ struct SwiftViewTreeCode {
                                                  registers: (entry.function, entry.context), &resolver) {
                 switch outcome {
                 case .source(let found): row.source = found
-                case .unknown(let reason): row.sourceUnknown = reason
+                case .unknown(let reason): row.sourceUnknown = SwiftViewTreeSources.stated(reason)
                 }
             }
             // §8.1: only what an action row states is not searched; the code of a scene's content is.

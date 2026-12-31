@@ -71,8 +71,9 @@ final class SwiftViewTreeSourcesTests: XCTestCase {
     }
 
     /// The outcome at the last word but one of the function at 0x1000, whose x26 is the base of the value.
-    private func outcome(_ words: [UInt32]) throws -> String {
-        let functions: [(UInt64, [UInt32])] = [(0x1000, words), (0x2000, [ret]), (0x3000, [ret])]
+    private func outcome(_ words: [UInt32], short: [UInt32] = []) throws -> String {
+        var functions: [(UInt64, [UInt32])] = [(0x1000, words), (0x2000, [ret]), (0x3000, [ret])]
+        if !short.isEmpty { functions.append((0x4000, short)) }
         let program = SDProgram(starts: functions.map(\.0), body: { index in
             let (start, words) = functions[index]
             return SDBody(start: start, count: words.count, word: { words[$0] }, isData: { _ in false })
@@ -163,6 +164,27 @@ final class SwiftViewTreeSourcesTests: XCTestCase {
         XCTAssertNil(origin([0xd280_0005, branch]))  // mov x5, #0
         XCTAssertNil(origin([0x2a14_03e5, branch]))  // mov w5, w20
         XCTAssertNil(origin([0xf900_03e0, branch]))  // str x0, [sp]
+    }
+
+    /// An addition that runs again names another address: a word loaded through its earlier run does not pair
+    /// with one loaded through the later run.
+    func testAnAdditionThatRunsAgainNamesAnotherAddress() throws {
+        let again: UInt32 = 0x8b0a_0288  // add x8, x20, x10
+        // A loop: one round loads the function, a later one only the context, of another base.
+        XCTAssertEqual(try proven([ldrsw(10, 0, 16), again, 0xb500_0056, 0xf940_0104, 0xf940_0505,
+                                   mov(20, 21), 0xb5ff_ff77]), "unlikeOnPaths")
+        // The addition in a short function that two calls run, with another base for the second.
+        let outlined = try outcome([bl(0x1000, 0x2000), ldrsw(10, 0, 16), bl(0x1008, 0x4000), 0xf940_0104,
+                                    mov(20, 21), bl(0x1014, 0x4000), 0xf940_0505, 0x9400_1000, ret],
+                                   short: [again, ret])
+        XCTAssertEqual(outlined, "notALoad")
+    }
+
+    func testTheStatedReasons() {
+        XCTAssertEqual(["unlikeOnPaths", "notALoad", "offsetNotFromMetadata", "metadataNotProven", "functionNotRead",
+                        "flowLimit", "notAFunctionField"].map(SwiftViewTreeSources.stated),
+                       ["notProven", "notProven", "notProven", "notProven", "functionNotRead", "flowLimit",
+                        "notAFunctionField"])
     }
 
     // MARK: The programs

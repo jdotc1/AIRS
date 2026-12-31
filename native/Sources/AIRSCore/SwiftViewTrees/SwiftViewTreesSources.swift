@@ -15,6 +15,12 @@ struct SwiftViewTreeSources {
         case unknown(String)
     }
 
+    /// What a row states of a reason: which of the first three conditions fails can depend on the way through
+    /// the code, so those are one reason.
+    static func stated(_ reason: String) -> String {
+        ["functionNotRead", "flowLimit", "notAFunctionField"].contains(reason) ? reason : "notProven"
+    }
+
     private enum Kind: Hashable {
         case unknown
         /// Paths that meet give different values.
@@ -65,7 +71,7 @@ struct SwiftViewTreeSources {
             switch kinds[value] {
             case .sum(let a, let b): stems(a, from: site) || stems(b, from: site)
             case .offset(let base, _): stems(base, from: site)
-            case .indexed(_, let offset): stems(offset, from: site)
+            case .indexed(let at, let offset): at == site || stems(offset, from: site)
             case .load(let at, let base, _, _, _): at == site || stems(base, from: site)
             case .metadata(let at, _), .result(let at), .opaque(let at, _): at == site
             default: false
