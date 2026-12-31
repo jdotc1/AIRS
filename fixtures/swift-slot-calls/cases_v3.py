@@ -139,7 +139,7 @@ def build(G):
     passing("table-passed", "one table: no base keys, closed", table_callee, TABLE, [full])
     passing("two-tables", "the union of two tables", table_callee, TABLE, [full, address("table0")])
     passing("eight-tables", "eight addresses stay tables", table_callee, TABLE, [address(t) for t in TABLES[:8]])
-    passing("nine-tables", "more than eight addresses give witness", table_callee, WITNESS,
+    passing("nine-tables", "nine addresses stay tables, the limit is 64", table_callee, TABLE,
             [address(t) for t in TABLES])
     passing("witness-passed", "the result of swift_getWitnessTable", table_callee, WITNESS, [WIT])
     passing("table-and-witness", "they give witness", table_callee, WITNESS, [full, WIT])
@@ -160,7 +160,8 @@ def build(G):
                  exact=True)
     passing("eight-types", "eight types stay", type_callee, eight,
             [metadata(f) for f in ACCESSORS[:8]])
-    passing("nine-types", "more than eight types are types(other)", type_callee, NOTHING_80,
+    nine = kept("class", "passedType", 80, ["fn.w0"], [("s", "slot", 80)], bases=CLASSES, exact=True)
+    passing("nine-types", "nine types stay, the limit is 64", type_callee, nine,
             [metadata(f) for f in ACCESSORS])
 
     def value(targets, why, bases, stated=True):
@@ -208,7 +209,8 @@ def build(G):
           "probe": calls("jumper", obj("acc.Root"), obj("acc.Leaf"))}, rows={"jumper": lacking})
     passing("eight-classes", "eight classes of objects stay", object_callee,
             objects(["fn.w0"], None, CLASSES[:8]), [obj(f) for f in ACCESSORS[:8]])
-    passing("nine-classes", "more than eight classes are nothing known", object_callee, NO_OBJECT,
+    passing("nine-classes", "nine classes of objects stay, the limit is 64", object_callee,
+            objects(["fn.w0"], None, CLASSES),
             [obj(f) for f in ACCESSORS])
     passing("objects-and-types", "two other kinds give nothing known", object_callee, NO_OBJECT,
             [obj("acc.Root"), metadata("acc.Root")])

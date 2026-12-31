@@ -1,0 +1,4 @@
+module Imported {
+  header "imported.h"
+  export *
+}

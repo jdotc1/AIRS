@@ -13,6 +13,7 @@ import argparse
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +70,13 @@ def faults(row: dict, truth: dict, names: dict) -> list:
     given = truth.get('passed') if str(row.get('basis', '')).startswith('passed') else None
     if given is None and ('base' in row or 'baseSymbol' in row):
         stated = names.get(row.get('base'), row.get('baseSymbol'))
+        # A type outside the image is named by the symbol of its accessor, not by a name of the image's types.
+        outside = re.fullmatch(r'\$s.*?%d%s[VOC]Ma' % (len(truth['baseType'] or ''), re.escape(truth['baseType'] or '')),
+                               str(stated))
+        if 'base' not in row and stated == '$sSqMa' and truth['baseType'] == 'Optional':  # a standard substitution
+            stated = truth['baseType']
+        if outside and 'base' not in row:
+            stated = truth['baseType']
         if stated != truth['baseType']:
             found.append(('base', 'base %s not %s' % (stated, truth['baseType'])))
     if given is None and 'exact' in row and row['exact'] != truth['exactType']:

@@ -1048,6 +1048,8 @@ def main() -> int:
     (HERE / "truth").mkdir(exist_ok=True)
     for image in manifest["images"]:
         name = image["name"]
+        if name.startswith("stacks-"):
+            continue  # their records state the convention too and are committed as they are
         if options.only and name not in options.only:
             continue
         try:

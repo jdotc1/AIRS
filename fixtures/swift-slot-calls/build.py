@@ -105,6 +105,20 @@ IMAGES = tuple(
           linker=("-no_fixup_chains",), base=f"{stem}-o")
     for stem, module in (("classes", "Classes"), ("protocols", "Protocols"), ("callers", "Callers"))
 )
+# Values of generic types in stack blocks of run-time size, and types imported from C through the
+# module map in sources/Imported.
+IMPORTS = ("-I", "sources/Imported")
+IMAGES += tuple(
+    Image(f"stacks-{suffix}", "Stacks.swift", "Stacks", (*options, *IMPORTS), target, linker=linker, base=base)
+    for suffix, options, target, linker, base in (
+        ("onone", ONONE, TARGET, (), ""),
+        ("o", OPTIMIZED, TARGET, (), ""),
+        ("osize", SIZE, TARGET, (), ""),
+        ("arm64e", OPTIMIZED, ARM64E, (), ""),
+        ("macos11", (*OPTIMIZED, "-Xfrontend", "-disable-availability-checking"), OLDER, (), ""),
+        ("o-opcodes", OPTIMIZED, TARGET, ("-no_fixup_chains",), "stacks-o"),
+    )
+)
 BY_NAME = {image.name: image for image in IMAGES}
 
 
