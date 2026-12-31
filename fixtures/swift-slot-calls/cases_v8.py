@@ -143,6 +143,12 @@ def build(G):
          framed(0x910003FD, bl("v8inner")), inner=leaf(mov(0, 29), str_(9, 0, 24)))
     made("v8-fragment-adds-to-x29", "the same through an ADD of x29",
          framed(0x910003FD, bl("v8inner")), inner=leaf(addi(0, 29, 24), str_(9, 0)))
+    made("v8-fragment-takes-x29-out-of-its-frame", "x29 is stored in the pair that is allowed and loaded to x0",
+         framed(0x910003FD, bl("v8inner")), inner=leaf(PUSH, ldr(0, SP), str_(9, 0, 24), POP))
+    made("v8-helper-takes-x29-out-of-its-frame", "the same in the walked function itself",
+         framed(ldr(0, SP), bl("stub.ext")))
+    made("v8-fragment-calls-above-its-entry", "the frame of the last call lies over the save",
+         framed(bl("v8inner")), inner=leaf(addi(SP, SP, 32), bl("stub.ext"), subi(SP, SP, 32)))
     made("v8-fragment-writes-after-the-reload", "a call stands behind the reload",
          leaf(PUSH, SAVE, RELOAD, bl("v8inner"), POP), inner=leaf(mov(19, 0)))
     made("v8-call-before-the-save", "the register that is saved is not the one of the caller",
@@ -182,3 +188,15 @@ def build(G):
              bl("v8helper"), ldr(21, 29, 16), At("s", ldr(9, 21, 8)), mov(1, 19), site(blr(9), "blr", KEPT_IN_FRAME), RET]
     made("v8-frame-pointer-given-back", "the table is read from the frame again",
          leaf(PUSH, addi(29, SP, 16), bl("stub.ext"), POP), probe=frame)
+    # §5.3 (d): a reload is listed on any path, and also when a constant is added to what was reloaded.
+    def through_the_frame(name, why, *behind, load):
+        kept = {**KEPT["convention"], "kept": [
+            {"value": "table", "slot": -16, "load": hex(start + 4 * load), "stores": [hex(start + 4 * 4)]}]}
+        case(name, "5.3 kept", why, {"v8helper": leaf(PUSH, addi(29, SP, 16), bl("stub.ext"), POP), "v8probe": [
+            PUSH, addi(29, SP, 0), mov(19, 1), At("v", ldur(21, 19, -8)), str_(21, 29, 16), *size_block(19),
+            bl("v8helper"), *behind, mov(1, 19), site(blr(9), "blr", {**KEPT, "convention": kept}), RET]}, image=IMAGE)
+
+    through_the_frame("v8-kept-table-with-a-constant-added", "ADD of 8, then a load at 0", ldr(22, 29, 16),
+                      addi(22, 22, 8), At("s", ldr(9, 22)), load=13)
+    through_the_frame("v8-kept-table-on-one-of-two-paths", "one path reloads the table and one has it in x21",
+                      G["cbz"](0, "join"), ldr(21, 29, 16), At("join", NOP), At("s", ldr(9, 21, 8)), load=14)

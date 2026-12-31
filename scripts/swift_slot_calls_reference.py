@@ -570,7 +570,7 @@ class Flow(D.Flow):
         if base is not None and base in via and base in writes:
             reloads.setdefault(base, via[base])
         if what == D.ADD and writes and base in via:
-            found = frozenset(x for x in via[base] if x[0] in ('result', 'address'))
+            found = frozenset(x for x in via[base] if x[0] in ('result', 'address', 'reload'))
             if found:
                 reloads[effect.rd] = found
         self.made = None
@@ -1188,6 +1188,7 @@ class Flow(D.Flow):
         sp, before, calls = 0, [], []
         stores = []  # (index, distance, size, the registers that it keeps)
         loads, last = {}, {}
+        saves, taken = set(), []  # where x29 is stored; every load and atomic word with base SP
         for i in range(first, end):
             what, effect, writes, _ = self.ops[i]
             word = self.words[i]
@@ -1204,6 +1205,10 @@ class Flow(D.Flow):
                 plain = (effect.kind == 'store' and not effect.vector and effect.width == 8
                          and word & 0x3F000000 != 0x08000000)  # no store exclusive
                 stores.append((i, sp + effect.offset, effect.size, effect.registers if plain else ()))
+                if plain and 29 in effect.registers:
+                    saves.add(sp + effect.offset)  # the pair x29, x30
+            if effect.kind in ('load', 'update') and effect.rn == 31:
+                taken.append((None if effect.offset is None else sp + effect.offset, effect))
             if effect.kind == 'load' and effect.rn == 31 and not effect.vector and effect.width == 8 \
                     and effect.offset is not None and word & 0xFF200400 != 0xF8200400:  # no LDRAA, LDRAB
                 for n, r in enumerate(effect.registers):
@@ -1232,7 +1237,7 @@ class Flow(D.Flow):
                     return ()
             elif self.reads_frame_register(word, effect):
                 return ()
-        if sp:
+        if sp or self.takes_saved_x29(saves, taken):
             return ()
         found = []
         for r, written in sorted(last.items()):
@@ -1251,6 +1256,21 @@ class Flow(D.Flow):
                 found.append(r)
                 break
         return tuple(found)
+
+    @staticmethod
+    def takes_saved_x29(saves, loads):
+        """§3: whether a load or an atomic word with base SP takes the bytes of a stored x29 elsewhere than to x29.
+        `saves` are the distances of the stores, `loads` the pairs (distance or None, effect)."""
+        for at, effect in loads if saves else ():
+            if at is None or not effect.size:
+                return True
+            if effect.kind == 'load' and not effect.vector and effect.width == 8 and effect.size == 8 * len(effect.registers):
+                parts = [(at + 8 * n, 8, r) for n, r in enumerate(effect.registers)]
+            else:
+                parts = [(at, effect.size, None)]
+            if any(d < e + 8 and e < d + size and not (r == 29 and d == e) for d, size, r in parts for e in saves):
+                return True
+        return False
 
     @staticmethod
     def reads_frame_register(word, effect):
@@ -1286,6 +1306,7 @@ class Flow(D.Flow):
         if number is None:
             return False
         i, end, sp, followed = self.starts[number], self.ends[number], 0, set()
+        saves, loads = set(), []
         while i < end:
             what, effect, writes, _ = self.ops[i]
             word = self.words[i]
@@ -1293,12 +1314,12 @@ class Flow(D.Flow):
             if i in self.data or what in (D.DATA, D.REFUSED, D.TRAP) or effect is None:
                 return False
             if what in (D.BL, D.BLR, D.COND, D.BR):
-                return True
+                return sp <= 0 and not self.takes_saved_x29(saves, loads)
             if what == D.RET:
-                return not sp
+                return not sp and not self.takes_saved_x29(saves, loads)
             if what == D.B:
                 if self.symbol_of(effect.target) is not None:
-                    return not sp
+                    return not sp and not self.takes_saved_x29(saves, loads)
                 other = self.function.get(effect.target)
                 if other is None or i in followed:
                     return False
@@ -1313,6 +1334,10 @@ class Flow(D.Flow):
                     return False
             if self.reads_frame_register(word, effect):
                 return False
+            if effect.kind in ('load', 'update') and effect.rn == 31:
+                loads.append((None if effect.offset is None else sp + effect.offset, effect))
+            elif effect.kind == 'store' and effect.rn == 31 and not effect.vector and 29 in effect.registers:
+                saves.add(sp + effect.offset)  # the pair x29, x30
             if 31 in writes or effect.writes_sp:
                 moved = self.stack_moved(word, effect)
                 if moved is None:
