@@ -740,6 +740,9 @@ struct SCFlow {
         }
     }
 
+    /// The number of a term that no word of the function gave, such as metadata behind an imported record.
+    mutating func number(_ term: SCTerm) -> Int32 { terms.number(term) }
+
     private mutating func markNumber(_ mark: SCMark) -> Int32 {
         if let known = markPositions[mark] { return known }
         let number = Int32(marks.count)
