@@ -351,7 +351,8 @@ none. The flow goes through the words of a short function as the static data con
 rule 1, to the same depth), and so keeps what that function does not write. Any other call keeps
 `x19` to `x28` and the frame, except what outlined code writes (§8.6). A word that the closed list of
 the static data contract refuses (its 4.2) has an effect that is not known: after it no register or
-frame word is known, a function that holds one keeps none of `x19` to `x28`, and no key or register is
+frame word is known, a function that holds one, or ends by `B` into one that does, keeps none of `x19`
+to `x28`, and no key or register is
 followed across it (§8.6, §8.8), where it also counts as writing memory. The `word:`
 entries are the instructions that form the two words, moves included, ascending, then the address of
 the bytes for the large and initializer forms; for the initializer form they are those of `x0` and `x1`

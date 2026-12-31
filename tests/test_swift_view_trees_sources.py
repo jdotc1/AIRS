@@ -206,6 +206,20 @@ class ImageTests(unittest.TestCase):
             self.assertNotIn("source", json.dumps(V.read_image(data)["rows"]), level)  # the switch
 
 
+class UnknownWordInACalledFunctionTests(unittest.TestCase):
+    def test_no_source_is_followed_across_a_call_of_a_function_that_holds_one(self):
+        data = (ROOT / "fixtures" / "swift-view-trees" / "images" / "stored-o.macho").read_bytes()
+
+        def stated(image):
+            return {row["id"]: row.get("source") for row in V.read_image(bytes(image), version2=True)["rows"]}[279]
+
+        made = bytearray(data)
+        made[0x17D0:0x17D4] = bytes.fromhex("80fdff97")  # `bl swift_retain` to the 29-word function at 0x100000dd0
+        self.assertEqual(stated(made)["field"], "cancel")
+        made[0xDF0:0xDF4] = bytes.fromhex("8a0520f8")    # a `bl` of that function to `ldraa x10, [x12]`
+        self.assertIsNone(stated(made))
+
+
 class PlaceTests(unittest.TestCase):
     """§8.8, one row for each place that reaches a shared tail."""
 
