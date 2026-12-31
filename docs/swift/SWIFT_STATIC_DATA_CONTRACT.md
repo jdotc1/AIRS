@@ -245,10 +245,11 @@ conditional branch inside the function and after every branch, return, trap and 
 before the next one begins, and at the end of the function.
 
 A block passes its state on to the target of the `B` or conditional branch at its end, and to the next
-block unless it ends in a `B`, `BR`, return, trap or data word. A block that ends in the `BR Xt` of a table that is read (§4.6) passes
-its state on to the words to which the entries of the table lead inside the function, and blocks begin at those words, too. When the
-number of entries is not known, they end before the next table that the function reads and before the first entry that leads out of
-the function. A `B` to the function's start is a call
+block unless it ends in a `B`, `BR`, return, trap or data word. The entries of a table that is read (§4.6) lead to words
+of the function, and blocks begin at those words, too. When the number of entries is not known, they end before the next table that
+any function of the image reads and before the first entry that leads out of the function. A block that ends in the `BR Xt` of a
+table whose number of entries is known passes its state on to them. The `BR` of a table without a count passes nothing on: the
+words its entries lead to are entries of the function with nothing known, which is met with what else reaches them. A `B` to the function's start is a call
 only and passes nothing on; a conditional branch to it is an ordinary one. A branch that leaves the
 function is a call (§4.3); of a conditional one,
 the state passed to the next block is the one before that call.
@@ -268,8 +269,11 @@ block that had a state when its round began, and then again with every state pas
 those found since. Only the second reading gives facts.
 
 **A `BR` that can go anywhere.** In a function with a `BR`, signed or not, nothing is carried when an address strictly inside the
-function is held by a pointer slot, or is formed by a word of it (`formed` or `moved`, §4.5): then every word is a block of its own,
-which starts with nothing known and passes nothing on, no lookup is looked for by one path, and no table is read. Left out are:
+function is held by a pointer slot, or is formed by a word of it (`formed` or `moved`, §4.5), or when a word of it gives the
+start of the function itself as a value: forms it, or loads a pointer slot that resolves to it. A `B` or `BL` to the start, and
+the words of other functions, do not count. Then every word is a block of its own,
+which starts with nothing known and passes nothing on, no lookup is looked for by one path, and no table is read. A table that
+an earlier reading of the function saw stays a row without a count (`tableExtent`). Left out are:
 
 - the address at which a table that is read begins: a table in the code holds no instruction;
 - the word that forms the anchor of a table that is read (§4.6), when the `ADD` of its `BR` writes the register of that word, or the
@@ -277,7 +281,8 @@ which starts with nothing known and passes nothing on, no lookup is looked for b
   0 to 4, 5 to 9, 10 to 14 or 16 to 20, is refused, is data or is a branch or a call. Only the word is left out: the same address
   counts when a slot holds it or another word forms it.
 
-A function without such an address has no other way into it than the entries of its tables, so its other `BR`s leave it.
+A function without such an address is taken to have no other way into it than the entries of its tables, so its other `BR`s
+leave it. Not seen: an address inside the function that another function computes, and one that is kept with a constant added.
 
 ### 4.5 Facts
 

@@ -30,8 +30,8 @@ H.FUNCTIONS = {
              ("main.b", H.address(1, "refPointer")), ("p2", NOP), ("main.L", ("main.c", H.address(0, "cellK"))),
              ("main.d", H.bl("helper")), RET],
     "helper": H.lookup_helper("stub.get"),
-    "swi": [("swi.a", H.address(1, "refA")), H.cbz(3, "swi.L"), ("swi.base", H.address(10, "swi.c")),
-            ("swi.t", H.address(9, "symbolic")), ("p4", NOP), ("swi.load", LDRB_W11), ADD_X10, BR_X10,
+    "swi": [("swi.a", H.address(1, "refA")), ("swi.z", H.cbz(3, "swi.L")), ("swi.base", H.address(10, "swi.c")),
+            ("swi.t", H.address(9, "symbolic")), ("p4", NOP), ("swi.load", LDRB_W11), ADD_X10, ("swi.br", BR_X10),
             ("swi.c", H.address(1, "refPointer")), ("swi.L", ("swi.d", H.address(0, "cellL"))),
             ("swi.e", H.bl("helper")), RET],
     "data": [("data.w", NOP), RET],
@@ -90,9 +90,6 @@ def carries_nothing(cell, call, *more):
     def change(model):
         model["facts"] = [f for f in model["facts"] if not (f[2] == call and f[1] in ("cell", "reference"))]
         del model["reasons"][cell]
-        if cell == "cellL":  # with nothing carried the table is not read either
-            model["facts"].remove(("symbolic", "table", "swi.load", 9))
-            del model["reasons"]["symbolic"]
         model["facts"] += list(more)
     return change
 
@@ -115,3 +112,31 @@ def slot_states_the_anchor(model):
 old = struct.unpack_from("<Q", DATA, H.OFFSET["slot.point"])[0]
 case("anchor-of-a-switch-that-a-pointer-slot-also-states", "the address counts, only the word is left out",
      [[H.OFFSET["slot.point"], struct.pack("<Q", old - H.AT["point"] + H.AT["swi.c"]).hex()]], slot_states_the_anchor)
+
+# The start of a function: nothing strictly inside is named, and a sum can still lead there.
+case("the-own-start-is-formed", "the BR can go on from it, and nothing is carried",
+     [H.put("p3", H.address(12, "main"))], carries_nothing("cellK", "main.d", ("main", "formed", "p3", 12)))
+
+
+def start_from_a_slot(model):
+    carries_nothing("cellK", "main.d")(model)
+    model["facts"] = [("main", "pointer", f[2], f[3]) if f[2] == "slot.point" else f for f in model["facts"]]
+    model["facts"].append(("slot.point", "accessed", "p3", None))
+
+
+case("the-own-start-is-loaded-from-a-slot", "ldr x12, slot gives it as forming it does",
+     [[H.OFFSET["slot.point"], struct.pack("<Q", old - H.AT["point"] + H.AT["main"]).hex()],
+      H.put("p3", 0x58000000 | ((H.AT["slot.point"] - H.AT["p3"]) // 4 & 0x7FFFF) << 5 | 12)], start_from_a_slot)
+
+
+def no_reference_at_all(model):
+    """The entry leads to the block behind the BR, which starts with nothing known: neither
+    reference arrives, although the state of the BR holds the first one."""
+    model["facts"] = [f for f in model["facts"] if f[2] not in ("swi.c", "swi.e")
+                      or f[1] not in ("formed", "cell", "reference") or f[:2] == ("cellL", "formed")]
+    model["facts"] = [("swi.br", "formed", "swi.base", 10) if f[2] == "swi.base" else f for f in model["facts"]]
+    del model["reasons"]["cellL"]
+
+
+case("an-entry-of-a-table-without-a-count", "its block takes no state from the BR",
+     [H.put("swi.z", NOP), H.put("swi.c", NOP), H.put("swi.base", H.address(10, "swi.br"))], no_reference_at_all)

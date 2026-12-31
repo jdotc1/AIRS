@@ -89,7 +89,7 @@ unclaimed ranges.
 | vector literal | 0 | 22 | 24 | 18 | 14 | 7 | 28 |
 | once token of a global variable | 25 | 13 | 6 | 13 | 6 | 15 | 22 |
 | field offset | 16 | 16 | 16 | 9 | 11 | 2 | 18 |
-| jump table | 0 | 3 | 68 | 0 | 0 | 0 | 3 |
+| jump table | 0 | 3 | 74 | 0 | 0 | 0 | 3 |
 | full type metadata | 54 | 0 | 0 | 0 | 0 | 0 | 19 |
 | async function pointer | 14 | 12 | 7 | 12 | 0 | 0 | 27 |
 | metaclass | 10 | 10 | 10 | 7 | 8 | 1 | 15 |
@@ -116,7 +116,7 @@ unclaimed ranges.
 | protocol witness table, inside | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
 | string that is no literal | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | asyncFunctionPointer | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| all | 541 | 466 | 530 | 358 | 328 | 57 | 1045 |
+| all | 541 | 466 | 536 | 358 | 328 | 57 | 1045 |
 
 ## Regenerate
 
