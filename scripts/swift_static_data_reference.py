@@ -70,6 +70,9 @@ TASK_ALLOCATION = 'swift_task_alloc'
 STRING_LITERAL = '$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC'
 # §5.15: the high byte of an object word, bits 48-63 of a count word, and the uses that need a large text.
 LARGE_HIGH, COUNT_FORMS = 0x80, {0xD000: True, 0x1000: False}
+EITHER_LIMIT = 8  # §4.1: the addresses of `either`
+# §4.5: `SUB Xd, Xn, #32`, the first step of an object word.
+SUB_32 = 0xD1008000
 LARGE_USES = ('largeString', 'literalSlot')
 LITERAL_USES = (*LARGE_USES, 'literalCall')
 # §4.6: the loads with a register offset that read a table, by their fixed bits:
@@ -107,7 +110,7 @@ NAMED_TARGETS = (*SHAPES.values(), 'objcProtocolReference')
 
 # What one word does to the flow.
 (PAGE, ADDRESS, MOVE, ADD, NAME, LENGTH, TAG, MEMORY, OTHER,
- B, COND, BR, RET, TRAP, BL, BLR, REFUSED, DATA, CONSTANT, LARGE) = range(20)
+ B, COND, BR, RET, TRAP, BL, BLR, REFUSED, DATA, CONSTANT, LARGE, SELECT) = range(21)
 ENDS = frozenset((B, COND, BR, RET, TRAP, DATA))
 NO_PASS = frozenset((B, BR, RET, TRAP, DATA))
 BRANCHES = frozenset((B, COND, BR, RET, TRAP, BL, BLR))
@@ -115,7 +118,7 @@ BRANCHES = frozenset((B, COND, BR, RET, TRAP, BL, BLR))
 # A value is (tag, number): 'p' page, 'a' address, 's' stack, 'e' entry, 'w' word,
 # 'n' name, 'l' length, 't' type, 'c' constant; bound(s, a) is ('b', s, a) and
 # result(f, a) is ('r', f, a); size(v) is ('z', v); signed(v) is ('g', v); large(v) is
-# ('o', v). None, or no entry, is nothing known.
+# ('o', v); either(V) is ('u', V). None, or no entry, is nothing known.
 ENTRY = tuple(('e', r) for r in range(8))
 
 
@@ -155,7 +158,9 @@ def classify(word: int, address: int):
         elif effect.operation == 'orr' and effect.value == 1 << 63 and word >> 31:
             what = LARGE
     elif kind == 'compute':
-        if word & 0xFFFFFC00 == 0x9360FC00:
+        if word & 0xFFE00C00 == 0x9A800000:  # 64-bit CSEL
+            what, number = SELECT, (word >> 5 & 31, word >> 16 & 31, word & 31)
+        elif word & 0xFFFFFC00 == 0x9360FC00:
             what, number = LENGTH, (word >> 5) & 31
         elif word & 0xFF8003E0 == 0x320003E0:  # 32-bit ORR with the zero register
             what, number = CONSTANT, A.logical_mask(False, word >> 22 & 1, word >> 16 & 63, word >> 10 & 63)
@@ -280,6 +285,7 @@ class Flow:
         # function)}}.
         self.tables = {}
         self.literals: set = set()  # as Facts holds them
+        self.strings = None  # (start, end, ...) of the strings, when the reader has them
         self.starts = [(start - base) // 4 for start in starts]
         self.ends = self.starts[1:] + [len(words)]
         self.function = {start: index for index, start in enumerate(starts)}
@@ -325,7 +331,8 @@ class Flow:
             if source is not None and writes:
                 if source[0] in 'pa':
                     value = (source[1] + effect.value) & MASK
-                    facts.uses.append((value, 'formed' if source[0] == 'p' else 'moved', place, effect.rd))
+                    if not (source[0] == 'a' and self.object_word(source[1], place)):
+                        facts.uses.append((value, 'formed' if source[0] == 'p' else 'moved', place, effect.rd))
                     state.set(effect.rd, ('a', value))
                 elif source[0] == 's':
                     state.set(effect.rd, ('s', source[1] + effect.value))
@@ -366,9 +373,24 @@ class Flow:
             source = None if effect.rn == 31 else regs.get(effect.rn)
             for r in writes:
                 regs.pop(r, None)
-            if source and source[0] == 'a' and writes and effect.rd != 31:
-                facts.literals.append(((source[1] + 32) & MASK, 'largeString', place, effect.rd, None, None))
-                state.set(effect.rd, ('o', source[1]))
+            if source and source[0] in ('a', 'u') and writes and effect.rd != 31:
+                for value in ((source[1],) if source[0] == 'a' else source[1]):
+                    facts.literals.append(((value + 32) & MASK, 'largeString', place, effect.rd, None, None))
+                if source[0] == 'a':
+                    state.set(effect.rd, ('o', source[1]))
+        elif what == SELECT:
+            first, second, result = number
+            found = set()
+            for register in (first, second):
+                value = None if register == 31 else regs.get(register)
+                if not value or value[0] not in ('a', 'u'):
+                    found = None
+                    break
+                found.update((value[1],) if value[0] == 'a' else value[1])
+            for r in writes:
+                regs.pop(r, None)
+            if found and len(found) <= EITHER_LIMIT and result != 31:
+                state.set(result, ('a', min(found)) if len(found) == 1 else ('u', frozenset(found)))
         elif what == CONSTANT:
             for r in writes:
                 regs.pop(r, None)
@@ -377,6 +399,11 @@ class Flow:
         elif what == REFUSED:
             regs.clear()
             state.slots.clear()
+
+    def object_word(self, address: int, place: int) -> bool:
+        """Whether the word at `place` takes 32 from an address in the strings."""
+        return (bool(self.strings) and self.strings[0] <= address < self.strings[1]
+                and self.words[(place - self.base) // 4] & 0xFFFFFC00 == SUB_32)
 
     def memory(self, state, effect, writes, number, place, facts):
         regs, kind, rn, offset = state.regs, effect.kind, effect.rn, effect.offset
@@ -2427,6 +2454,7 @@ class Reader:
     def document(self) -> dict:
         declined, words, starts, data = self.functions()
         flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol, self.bound_symbol)
+        flow.strings = self.strings
         used, roles, lookups, self.allocated = flow.facts()
         self.initializations, self.layouts = flow.initializations, flow.layouts
         self.tables, self.data_words, self.ops, self.words = flow.tables, data, flow.ops, flow.words

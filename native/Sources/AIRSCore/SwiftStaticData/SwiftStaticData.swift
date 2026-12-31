@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftStaticData: Equatable, Sendable {
     public static let kind = "airs.swift-static-data"
     public static let schemaVersion = 1
-    public static let model = "swift-static-data-v5"
-    public static let flowModel = "swift-address-flow-v4"
+    public static let model = "swift-static-data-v6"
+    public static let flowModel = "swift-address-flow-v5"
     public static let pointerModel = "swift-metadata-pointer-v2"
 
     /// What was read of the code; only `declined` when it was not read.
@@ -128,6 +128,7 @@ public struct SwiftStaticData: Equatable, Sendable {
         public var clamped = false
         public var bounded = false
         public var contextSize: Int?
+        public var ascii = false
         public var name: SwiftMetadataTypeRef?
         public var text: String?
 
@@ -152,6 +153,7 @@ public struct SwiftStaticData: Equatable, Sendable {
             b.number("extraInhabitants", extraInhabitants)
             b.address("anchor", anchor); b.number("shift", shift); b.flag("signed", signed)
             b.flag("clamped", clamped); b.flag("bounded", bounded); b.number("contextSize", contextSize)
+            b.flag("ascii", ascii)
             if let name { b.put("name", name.json) }
             b.text("text", text)
             return b.json

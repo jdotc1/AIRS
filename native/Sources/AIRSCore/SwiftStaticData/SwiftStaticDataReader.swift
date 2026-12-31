@@ -55,6 +55,8 @@ private struct SDBuilding {
     private var listed: [UInt64: UInt64] = [:]
     /// Why each address that is used as a table has no record.
     private var tableReasons: [UInt64: String] = [:]
+    /// The addresses in the strings at which a `stringLiteral` is tried.
+    private var literalsTried = Set<UInt64>()
     /// The shapes and Objective-C protocol references that symbolic references lead to and are still to be
     /// tried, and the addresses tried for each control byte.
     private var symbolicTargets: [(address: UInt64, control: UInt8)] = []
@@ -99,6 +101,7 @@ private struct SDBuilding {
         try asyncPointers(code, asyncRecords)
         try staticObjects(code)
         try typeLayouts(code)
+        try stringLiterals(code)
         try walk()
         for word in try SDMetadata.nameWords(image, &resolver.work) {
             guard let target = shapes.direct(word), try shapes.nameLength(target, &resolver) != nil else { continue }
@@ -163,6 +166,43 @@ private struct SDBuilding {
         }
     }
 
+    /// Reaches the text of each literal slot, then tries a literal at every address in the strings that is
+    /// used as one (§5.15).
+    private mutating func stringLiterals(_ code: SDCode) throws {
+        guard let strings = places.strings?.range else { return }
+        var statements = Dictionary(grouping: code.literals, by: \.address)
+        var long = Set<UInt64>(), tried = Set<UInt64>()
+        for use in code.uses where use.by == .largeString || use.by == .literalCall {
+            tried.insert(use.address)
+            if use.by == .largeString { long.insert(use.address) }
+        }
+        for slot in slots where slot.declined == "taggedPointer" {
+            try resolver.work.add(values: 1)
+            guard let found = literalSlot(slot.address, strings) else { continue }
+            try reach(found.address, .literalSlot, from: slot.address)
+            statements[found.address, default: []].append(found)
+            long.insert(found.address)
+            tried.insert(found.address)
+        }
+        for address in tried.sorted() where strings.contains(address) {
+            try resolver.work.add(values: 1)
+            literalsTried.insert(address)
+            if let found = try shapes.stringLiteral(at: address, strings: strings, long: long.contains(address),
+                                                    statements: statements[address] ?? [], &resolver.work) {
+                try recognize(found)
+            }
+        }
+    }
+
+    /// What the object word at `slot` and the count word before it say, when they are a literal slot.
+    private func literalSlot(_ slot: UInt64, _ strings: Range<UInt64>) -> SDCode.Literal? {
+        guard slot % 8 == 0, slot >= 8, let place = places.holding(slot), !place.inText, slot - place.address >= 8,
+              let rebase = resolver.pointers.taggedRebase(slot), rebase.high == 0x80,
+              rebase.target <= .max - 32, strings.contains(rebase.target + 32), !shapes.isFixed(slot - 8),
+              let word = try? image.quad(slot - 8), word >> 48 == 0xd000 || word >> 48 == 0x1000 else { return nil }
+        return .init(address: rebase.target + 32, count: word & 0xffff_ffff_ffff, ascii: word >> 48 == 0xd000)
+    }
+
     private mutating func typeLayouts(_ code: SDCode) throws {
         var calls: [UInt64: Set<UInt64>] = [:]
         for use in code.uses where use.by == .layout { calls[use.address, default: []].insert(use.from) }
@@ -205,6 +245,11 @@ private struct SDBuilding {
                     && $0.anchor == first.anchor && $0.function == first.function
             }
             var candidate: SDCandidate?
+            if places.strings?.range.contains(table) == true {
+                // No table lies in the strings; the reason is for one that is tried as a literal.
+                tableReasons[table] = found.contains { $0.entries == nil } ? "tableExtent" : "tableUse"
+                continue
+            }
             if places.holding(table) == nil {
                 guard let text = places.code, table >= text.address, table < text.end, alike,
                       var proven = try codeTable(table, found, code: code, next: Self.first(in: addresses, after: table))
@@ -548,7 +593,16 @@ private struct SDBuilding {
                 let middle = (low + high) / 2
                 if proven[middle].address <= address { low = middle + 1 } else { high = middle }
             }
-            if low > 0, address < proven[low - 1].end {
+            if places.strings?.range.contains(address) == true {
+                // A literal lists the uses of its own start alone, and nothing covers another address.
+                if low > 0, proven[low - 1].address == address, proven[low - 1].kind == "stringLiteral" {
+                    uses[low - 1] += found
+                } else if literalsTried.contains(address) {
+                    unknown.append(address)
+                } else {
+                    result.elsewhere.other += 1
+                }
+            } else if low > 0, address < proven[low - 1].end {
                 let offset = address - proven[low - 1].address
                 uses[low - 1] += found.map { var use = $0; use.offset = offset; return use }
             } else if places.holding(address) != nil {
@@ -573,9 +627,11 @@ private struct SDBuilding {
         for (index, candidate) in proven.enumerated() {
             // Only a jump table can lie in the code.
             let place = places.holding(candidate.address)
-            var row = SwiftStaticData.Record(address: candidate.address, state: "proven", end: candidate.end,
-                                             kind: candidate.kind, section: place?.name ?? "__TEXT,__text",
-                                             writable: place?.writable ?? places.codeWritable)
+            let strings = candidate.kind == "stringLiteral" ? places.strings : nil
+            var row = SwiftStaticData.Record(
+                address: candidate.address, state: "proven", end: candidate.end, kind: candidate.kind,
+                section: strings.map { _ in SDPlaces.stringsName } ?? place?.name ?? "__TEXT,__text",
+                writable: strings?.writable ?? place?.writable ?? places.codeWritable)
             row.uses = uses[index].sorted(by: SwiftStaticData.Use.precedes)
             switch candidate.kind {
             case "typeNameReference", "selfNamedTypeCell":
@@ -622,6 +678,11 @@ private struct SDBuilding {
                 row.provenBy = descriptor.map { [$0] } ?? (allocated[point] ?? []).sorted()
                 row.addressPoint = point
                 row.firstCapture = Int(try image.word(candidate.address + 24))
+            case "stringLiteral":
+                let by = Set([SDUse.largeString, .literalCall, .literalSlot].map(\.rawValue))
+                row.provenBy = Set(row.uses.filter { by.contains($0.by) }.map(\.from)).sorted()
+                row.size = candidate.size
+                row.ascii = candidate.ascii
             case "jumpTable", "asyncFunctionPointer":
                 row.provenBy = candidate.provenBy
                 row.count = candidate.count
@@ -675,14 +736,20 @@ private struct SDBuilding {
         }
 
         for address in unknown {
-            let place = places.holding(address)!
-            var row = SwiftStaticData.Record(address: address, state: "unknown", section: place.name,
-                                             writable: place.writable)
-            row.uses = reached[address]!.sorted(by: SwiftStaticData.Use.precedes)
-            row.reason = reason(address, overlapped: overlapped.contains(address), lookups: byCell[address] ?? [],
-                                references: references)
-            result.counts.unknown[row.reason!, default: 0] += 1
-            result.records.append(row)
+            let row: (section: String, writable: Bool)
+            if let strings = places.strings, strings.range.contains(address) {
+                row = (SDPlaces.stringsName, strings.writable)
+            } else {
+                let place = places.holding(address)!
+                row = (place.name, place.writable)
+            }
+            var record = SwiftStaticData.Record(address: address, state: "unknown", section: row.section,
+                                                writable: row.writable)
+            record.uses = reached[address]!.sorted(by: SwiftStaticData.Use.precedes)
+            record.reason = reason(address, overlapped: overlapped.contains(address), lookups: byCell[address] ?? [],
+                                   references: references)
+            result.counts.unknown[record.reason!, default: 0] += 1
+            result.records.append(record)
         }
         result.records.sort { $0.address < $1.address }
         result.references.sort { ($0.record, $0.offset) < ($1.record, $1.offset) }
@@ -717,10 +784,11 @@ private struct SDBuilding {
                         references: Set<UInt64>) -> String {
         if overlapped { return "overlap" }
         let rest = resolver.pointers.declined == nil ? "notRecognized" : "pointersNotRead"
-        guard let first = lookups.first else { return tableReasons[address] ?? rest }
+        let text = literalsTried.contains(address) ? "literalText" : nil
+        guard let first = lookups.first else { return tableReasons[address] ?? text ?? rest }
         if !shapes.isZeroCell(address) { return "cellNotZero" }
         if lookups.contains(where: { $0.reference != first.reference }) { return "lookupsDisagree" }
-        if let table = tableReasons[address] { return table }
+        if let found = tableReasons[address] ?? text { return found }
         return references.contains(first.reference) ? rest : "lookupReference"
     }
 }

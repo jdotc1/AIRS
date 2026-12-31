@@ -43,6 +43,8 @@ struct SDCodeReader {
     private var allocators = Set<UInt64>()
     private var taskStarts = Set<UInt64>()
     private var taskAllocations = Set<UInt64>()
+    private var literalStubs = Set<UInt64>()
+    private static let literalInitializer = "$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC"
     private static let allocations: Set<String> = ["swift_allocObject", "swift_initStackObject"]
 
     init(_ resolver: inout SMResolver) throws {
@@ -74,7 +76,7 @@ struct SDCodeReader {
     func program() -> SDProgram {
         let image = image, starts = declined == nil ? starts : [], dataWords = dataWords, extended = extendedTable
         let codeAddress = codeAddress, codeEnd = codeEnd, codeOffset = codeOffset
-        return SDProgram(starts: starts, body: { index in
+        var program = SDProgram(starts: starts, body: { index in
             let start = starts[index], end = index + 1 < starts.count ? starts[index + 1] : codeEnd
             let first = Int(start - codeAddress)
             return SDBody(start: start, count: Int((end - start) / 4),
@@ -82,6 +84,9 @@ struct SDCodeReader {
                           isData: { !dataWords.isEmpty && dataWords[first / 4 + $0] }, extended: extended)
         }, stubs: stubs, allocators: allocators, initializers: initializers, layouts: layouts, taskStarts: taskStarts,
            taskAllocations: taskAllocations, symbols: symbols)
+        program.literalStubs = literalStubs
+        program.strings = image.literalStrings?.range ?? 0..<0
+        return program
     }
 
     /// Where the last function ends.
@@ -214,6 +219,7 @@ struct SDCodeReader {
                     if name == "swift_initStaticObject" { initializers.insert(address) }
                     if name == "swift_task_create" || name == "swift_asyncLet_begin" { taskStarts.insert(address) }
                     if name == "swift_task_alloc" { taskAllocations.insert(address) }
+                    if name == Self.literalInitializer { literalStubs.insert(address) }
                     if let arguments = Self.layoutCalls[name] { layouts[address] = arguments }
                 }
             } catch is SMDeclined {

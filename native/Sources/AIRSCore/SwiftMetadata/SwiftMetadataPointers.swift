@@ -143,6 +143,21 @@ struct SMPointers {
         return Int(image.u16(file: header.data + header.starts + table[index] + 6))
     }
 
+    /// The high byte and the target of a rebase that `resolve` declines as `taggedPointer`.
+    func taggedRebase(_ slot: UInt64) -> (high: UInt8, target: UInt64)? {
+        guard let value = try? image.quad(slot) else { return nil }
+        if opcodes != nil { return (UInt8(truncatingIfNeeded: value >> 56), value & (1 << 56 - 1)) }
+        guard let format = chainFormat(slot), [2, 6, 12].contains(format) else { return nil }
+        let bits: UInt64 = format == 12 ? 43 : 36
+        var target = value & (1 << bits - 1)
+        if format != 2 {
+            let (sum, overflow) = image.imageBase.addingReportingOverflow(target)
+            if overflow { return nil }
+            target = sum
+        }
+        return (UInt8(truncatingIfNeeded: value >> bits), target)
+    }
+
     private func chain(_ segment: SMSegment, page: Int, start: Int, format: Int) -> [UInt64] {
         var reached = [UInt64](repeating: 0, count: 0x4000 / 64)
         var position = start

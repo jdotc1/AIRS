@@ -20,6 +20,9 @@ struct SDPlaces {
     private(set) var captures: SDPlace?
     private(set) var code: (address: UInt64, end: UInt64)?
     private(set) var codeWritable = false
+    /// The strings, which are no data place (§2).
+    private(set) var strings: (range: Range<UInt64>, writable: Bool)?
+    static let stringsName = "__TEXT,__cstring"
     /// The positions in `all`, by address, for the search.
     private var ordered: [Int32] = []
 
@@ -29,6 +32,7 @@ struct SDPlaces {
         let elsewhere = Set(["__const", "__data", "__bss", "__common"].map { Array($0.utf8) })
         let writable = Self.writableSegments(image)
         var seen = Set<[UInt8]>()
+        strings = image.literalStrings.map { ($0.range, writable[$0.segment]) }
         for section in image.sections {
             let isText = section.segmentName == text
             let first = isText && seen.insert(section.name).inserted
@@ -143,6 +147,8 @@ struct SDCandidate {
     var element: String?
     var size: UInt64?
     var extraInhabitants: Int?
+    /// Of a string literal.
+    var ascii = false
     /// Of a jump table and an async function pointer.
     var anchor: UInt64?
     var shift: Int?
@@ -234,7 +240,7 @@ struct SDShapes {
     func isZero(_ address: UInt64) -> Bool { (try? image.quad(address)) == 0 && !isFixed(address) }
 
     /// Whether a fixup starts less than 8 bytes from `address`.
-    private func isFixed(_ address: UInt64) -> Bool {
+    func isFixed(_ address: UInt64) -> Bool {
         var low = 0, high = fixed.count
         while low < high {
             let middle = (low + high) / 2
