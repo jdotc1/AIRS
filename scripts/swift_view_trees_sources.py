@@ -84,7 +84,8 @@ class SourceFlow(L.ConstantFlow):
     accessors: dict = {}  # address of a metadata accessor: the one type whose descriptor names it
     visits: dict = {}
     limited = False
-    at_call: dict = {}    # call: registers there, joined over every walk
+    at_call: dict = {}    # (place, call): registers there, joined over every walk
+    origin = None         # the word of the function walked that the calls below it come from
 
     def walk(self, state, block, limit, bounds, found, watched=None, held=None):
         self.visits[block] = self.visits.get(block, 0) + 1
@@ -232,9 +233,11 @@ class SourceFlow(L.ConstantFlow):
 
     def call(self, state, target, place, facts, depth=0):
         if not depth:
-            held = {r: state.regs.get(r) for r in (*range(9), 20)}
-            before = self.at_call.get(place)
-            self.at_call[place] = held if before is None else {r: join(before[r], v) for r, v in held.items()}
+            self.origin = place
+        held = {r: state.regs.get(r) for r in (*range(9), 20)}
+        key = self.origin, place
+        before = self.at_call.get(key)
+        self.at_call[key] = held if before is None else {r: join(before[r], v) for r, v in held.items()}
         super().call(state, target, place, facts, depth)
         type_ = self.accessors.get(target)
         if type_ is not None:  # condition 3: the result of the accessor that T's descriptor names
@@ -242,7 +245,8 @@ class SourceFlow(L.ConstantFlow):
 
 
 class Sources(L.Literals):
-    """`of(call, function, context)` states §8.9 for the pair in those registers at a call."""
+    """`of(place, call, function, context)` states §8.9 for the pair in those registers at the call
+    that the place (§8.8) leads to."""
 
     def __init__(self, base, words, starts, data=frozenset(), section=lambda address, length: None,
                  symbol_of=lambda target: None, bound_of=lambda slot: None, types=()):
@@ -260,9 +264,9 @@ class Sources(L.Literals):
                 named.setdefault(int(entry['accessor'], 16), []).append(address)
         self.flow.accessors = {accessor: held[0] for accessor, held in named.items() if len(held) == 1}
 
-    def _state(self, call):
+    def _state(self, place, call):
         """The registers at a call, or the reason why its function is not read."""
-        index = (call - self.base) // 4
+        index = (place - self.base) // 4
         number = self._function_of(index)
         if number is None:
             return 'functionNotRead'
@@ -281,7 +285,7 @@ class Sources(L.Literals):
                     D.State = plain
                 self.read[number] = 'flowLimit' if flow.limited else flow.at_call
         found = self.read[number]
-        return found if isinstance(found, str) else found.get(call, 'functionNotRead')
+        return found if isinstance(found, str) else found.get((place, call), 'functionNotRead')
 
     def _function_of(self, index):
         flow = self.flow
@@ -328,9 +332,9 @@ class Sources(L.Literals):
             return None
         return entry, record, optional
 
-    def of(self, call: int, function: int, context: int) -> dict:
+    def of(self, place: int, call: int, function: int, context: int) -> dict:
         """{'source': …, 'evidence': […]} or {'sourceUnknown': reason}."""
-        held = self._state(call)
+        held = self._state(place, call)
         if isinstance(held, str):
             return {'sourceUnknown': held}
         one, two = held.get(function), held.get(context)

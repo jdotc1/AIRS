@@ -7,7 +7,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+import swift_view_trees_code as C  # noqa: E402
 import swift_view_trees_reference as V  # noqa: E402
+from test_swift_view_trees_reference import compare_code  # noqa: E402
 import swift_view_trees_sources as S  # noqa: E402
 
 HERE = ROOT / "fixtures" / "swift-view-trees"
@@ -42,7 +45,7 @@ def read(body, kinds=("struct", "struct"), at=None):
     accessors = [BASE + 4 * (len(body) + 2 + n) for n in range(2)]
     types = [{**entry(n, kind), "accessor": hex(accessors[n])} for n, kind in enumerate(kinds)]
     reader = S.Sources(BASE, words, [BASE, *accessors], types=types)
-    return reader.of(BASE + 4 * call, 4, 5)
+    return reader.of(BASE + 4 * call, BASE + 4 * call, 4, 5)
 
 
 def plain(field, accessor=0):
@@ -104,7 +107,7 @@ class ImageTests(unittest.TestCase):
     # Of the twelve stored actions of the truth, in each build: (rows right by their title, rows
     # with a source and no title). No statement may be wrong. At -Onone the words are spilled to
     # frame cells whose addresses the code forms, and a call forgets those.
-    COUNTS = {"onone": (0, 0), "o": (6, 0), "osize": (1, 2), "arm64e": (5, 0)}
+    COUNTS = {"onone": (0, 0), "o": (6, 0), "osize": (1, 5), "arm64e": (5, 0)}
 
     def test_the_stored_images_against_their_truth(self):
         for level in ("onone", "o", "osize", "arm64e"):
@@ -118,7 +121,7 @@ class ImageTests(unittest.TestCase):
                         if action.get("form") == "stored":
                             stated[view["type"], element["literals"][0]] = action["type"], action["field"]
             every = {(t, f) for t, f in stated.values()}
-            document = V.read_image(data, sources=True)
+            document = V.read_image(data, version2=True)
             rows = {row["id"]: row for row in document["rows"]}
             right, untitled = set(), 0
             for row in document["rows"]:
@@ -138,6 +141,43 @@ class ImageTests(unittest.TestCase):
                     untitled += 1
             self.assertEqual((len(right), untitled), self.COUNTS[level], level)
             self.assertNotIn("source", json.dumps(V.read_image(data)["rows"]), level)  # the switch
+
+
+class PlaceTests(unittest.TestCase):
+    """§8.8, one row for each place that reaches a shared tail."""
+
+    def only_tails(self, more):
+        # Two places branch to a tail block at 4; the block moves x22 to x5 and branches to outside.
+        words = [0x94000004, 0x94000003, *more, *[0xD503201F] * (2 - len(more)), 0xAA1603E5, 0x14000400]
+        code = C.Code.__new__(C.Code)
+        code.flow = C.D.Flow(BASE, words, [BASE, BASE + 16])
+        code.starts = [BASE, BASE + 16]
+        code.known = set(code.starts)
+        tail, call = BASE + 16, BASE + 20
+        code.chains = {(BASE + 4 * place, call): [(tail, call)] for place in (0, 1)}
+        return code, code.only_tails(), call
+
+    def test_the_tail_of_recorded_places_only(self):
+        code, tails, call = self.only_tails([])
+        self.assertEqual(tails, {call})
+        self.assertEqual(code.moved(code.chains[BASE, call]), {5: 22})
+
+    def test_another_reference_keeps_the_row_of_the_tail(self):
+        self.assertEqual(self.only_tails([0xB4000000 | 2 << 5])[1], set())  # CBZ x0 to the tail
+        self.assertEqual(self.only_tails([0x10000000 | 2 << 5])[1], set())  # ADR x0 of the tail
+
+    def test_the_images_with_shared_tails(self):
+        # (rows, rows with a function, actions of the source found), in version 1 and in version 2.
+        for name, counts in {"kept-osize": ((10, 9, 7), (12, 12, 10)),
+                             "paths-osize": ((8, 3, 2), (10, 8, 7))}.items():
+            data = (HERE / "images" / f"{name}.macho").read_bytes()
+            for version2, expected in enumerate(counts):
+                document = V.read_image(data, version2=bool(version2))
+                rows = [row for row in document["rows"] if row["kind"] in ("action", "closure")]
+                compared = compare_code(name, document)
+                self.assertEqual(compared["wrong"], [], name)
+                self.assertEqual((len(rows), sum("function" in row for row in rows), compared["found"]),
+                                 expected, (name, version2))
 
 
 if __name__ == "__main__":
