@@ -177,6 +177,14 @@ class LocalizedStringKey(unittest.TestCase):
                 self.assertEqual([element(o) for o in found], ['usedByCall', 1])
 
 
+class CellsACallCanWrite(unittest.TestCase):
+    def test_a_cell_above_a_given_address_is_not_read(self):
+        # the callee is given sp+32 and may write the cell at sp+40, which held the buffer's address
+        body = PAIR + SECOND + [buffer(), 0xF90017F6, add_imm(0, 31, 32), bl(OWN), ldr(8, 31, 40), mov(0, 31),
+                                bl(BUTTON)] + witness(0x20, 21, 22)
+        self.assertEqual([element(o) for o in flow(body)], ['resultNotFollowed'])
+
+
 class Fixtures(unittest.TestCase):
     """Where a slot is stated, the element index and the shared instances agree with the source."""
 

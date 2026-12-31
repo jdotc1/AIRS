@@ -575,6 +575,15 @@ Nothing is derived from a mangled type, and `swift_retain_x19`, `objc_msgSend` a
 with their own convention are on no list. **When a listed callee receives a tuple base of M and M's
 metadata, the tuple is consumed first.**
 
+**What a call writes.** Whoever is given an address may write there. After a call, every cell of that
+region at or above a received address reads as nothing known (a cell whose loaded offsets differ from
+the address's counts as above it). So do the cells at or above `x8` after the place's own call and
+after a listed modifier (which also is given `x20`), and at or above `x0` after a copy, take or
+destroy. An address that stood in such a cell is remembered for one purpose: a later call that can
+reach the cell (one of the 8 cells at `sp`, or a cell at or above a frame address it receives) receives
+it too. A store by F of 8 bytes over the cell ends that, as does making a dynamic region again.
+Remembered addresses are united at a meet.
+
 The cases, the first that applies:
 
 1. **The place's own call.** Earlier values of the same place are forgotten. It receives as a callee on

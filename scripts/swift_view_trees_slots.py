@@ -181,6 +181,7 @@ class State:
     def __init__(self):
         self.regs: dict = {}
         self.cells: dict = {}   # address: the value that a store of a register left there
+        self.ghosts: dict = {}  # address of a cell a call may have written: the addresses it held
         self.live: dict = {}    # address: (place of the initializer, path, word that moved it there)
         self.tuples: dict = {}  # tuple base: metadata
         self.spent = self.written = frozenset()
@@ -189,6 +190,7 @@ class State:
     def copy(self):
         other = State()
         other.regs, other.cells = dict(self.regs), dict(self.cells)
+        other.ghosts = dict(self.ghosts)
         other.live, other.tuples = dict(self.live), dict(self.tuples)
         other.spent, other.written, other.dirty = self.spent, self.written, self.dirty
         return other
@@ -201,6 +203,10 @@ class State:
         for key in [k for k, v in self.cells.items() if other.cells.get(k) != v]:
             del self.cells[key]
             changed = True
+        for key, value in other.ghosts.items():
+            if not value <= self.ghosts.get(key, frozenset()):
+                self.ghosts[key] = self.ghosts.get(key, frozenset()) | value
+                changed = True
         for key, value in list(self.live.items()):
             theirs = other.live.get(key)
             if theirs is None or theirs[:2] != value[:2]:
@@ -441,22 +447,42 @@ class FunctionFlow:
         if registers is RECEIVED:
             top = state.regs.get(31)
             if top and top[0] == 'a':
-                given += [state.cells.get(shift(top, 8 * n)) for n in range(STACK_ARGUMENTS)]
+                for n in range(STACK_ARGUMENTS):
+                    given += self.held_in(state, shift(top, 8 * n))
         return [v for v in given if v and v[0] == 'a']
+
+    def written_by_call(self, state, at):
+        """Whoever is given an address may write there: no cell of its region at or above it is
+        known afterwards. An address that stood in one is remembered, as one a callee can reach."""
+        for cell in [c for c in state.cells if c[1] == at[1] and not (c[3] == at[3] and c[2] < at[2])]:
+            held = state.cells.pop(cell)
+            if held[0] == 'a':
+                state.ghosts[cell] = state.ghosts.get(cell, frozenset()) | {held}
+
+    def held_in(self, state, at):
+        """The addresses that stand, or stood, in the cell at `at`."""
+        value = state.cells.get(at)
+        return ([value] if value and value[0] == 'a' else []) + sorted(state.ghosts.get(at, ()), key=repr)
 
     def taken(self, state, registers):
         """A callee reads or writes what these registers point to."""
         metadata = [v[1] for v in (state.regs.get(r) for r in registers) if v and v[0] == 'meta']
-        for value in self.received(state, registers):
+        received = self.received(state, registers)
+        written = list(received)
+        for value in received:
             if registers is not RECEIVED and value in state.tuples and state.tuples[value][1] in metadata:
                 self.consume(state, value)
             self.forget_region(state, value[1])
             if value[1] == 'res':
                 state.dirty = True
             if value[1] == 'frame':  # an address in a frame cell that the callee can read
-                for cell, held in list(state.cells.items()):
-                    if cell[1] == 'frame' and cell[2] >= value[2] and held[0] == 'a':
-                        self.forget_region(state, held[1])
+                for cell in {*state.cells, *state.ghosts}:
+                    if cell[1] == 'frame' and cell[2] >= value[2]:
+                        for held in self.held_in(state, cell):
+                            self.forget_region(state, held[1])
+                            written.append(held)
+        for value in written:
+            self.written_by_call(state, value)
 
     def metadata(self, place, proof, name=None):
         """('meta', identity, proof, call, spelled name, element names)."""
@@ -486,6 +512,9 @@ class FunctionFlow:
             if value and x8 and x8[0] == 'a':
                 del state.live[x20]
                 del regs[8], regs[20]
+                self.written_by_call(state, x8)
+                if x20[0] == 'a':
+                    self.written_by_call(state, x20)
                 self.taken(state, RECEIVED)
                 self.clobber(state)
                 self.put(state, x8, (value[0], value[1] + ('modifier:' + name,), self.at))
@@ -567,6 +596,7 @@ class FunctionFlow:
         slot, x0, x1, x2 = target[2], regs.get(0), regs.get(1), regs.get(2)
         if slot == 0x8:  # destroy: never a consumption
             if x0 and x0[0] == 'a':
+                self.written_by_call(state, x0)
                 state.live.pop(x0, None)
                 if x0 in state.tuples and x1 and x1[0] == 'meta' and state.tuples[x0][1] == x1[1]:
                     for at in list(state.live):
@@ -590,6 +620,7 @@ class FunctionFlow:
                         if x1 in state.tuples:
                             state.spent |= {x1}
             if x0 and x0[0] == 'a':
+                self.written_by_call(state, x0)
                 if value:
                     self.put(state, x0, (value[0], value[1], self.at))
                 else:
@@ -613,7 +644,7 @@ class FunctionFlow:
         self.regions.add(region)
         if len(self.regions) > REGION_LIMIT:
             raise Declined('flowLimit')
-        for table in (state.live, state.cells, state.tuples):
+        for table in (state.live, state.cells, state.ghosts, state.tuples):
             for key in [k for k in table if k[1] == region]:
                 del table[key]
         state.spent = frozenset(k for k in state.spent if k[1] != region)
@@ -685,6 +716,8 @@ class FunctionFlow:
             for k in range(0, size, 8):
                 cell = shift(at, k)
                 state.cells.pop(cell, None)
+                if size - k >= 8:
+                    state.ghosts.pop(cell, None)
                 self.write(state, cell)
             if at[1] == 'res':
                 state.dirty = True
