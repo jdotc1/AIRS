@@ -100,13 +100,22 @@ extension SCBuilding {
         }
         let passing = site.last[role.register - 1]
 
-        // The one source of the metadata, and the loads from there to it.
         var root = metadata
         var offsets: [Int64] = []
         while case .load(let base, let offset, _) = flow.terms[root] {
             offsets.append(offset)
             root = base
         }
+        // Two calls of an accessor give one term and can give two types: the pointer, two loads further from
+        // the metadata, and the register must come from the same one source.
+        if case .metadata = flow.terms[root] {
+            let number = offsets.count < 6 ? passing.from[offsets.count] : 0
+            guard number != 0, site.target.from[offsets.count + 2] == number else {
+                call.conventionReason = "typeNotPassed"
+                return
+            }
+        }
+        // The one source of the metadata, and the loads from there to it.
         var source = SwiftSlotCalls.Convention.Source(root: "", loads: offsets.reversed())
         switch flow.terms[root] {
         case .arg(let register): source.root = "argument"; source.register = register
@@ -118,8 +127,8 @@ extension SCBuilding {
             guard number != 0 else { call.conventionReason = "typeNotProven"; return }
             switch flow.sources[Int(number) - 1] {
             case .address(let address): source.root = "address"; source.address = address
-            case .symbol(let symbol): source.root = "result"; source.symbol = symbol
-            case .function(let function): source.root = "result"; source.function = function
+            case .symbol(let symbol, _): source.root = "result"; source.symbol = symbol
+            case .function(let function, _): source.root = "result"; source.function = function
             }
         default:
             call.conventionReason = "typeNotProven"

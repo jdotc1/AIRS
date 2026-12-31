@@ -58,13 +58,14 @@ struct SCFlow {
         /// An address of the frame that moves between the two states (§3).
         private func moves(to other: State, _ terms: SCTerms) -> Bool {
             func differ(_ mine: SCValue, _ theirs: SCValue) -> Bool {
-                guard mine.term != theirs.term, case .stack = terms[mine.term], case .stack = terms[theirs.term] else {
-                    return false
-                }
-                return true
+                if mine.term == theirs.term { return false }
+                if case .stack = terms[mine.term] { return true }
+                if case .stack = terms[theirs.term] { return true }
+                return false
             }
             return (0..<31).contains { $0 != 29 && differ(registers[$0], other.registers[$0]) }
                 || slots.contains { differ($0.value, other.slot($0.offset)?.value ?? SCValue()) }
+                || other.slots.contains { differ($0.value, slot($0.offset)?.value ?? SCValue()) }
         }
 
         /// Keeps what both states say. True when this state changed.
@@ -176,6 +177,8 @@ struct SCFlow {
     private(set) var reloads = SCReloads()
     private(set) var sources: [SCSource] = []
     private var sourcePositions: [SCSource: Int32] = [:]
+    /// The call of the function that is being followed, also inside a short callee of it.
+    private var callPlace: UInt64 = 0
     /// The functions that F gives an `asyncRecord` or lists as async parts.
     private let asynchronous: Set<UInt64>
     /// The registers in which each metadata accessor of this image takes a type.
@@ -510,6 +513,7 @@ struct SCFlow {
             if state.slots.count > 16 { try resolver.work.add(state.slots.count) }
             guard let effect = instruction.effect else { continue }
             if effect.kind == .call || effect.kind == .callRegister {
+                callPlace = address
                 try call(effect.target, symbol: symbol, depth: 0, &state, &resolver)
             }
         }
@@ -882,13 +886,24 @@ struct SCFlow {
 
     /// §3, addresses that move: the sources of a 64-bit word that computes another value from registers, as bits.
     private static func computes(_ word: UInt32) -> UInt32 {
-        guard word >> 31 != 0, word & 31 != 31 else { return 0 }
+        guard word >> 31 != 0 else { return 0 }
+        let noResult = word & 31 == 31
         func bit(_ shift: UInt32, _ counts31: Bool = false) -> UInt32 {
             let register = word >> shift & 31
             return register != 31 || counts31 ? 1 << register : 0
         }
-        if word >> 23 & 63 == 0x24 { return bit(5) }  // a logical word with an immediate
+        if word >> 26 & 7 == 4 {  // with an immediate
+            switch word >> 23 & 7 {
+            case 2: return word >> 29 & 1 != 0 && !noResult ? bit(5, true) : 0  // ADDS, SUBS
+            case 3: return bit(5, true)  // ADDG, SUBG: a result of 31 is SP
+            case 4: return noResult && word >> 29 & 3 == 3 ? 0 : bit(5)  // logical, 31 is SP but for ANDS
+            case 6: return noResult ? 0 : bit(5)
+            case 7: return noResult ? 0 : bit(5) | bit(16)
+            default: return 0
+            }
+        }
         let form = word >> 21 & 0xff
+        if noResult, form != 0x59 || word >> 29 & 1 != 0 { return 0 }  // ADD and SUB can give SP
         guard word >> 25 & 7 == 5, word >> 16 != 0xdac1, form != 0xd2 else { return 0 }
         if word & 0xffe0_ffe0 == 0xaa00_03e0 { return 0 }  // MOV of a register
         var sources = bit(5, form == 0x59)  // ADD and SUB with an extended register: 31 is SP
@@ -962,18 +977,18 @@ struct SCFlow {
                 }
                 return (true, SCValue())
             case "swift_getObjectType", "swift_getAssociatedTypeWitness":
-                return given(.metadata(.unnamed), .symbol(symbol))
+                return given(.metadata(.unnamed), .symbol(symbol, at: callPlace))
             case "swift_getWitnessTable", "swift_getAssociatedConformanceWitness":
-                return given(.witness, .symbol(symbol))
+                return given(.witness, .symbol(symbol, at: callPlace))
             default:
                 if symbol.utf8.starts(with: "$s".utf8), symbol.utf8.suffix(2).elementsEqual("Ma".utf8) {
-                    return given(.metadata(.symbol(symbol)), .symbol(symbol))
+                    return given(.metadata(.symbol(symbol)), .symbol(symbol, at: callPlace))
                 }
                 return (false, SCValue())
             }
         }
         if let type = accessors[target] {
-            if let type { return given(.metadata(type), .function(target)) }
+            if let type { return given(.metadata(type), .function(target, at: callPlace)) }
             return (true, SCValue())
         }
         return (false, SCValue())

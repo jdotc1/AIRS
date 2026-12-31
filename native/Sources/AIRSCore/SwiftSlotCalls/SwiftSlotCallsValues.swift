@@ -100,11 +100,11 @@ struct SCReloads {
     }
 }
 
-/// Where a `metadata` or `witness` term came from.
+/// Where a `metadata` or `witness` term came from: an address, or one call, by its place, of a function.
 enum SCSource: Hashable {
     case address(UInt64)
-    case symbol(String)
-    case function(UInt64)
+    case symbol(String, at: UInt64)
+    case function(UInt64, at: UInt64)
 }
 
 struct SCMark: Hashable {
