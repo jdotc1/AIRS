@@ -39,6 +39,8 @@ struct SDCodeReader {
     private(set) var stubSymbols: [UInt64: String] = [:]
     /// The larger instruction table of the slot calls contract.
     var extendedTable = false
+    /// String literals (static data contract §5.15). The slot calls read the flow without them.
+    var literalUses = true
     /// The stubs that lead to a function that allocates an object with the metadata in x0.
     private var allocators = Set<UInt64>()
     private var taskStarts = Set<UInt64>()
@@ -84,8 +86,11 @@ struct SDCodeReader {
                           isData: { !dataWords.isEmpty && dataWords[first / 4 + $0] }, extended: extended)
         }, stubs: stubs, allocators: allocators, initializers: initializers, layouts: layouts, taskStarts: taskStarts,
            taskAllocations: taskAllocations, symbols: symbols)
-        program.literalStubs = literalStubs
-        program.strings = image.literalStrings?.range ?? 0..<0
+        if literalUses {
+            program.literalUses = true
+            program.literalStubs = literalStubs
+            program.strings = image.literalStrings?.range ?? 0..<0
+        }
         return program
     }
 

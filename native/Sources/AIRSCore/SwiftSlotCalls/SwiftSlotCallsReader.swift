@@ -88,6 +88,7 @@ struct SCBuilding {
         var reader = try SDCodeReader(&resolver)
         reader.symbols = symbols
         reader.extendedTable = true
+        reader.literalUses = false
         let program = reader.program()
         let end = reader.functionsEnd
         let data = try SCImage.data(image, &resolver.work)

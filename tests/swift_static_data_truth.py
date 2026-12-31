@@ -250,6 +250,8 @@ def standing(address: int, section: str, symbols: list[tuple[int, dict]]) -> str
         return "data of a linked library"
     names = {name for symbol in same for form, name in NAMED if form.search(symbol["symbol"])}
     kinds = names or {symbol["kind"] for symbol in same} - {"other", "other swift symbol"}
+    if not kinds and any(symbol["symbol"] == "__MergedGlobals" for symbol in same):
+        kinds = {"merged globals"}  # one without a number
     if len(kinds) != 1:
         raise ValueError(f"{address:#x}: {[symbol['symbol'] for symbol in same]}")
     return kinds.pop() + (", inside" if address != start else "")
@@ -265,7 +267,10 @@ def unknown_table(names: list[str]) -> str:
         setting = setting_of(name)
         for record in document["records"]:
             if record["state"] == "unknown":
-                found.setdefault(standing(int(record["address"], 16), record["section"], symbols), Counter())[setting] += 1
+                # The truth names no symbol in __cstring: an unknown row there is a string that fails §5.15.
+                what = "string that is no literal" if record["section"] == "__TEXT,__cstring" else \
+                    standing(int(record["address"], 16), record["section"], symbols)
+                found.setdefault(what, Counter())[setting] += 1
     # The column of an older target stands only where such an image is among the named ones.
     titles = [title for title, end in SETTINGS
               if end not in ("-macos14", OLDER) or any(setting_of(name) == title for name in names)]

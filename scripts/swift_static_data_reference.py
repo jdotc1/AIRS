@@ -2235,6 +2235,9 @@ class Reader:
         if place is None:
             if self.code and self.code[0] <= address < self.code[0] + self.code[1]:
                 self.code_table(address, branches, reached)
+            # A string that is also a literal gets the reason of §6.1; no table stands in the strings.
+            elif address in self.stated and self.in_strings(address) and any(branch[1] is None for branch in branches):
+                self.unbounded.add(address)
             return
         if any(branch[1] is None for branch in branches):
             self.unbounded.add(address)

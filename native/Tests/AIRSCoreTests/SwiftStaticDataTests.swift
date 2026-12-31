@@ -162,6 +162,17 @@ final class SwiftStaticDataTests: XCTestCase {
         XCTAssertEqual(try arrays().count, before.count - 1)
     }
 
+    /// A literal slot lies in its data place with all eight bytes: a data section that ends four bytes into one
+    /// leaves its text without a use, and so without a row.
+    func testLiteralSlotPastTheEndOfItsPlace() throws {
+        let bytes = try Self.image("strings-o")
+        func text(_ bytes: [UInt8]) throws -> [String] {
+            try SwiftStaticDataReader().read(bytes).records.filter { $0.address == 0x2e00 }.map(\.state)
+        }
+        XCTAssertEqual(try text(bytes), ["proven"])
+        XCTAssertEqual(try text(SwiftTables.changed(bytes, [.init(offset: 1576, hex: "2c00")])), [])
+    }
+
     private static func object(_ data: Data) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }

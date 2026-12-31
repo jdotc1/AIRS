@@ -130,6 +130,7 @@ struct SDProgram {
     /// The pointer slots that resolve to a symbol.
     var symbols: [UInt64: String] = [:]
     /// The stubs that lead to the initializer of a `String` from a literal, and where the strings are (§2).
+    var literalUses = false
     var literalStubs = Set<UInt64>()
     var strings: Range<UInt64> = 0..<0
 
@@ -646,7 +647,7 @@ struct SDAddressFlow {
                 if source.tag == .type { results.add(Int(rd), source) }
             }
             // 64-bit ORR of the immediate 0x8000000000000000; register 31 as Xd is the stack pointer.
-            if effect.operation == .orr, effect.value == 1 << 63, word & 0xff80_0000 == 0xb200_0000,
+            if program.literalUses, effect.operation == .orr, effect.value == 1 << 63, word & 0xff80_0000 == 0xb200_0000,
                let rd = effect.rd, rd != 31, let rn = effect.rn {
                 largeString(general(Int(rn)), Int(rd), address, &results)
             }

@@ -197,6 +197,7 @@ private struct SDBuilding {
     /// What the object word at `slot` and the count word before it say, when they are a literal slot.
     private func literalSlot(_ slot: UInt64, _ strings: Range<UInt64>) -> SDCode.Literal? {
         guard slot % 8 == 0, slot >= 8, let place = places.holding(slot), !place.inText, slot - place.address >= 8,
+              place.end - slot >= 8,
               let rebase = resolver.pointers.taggedRebase(slot), rebase.high == 0x80,
               rebase.target <= .max - 32, strings.contains(rebase.target + 32), !shapes.isFixed(slot - 8),
               let word = try? image.quad(slot - 8), word >> 48 == 0xd000 || word >> 48 == 0x1000 else { return nil }
