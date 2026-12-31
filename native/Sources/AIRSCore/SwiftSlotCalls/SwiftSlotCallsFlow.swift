@@ -185,12 +185,15 @@ struct SCFlow {
     private let generics: [UInt64: Int]
     /// Of the function: the terms that it uses as metadata, and the tables whose size word is the size of a
     /// stack block (§5.3).
-    private(set) var used: [(position: Int, term: Int32)] = []
-    private(set) var sized: [(position: Int, table: Int32)] = []
+    /// A use in a callee that the flow walks through stands at the BL that begins the walk, and counts behind
+    /// a site only when no other call stands before it in the walk.
+    private(set) var used: [(position: Int, term: Int32, behind: Bool)] = []
+    private(set) var sized: [(position: Int, table: Int32, behind: Bool)] = []
     private(set) var graph = SCGraph()
     /// Whether the words that are followed are those of a callee, and the functions that are the mangled
     /// name helper.
     private var inCallee = false
+    private var walkedCall = false
     private let helpers: Set<UInt64>
     private var isAsync = false
     private var quiet = Set<UInt64>()
@@ -600,7 +603,7 @@ struct SCFlow {
         if let symbol { registers = Self.metadataArguments[symbol] ?? [] }
         else if let target = effect.target, let count = generics[target], count > 0 { registers = Array(1...count) }
         for register in registers where state.registers[register].term != 0 {
-            used.append((position, state.registers[register].term))
+            used.append((position, state.registers[register].term, !(inCallee && walkedCall)))
         }
     }
 
@@ -729,7 +732,7 @@ struct SCFlow {
                 // As it is: LSL #0, or UXTX without a shift.
                 if records, case .aligned(let table) = terms[second],
                    extended ? word & 0xfc00 == 0x6000 : word & 0x00c0_fc00 == 0 {
-                    sized.append((position(of: address), table))
+                    sized.append((position(of: inCallee ? callPlace : address), table, !(inCallee && walkedCall)))
                 }
             }
         }
@@ -1092,12 +1095,15 @@ struct SCFlow {
                 blockWords.insert(body.address(position))
             }
             let outer = inCallee
+            if !outer { walkedCall = false }
             inCallee = true
             defer { inCallee = outer }
             for (position, instruction) in body.instructions.enumerated() {
                 let symbol = imported(instruction, state)
+                if records { uses(instruction, symbol, self.position(of: callPlace), state) }
                 try step(instruction, body.address(position), &state, &resolver)
                 guard let effect = instruction.effect else { continue }
+                if effect.kind == .call || effect.kind == .callRegister { walkedCall = true }
                 if effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch {
                     try call(effect.target, symbol: symbol, depth: depth + 1, &state, &resolver)
                 }

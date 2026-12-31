@@ -86,13 +86,20 @@ extension SCBuilding {
         func proven(_ wanted: String) throws -> Bool {
             if let known = proofs[wanted] { return known }
             proofs[wanted] = false
-            var positions: [Int] = []
-            for use in uses.used where try value(use.term) == wanted { positions.append(use.position) }
-            for block in uses.sized where try sizedType(block.table) == wanted { positions.append(block.position) }
+            var positions: [Int] = [], behind: [Int] = []
+            for use in uses.used where try value(use.term) == wanted {
+                positions.append(use.position)
+                if use.behind { behind.append(use.position) }
+            }
+            for block in uses.sized where try sizedType(block.table) == wanted {
+                positions.append(block.position)
+                if block.behind { behind.append(block.position) }
+            }
             positions.sort()
-            let cost = uses.cost(positions)
+            behind.sort()
+            let cost = uses.cost(positions, behind: behind)
             try resolver.work.add(values: cost)
-            let result = uses.covered(positions).covers(site.address)
+            let result = uses.covered(positions, behind: behind).covers(site.address)
             proofs[wanted] = result
             return result
         }

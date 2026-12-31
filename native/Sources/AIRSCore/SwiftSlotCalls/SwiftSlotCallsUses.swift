@@ -96,7 +96,9 @@ struct SCGraph {
 /// Which sites every path reaches through a use of one value, or leaves through one.
 struct SCCovered {
     private let graph: SCGraph
-    /// The positions of the uses, ascending and each once.
+    /// The positions of the uses that count behind a site, ascending and each once.
+    private let behind: [Int]
+    /// The positions of all uses.
     private let uses: [Int]
     /// Whether a path from the start reaches the block.
     private let live: [Bool]
@@ -105,9 +107,11 @@ struct SCCovered {
     /// Whether a path from the first word of the block reaches an end or another call without a use.
     private let lost: [Bool]
 
-    init(_ graph: SCGraph, _ positions: [Int]) {
+    init(_ graph: SCGraph, _ positions: [Int], behind counted: [Int]) {
         self.graph = graph
         uses = Set(positions).sorted()
+        let behind = Set(counted).sorted()
+        self.behind = behind
         let count = graph.starts.count
         var open = [Bool](repeating: false, count: count)
         /// The blocks with no use.
@@ -137,7 +141,7 @@ struct SCCovered {
         var passes = [Bool](repeating: false, count: count)
         for block in 0..<count {
             for to in graph.successors[block] { before[to].append(block) }
-            switch Self.first(graph, uses, from: graph.starts[block], in: block) {
+            switch Self.first(graph, behind, from: graph.starts[block], in: block) {
             case .use: break
             case .call: lost[block] = true; waiting.append(block)
             case .none:
@@ -183,7 +187,7 @@ struct SCCovered {
         }
         // A site that jumps is an end itself.
         guard graph.calls.contains(site) else { return false }
-        switch Self.first(graph, uses, from: site + 1, in: block) {
+        switch Self.first(graph, behind, from: site + 1, in: block) {
         case .use: return true
         case .call: return false
         case .none: return !graph.ends[block] && !graph.successors[block].contains { lost[$0] }
@@ -194,29 +198,29 @@ struct SCCovered {
 /// What a function says about the metadata that it handles.
 final class SCUses {
     /// The BL and BLR words that take a term as metadata.
-    let used: [(position: Int, term: Int32)]
+    let used: [(position: Int, term: Int32, behind: Bool)]
     /// The block words, each with the table whose size word is the size of its block.
-    let sized: [(position: Int, table: Int32)]
+    let sized: [(position: Int, table: Int32, behind: Bool)]
     let graph: SCGraph
     /// By the positions of the uses; one function has few sets of them.
-    private var covered: [[Int]: SCCovered] = [:]
+    private var covered: [[[Int]]: SCCovered] = [:]
 
-    init(used: [(position: Int, term: Int32)] = [], sized: [(position: Int, table: Int32)] = [],
-         graph: SCGraph = SCGraph()) {
+    init(used: [(position: Int, term: Int32, behind: Bool)] = [],
+         sized: [(position: Int, table: Int32, behind: Bool)] = [], graph: SCGraph = SCGraph()) {
         self.used = used
         self.sized = sized
         self.graph = graph
     }
 
     /// The cost of the walks that `covered` still has to make for these positions.
-    func cost(_ positions: [Int]) -> Int {
-        covered[positions] == nil ? 1 + graph.starts.count + graph.calls.count + positions.count : 1
+    func cost(_ positions: [Int], behind: [Int]) -> Int {
+        covered[[positions, behind]] == nil ? 1 + graph.starts.count + graph.calls.count + positions.count : 1
     }
 
-    func covered(_ positions: [Int]) -> SCCovered {
-        if let known = covered[positions] { return known }
-        let result = SCCovered(graph, positions)
-        covered[positions] = result
+    func covered(_ positions: [Int], behind: [Int]) -> SCCovered {
+        if let known = covered[[positions, behind]] { return known }
+        let result = SCCovered(graph, positions, behind: behind)
+        covered[[positions, behind]] = result
         return result
     }
 }
