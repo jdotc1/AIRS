@@ -26,6 +26,21 @@ class StaticDataTruthTests(unittest.TestCase):
     def test_the_readme_states_the_answers(self):
         self.assertIn(T.table(T.image_names()), (FIXTURES / 'README.md').read_text())
 
+    def test_ranges_place_the_metadata_that_the_compiler_wrote(self):
+        kinds = {'typeDescriptor': 'nominal type descriptor', 'protocolDescriptor': 'protocol descriptor',
+                 'conformanceDescriptor': 'protocol conformance descriptor', 'witnessTable': 'protocol witness table'}
+        for name in T.image_names():
+            with self.subTest(image=name):
+                found = {(start['address'], kinds[start['kind']]) for item in document(name)['unclaimed']
+                         for start in item.get('metadata', [])}
+                # Pointer slots and the runtime's zero-filled caches are named after what they stand for.
+                truth = {(symbol['address'], symbol['kind']) for symbol in T.load_truth(name)['symbols']
+                         if symbol['kind'] in kinds.values() and symbol['section'] not in ('__DATA_CONST,__got', '__DATA,__bss')}
+                self.assertEqual(found, truth)
+
+    def test_the_readme_states_what_is_unknown(self):
+        self.assertIn(T.unknown_table(T.image_names()), (FIXTURES / 'README.md').read_text())
+
     def test_a_changed_record_is_wrong(self):
         for name in ('closures-onone', 'typenames-osize'):
             truth, original = T.load_truth(name), document(name)

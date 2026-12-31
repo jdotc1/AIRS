@@ -418,10 +418,10 @@ def base_model():
                                                     slot=hex(AT["slot.point"]), indirect=True)],
                            name=type_name("_____", "Demo.Point", [{**POINT, "form": "indirect"}])),
         "null": record("typeName", 6, [symbolic(1, declined="nullReference")],
-                       name=type_name("_____", references=[{"declined": "nullReference"}], declined="nullReference")),
+                       name=type_name("_____", references=[{"declined": "nullReference"}], declined="reference:nullReference")),
         "control": record("typeName", 6, [symbolic(3, declined="symbolicReference:3")],
                           name=type_name("_____", references=[{"declined": "symbolicReference:3"}],
-                                         declined="symbolicReference:3")),
+                                         declined="reference:symbolicReference:3")),
         "import": record("typeName", 6, [symbolic(2, slot=hex(AT["slot.int"]), indirect=True, symbol="$sSiMn",
                                                   targetKind="typeDescriptor")],
                          name=type_name("_____", "Swift.Int", [{"form": "indirect", "kind": "nominal",
@@ -513,7 +513,7 @@ def base_model():
             "reasons": {"cellX": "lookupsDisagree", "cellY": "cellNotZero", "cellZ": "lookupReference"},
             "code": {"functions": len(FUNCTIONS), "words": words, "data": 1, "refused": 0,
                      "lookupFunctions": 4},
-            "captures": {"records": 3, "proven": 2, "stopped": hex(AT["fourth"])}}
+            "captures": {"records": 3, "stopped": hex(AT["fourth"])}}
 
 
 # Data places in load-command order: segment, section, first label, size, writable.
@@ -603,13 +603,19 @@ def rows(model):
                     row["writable"] = True
                 unclaimed.append(row)
             at = max(at, last)
+    for row in records:
+        if row["state"] == "proven":
+            assert row.get("uses"), row
+            if row["kind"] in ("typeName", "metadataSource"):
+                assert row.get("provenBy"), row
+    captured = {**model["captures"], "proven": sum(e["kind"] == "captureDescriptor" for e in proven.values())}
     counts = {"proven": {}, "unknown": {}, "references": len(references), "unclaimed": len(unclaimed),
               "unclaimedBytes": sum(int(r["end"], 16) - int(r["address"], 16) for r in unclaimed)}
     for row in records:
         key = row["kind"] if row["state"] == "proven" else row["reason"]
         counts[row["state"]][key] = counts[row["state"]].get(key, 0) + 1
     code = {key: value for key, value in model["code"].items() if key == "declined" or "declined" not in model["code"]}
-    return {"code": code, "captures": {k: v for k, v in model["captures"].items() if v is not None},
+    return {"code": code, "captures": captured,
             "elsewhere": {key: len(value) for key, value in elsewhere.items()},
             "counts": counts, "records": records, "references": references, "unclaimed": unclaimed}
 
@@ -723,7 +729,7 @@ def overlap(model):
 
 
 AT["inner"] = AT["si"] + 1
-case("names-that-overlap", "5.3", [relative("refPointer", "si", more=1), put("refPointer", 1, 4)], overlap)
+case("names-that-overlap", "5.4", [relative("refPointer", "si", more=1), put("refPointer", 1, 4)], overlap)
 
 # §5.1 selfNamedTypeCell
 case("self-named-length-not-negated", "5.1 selfNamedTypeCell", [put("self", 2, 4)],
@@ -741,7 +747,7 @@ case("self-named-made-right", "5.1 selfNamedTypeCell", [put("selfWrong", -2, 4)]
 
 def third_does_not_fit(model):
     model["facts"] = [f for f in model["facts"] if f[0] != "third"]
-    model["captures"] = {"records": 2, "proven": 2, "stopped": hex(AT["third"])}
+    model["captures"] = {"records": 2, "stopped": hex(AT["third"])}
 
 
 case("capture-that-fits-no-more", "5.2 the walk stops", [put("third", 100)], third_does_not_fit)
@@ -750,7 +756,6 @@ case("capture-that-fits-no-more", "5.2 the walk stops", [put("third", 100)], thi
 def third_is_right(model):
     model["proven"]["third"] = record("captureDescriptor", 16, [name_of("ss", "captureType", 12)], ["captures"],
                                       captures=1, sources=0, bindings=0)
-    model["captures"]["proven"] = 3
 
 
 case("capture-reference-made-right", "5.2", [relative("third", "ss", 12)], third_is_right)
@@ -765,9 +770,9 @@ case("capture-type-null", "5.2 only a metadata source may be null", [put("captur
 
 
 def unaligned(model):
-    drop(model, "captures", "second", "source")
+    drop(model, "captures", "second", "source", "ss")
     model["facts"] = [f for f in model["facts"] if f[1] != "section"]
-    model["captures"] = {"records": 0, "proven": 0, "stopped": hex(AT["captures"] + 2)}
+    model["captures"] = {"records": 0, "stopped": hex(AT["captures"] + 2)}
     model["places"] = [*PLACES[:2], (PLACES[2][0], PLACES[2][1] + 2, PLACES[2][2] + 2, False), *PLACES[3:]]
 
 
@@ -900,8 +905,64 @@ def files():
     return {f"images/{NAME}.macho": DATA, "cases.json": ("\n".join(lines) + "\n").encode()}
 
 
+# ------------------------------------------------------------------ digests (needs the reference reader)
+
+ROWS = 36  # changed copies for each image
+
+
+def reader_of_the_static_data():
+    """The reference reader, under the names that the metadata script calls."""
+    found = load("swift_static_data_reference", HERE.parents[1] / "scripts/swift_static_data_reference.py")
+    found.read_image = found.read_static_data
+    return found
+
+
+def code_words(data):
+    """File offsets of the words of the code, the stubs, the function starts and the data in code."""
+    groups = []
+    for name in ("__text", "__stubs", "__auth_stubs"):
+        try:
+            at = header_of(data, "__TEXT", name)
+        except KeyError:
+            continue
+        size, start = struct.unpack_from("<Q", data, at + 40)[0], struct.unpack_from("<I", data, at + 48)[0]
+        groups.append(list(range(start, start + size - 3, 4)))
+    for number in (0x26, 0x29):
+        for at, found in commands(data):
+            if found == number:
+                start, size = struct.unpack_from("<II", data, at + 8)
+                groups.append(list(range(start, start + size - 3, 4)))
+    return [group for group in groups if group]
+
+
+def digests():
+    M = load("swift_metadata_expected", HERE.parent / "swift-runtime-metadata" / "expected.py")
+    reader = reader_of_the_static_data()
+    names = sorted(path.stem for path in (HERE / "images").glob("*.macho"))
+    lines = ['{"kind":"airs.swift-static-data-digests","schemaVersion":1,', '"images":{']
+    images = {name: (HERE / "images" / f"{name}.macho").read_bytes() for name in names}
+    lines += [f"{json.dumps(name)}:{json.dumps(M.outcome(reader, images[name])[0])}," for name in names]
+    lines[-1] = lines[-1][:-1] + "},"
+    lines.append('"cases":{')
+    for case_ in CASES:
+        result = M.outcome(reader, M.changed(images[case_["image"]], case_["edits"]))[0]
+        lines.append(f"{json.dumps(case_['name'])}:{json.dumps(result)},")
+    lines[-1] = lines[-1][:-1] + "},"
+    lines.append('"changed":[')
+    for name in names:
+        data = images[name]
+        groups = M.interesting(data) + code_words(data) * 2
+        lines += [json.dumps(row, separators=(",", ":")) + ","
+                  for row in M.changed_copies(reader, name, data, groups, ROWS)]
+    lines[-1] = lines[-1][:-1] + "]}"
+    return ("\n".join(lines) + "\n").encode()
+
+
 if __name__ == "__main__":
-    for name, data in files().items():
-        (HERE / name).parent.mkdir(exist_ok=True)
-        (HERE / name).write_bytes(data)
-    print(f"{len(CASES)} cases")
+    if sys.argv[1:] == ["--digests"]:
+        (HERE / "digests.json").write_bytes(digests())
+    else:
+        for name, data in files().items():
+            (HERE / name).parent.mkdir(exist_ok=True)
+            (HERE / name).write_bytes(data)
+        print(f"{len(CASES)} cases")

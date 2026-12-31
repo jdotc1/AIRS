@@ -1,0 +1,191 @@
+/// What the flow reads from an image: functions, data words and import stubs (contract §3).
+struct SDCodeReader {
+    private static let lookups: [String: SDStubArguments] = [
+        "swift_getTypeByMangledNameInContext": .init(name: 0, length: 1),
+        "swift_getTypeByMangledNameInContext2": .init(name: 0, length: 1),
+        "swift_getTypeByMangledNameInContextInMetadataState": .init(name: 1, length: 2),
+        "swift_getTypeByMangledNameInContextInMetadataState2": .init(name: 1, length: 2),
+    ]
+
+    private let image: SMImage
+    private var declined: String?
+    private var starts: [UInt64] = []
+    private var codeAddress: UInt64 = 0
+    private var codeEnd: UInt64 = 0
+    private var codeOffset = 0
+    /// One for each whole word of the code; empty without data-in-code entries.
+    private var dataWords: [Bool] = []
+    private var stubs: [UInt64: SDStubArguments] = [:]
+
+    init(_ resolver: inout SMResolver) throws {
+        image = resolver.image
+        let commands = linkeditCommands()
+        declined = try readFunctions(commands, &resolver.work)
+        if declined == nil {
+            try readData(commands.data, &resolver.work)
+            try readStubs(&resolver)
+        }
+    }
+
+    mutating func read(_ resolver: inout SMResolver) throws -> SDCode {
+        if let declined {
+            var code = SDCode()
+            code.declined = declined
+            return code
+        }
+        let image = image, starts = starts, dataWords = dataWords
+        let codeAddress = codeAddress, codeEnd = codeEnd, codeOffset = codeOffset
+        let program = SDProgram(starts: starts, body: { index in
+            let start = starts[index], end = index + 1 < starts.count ? starts[index + 1] : codeEnd
+            let first = Int(start - codeAddress)
+            return SDBody(start: start, count: Int((end - start) / 4),
+                          word: { image.u32(file: codeOffset + first + $0 * 4) },
+                          isData: { !dataWords.isEmpty && dataWords[first / 4 + $0] })
+        }, stubs: stubs)
+        return try SDAddressFlow.read(program, &resolver.work)
+    }
+
+    /// The first command of each kind: where it is and how long it is.
+    private func linkeditCommands() -> (functions: (at: Int, size: Int)?, data: (at: Int, size: Int)?) {
+        var functions: (at: Int, size: Int)?, data: (at: Int, size: Int)?
+        var offset = 32
+        // The image has checked every command.
+        for _ in 0..<Int(image.u32(file: 16)) {
+            let command = image.u32(file: offset), size = Int(image.u32(file: offset + 4))
+            if command == 0x26, functions == nil { functions = (offset, size) }
+            if command == 0x29, data == nil { data = (offset, size) }
+            offset += size
+        }
+        return (functions, data)
+    }
+
+    /// The file range that a command names, or nil.
+    private func contents(_ command: (at: Int, size: Int)) -> Range<Int>? {
+        guard command.size >= 16 else { return nil }
+        let offset = Int(image.u32(file: command.at + 8)), size = Int(image.u32(file: command.at + 12))
+        return offset <= image.bytes.count && size <= image.bytes.count - offset ? offset..<(offset + size) : nil
+    }
+
+    /// Reads the code and the function starts; the result is why the code is declined.
+    private mutating func readFunctions(_ commands: (functions: (at: Int, size: Int)?, data: (at: Int, size: Int)?),
+                                        _ work: inout SMWork) throws -> String? {
+        guard let text = image.textSection("__text"), text.address % 4 == 0, text.size <= UInt64(image.bytes.count),
+              image.isMapped(text.address, Int(text.size)), text.size <= .max - text.address else { return "noCode" }
+        codeAddress = text.address
+        codeEnd = text.address + text.size
+        codeOffset = text.size == 0 ? 0 : try image.offset(text.address, Int(text.size))
+
+        var list: Range<Int>?
+        if let command = commands.functions {
+            guard let range = contents(command) else { return "functionStarts" }
+            list = range
+        }
+        if let command = commands.data, contents(command) == nil { return "functionStarts" }
+        guard let list else { return "noFunctionStarts" }
+
+        var address = image.imageBase
+        var position = list.lowerBound
+        while position < list.upperBound {
+            var delta: UInt64 = 0
+            var length = 0
+            while true {
+                guard position < list.upperBound, length < 10 else { return "functionStarts" }
+                let byte = image.bytes[position]
+                position += 1
+                if length == 9 && byte & 0x7e != 0 { return "functionStarts" }
+                delta |= UInt64(byte & 0x7f) << UInt64(7 * length)
+                length += 1
+                if byte & 0x80 == 0 { break }
+            }
+            try work.add(length)
+            if delta == 0 { break }
+            let (next, overflow) = address.addingReportingOverflow(delta)
+            if overflow { return "functionStarts" }
+            address = next
+            if address >= codeAddress && address < codeEnd {
+                if address % 4 != 0 { return "functionStarts" }
+                starts.append(address)
+            }
+        }
+        return starts.isEmpty ? "noFunctionStarts" : nil
+    }
+
+    private mutating func readData(_ command: (at: Int, size: Int)?, _ work: inout SMWork) throws {
+        guard let command, let list = contents(command), list.count >= 8 else { return }
+        let words = Int((codeEnd - codeAddress) / 4)
+        dataWords = [Bool](repeating: false, count: words)
+        for entry in stride(from: list.lowerBound, to: list.upperBound - 7, by: 8) {
+            let (start, overflow) = image.imageBase.addingReportingOverflow(UInt64(image.u32(file: entry)))
+            let length = UInt64(image.u16(file: entry + 4))
+            try work.add(8)
+            guard !overflow, length != 0, start < codeEnd else { continue }
+            let end = start > .max - length ? .max : start + length
+            guard end > codeAddress else { continue }
+            let first = Int((max(start, codeAddress) - codeAddress) / 4)
+            let last = Int((min(end, codeEnd) - codeAddress - 1) / 4)
+            try work.add(last - first + 1)
+            for word in first..<max(first, min(last + 1, words)) { dataWords[word] = true }
+        }
+    }
+
+    // MARK: Import stubs
+
+    private mutating func readStubs(_ resolver: inout SMResolver) throws {
+        var offset = 32
+        var ordinal = 0
+        let text = Array("__TEXT".utf8)
+        // The first section that holds an address decides about it.
+        var earlier: [SMSection] = []
+        for _ in 0..<Int(image.u32(file: 16)) {
+            let size = Int(image.u32(file: offset + 4))
+            if image.u32(file: offset) == 0x19 {
+                for number in 0..<Int(image.u32(file: offset + 64)) {
+                    let section = image.sections[ordinal]
+                    ordinal += 1
+                    let stride = Int(image.u32(file: offset + 72 + number * 80 + 72))
+                    if section.flags & 0xff == 8, section.segmentName == text {
+                        if stride == 12 || stride == 16 {
+                            try readStubs(section, stride: stride, behind: earlier, &resolver)
+                        }
+                        earlier.append(section)
+                    }
+                }
+            }
+            offset += size
+        }
+    }
+
+    private mutating func readStubs(_ section: SMSection, stride: Int, behind earlier: [SMSection],
+                                    _ resolver: inout SMResolver) throws {
+        guard let region = image.region(section.address) else { return }
+        let length = Int(min(section.size, UInt64(region.available)))
+        for index in 0..<(length / stride) {
+            try resolver.work.add(16 + earlier.count)
+            let address = section.address + UInt64(index * stride)
+            if earlier.contains(where: { address >= $0.address && address - $0.address < $0.size }) { continue }
+            guard address % 4 == 0, let slot = stubSlot(region.offset + index * stride, address, stride) else { continue }
+            do {
+                if case .symbol(let name) = try resolver.resolve(slot), let arguments = Self.lookups[name] {
+                    stubs[address] = arguments
+                }
+            } catch is SMDeclined {
+                continue
+            }
+        }
+    }
+
+    /// The pointer slot that the words of a stub name (contract §3.2).
+    private func stubSlot(_ at: Int, _ address: UInt64, _ stride: Int) -> UInt64? {
+        let first = image.u32(file: at), second = image.u32(file: at + 4), third = image.u32(file: at + 8)
+        let a = first & 31
+        guard first & 0x9f00_0000 == 0x9000_0000, a != 31,
+              let page = ARM64Effect.decode(first, at: address)?.value else { return nil }
+        if stride == 12 {
+            return second & 0xffc0_03ff == 0xf940_0000 | a << 5 | 16 && third == 0xd61f_0200
+                ? page &+ UInt64(second >> 10 & 0xfff) * 8 : nil
+        }
+        guard second & 0xff80_03ff == 0x9100_0000 | a << 5 | a,
+              third == 0xf940_0000 | a << 5 | 16, image.u32(file: at + 12) == 0xd71f_0a00 | a else { return nil }
+        return page &+ UInt64(second >> 10 & 0xfff) << (second >> 22 & 1 != 0 ? 12 : 0)
+    }
+}

@@ -10,7 +10,7 @@ Inspected bytes are data: nothing is loaded or executed.
 from __future__ import annotations
 
 import argparse
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 import heapq
 import importlib.util
 from pathlib import Path
@@ -232,7 +232,7 @@ class Flow:
             first, second = regs.get(effect.rn), None if effect.rm == 31 else regs.get(effect.rm)
             for r in writes:
                 regs.pop(r, None)
-            if first and second and first[0] == 'e' and second == ('w', first[1]):
+            if writes and first and second and first[0] == 'e' and second == ('w', first[1]) and effect.rd != 31:
                 state.set(effect.rd, ('n', first[1]))
         elif what == LENGTH:
             source = None if number == 31 else regs.get(number)
@@ -548,7 +548,7 @@ class Reader:
             if text:
                 if name == b'__text' and self.code is None:
                     self.code = (address, length)
-                if flags & 0xFF == SYMBOL_STUBS and stride:
+                if flags & 0xFF == SYMBOL_STUBS:
                     self.stubs.append((address, length, stride))
             place = None
             if (name in (TEXT_PLACES if text else OTHER_PLACES) and length and inside
@@ -634,7 +634,7 @@ class Reader:
     def stub_symbol(self, target: int):
         for start, size, stride in self.stubs:
             if start <= target < start + size:
-                if (target - start) % stride or target + stride > start + size or stride not in (12, 16):
+                if stride not in (12, 16) or (target - start) % stride or target + stride > start + size:
                     return None
                 if not self.image.mapped(target, stride):
                     return None
@@ -773,8 +773,11 @@ class Reader:
         record['references'].append(dict(offset=at - address, role=role, address=hexadecimal(target),
                                          targetKind='data'))
         self.reach(target, 'record', address)
+        self.type_name_at(target, end, address)
+
+    def type_name_at(self, target, end, source):
         name, new = self.candidate(target, 'typeName', end)
-        name['provenBy'].add(address)
+        name['provenBy'].add(source)
         if new:
             self.type_name(name)
 
@@ -789,7 +792,9 @@ class Reader:
                        declined=found.get('declined'))
             if found.get('form') == 'indirect':
                 row['indirect'] = True
-                row['slot'] = hexadecimal(at + self.image.i32(at))
+                slot = at + self.image.i32(at)
+                if 0 <= slot <= MASK:
+                    row['slot'] = hexadecimal(slot)
             if 'kind' in found:
                 row['targetKind'] = TARGET_KINDS.get(found['kind'], 'data')
             record['references'].append(row)
@@ -817,6 +822,47 @@ class Reader:
             self.descriptor(position, size, count, sources, bindings, start)
             position += size
         return records, None
+
+    def metadata_names(self):
+        """§5.3: the names that the metadata sections refer to."""
+        image = self.image
+        for name in ('__swift5_fieldmd', '__swift5_assocty', '__swift5_builtin'):
+            at, size = image.record_sections.get(name, (0, 0))
+            end = at + size
+            if at % 4:
+                continue
+            while at < end:
+                if name == '__swift5_builtin':
+                    words, length = [0], 20
+                    if length > end - at or not image.mapped(at, length):
+                        break
+                else:
+                    if end - at < 16 or not image.mapped(at, end - at):
+                        break
+                    if name == '__swift5_fieldmd':
+                        width, (stored, count) = 12, struct.unpack('<HI', image.read(at + 10, 6))
+                    else:
+                        width, (count, stored) = 8, struct.unpack('<2I', image.read(at + 8, 8))
+                    length = 16 + width * count
+                    if stored != width or length > end - at:
+                        break
+                    words = [0, 4] + [16 + width * i + 4 for i in range(count)]
+                for word in words:
+                    found = self.named_word(at + word)
+                    if found is not None:
+                        self.reach(found[0], 'metadata', at + word)
+                        self.type_name_at(*found, at + word)
+                at += length
+
+    def placed(self):
+        """§6.3: (address, kind) of what M's document places."""
+        found = {(int(entry['address'], 16), kind)
+                 for key, kind in (('types', 'typeDescriptor'), ('protocols', 'protocolDescriptor'),
+                                   ('conformances', 'conformanceDescriptor'))
+                 for entry in self.metadata[key]}
+        found |= {(int(entry['witnessTable'], 16), 'witnessTable')
+                  for entry in self.metadata['conformances'] if 'witnessTable' in entry}
+        return sorted(found)
 
     def descriptor(self, address, size, count, sources, bindings, start):
         words = [(address + 12 + 4 * i, 'captureType') for i in range(count)]
@@ -871,7 +917,7 @@ class Reader:
                     record['provenBy'].add(reference)
 
     def proven(self):
-        """§5.3: (the proven records by address, addresses of those dropped)."""
+        """§5.4: (the proven records by address, addresses of those dropped)."""
         ordered = sorted(self.candidates.values(), key=lambda r: (r['address'], r['end']))
         kept, dropped = {}, set()
         cluster, limit = [], 0
@@ -915,6 +961,7 @@ class Reader:
             lookups_of.setdefault(cell, {})[reference] = places
         self.slots()
         captured, stopped = self.walk()
+        self.metadata_names()
         self.recognize(lookups_of)
         kept, dropped = self.proven()
 
@@ -985,11 +1032,14 @@ class Reader:
                 index += 1
             if position < place.end:
                 unclaimed.append((position, place.end, place))
-        ranges = []
+        ranges, placed = [], self.placed()
         for start, end, place in unclaimed:
             unclaimed_bytes += end - start
             ranges.append(compact({'address': hexadecimal(start), 'end': hexadecimal(end),
-                                   'section': place.text, 'writable': place.writable},
+                                   'section': place.text, 'writable': place.writable,
+                                   'metadata': [{'address': hexadecimal(address), 'kind': kind}
+                                                for address, kind in placed[bisect_left(placed, (start, '')):
+                                                                            bisect_left(placed, (end, ''))]]},
                                   ('address', 'end', 'section')))
 
         captures = {'records': captured,

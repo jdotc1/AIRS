@@ -32,7 +32,8 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
    kind. An end is never estimated.
 2. `unknown` is an answer, with a reason. The address stays in the records and in the counts, has no
    kind and no end, and nothing about it is inferred from its neighbours.
-3. An unclaimed range says only that no proven record of this document covers it. Other readers may
+3. An unclaimed range says only that no proven record of this document covers it. `metadata` lists the
+   descriptors and witness tables that M's document places in it, by their starts. Other readers may
    know what is there: type descriptors, witness tables and metadata are among them.
 4. A fact of §4 says that a value arrives on at least one path through the instructions as they stand,
    under the calling convention. It does not say that the code ever runs, or that no other value
@@ -57,10 +58,10 @@ segment's memory range and wholly past its file-backed part.
 ### 3.1 Functions
 
 Functions come from the first `LC_FUNCTION_STARTS` (`0x26`), data words from the first
-`LC_DATA_IN_CODE` (`0x29`); both give a file offset u32 and a size u32 at 8. The starts are unsigned LEB128 deltas from `imageBase`, ended by
-a delta of zero or the end of the data. A function runs from its start to the next start, the last one
-to the end of the code. The code is declined, no instruction is read and `code.declined` is the
-reason, tried in this order:
+`LC_DATA_IN_CODE` (`0x29`); both give a file offset u32 and a size u32 at 8. The starts are unsigned
+LEB128 deltas from `imageBase`, ended by a delta of zero or the end of the data. A function runs from
+its start to the next start, the last one to the end of the code. The code is declined, no instruction
+is read and `code.declined` is the reason, tried in this order:
 
 | Reason | When |
 | --- | --- |
@@ -72,16 +73,17 @@ Starts outside the code are left out. Words before the first start belong to no 
 read. A trailing part of the code shorter than 4 bytes is not read.
 
 A word that overlaps the range of a data-in-code entry (offset u32 from `imageBase`, length u16, kind
-u16) is **data**; what lies outside the code, and a last part under 8 bytes, is ignored. A data word is not an
-instruction: it has no effect, is no branch and passes no state on.
+u16) is **data**; what lies outside the code, and a last part under 8 bytes, is ignored. A data word is
+not an instruction: it has no effect, is no branch and passes no state on.
 
 ### 3.2 Import stubs
 
-A stub is an entry of a section of type 8 (`S_SYMBOL_STUBS`) of `__TEXT`, at a multiple of the
-section's `reserved2` from its start. Its words must be one of:
+A stub is an entry of a section of type 8 (`S_SYMBOL_STUBS`) of `__TEXT`, the first in load-command
+order that holds the address, at a multiple of the section's `reserved2` from its start. That number is
+the size of the entry, 12 or 16, and its words are those of one of these:
 
-- `ADRP Xa`; `LDR X16, [Xa, #i]`; `BR X16`
-- `ADRP Xa`; `ADD Xa, Xa, #i`; `LDR X16, [Xa]`; `BRAA X16, Xa`
+- 12: `ADRP Xa`; `LDR X16, [Xa, #i]`; `BR X16`
+- 16: `ADRP Xa`; `ADD Xa, Xa, #i`; `LDR X16, [Xa]`; `BRAA X16, Xa`
 
 The stub leads to the symbol in the pointer slot that they name (M §4.1). Any other entry, and a slot
 that does not resolve to a symbol, leads to nothing.
@@ -114,7 +116,8 @@ Everything that the effects table says is written becomes unknown, then the resu
 the state before the instruction, are written. Register 31 is the stack pointer as the base of a memory
 access, as `Xn` and `Xd` of an `ADD`/`SUB` of an immediate, as `Xn` of the extended `ADD` and as `Xd`
 of an `ORR` of an immediate. Anywhere else it is the zero register: it holds nothing known, and a
-result for it is dropped. A register for which one instruction has two results is unknown.
+result for it is dropped. A register for which one instruction has two results is unknown, and so is a
+base register that the same instruction loads and changes.
 
 | Instruction | Result |
 | --- | --- |
@@ -134,6 +137,7 @@ result for it is dropped. A register for which one instruction has two results i
   8-byte general registers then writes their values. A store to any other place forgets every slot
   when its base is `x29` or the stack pointer, and otherwise every slot that ends above `low`. An
   instruction that the table calls an update is a store of unknown values.
+- While `low` is none, nothing ends above it.
 - A structure load or store moves unknown values.
 - A word that the table refuses makes everything unknown, `low` stays, and the flow goes on.
 
@@ -152,8 +156,11 @@ conditional branch that leaves the function. Its target decides, the first that 
    When the target is the start of a function, its words, data words left out, say more: a register of
    `x19`–`x28` becomes unknown, too, when one of them writes it and none stores it, as an 8-byte general
    register, with `x29` or the stack pointer as the base; and every slot is forgotten when one of them
-   stores with the stack pointer as the base and none writes the stack pointer. What is not named here
-   is kept.
+   stores with the stack pointer as the base and none writes the stack pointer. An update stores but
+   keeps no register, and a refused word says nothing. What is not named here is kept.
+
+A call that the flow goes through is still a call of that function, and so is each call inside it, at
+its own address (§4.5).
 
 A call of a stub that leads to one of these symbols then leaves `type(r)` in `x0`, when the registers
 hold `name(r)` and `length(r)`:
@@ -172,7 +179,8 @@ before the next one begins, and at the end of the function.
 
 A block passes its state on to the target of the `B` or conditional branch at its end, and to the next
 block unless it ends in a `B`, `BR`, return, trap or data word. A `B` to the function's start is a call
-only and passes nothing on. A branch that leaves the function is a call (§4.3); of a conditional one,
+only and passes nothing on; a conditional branch to it is an ordinary one. A branch that leaves the
+function is a call (§4.3); of a conditional one,
 the state passed to the next block is the one before that call.
 
 The order is fixed. The first block holds the state of §4.1 and is pending. The pending block with the
@@ -194,8 +202,8 @@ the flow went through a short function to reach it (§4.3).
     register is the one that receives it;
   - `moved`, when an `ADD`/`SUB` of an immediate gives it from an `address`; the same register;
   - `accessed`, when a load, a store or an update has a base of `page` or `address` and a constant
-    offset and `v` is their sum; the register is the base. A literal load accesses `v` without a
-    register.
+    offset and `v` is their sum; the register is the base. An `LDR` of a literal accesses `v` without a
+    register; `LDRSW` and `PRFM` of a literal are no use.
 - **lookup function**: a function that stores `type(r)`, one 8-byte general register, at offset 0 of
   `entry(c)` has the role `(c, r)`: it looks up the name that `r` leads to and keeps the type where `c`
   points. A function that calls one with the role `(c, r)` while `c` holds `entry(c')` and `r` holds
@@ -208,8 +216,8 @@ the flow went through a short function to reach it (§4.3).
 
 A record is tried only at an address in a data place that is reached: used by code (§4.5), the target
 of a pointer slot of the image (M §4.1; every slot of every chain of the image is tried), given by the
-walk of §5.2, or named by a reference of a recognized record. Records are recognized until no more
-addresses are reached.
+walk of §5.2, named by a metadata section (§5.3), or named by a reference of a recognized record.
+Records are recognized until no more addresses are reached.
 
 "A name" is a mangled name that starts in the names and scans without failure (M §5) to at least one
 byte, with its zero byte in the names. Every record lies inside one data place and, unless a rule says
@@ -233,8 +241,8 @@ otherwise, is mapped.
   reference; `lookup` is the address of the `typeNameReference`.
 - **`selfNamedTypeCell`**: at a multiple of 8. Word 0 is a direct reference to a name, word 1 the
   negated length of it exactly.
-- **`typeName`**: a name that a recognized record of another kind refers to. Its own references are the
-  symbolic references in it.
+- **`typeName`**: a name that a recognized record of another kind or a metadata section (§5.3) refers
+  to. Its own references are the symbolic references in it.
 
 A record of `typeNameCell` need not be mapped: its eight bytes are zero (§2) and inside one data place.
 
@@ -251,7 +259,22 @@ them are reached, but one whose references are not all as stated is not recogniz
 A **`metadataSource`** is a string in the names of at least one byte, all in `0x21`–`0x7e`, ended by a
 zero byte in the names.
 
-### 5.3 Overlap
+### 5.3 Names that the metadata sections refer to
+
+M §3 walks the sections `__swift5_fieldmd`, `__swift5_assocty` and `__swift5_builtin`. In each record
+that this walk passes over whole, whatever else M says about it, these words are direct references to
+names:
+
+| Section | Words of a record |
+| --- | --- |
+| `__swift5_fieldmd` | the type, the superclass, and the type of each field (M §7.5) |
+| `__swift5_assocty` | the conforming type, the protocol, and the type of each entry (M §11) |
+| `__swift5_builtin` | the type (M §11) |
+
+A word that is not null and leads to a name reaches it. Any other word reaches nothing here; M's
+document says why it cannot be read.
+
+### 5.4 Overlap
 
 Records are recognized without regard to each other, then compared once. Where two of them overlap, or
 two kinds fit one address, none of them is proven. What their references reached stays reached.
@@ -269,6 +292,7 @@ address in a data place that no proven record covers. Ordered by address.
 | `by` | `from` | `register` |
 | --- | --- | --- |
 | `accessed`, `cell`, `formed`, `moved`, `reference` | the instruction | as §4.5 says |
+| `metadata` | the word of the metadata section that refers to it (§5.3) | |
 | `pointer` | the pointer slot | |
 | `record` | the record that refers to it | |
 | `section` | the start of the walk | |
@@ -276,15 +300,16 @@ address in a data place that no proven record covers. Ordered by address.
 `offset` is the distance of the address used from the start of the record; 0 is left out. The zero byte
 that ends a name is part of its record.
 
-`provenBy` lists addresses, ascending: of a `typeNameReference` and a `selfNamedTypeCell`, the name; of
-a `typeNameCell`, the calls that look it up and the `typeNameReference`; of a `captureDescriptor`, the
-start of the walk; of a `typeName` and a `metadataSource`, the records that refer to it.
+`provenBy` lists addresses, ascending, of recognized records also when §5.4 drops them: of a
+`typeNameReference` and a `selfNamedTypeCell`, the name; of a `typeNameCell`, the calls that look it up
+and the `typeNameReference`; of a `captureDescriptor`, the start of the walk; of a `typeName` and a
+`metadataSource`, the records and the words of metadata sections that refer to it.
 
 `reason` of an unknown record is the first that applies:
 
 | Reason | When |
 | --- | --- |
-| `overlap` | a record was recognized at this address and dropped by §5.3 |
+| `overlap` | a record was recognized at this address and dropped by §5.4 |
 | `cellNotZero` | a lookup has it as the cell, but it is not eight zero bytes at a multiple of 8 outside `__TEXT` |
 | `lookupsDisagree` | its lookups have different references |
 | `lookupReference` | its lookups have one reference that is not a proven `typeNameReference` |
@@ -323,6 +348,12 @@ and is left out when M gives none:
 
 For each data place, the longest ranges that no proven record covers, ordered by address.
 
+`metadata` lists what M's document places in the range: the `address` of each entry of `types`
+(`typeDescriptor`), `protocols` (`protocolDescriptor`) and `conformances` (`conformanceDescriptor`), and
+each `witnessTable` of a conformance (`witnessTable`), each address and kind once, ordered by address
+and then by kind. M states where these start and not where they end, so the range is not split at them. A
+range without any has no `metadata`.
+
 ## 7. Document
 
 ```
@@ -335,7 +366,8 @@ counts     proven! unknown! references! unclaimed! unclaimedBytes!
 record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings name text
 use        by! from! register offset
 reference  record! offset! width! form! role! indirect control slot address symbol targetKind declined
-range      address! end! section! writable
+range      address! end! section! writable metadata
+start      address! kind!
 ```
 
 | Key | Value |

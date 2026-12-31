@@ -22,54 +22,87 @@ recognizes. The images are stripped; the truth comes from their unstripped twins
 - wrong: proven, but different in one of them, or not a record at all;
 - unknown: reached, but not recognized;
 - unreached: neither code nor a record that the model reads leads to it. Its bytes are in an
-  unclaimed range. Names that only the tables of the runtime metadata use are the main case.
+  unclaimed range. Names that only key path patterns use are the main case.
 
 | Image | Kind | Right | Wrong | Unknown | Unreached |
 | --- | --- | ---: | ---: | ---: | ---: |
 | `closures-arm64e` | `typeNameReference` | 7 | 0 | 0 | 0 |
 | `closures-arm64e` | `typeNameCell` | 7 | 0 | 0 | 0 |
 | `closures-arm64e` | `captureDescriptor` | 27 | 0 | 0 | 0 |
-| `closures-arm64e` | `typeName` | 37 | 0 | 0 | 1 |
+| `closures-arm64e` | `typeName` | 38 | 0 | 0 | 0 |
 | `closures-arm64e` | `metadataSource` | 2 | 0 | 0 | 0 |
 | `closures-o` | `typeNameReference` | 7 | 0 | 0 | 0 |
 | `closures-o` | `typeNameCell` | 7 | 0 | 0 | 0 |
 | `closures-o` | `captureDescriptor` | 27 | 0 | 0 | 0 |
-| `closures-o` | `typeName` | 37 | 0 | 0 | 1 |
+| `closures-o` | `typeName` | 38 | 0 | 0 | 0 |
 | `closures-o` | `metadataSource` | 2 | 0 | 0 | 0 |
 | `closures-onone` | `typeNameReference` | 7 | 0 | 0 | 0 |
 | `closures-onone` | `typeNameCell` | 7 | 0 | 0 | 0 |
 | `closures-onone` | `captureDescriptor` | 28 | 0 | 0 | 0 |
-| `closures-onone` | `typeName` | 35 | 0 | 0 | 1 |
+| `closures-onone` | `typeName` | 36 | 0 | 0 | 0 |
 | `closures-onone` | `metadataSource` | 2 | 0 | 0 | 0 |
 | `closures-osize` | `typeNameReference` | 7 | 0 | 0 | 0 |
 | `closures-osize` | `typeNameCell` | 7 | 0 | 0 | 0 |
 | `closures-osize` | `captureDescriptor` | 27 | 0 | 0 | 0 |
-| `closures-osize` | `typeName` | 37 | 0 | 0 | 1 |
+| `closures-osize` | `typeName` | 38 | 0 | 0 | 0 |
 | `closures-osize` | `metadataSource` | 2 | 0 | 0 | 0 |
 | `keypaths-library` | `typeNameReference` | 32 | 0 | 0 | 0 |
 | `keypaths-library` | `typeNameCell` | 32 | 0 | 0 | 0 |
-| `keypaths-library` | `typeName` | 32 | 0 | 0 | 40 |
+| `keypaths-library` | `typeName` | 56 | 0 | 0 | 16 |
 | `keypaths-o` | `typeNameReference` | 32 | 0 | 0 | 0 |
 | `keypaths-o` | `typeNameCell` | 32 | 0 | 0 | 0 |
-| `keypaths-o` | `typeName` | 32 | 0 | 0 | 40 |
+| `keypaths-o` | `typeName` | 56 | 0 | 0 | 16 |
 | `keypaths-onone` | `typeNameReference` | 30 | 0 | 0 | 0 |
 | `keypaths-onone` | `typeNameCell` | 30 | 0 | 0 | 0 |
-| `keypaths-onone` | `typeName` | 30 | 0 | 0 | 38 |
+| `keypaths-onone` | `typeName` | 54 | 0 | 0 | 14 |
 | `keypaths-osize` | `typeNameReference` | 32 | 0 | 0 | 0 |
 | `keypaths-osize` | `typeNameCell` | 32 | 0 | 0 | 0 |
-| `keypaths-osize` | `typeName` | 32 | 0 | 0 | 40 |
+| `keypaths-osize` | `typeName` | 56 | 0 | 0 | 16 |
 | `typenames-o` | `typeNameReference` | 39 | 0 | 0 | 0 |
 | `typenames-o` | `typeNameCell` | 39 | 0 | 0 | 0 |
 | `typenames-o` | `captureDescriptor` | 2 | 0 | 0 | 0 |
-| `typenames-o` | `typeName` | 40 | 0 | 0 | 14 |
+| `typenames-o` | `typeName` | 51 | 0 | 0 | 3 |
 | `typenames-onone` | `typeNameReference` | 55 | 0 | 0 | 0 |
 | `typenames-onone` | `typeNameCell` | 55 | 0 | 0 | 0 |
 | `typenames-onone` | `captureDescriptor` | 3 | 0 | 0 | 0 |
-| `typenames-onone` | `typeName` | 57 | 0 | 0 | 14 |
+| `typenames-onone` | `typeName` | 68 | 0 | 0 | 3 |
 | `typenames-osize` | `typeNameReference` | 42 | 0 | 0 | 0 |
 | `typenames-osize` | `typeNameCell` | 42 | 0 | 0 | 0 |
 | `typenames-osize` | `captureDescriptor` | 2 | 0 | 0 | 0 |
-| `typenames-osize` | `typeName` | 43 | 0 | 0 | 14 |
+| `typenames-osize` | `typeName` | 54 | 0 | 0 | 3 |
+
+What the compiler put at the addresses that are reached but not recognized. "Inside" is an address behind
+the start: of metadata for boxes and closure contexts, which code refers to 16 bytes in; of the pointer of
+an async function, whose context size code loads; and of the globals that `-Osize` merges and names by one
+base. The type, protocol and conformance descriptors among them are placed by the `metadata` of the
+unclaimed ranges.
+
+| What stands there | `-Onone` | `-O` | `-Osize` | `-O, arm64e` | `-O, library evolution` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| boxMetadata, inside | 31 | 29 | 29 | 27 | 0 |
+| keyPathPattern | 35 | 35 | 4 | 0 | 35 |
+| nominal type descriptor | 17 | 17 | 17 | 3 | 10 |
+| async function pointer | 21 | 13 | 13 | 13 | 0 |
+| type metadata | 15 | 15 | 15 | 3 | 8 |
+| async function pointer, inside | 9 | 9 | 9 | 9 | 0 |
+| lazy protocol witness table | 18 | 7 | 7 | 1 | 2 |
+| value witness table | 9 | 9 | 9 | 2 | 6 |
+| field offset | 8 | 8 | 8 | 1 | 7 |
+| boxMetadata | 31 | 0 | 0 | 0 | 0 |
+| keyPathPattern, inside | 0 | 0 | 31 | 0 | 0 |
+| protocol conformance descriptor | 6 | 4 | 4 | 2 | 1 |
+| vector literal | 0 | 5 | 7 | 3 | 1 |
+| jump table | 0 | 0 | 12 | 0 | 0 |
+| metaclass | 3 | 3 | 3 | 1 | 2 |
+| full type metadata | 11 | 0 | 0 | 0 | 0 |
+| static array object | 0 | 5 | 5 | 1 | 0 |
+| protocol descriptor | 3 | 2 | 2 | 1 | 0 |
+| layout string | 2 | 2 | 2 | 0 | 1 |
+| associated type descriptor | 1 | 1 | 1 | 0 | 1 |
+| protocol requirements base | 1 | 1 | 1 | 0 | 1 |
+| opaque type descriptor | 1 | 1 | 1 | 0 | 0 |
+| static array object, inside | 0 | 0 | 2 | 0 | 0 |
+| all | 222 | 166 | 182 | 67 | 75 |
 
 ## Regenerate
 

@@ -18,6 +18,8 @@ R = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(R)
 
 IMAGES = {path.stem: path.read_bytes() for path in sorted((FIXTURES / 'images').glob('*.macho'))}
+# The compiler's images are those of the manifest; their documents are committed.
+COMPILED = [entry['name'] for entry in json.loads((FIXTURES / 'manifest.json').read_text())['images']]
 READ = {}
 
 
@@ -31,7 +33,7 @@ def read(name):
 
 class FixtureTests(unittest.TestCase):
     def test_committed_documents(self):
-        for name in IMAGES:
+        for name in COMPILED:
             with self.subTest(name):
                 committed = (FIXTURES / 'expected' / (name + '.json')).read_bytes()
                 self.assertEqual(R.canonical(read(name)[1]), committed)
@@ -74,6 +76,7 @@ class FixtureTests(unittest.TestCase):
 
     def test_symbols_are_not_read(self):
         """Symbol, string and indirect symbol tables can hold anything without changing a value."""
+        tables = 0
         for name, image in IMAGES.items():
             data, at = bytearray(image), 32
             for _ in range(struct.unpack_from('<I', data, 16)[0]):
@@ -82,6 +85,7 @@ class FixtureTests(unittest.TestCase):
                     symbols, count, strings, length = struct.unpack_from('<IIII', data, at + 8)
                     data[symbols:symbols + 16 * count] = b'\xa5' * (16 * count)
                     data[strings:strings + length] = b'Z' * length
+                    tables += count
                 if command == 0xB:
                     start, count = struct.unpack_from('<II', data, at + 56)
                     data[start:start + 4 * count] = b'\x5a' * (4 * count)
@@ -90,6 +94,7 @@ class FixtureTests(unittest.TestCase):
                 before, after = dict(read(name)[1]), R.read_static_data(bytes(data))
                 after['image'] = dict(after['image'], sha256=before['image']['sha256'])
                 self.assertEqual(after, before)
+        self.assertGreater(tables, 0)
 
     def test_lines_hold_the_document(self):
         for name in IMAGES:

@@ -1,0 +1,233 @@
+import Foundation
+
+/// The document `airs.swift-static-data`: the records that code reaches by address, what each one refers
+/// to, and what no record covers.
+public struct SwiftStaticData: Equatable, Sendable {
+    public static let kind = "airs.swift-static-data"
+    public static let schemaVersion = 1
+    public static let model = "swift-static-data-v1"
+    public static let flowModel = "swift-address-flow-v1"
+
+    /// What was read of the code; only `declined` when it was not read.
+    public struct Code: Equatable, Sendable {
+        public var functions = 0
+        public var words = 0
+        public var refused = 0
+        public var data = 0
+        public var lookupFunctions = 0
+        public var declined: String?
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            if let declined { b.text("declined", declined); return b.json }
+            b.number("functions", functions); b.number("words", words); b.number("refused", refused)
+            b.number("data", data); b.number("lookupFunctions", lookupFunctions)
+            return b.json
+        }
+    }
+
+    /// The walk over the capture descriptors.
+    public struct Captures: Equatable, Sendable {
+        public var records = 0
+        public var proven = 0
+        public var stopped: UInt64?
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.number("records", records); b.number("proven", proven); b.address("stopped", stopped)
+            return b.json
+        }
+    }
+
+    /// Distinct reached addresses that are in no data place.
+    public struct Elsewhere: Equatable, Sendable {
+        public var code = 0
+        public var other = 0
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.number("code", code); b.number("other", other)
+            return b.json
+        }
+    }
+
+    public struct Counts: Equatable, Sendable {
+        public var proven: [String: Int] = [:]
+        public var unknown: [String: Int] = [:]
+        public var references = 0
+        public var unclaimed = 0
+        public var unclaimedBytes = 0
+
+        var json: SMJSON {
+            func table(_ values: [String: Int]) -> SMJSON { .object(values.mapValues { .integer(UInt64($0)) }) }
+            var b = SMBuilder()
+            b.put("proven", table(proven)); b.put("unknown", table(unknown))
+            b.number("references", references); b.number("unclaimed", unclaimed)
+            b.number("unclaimedBytes", unclaimedBytes)
+            return b.json
+        }
+    }
+
+    /// One way in which a record, or an address in it, is reached.
+    public struct Use: Hashable, Sendable {
+        public var by: String
+        public var from: UInt64
+        public var register: Int?
+        public var offset: UInt64
+
+        /// The order of §6.1: offset, by, from, register.
+        static func precedes(_ a: Use, _ b: Use) -> Bool {
+            if a.offset != b.offset { return a.offset < b.offset }
+            if a.by != b.by { return a.by < b.by }
+            if a.from != b.from { return a.from < b.from }
+            return (a.register ?? -1) < (b.register ?? -1)
+        }
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.put("by", .string(by)); b.address("from", from); b.number("register", register)
+            if offset != 0 { b.put("offset", .integer(offset)) }
+            return b.json
+        }
+    }
+
+    /// A proven record, or a reached address that none covers.
+    public struct Record: Equatable, Sendable {
+        public var address: UInt64
+        public var state: String
+        public var end: UInt64?
+        public var kind: String?
+        public var section: String
+        public var writable: Bool
+        public var reason: String?
+        public var uses: [Use] = []
+        public var provenBy: [UInt64] = []
+        public var lookup: UInt64?
+        public var captures: Int?
+        public var sources: Int?
+        public var bindings: Int?
+        public var name: SwiftMetadataTypeRef?
+        public var text: String?
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.address("address", address); b.put("state", .string(state)); b.address("end", end)
+            b.text("kind", kind); b.put("section", .string(section)); b.flag("writable", writable)
+            b.text("reason", reason); b.put("uses", .list(uses) { $0.json })
+            b.list("provenBy", provenBy) { .string("0x" + String($0, radix: 16)) }
+            b.address("lookup", lookup); b.number("captures", captures); b.number("sources", sources)
+            b.number("bindings", bindings)
+            if let name { b.put("name", name.json) }
+            b.text("text", text)
+            return b.json
+        }
+    }
+
+    /// A reference that a proven record holds.
+    public struct Reference: Equatable, Sendable {
+        public var record: UInt64
+        public var offset: UInt64
+        public var width = 4
+        public var form = "relative"
+        public var role: String
+        public var indirect = false
+        public var control: Int?
+        public var slot: UInt64?
+        public var address: UInt64?
+        public var symbol: String?
+        public var targetKind: String?
+        public var declined: String?
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.address("record", record); b.put("offset", .integer(offset)); b.number("width", width)
+            b.put("form", .string(form)); b.put("role", .string(role)); b.flag("indirect", indirect)
+            b.number("control", control); b.address("slot", slot); b.address("address", address)
+            b.text("symbol", symbol); b.text("targetKind", targetKind); b.text("declined", declined)
+            return b.json
+        }
+    }
+
+    /// Bytes of a data place that no proven record covers.
+    public struct Range: Equatable, Sendable {
+        public var address: UInt64
+        public var end: UInt64
+        public var section: String
+        public var writable: Bool
+        /// What the metadata document places in the range.
+        public var metadata: [Start] = []
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.address("address", address); b.address("end", end); b.put("section", .string(section))
+            b.flag("writable", writable); b.list("metadata", metadata) { $0.json }
+            return b.json
+        }
+    }
+
+    /// Where a descriptor or a witness table starts. Its end is not stated.
+    public struct Start: Hashable, Sendable {
+        public var address: UInt64
+        public var kind: String
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.address("address", address); b.put("kind", .string(kind))
+            return b.json
+        }
+    }
+
+    public var image: SwiftMetadataImageInfo
+    public var code = Code()
+    public var captures = Captures()
+    public var elsewhere = Elsewhere()
+    public var counts = Counts()
+    public var records: [Record] = []
+    public var references: [Reference] = []
+    public var unclaimed: [Range] = []
+
+    init(image: SwiftMetadataImageInfo) { self.image = image }
+
+    /// Every key of the document but the three lists.
+    private var head: [(key: String, value: SMJSON)] {
+        [("kind", .string(Self.kind)), ("schemaVersion", .integer(UInt64(Self.schemaVersion))),
+         ("model", .string(Self.model)), ("flowModel", .string(Self.flowModel)),
+         ("metadataModel", .string(SwiftMetadataDocument.model)),
+         ("pointerModel", .string(SwiftMetadataDocument.pointerModel)), ("image", image.json),
+         ("code", code.json), ("captures", captures.json), ("elsewhere", elsewhere.json), ("counts", counts.json)]
+    }
+
+    var json: SMJSON {
+        .fields(head + [("records", .list(records) { $0.json }), ("references", .list(references) { $0.json }),
+                        ("unclaimed", .list(unclaimed) { $0.json })])
+    }
+
+    public func canonicalData() -> Data {
+        var output: [UInt8] = []
+        json.write(into: &output)
+        output.append(10)
+        return Data(output)
+    }
+
+    /// The document as JSON lines: one for the image, then one for each record, reference and range.
+    public func lines() -> Data {
+        var output: [UInt8] = []
+        func line(_ fields: [(key: String, value: SMJSON)]) {
+            SMJSON.fields(fields).write(into: &output)
+            output.append(10)
+        }
+        line([("table", .string("image"))] + head)
+        func row(_ table: String, _ value: SMJSON) {
+            guard case .fields(var fields) = value else { return }
+            fields.append(("table", .string(table)))
+            if let uuid = image.uuid { fields.append(("image", .string(uuid))) }
+            line(fields)
+        }
+        for record in records { row("record", record.json) }
+        for reference in references { row("reference", reference.json) }
+        for range in unclaimed { row("range", range.json) }
+        return Data(output)
+    }
+
+    /// The code was read and the capture walk did not stop early. Unknown rows do not count against it.
+    public var isComplete: Bool { code.declined == nil && captures.stopped == nil }
+}

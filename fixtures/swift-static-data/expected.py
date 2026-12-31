@@ -1,8 +1,10 @@
-"""Write expected/ with the reference reader of the static data.
+"""Write expected/ and digests.json with the reference reader of the static data.
 
-expected/NAME.json is the reference reader's document for each image of this folder. The documents
-pin the native reader and the reference reader to each other, byte for byte. They are not evidence
-that a value is right: truth/ says that.
+expected/NAME.json is the reference reader's document for each compiled image of manifest.json, and
+lines/closures-o.jsonl is that of closures-o as JSON lines.
+digests.json is what cases.py makes of the reader: for every image of this folder, every case and a
+table of changed copies. Both pin the native reader and the reference reader to each other, byte for
+byte. They are not evidence that a value is right: truth/ and the cases say that.
 
     python3 expected.py            # write
     python3 expected.py --check    # compare, change nothing
@@ -10,6 +12,7 @@ that a value is right: truth/ says that.
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 import sys
 
@@ -33,8 +36,12 @@ def load_reader():
 
 def files() -> dict[str, bytes]:
     reader, written = load_reader(), {}
-    for path in sorted((HERE / "images").glob("*.macho")):
-        written[f"expected/{path.stem}.json"] = reader.canonical(reader.read_static_data(path.read_bytes()))
+    for entry in json.loads((HERE / "manifest.json").read_text())["images"]:
+        data = (HERE / "images" / f"{entry['name']}.macho").read_bytes()
+        written[f"expected/{entry['name']}.json"] = reader.canonical(reader.read_static_data(data))
+    data = (HERE / "images/closures-o.macho").read_bytes()
+    written["lines/closures-o.jsonl"] = reader.lines(reader.read_static_data(data))
+    written["digests.json"] = load("swift_static_data_cases", HERE / "cases.py").digests()
     return written
 
 

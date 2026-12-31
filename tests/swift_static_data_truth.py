@@ -24,9 +24,11 @@ that a range nobody claims holds nothing of interest.
 """
 from __future__ import annotations
 
+import bisect
 from collections import Counter
 import json
 from pathlib import Path
+import re
 import sys
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "swift-static-data"
@@ -137,9 +139,57 @@ def table(names: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+# What stands at an unknown address, by the end of the compiler's name for it, where the kind of the symbol
+# does not say it.
+NAMED = (
+    (re.compile(r"Tu\)?$"), "async function pointer"),
+    (re.compile(r"Tv_r$"), "static array object"),
+    (re.compile(r"TL$"), "protocol requirements base"),
+    (re.compile(r"QOMQ$"), "opaque type descriptor"),
+    (re.compile(r"^l_type_layout_"), "layout string"),
+    (re.compile(r"^l?_?lJTI|^lJTI"), "jump table"),
+    (re.compile(r"-byte-literal$"), "vector literal"),
+)
+SETTINGS = (("-Onone", "-onone"), ("-O", "-o"), ("-Osize", "-osize"), ("-O, arm64e", "-arm64e"),
+            ("-O, library evolution", "-library"))
+
+
+def standing(address: int, symbols: list[tuple[int, dict]]) -> str:
+    """What the compiler put at an address, and whether the address lies inside it."""
+    index = bisect.bisect_right(symbols, address, key=lambda item: item[0])
+    start = symbols[index - 1][0]
+    same = [symbol for at, symbol in symbols[max(0, index - 8):index] if at == start]
+    names = {name for symbol in same for form, name in NAMED if form.search(symbol["symbol"])}
+    kinds = names or {symbol["kind"] for symbol in same} - {"other", "other swift symbol"}
+    if len(kinds) != 1:
+        raise ValueError(f"{address:#x}: {[symbol['symbol'] for symbol in same]}")
+    return kinds.pop() + (", inside" if address != start else "")
+
+
+def unknown_table(names: list[str]) -> str:
+    """The rows that are unknown, by what the compiler put there, for each setting."""
+    found: dict[str, Counter] = {}
+    for name in names:
+        document = json.loads((EXPECTED / f"{name}.json").read_text())
+        symbols = sorted(((int(symbol["address"], 16), symbol) for symbol in load_truth(name)["symbols"]),
+                         key=lambda item: item[0])
+        setting = next(title for title, end in SETTINGS if name.endswith(end))
+        for record in document["records"]:
+            if record["state"] == "unknown":
+                found.setdefault(standing(int(record["address"], 16), symbols), Counter())[setting] += 1
+    titles = [title for title, _ in SETTINGS]
+    lines = ["| What stands there | " + " | ".join(f"`{title}`" for title in titles) + " |",
+             "| --- |" + " ---: |" * len(titles)]
+    for kind, counts in sorted(found.items(), key=lambda item: (-sum(item[1].values()), item[0])):
+        lines.append(f"| {kind} | " + " | ".join(str(counts[title]) for title in titles) + " |")
+    lines.append("| all | " + " | ".join(str(sum(counts[title] for counts in found.values())) for title in titles) + " |")
+    return "\n".join(lines) + "\n"
+
+
 if __name__ == "__main__":
     chosen = sys.argv[1:] or image_names()
     print(table(chosen), end="")
+    print(unknown_table(chosen), end="")
     for chosen_name in chosen:
         result = score(json.loads((EXPECTED / f"{chosen_name}.json").read_text()), load_truth(chosen_name))
         for text in result["wrong"]:
