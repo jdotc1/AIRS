@@ -2,6 +2,8 @@ import Foundation
 
 /// Reads the view tree of an image from the `Body` types that its conformances record. Nothing is run.
 public struct SwiftViewTreesReader: Sendable {
+    /// §7: the most rows of one document.
+    static let rowLimit = 1_000_000
     public init() {}
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
@@ -32,8 +34,8 @@ private struct SwiftViewTreeRoot {
 }
 
 private struct SwiftViewTreeWalk {
-    private static let rowLimit = 100_000
-    private static let textLimit = 4_096
+    private static let rowLimit = SwiftViewTreesReader.rowLimit
+    private static let textLimit = 65_536
     private static let depthLimit = 64
     private static let modules = ["SwiftUI.", "SwiftUICore."]
     private static let scenes: [String] = ["WindowGroup", "Window", "Settings"]

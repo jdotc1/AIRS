@@ -180,7 +180,7 @@ struct SwiftViewTreeCode {
                     row.role = "literal"
                     row.order = order
                     order += 1
-                    guard result.rows.count < 100_000 else { return }
+                    guard result.rows.count < SwiftViewTreesReader.rowLimit else { return }
                     result.rows.append(row)
                     var edge = SwiftViewTrees.Row(kind: "unknown")
                     edge.parent = result.rows.count - 1
