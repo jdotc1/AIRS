@@ -108,7 +108,8 @@ BRANCHES = frozenset((B, COND, BR, RET, TRAP, BL, BLR))
 
 # A value is (tag, number): 'p' page, 'a' address, 's' stack, 'e' entry, 'w' word,
 # 'n' name, 'l' length, 't' type, 'c' constant; bound(s, a) is ('b', s, a) and
-# result(f, a) is ('r', f, a); size(v) is ('z', v). None, or no entry, is nothing known.
+# result(f, a) is ('r', f, a); size(v) is ('z', v); signed(v) is ('g', v). None, or no
+# entry, is nothing known.
 ENTRY = tuple(('e', r) for r in range(8))
 
 
@@ -118,7 +119,9 @@ def classify(word: int, address: int):
     if effect is None:
         # §4.2: signing, authenticating and stripping write one register only.
         if word >> 16 == 0xDAC1 and word >> 10 & 63 <= 17:
-            return OTHER, None, (word & 31,) if word & 31 != 31 else (), 0
+            # The number says `PACDA`, which keeps an address as a signed one.
+            return (OTHER, None, (word & 31,) if word & 31 != 31 else (),
+                    int(word & 0xFFFFFC00 == 0xDAC10800))
         return REFUSED, None, (), 0
     kind = effect.kind
     writes = effect.writes + (31,) if effect.writes_sp else effect.writes
@@ -180,6 +183,11 @@ def classify(word: int, address: int):
 def loads_word(word: int) -> bool:
     """§4.2: `LDR` of a `W` register from a base register with a constant offset."""
     return word & 0xFFC00000 == 0xB9400000 or word & 0xFFE00400 == 0xB8400400
+
+
+def loads_word_pair(word: int) -> bool:
+    """§4.2: `LDP` of two `W` registers: with an offset, before or after."""
+    return word & 0xFFC00000 in (0x29400000, 0x29C00000, 0x28C00000)
 
 
 def clears_high_half(word: int, register: int) -> bool:
@@ -292,8 +300,11 @@ class Flow:
         what, effect, writes, number = op
         regs = state.regs
         if what == OTHER:
+            signing = regs.get(writes[0]) if number and writes else None
             for r in writes:
                 regs.pop(r, None)
+            if signing and signing[0] == 'a':
+                state.set(writes[0], ('g', signing[1]))
         elif what == MEMORY:
             self.memory(state, effect, writes, number, place, facts)
         elif what == ADD:
@@ -374,9 +385,11 @@ class Flow:
                 symbol = self.bound_of(slot)
                 if symbol is not None:
                     results = [(effect.registers[0], ('b', slot, 0))]
-        if (kind == 'load' and (tag == 'p' or tag == 'a') and offset is not None
-                and loads_word(self.words[(place - self.base) // 4])):
-            results = [(effect.registers[0], ('z', (base[1] + offset) & MASK))]
+        if kind == 'load' and (tag == 'p' or tag == 'a') and offset is not None:
+            word = self.words[(place - self.base) // 4]
+            if loads_word(word) or loads_word_pair(word):
+                results = [(r, ('z', (base[1] + offset + 4 * i) & MASK))
+                           for i, r in enumerate(effect.registers)]
         stored = None
         if eights and kind == 'store':
             stored = [None if r == 31 else regs.get(r) for r in effect.registers]
@@ -476,7 +489,7 @@ class Flow:
             symbol = self.symbol_of(target)
             if symbol in TASK_STARTS:
                 pointer = regs.get(3)
-                if pointer and pointer[0] == 'a':
+                if pointer and pointer[0] in ('a', 'g'):
                     facts.uses.append((pointer[1], 'asyncFunction', place, 3))
             elif symbol == TASK_ALLOCATION:
                 size = regs.get(0)
@@ -848,6 +861,9 @@ class Reader:
         self.function_starts: dict = {}  # address of the start of each function: its number
         self.function_ends: list = []  # (word index of the start, of the end) of each
         self.asynchronous: set = set()  # where an async function pointer is tried
+        self.function_map = None  # §5.13: what the document says when F refuses
+        self.ops: list = []  # the decoded words of the code
+        self.branched = None  # where a direct branch or call of the code leads, ascending
 
     # §2 Places, and what §3 needs of the load commands.
     def commands(self):
@@ -2068,26 +2084,39 @@ class Reader:
 
     def jump_table(self, address: int, reached):
         branches = self.tables[address]
-        if any(branch[1] is None for branch in branches):
+        unchecked = any(branch[1] is None for branch in branches)
+        clamped = any(branch[2] for branch in branches)
+        place = self.place(address)
+        inside = place is None and self.code and self.code[0] <= address < self.code[0] + self.code[1]
+        forms = {(branch[1], *branch[3:]) for branch in branches}
+        if unchecked:
             self.unbounded.add(address)
             return
-        forms = {(branch[1], *branch[3:]) for branch in branches}
         if len(forms) != 1:
             return
         count, width, signed, shift, anchor, function = next(iter(forms))
         size = count * width
-        if not 1 <= count <= TABLE_ENTRIES or address % width:
-            return
-        place = self.place(address, size)
-        if place is None or place.segment != b'__TEXT' or not self.image.mapped(address, size):
-            return
-        clamped = any(branch[2] for branch in branches)
+        # The extent is looked at first: it decides the reason, whatever else fails.
         following = bisect_right(reached, address)
         if (following < len(reached) and reached[following] < address + size
-                or not clamped and not self.end_confirmed(place, address, size, width, reached)):
+                or not clamped and not (count and place is not None and address + size <= place.end
+                                        and self.image.mapped(address + size - width, width)
+                                        and self.end_confirmed(place, address, size, width, reached))):
             self.unbounded.add(address)
             return
+        if not 1 <= count <= TABLE_ENTRIES or address % width or not self.image.mapped(address, size):
+            return
         first, end = self.function_ends[function]
+        if inside:
+            # §5.12: in the code, only clamped, inside its function, and nothing branches there.
+            start = self.code[0]
+            if (not all(branch[2] for branch in branches) or address < start + 4 * first
+                    or address + size > start + 4 * end or self.branches_into(address, address + size)):
+                return
+        else:
+            place = self.place(address, size)
+            if place is None or place.segment != b'__TEXT':
+                return
         table = self.image.read(address, size)
         targets = []
         for at in range(0, size, width):
@@ -2095,7 +2124,8 @@ class Reader:
             entry = int.from_bytes(table[at:at + width], 'little', signed=signed)
             target = (anchor + (entry << shift)) & MASK
             index = (target - self.code[0]) // 4
-            if target % 4 or not first <= index < end or index in self.data_words:
+            if (target % 4 or not first <= index < end or index in self.data_words
+                    or address <= target < address + size):
                 return
             targets.append(target)
         self.link(count)
@@ -2111,13 +2141,21 @@ class Reader:
                  width=width, form='scaled') for i, target in enumerate(targets))
         self.follow(record)
 
+    def branches_into(self, address: int, end: int) -> bool:
+        """Whether a `B`, `BL` or conditional branch of the code leads into the range."""
+        if self.branched is None:
+            self.branched = sorted({op[3] for op in self.ops if op and op[0] in (B, COND, BL)})
+        index = bisect_left(self.branched, address)
+        return index < len(self.branched) and self.branched[index] < end
+
     # §5.13 Async function pointers
     def declarations(self):
         """Reaches each async record that F gives a declaration that is `async`."""
         try:
             document = F.read_image(self.data)
         except F.Refusal as refusal:
-            raise Refusal(refusal.code) from None
+            self.function_map = {'declined': refusal.code}
+            return
         # (the list, the distance from an entry to the word or slot that leads to the record)
         held = [(entry.get(key, ()), distance)
                 for table, keys in (('types', (('methods', 4), ('overrides', 8))),
@@ -2219,7 +2257,7 @@ class Reader:
         flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol, self.bound_symbol)
         used, roles, lookups, self.allocated = flow.facts()
         self.initializations, self.layouts = flow.initializations, flow.layouts
-        self.tables, self.data_words = flow.tables, data
+        self.tables, self.data_words, self.ops = flow.tables, data, flow.ops
         self.function_starts, self.function_ends = flow.function, list(zip(flow.starts, flow.ends))
         if declined:
             code = {'declined': declined}
@@ -2248,7 +2286,7 @@ class Reader:
         elsewhere = {'code': 0, 'other': 0}
         kept_starts = sorted(kept)
         for address, held in self.uses.items():
-            if self.place(address) is None:
+            if self.place(address) is None and address not in kept:  # kept: a table in the code
                 inside = self.code and self.code[0] <= address < self.code[0] + self.code[1]
                 elsewhere['code' if inside else 'other'] += 1
                 continue
@@ -2267,8 +2305,9 @@ class Reader:
                              'offset': offset or None}, ('register',) if register is not None else ())
                     for offset, by, source, register in
                     sorted(uses_of.get(address, ()), key=lambda u: (u[0], u[1], u[2], -1 if u[3] is None else u[3]))]
-            entry = {'address': hexadecimal(address), 'section': place.text, 'uses': uses}
-            if place.writable:
+            entry = {'address': hexadecimal(address), 'section': place.text if place else '__TEXT,__text',
+                     'uses': uses}
+            if place and place.writable:
                 entry['writable'] = True
             if found is None:
                 looked = lookups_of.get(address)
@@ -2317,6 +2356,8 @@ class Reader:
 
         unclaimed, unclaimed_bytes = [], 0
         index = 0
+        # A table in the code stands in no data place.
+        kept_starts = [address for address in kept_starts if self.place(address) is not None]
         for place in self.ordered:
             position = place.address
             while index < len(kept_starts) and kept_starts[index] < place.end:
@@ -2347,6 +2388,8 @@ class Reader:
                     'image': self.metadata['image'], 'code': code, 'captures': captures,
                     'elsewhere': elsewhere, 'counts': counts, 'records': records,
                     'references': references, 'unclaimed': ranges}
+        if self.function_map is not None:  # §5.13
+            document['functionMap'] = self.function_map
         if flow.imported:  # §6.4
             document['importedLayouts'] = [
                 {'from': hexadecimal(source), 'register': register, 'slot': hexadecimal(slot), 'symbol': symbol,

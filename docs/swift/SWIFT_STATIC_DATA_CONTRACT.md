@@ -703,19 +703,28 @@ no terminator. An entry `e`, sign-extended when the load is, leads to `anchor` +
 - when no use of it is clamped, its end is *confirmed*: its last entry is not 0, and from its end to the next reached address in the
   data place, or to the end of the place when there is none, there are fewer than 16 bytes, all of them 0.
 
-The last two are looked at once, after no more addresses are reached. The end of a checked table needs them because the check can be the
+The last two are looked at once, after no more addresses are reached but before the cases of tables are. The end of a checked table needs them because the check can be the
 programmer's own and wider than the table: the compiler leaves out the cases that it knows not to occur, and what follows the table
 would be counted. A confirmed end is wrong only where an object that nothing refers to fills the space exactly.
 
-The compiler can also put a table into the code, right behind the branch that uses it. No data-in-code entry need say so. There a table is tried
-only when every use of it is clamped. It is proven when the rules above hold, it lies inside the function that uses it, and no `B`, `BL` or
-conditional branch of the code leads into it. Otherwise it has no row, and its start counts in `elsewhere.code`, as any use of an
-address in the code. The flow does not know the table: its words are read as instructions, in a block that no path enters.
+The compiler can also put a table into the code, behind the function that uses it: all tables for arm64e, and those without optimization.
+No data-in-code entry need say so, but the linker lists such a table among the function starts, so the image states where it
+starts and where the next thing starts. A table in the code is tried only when `t` is itself such a start, other than that of the function that
+uses it, or when every use of it is clamped. Its number of entries is then
+
+- when `t` is a start: the bytes from `t` to the end of that range (§3.1), divided by 4. The `width` must be 4, and when a use is clamped,
+  the clamp must give the same number. A check need not: it can be wider. The table has `bounded`;
+- otherwise that of the clamp, and the table must lie inside the function that uses it.
+
+It is proven when, too, all its uses have the same `width`, `signed`, `shift` and `anchor` and belong to one function, the second and third rule and the rule about addresses inside
+it hold, and no `B`, `BL` or conditional branch in a word outside it leads into it or to its start. Its end needs no confirmation. Otherwise it has no
+row, and its start counts in `elsewhere.code`, as any use of an address in the code. The flow does not know the table: its words are read as
+instructions, in a block or a function that no path enters.
 
 When a table is not proven, the reason is `tableExtent` if a use is neither clamped nor checked, or an address inside it is
 reached, or its end is not confirmed, and `tableUse` otherwise. A table that is not proven has no references and reaches nothing.
 
-A table with neither a clamp nor a check has a start and no end that the image states: a switch over all cases of an enumeration has none.
+A table in a data place with neither a clamp nor a check has a start and no end that the image states: a switch over all cases of an enumeration has none.
 Each entry, also one that is 0, is a reference `case`. The code addresses that it leads to are reached. Each entry looked at is a unit of
 work (M §3.1).
 
@@ -889,7 +898,7 @@ elsewhere  code! other!
 counts     proven! unknown! references! unclaimed! unclaimedBytes!
 record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings
            addressPoint firstCapture components flags signatures parameters requirements traits packs witnesses
-           instantiation count stride element size extraInhabitants anchor shift signed clamped contextSize name text
+           instantiation count stride element size extraInhabitants anchor shift signed clamped bounded contextSize name text
 use        by! from! register offset
 component  offset! kind! header!
 signature  parameters! requirements! keyArguments!
@@ -922,6 +931,7 @@ start      address! kind!
 | `count`, `stride`, `element` | of the arrays of §5.10; `stride` and `element` only of a `staticArray` |
 | `count`, `stride`, `anchor`, `shift`, `signed` | of a `jumpTable`: the entries, the `width` of one, the address and the shift of §5.12; `signed` only when true |
 | `clamped` | true, of a `jumpTable` with a clamped use |
+| `bounded` | true, of a `jumpTable` whose start and end are function starts, or the end of the code |
 | `contextSize` | of an `asyncFunctionPointer` |
 | `size`, `stride`, `flags`, `extraInhabitants` | of a `typeLayout`: numbers, `flags` in hexadecimal |
 | `components` | of a `keyPathPattern` that has any, in order: `offset` in the record, `kind` as in §5.4, `header` in hexadecimal |
