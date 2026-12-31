@@ -45,6 +45,8 @@ def build(G):
     BODIES = {
         "leaf": [add(0, 0, 0)],
         "stores": [str_(20, 0)],
+        "pick": [0xF10000BF, csel(0, 1, 3), csel(6, 2, 4)],  # cmp x5, #0 and a select of each word
+        "both": [At("p", ldp(0, 6, 1))],  # both words at x1
         "creator": [adr(3, "record"), bl("stub.create")],
     }
     FILLERS = [f"f{i}" for i in range(MANY)]
@@ -61,6 +63,11 @@ def build(G):
         const = section("__TEXT", "__const", 8)
         const.label("record").u32((at["body"] - at["record"]) & 0xFFFFFFFF if at else 0, 32)
         const.label("relative").u32(0, 0)
+        # The unwind index of one first-level page and one handler entry, which names no function here.
+        unwind = section("__TEXT", "__unwind_info", 4)
+        unwind.label("unwind").u32(1, 28, 0, 28, 0, 28, 2)
+        unwind.u32(0, 0, 52, 0x100000, 0, 60)
+        unwind.label("handled").u32(0, 0)
         got = section("__DATA_CONST", "__got", 8)
         section("__DATA", "__data", 8).label("plain.word").u64(0)
         for name in ORDER:
@@ -351,6 +358,35 @@ def build(G):
     made("sixty-five-functions", "over the limit nothing is known", rows=takes(opened("callerUnknown")),
          many=many(65))
 
+    # ------------------------------------------------------------------ landing pads
+
+    handled = a.u32("handled", a.offset("c2"))
+    for name, why, pad in (
+            ("caller-with-a-landing-pad-to-the-call", "the pad passes another value to the taker",
+             [mov(0, 5), b("take")]),
+            ("caller-with-a-landing-pad-elsewhere", "no way from the pad to the call: the flow cannot know that",
+             [RET])):
+        made(name, why, rows=takes(opened("notInternal", 5)), c2=[adr(0, "g1"), b("take"), *pad], edits=[handled])
+
+    # ------------------------------------------------------------------ a value of an earlier run
+
+    both_selects = [mov(19, 0), bl("pick")]
+    made("selects-of-a-walked-callee", "one run of the flag word gives both words", probe=[
+        bl("pick"), mov(20, 6), site(blr(0), "blr", arguments), RESTORE, RET])
+    made("flag-word-run-again", "the callee compares again: the target of the first run is nothing", probe=[
+        *both_selects, mov(19, 0), bl("pick"), mov(20, 6), site(blr(19), "blr", unknown("untracked")), RESTORE,
+        RET])
+    of_both = [("both", "slot", 0)]
+    made("two-words-of-a-walked-callee", "one run of the load gives both words", probe=[
+        bl("both"), mov(20, 6), site(blr(0), "blr", function(pair="loaded", loads=of_both)), RESTORE, RET])
+    made("word-of-an-earlier-run", "the load runs again: the context of the first run is nothing", probe=[
+        mov(19, 1), bl("both"), mov(20, 6), mov(1, 19), bl("both"),
+        site(blr(0), "blr", unknown("untypedTable", of_both)), RESTORE, RET])
+    made("loop-with-a-call-behind-the-function-value", "a later round meets the other call", probe=[
+        mov(19, 0), mov(20, 1), At("top", site(blr(19), "blr", no)), bl("stub.ext"), cbz(5, "top"), RESTORE, RET])
+    made("loop-of-two-calls-of-one-function-value", "every round passes the same pair", probe=[
+        mov(19, 0), mov(20, 1), At("top", site(blr(19), "blr", arguments)), cbz(5, "top"), RESTORE, RET])
+
     # ------------------------------------------------------------------ what functions return
 
     call = [bl("maker"), mov(20, 1)]
@@ -387,5 +423,7 @@ def build(G):
          maker=full("maker", [cbz(0, "nil"), adr(0, "g1"), RET, At("nil", mov(0, XZR)), RET]))
     made("maker-that-runs-past-its-last-word", "a call is its last word", probe=makes(unmade()),
          maker=Full([adr(0, "g1"), cbz(1, "on"), RET, At("on", NOP), *[NOP] * 19, bl("stub.ext")]))
+    made("maker-with-a-landing-pad", "it can be entered at any word", probe=makes(unmade()), maker=one,
+         edits=[a.u32("handled", a.offset("maker"))])
     made("maker-that-only-calls-itself", "no exit gives anything", probe=makes(unmade()),
          maker=full("maker", [b("maker")]))
