@@ -513,8 +513,14 @@ A generic argument has no base.
 A function `f` is **internal** when the image shows every way into it, so that all of these hold:
 
 1. No declaration of F has `function` `f`, no pointer slot resolves to `f` or to a record of `f`, and no code gives the address of `f` or of a record of it (condition 3 of a receiver, without its first part).
-2. There is an export trie that is not declined, with no name at `f`. `f` is not at `imageBase` plus the entry offset of an `LC_MAIN` (`0x80000028`, u64 at 8), and there is no `LC_UNIXTHREAD` (`0x5`) and no `LC_ROUTINES_64` (`0x1A`).
+2. There is an export trie that is not declined, with no name at `f`. `f` is not at `imageBase` plus the entry offset of an `LC_MAIN` (`0x80000028`, u64 at 8), and there is no `LC_UNIXTHREAD` (`0x5`), no `LC_ROUTINES_64` (`0x1A`), no `LC_FUNCTION_VARIANTS`
+   (`0x37`) and no `LC_FUNCTION_VARIANT_FIXUPS` (`0x38`): such a table names further entries, which no export says.
 3. No signed 32-bit word outside the code words leads to `f`, from its own address or from `imageBase`: each word at a multiple of 4 in each section that holds no code, and each at any address in a section named `__swift5_typeref`, as far as it is mapped.
+   Each such word is also added to the last address at or before it, in the same section, that the image states: an `ADR`,
+   an `ADRP` with an `ADD` of one function, a use of D §4.5, a pointer slot that resolves in the image, an export, or a
+   symbol of `LC_SYMTAB` that is in a section. A table can be read relative to where it starts, as a relative C++ vtable is.
+   What stays open: when the image also states an address between the start of such a table and the word, the sum is taken
+   from the wrong start.
    The sections `__unwind_info` and `__eh_frame` of `__TEXT` are left out: they say where functions start and end for the unwinder, which calls none of these starts, and the linker gives them to every image.
 4. D's `pointers` are not declined, and no fixup chain has a format or a start that M §4.1 declines; the pointer slots of this section are those that D reads, as in §3.
 5. At least one `B`, `BL` or conditional branch in a code word leads to `f`, and each of them is in a function without another entry (§3). These are its **calls**.
@@ -825,7 +831,8 @@ is nothing known, and `candidateUnknown` when there is no such leaf:
 Every caller states the pointer of `arg(q)` of `g` when `g` is internal, `q` is a register of §5.2, and each call of
 `g` has in `q` a term that is, or is an `either` whose arms are all: an `import(s)` with `s` fixed (§5.3); the address
 of a function of F that is no stub and no data word; or `arg(q')` of the caller, for which the same holds. A term with
-a mark or a `word` in it states nothing, nor does anything else. A circle of callers adds nothing of its own.
+a mark or a `word` in it states nothing, nor does anything else. A mark is that of an `AUT` word (§3): a pointer that a
+caller signs has none, since a `PAC` word drops it, and states what it was signed from. A circle of callers adds nothing of its own.
 `symbols` lists the `s`, ascending, at least one, and `targets` the functions; the two together hold at most 64.
 Without a symbol the row is that of the sets above. A row with `symbols` says nothing about `x20`: what an import
 reads of it is not known here.
@@ -923,7 +930,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one; the loads of `mask` and of `half` are not listed. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
 | `table`, `basis`, `offset`, `targets`, `closed` | of a `proven` row; the first three also of an `indicated` one, the last three also of a `function` row (§5.4). `targets` is written also when empty. The base keys of §5 are of a `proven` row, too |
 | `symbols` | of a `function` row where every caller states the pointer and one states an import (§5.4): the names, as `symbol` writes them |
-| `complete` | true, and no `closed`, in a row with `symbols`: every pointer that reaches the call is one of `targets` or `symbols` |
+| `complete` | true, and no `closed`, in a row with `symbols`: every pointer that reaches the call is one of `targets` or `symbols`. A weak import can be missing at run time; the pointer is then zero |
 | `tailCall` | true for a `BR` form that is a tail call (§3), in every state but `otherEntry` rows |
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |

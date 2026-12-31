@@ -49,6 +49,10 @@ def build(G):
             const.align(4).label(f"full.{name}").rel("Two").rel(name).rel(table).u32(0)
             proto.label(f"rec.full.{name}").rel(f"full.{name}")
             meta.label(table).rebase(f"full.{name}").rebase("fn.w0").rebase("rec.wa")
+        # A stated address inside the descriptor of Root: read from the descriptor's start, its method entry
+        # would happen to lead to a function (contract, §5.2 condition 3).
+        const.labels["mid.Root"] = const.labels["Root"] + 12
+        meta.rebase("mid.Root")
         typeref.label("spare.typeref").text("zzzzzzzzz")
         # A free word in the unwind table, and one in a section of that name outside __TEXT.
         section("__TEXT", "__unwind_info").label("unwind.spare").u32(0)
@@ -268,6 +272,8 @@ def build(G):
            [a.raw(command, struct.pack("<I", 0x80000028)), a.raw(command + 8, struct.pack("<Q", start))])
     broken("lc-unixthread", "an image with LC_UNIXTHREAD", [a.raw(command, struct.pack("<I", 0x5))])
     broken("lc-routines", "an image with LC_ROUTINES_64", [a.raw(command, struct.pack("<I", 0x1A))])
+    broken("lc-function-variants", "a table of function variants names further entries",
+           [a.raw(command, struct.pack("<I", 0x37))])
     broken("relative-word-to-f", "a signed word leads to the callee from its own address",
            [a.rel("rec.recv", "sh.site")])
     broken("image-offset-of-f", "a signed word leads to the callee from imageBase", [a.u32("plain.word", start)])

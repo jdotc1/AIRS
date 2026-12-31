@@ -1973,9 +1973,13 @@ class Reader:
         # §3, §5: an ADR of any code word, in a function or not, states and gives its address. One that
         # forms an anchor gives it too, and states it only for its jump.
         anchors = {flow.base + 4 * index for index in self.anchor_words(flow)}
+        named = self.named_addresses = set(self.symbol_values())  # §5.2: from which relative words can count
+        named.update(found[1] for _, found in self.entry_pointers() if found[0] == 'local')
+        named.update(self.exports or ())
         for address, word in self.code_words():
             if word & 0x9F000000 == 0x10000000:
                 value = A.decode_effect(word, address).value
+                named.add(value)
                 if address not in anchors:
                     stated.add(value)
                 given.update(leads_to(value))
@@ -2007,6 +2011,7 @@ class Reader:
             self.m.work(len(pages) * len(immediates))
             for page in pages:
                 for immediate in immediates:
+                    named.add((page + immediate) & MASK)
                     if immediate in counted:
                         stated.add((page + immediate) & MASK)
                         if (page + immediate) & MASK == flow.base + 4 * start:
@@ -2016,6 +2021,7 @@ class Reader:
                         self.stubs.stub_symbol, self.bound_symbol).facts()[0]
         starts = [flow.base + 4 * start for start in flow.starts]
         slots_to = {slot: found[1] for slot, found in self.entry_pointers() if found[0] == 'local'}
+        named.update(use[0] for use in uses)
         for use in uses:
             index = (use[2] - flow.base) // 4
             if not (index in forming or use[1] == 'table' and index in self.tables_read):
@@ -2818,19 +2824,35 @@ class Reader:
     # §5.2 What the callers pass --------------------------------------------------
 
     def entry_points(self):
-        """§5.2 condition 2: the address of `LC_MAIN`'s entry, and whether there is `LC_UNIXTHREAD`
-        or `LC_ROUTINES_64`."""
+        """§5.2 condition 2: the address of `LC_MAIN`'s entry, and whether there is `LC_UNIXTHREAD`,
+        `LC_ROUTINES_64` or a table of function variants."""
         data, position = self.image.data, 32
         entries, thread = set(), False
         for _ in range(struct.unpack_from('<I', data, 16)[0]):
             command, size = struct.unpack_from('<2I', data, position)
             if command == 0x80000028 and size >= 16:
                 entries.add(self.image.base + struct.unpack_from('<Q', data, position + 8)[0])
-            thread = thread or command in (0x5, 0x1A)
+            # A table of function variants names further entries, which no export says.
+            thread = thread or command in (0x5, 0x1A, 0x37, 0x38)
             position += size
         return entries, thread
 
-    def word_led(self, candidates, slots=(), passed=()):
+    def symbol_values(self):
+        """§5.2: the values of the symbols of `LC_SYMTAB` that are in a section."""
+        data, position = self.image.data, 32
+        for _ in range(struct.unpack_from('<I', data, 16)[0]):
+            command, size = struct.unpack_from('<2I', data, position)
+            if command == 0x2 and size >= 24:
+                offset, count = struct.unpack_from('<2I', data, position + 8)
+                if offset + 16 * count <= len(data):
+                    self.m.work(count)
+                    for i in range(count):
+                        _, kind, _, _, value = struct.unpack_from('<IBBHQ', data, offset + 16 * i)
+                        if kind & 0xE0 == 0 and kind & 0x0E == 0x0E:
+                            yield value
+            position += size
+
+    def word_led(self, candidates, slots=(), passed=(), named=()):
         """§5.2 condition 3: the candidates that a signed 32-bit word outside the code leads to.
         A word that stands in one of `slots` is part of a pointer and is passed over, as is one at a `passed` address."""
         found: set = set()
@@ -2849,13 +2871,17 @@ class Reader:
                 if start + 4 > end or not image.mapped(start, end - start):
                     continue
                 step = 1 if typeref else 4
-                self.m.work((end - start) // step)
+                self.m.work((end - start) // step * (2 if named else 1))
                 blob = image.read(start, end - start)
                 for at in range(0, len(blob) - 3, step):
                     if (start + at) & ~7 in slots or start + at in passed:
                         continue
                     value = int.from_bytes(blob[at:at + 4], 'little', signed=True)
-                    for target in ((start + at + value) & MASK, (image.base + value) & MASK):
+                    targets = [(start + at + value) & MASK, (image.base + value) & MASK]
+                    before = bisect_right(named, start + at) - 1
+                    if before >= 0 and named[before] >= address:  # relative to a table that starts there
+                        targets.append((named[before] + value) & MASK)
+                    for target in targets:
                         if target in candidates:
                             found.add(target)
         return found
@@ -2875,7 +2901,7 @@ class Reader:
                 failed[f] = 2
             else:
                 candidates[f] = number
-        led = self.word_led(candidates)
+        led = self.word_led(candidates, named=sorted(self.named_addresses))
         for f in candidates:
             if f in led:
                 failed[f] = 3

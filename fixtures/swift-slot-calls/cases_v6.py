@@ -354,6 +354,11 @@ def build(G):
          c2=[adr(5, "take")])
     made("taker-named-by-a-relative-word", "condition 3", rows=takes(opened("notInternal", 3)), c1=passes(),
          edits=[a.rel("relative", "take")])
+    made("v11-taker-named-from-a-stated-address", "a table read relative to where it starts, as a C++ vtable",
+         rows=takes(opened("notInternal", 3)), c1=passes(), c2=[adr(5, "relative")],
+         edits=[a.u32(("relative", 4), a.va("take") - a.va("relative"))])
+    made("v11-word-behind-no-stated-address", "the same word where nothing states the table", rows=takes(closed("g1")),
+         c1=passes(), edits=[a.u32(("relative", 4), a.va("take") - a.va("relative"))])
     made("function-value-caller-with-another-entry", "condition 5", rows={**takes(opened("notInternal", 5)),
                                                          "c2": other_entry()},
          c1=passes(), c2=[b("take"), site(br(3), "br", other_entry())])
@@ -395,6 +400,8 @@ def build(G):
          **stated())
     made("v11-import-and-either-of-two-functions", "a select of two addresses is stated", c1=importing,
          c2=[adr(8, "g1"), adr(9, "g2"), CMP, csel(0, 8, 9), b("take")], **stated("g1", "g2"))
+    made("v11-import-that-the-caller-signs", "PACIZA drops the mark: the word states the import",
+         c1=[*word(16), 0xDAC123F0, mov(0, 16), b("take")], **stated())
     open_row = taken(unknown("noTable"))
     made("v11-one-caller-passes-a-field", "a loaded word is not stated", c1=importing, c2=[ldr(0, 1, 8), b("take")],
          **open_row)
