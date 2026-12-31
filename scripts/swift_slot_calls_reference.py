@@ -1455,6 +1455,7 @@ class Reader:
         self.predecessors: dict = {}
         self.context_memo: dict = {}
         self.transparent_memo: dict = {}  # a value witness call: whether its row has a convention
+        self.users_memo: dict = {}
         self.takes_memo: dict = {}
         # §5.4: the starts at which x20 can hold an error.
         self.async_parts = {int(e['function'], 16) for key in ('asyncContinuations', 'asyncReturns')
@@ -3229,10 +3230,6 @@ class Reader:
             what, effect, written, _ = flow.ops[i]
             return effect is not None and 20 in written and not (effect.vector and effect.rn != 20)
 
-        def reads(i):
-            what, effect, _, _ = flow.ops[i]
-            return effect is None or what == D.REFUSED or 20 in source_registers(flow.words[i], effect)
-
         if index == first or index not in before:
             return False
         sources, seen, pending = [], set(), list(before[index])
@@ -3251,20 +3248,38 @@ class Reader:
         if not sources:
             return False
 
-        def pair_call(i):
+        for source in sources:
+            found = self.users(flow, number, source)
+            if found is None:
+                return False
+            for key, users in found.items():
+                if key != (v, x) and not all(self.transparent(flow, i) for i in users):
+                    return False
+        return True
+
+    def users(self, flow, number, source):
+        """§5.4: the users of the write of x20 at `source`, found once per write: by the target and the context of
+        the pair call that a user is, under None those that are none. None when a way reaches a data word."""
+        if source in self.users_memo:
+            return self.users_memo[source]
+        after, _ = self.graph(number)
+        first, end = flow.starts[number], flow.ends[number]
+
+        def key(i):
             form = branch_form(flow.words[i])
             if form is None or not (form[0].startswith('blr') or i in self.tails):
-                return False
+                return None
             if form[1] in (20, 31) or form[2] == 20:
-                return False
+                return None
             regs = flow.sites.get(flow.base + 4 * i, {})
             target, held = regs.get(form[1]), regs.get(20)
-            return (target == v and held == x and mark_of(held) is None
-                    and (mark_of(target) is None or mark_of(target)[0] == 'IA'))
+            if mark_of(held) is not None or mark_of(target) is not None and mark_of(target)[0] != 'IA':
+                return None
+            return target, held
 
         def user(i):
-            what = flow.ops[i][0]
-            if reads(i):
+            what, effect, _, _ = flow.ops[i]
+            if effect is None or what == D.REFUSED or 20 in source_registers(flow.words[i], effect):
                 return True
             if what in (D.BL, D.BLR, D.RET):
                 return True
@@ -3274,9 +3289,8 @@ class Reader:
                 return not first < (flow.ops[i][3] - flow.base) // 4 < end
             return False
 
-        seen, pending = set(), []
-        for source in sources:
-            pending += after[source] if after[source] != [None] else [None]
+        found: dict | None = {}
+        seen, pending = set(), list(after[source])
         while pending:
             i = pending.pop()
             if i is None:
@@ -3285,15 +3299,17 @@ class Reader:
                 continue
             seen.add(i)
             self.m.work(1)
-            what = flow.ops[i][0]
+            what, effect, written, _ = flow.ops[i]
             if what == D.DATA:
-                return False
-            if user(i) and not (pair_call(i) or self.transparent(flow, i)):
-                return False
-            if writes(i):
+                found = None
+                break
+            if user(i):
+                found.setdefault(key(i), []).append(i)
+            if effect is not None and 20 in written and not (effect.vector and effect.rn != 20):
                 continue
             pending += after[i]  # a path ends at the last word of the function
-        return True
+        self.users_memo[source] = found
+        return found
 
     def transparent(self, flow, index, needed=None):
         """§5.4: whether the call at `index` is a transparent call. With `needed`, a call of a function of F is
@@ -3444,8 +3460,13 @@ class Reader:
             framed = effect.kind == 'store' and word >> 5 & 31 in (29, 31)
             if 20 in source_registers(word, effect._replace(kind='load') if framed else effect):
                 return True
-            if 20 in written or what in (D.BL, D.BLR) and not self.calls_c(flow, i):
+            if 20 in written:
                 continue
+            if what in (D.BL, D.BLR):
+                # A way ends at a call of another function, and at one that does not return.
+                name = self.c_function(flow, i)
+                if name is None or name == '__stack_chk_fail':
+                    continue
             if what == D.B:
                 target = flow.ops[i][3]
                 other = flow.function.get(target)
@@ -3457,12 +3478,14 @@ class Reader:
             pending += [(j, h) for j in self.graph(h)[0][i] if j is not None]
         return False
 
-    def calls_c(self, flow, index):
-        """§5.4: whether the call at `index` is a transparent call of form 1."""
+    def c_function(self, flow, index):
+        """§5.4: the C function of a transparent call of form 1 at `index`, else None."""
         if flow.ops[index][0] == D.BL:
-            return flow.symbol_of(flow.ops[index][3]) in C_FUNCTIONS
-        term = flow.sites.get(flow.base + 4 * index, {}).get(branch_form(flow.words[index])[1])
-        return term is not None and term[0] == 'import' and term[1] in C_FUNCTIONS
+            name = flow.symbol_of(flow.ops[index][3])
+        else:
+            term = flow.sites.get(flow.base + 4 * index, {}).get(branch_form(flow.words[index])[1])
+            name = term[1] if term is not None and term[0] == 'import' else None
+        return name if name in C_FUNCTIONS else None
 
     @staticmethod
     def context_from(flow, x):
