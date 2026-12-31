@@ -124,7 +124,7 @@ struct SDPlaces {
     }
 
     /// Writable at first and not made read-only once the image is loaded, for each segment command.
-    private static func writableSegments(_ image: SMImage) -> [Bool] {
+    static func writableSegments(_ image: SMImage) -> [Bool] {
         var found: [Bool] = []
         var offset = 32
         for _ in 0..<Int(image.u32(file: 16)) {

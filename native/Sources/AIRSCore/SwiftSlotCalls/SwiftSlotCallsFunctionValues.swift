@@ -124,7 +124,7 @@ extension SCBuilding {
     /// Whether `term` is `load(load(m, -8), o)` with the `o` of a function witness: §5.3 (a) and (b).
     func isWitnessForm(_ term: Int32, _ flow: SCFlow) -> Bool {
         guard case .load(let table, let offset, _) = flow.terms[term], SCTerms.witnesses.contains(offset),
-              case .load(_, -8, _) = flow.terms[table] else { return false }
+              isTypeTable(table, flow) else { return false }
         return true
     }
 

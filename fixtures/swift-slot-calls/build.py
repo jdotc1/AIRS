@@ -60,6 +60,8 @@ class Image:
     linker: tuple[str, ...] = ()
     # A twin that differs from another image in its fixups only takes that image's name inside the file.
     base: str = ""
+    # A module of ours, built for each image with library evolution, whose types are those of another module.
+    beside: str = ""
 
     @property
     def leaf(self) -> str:
@@ -149,6 +151,11 @@ IMAGES += tuple(
 )
 # Function values that are received and called. No pass is turned off: each closure comes from a function that
 # makes it, which leaves closure specialization nothing to specialize.
+# Value witness calls behind a short function that the flow goes through and that saves registers.
+IMAGES += tuple(
+    Image(f"kept-{suffix}", "Kept.swift", "Kept", options, target)
+    for suffix, options, target in (("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET), ("arm64e", OPTIMIZED, ARM64E))
+)
 IMAGES += tuple(
     Image(f"passing-{suffix}", "Passing.swift", "Passing", options, target)
     for suffix, options, target in (("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET), ("arm64e", OPTIMIZED, ARM64E))
@@ -157,6 +164,12 @@ IMAGES += tuple(
 IMAGES += tuple(
     Image(f"restored-{suffix}", "Restored.swift", "Restored", OPTIMIZED, target)
     for suffix, target in (("o", TARGET), ("arm64e", ARM64E))
+)
+# Value witness calls where nothing in the function shows that the term in hand is type metadata. Some types come
+# from the module Resil.
+IMAGES += tuple(
+    Image(f"types-{suffix}", "Types.swift", "Types", options, target, beside="Resil")
+    for suffix, options, target in (("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET), ("arm64e", OPTIMIZED, ARM64E))
 )
 BY_NAME = {image.name: image for image in IMAGES}
 
@@ -168,31 +181,49 @@ def run(arguments: list[str]) -> str:
     return result.stdout
 
 
+def beside_folder(image: Image, cache: Path) -> Path:
+    return cache / f"{image.beside}-{image.name}"
+
+
 def compile_arguments(image: Image, cache: Path) -> list[str]:
     return ["xcrun", "swiftc", "-swift-version", "6", "-target", image.target,
             "-parse-as-library", "-module-name", image.module, "-g", *image.options,
-            "-module-cache-path", str(cache), "-file-prefix-map", f"{HERE}=."]
+            "-module-cache-path", str(cache), "-file-prefix-map", f"{HERE}=.",
+            *(["-I", str(beside_folder(image, cache))] if image.beside else [])]
 
 
 def output_kind(image: Image) -> str:
     return "-emit-executable" if image.executable else "-emit-library"
 
 
-def link_arguments(image: Image) -> list[str]:
+def link_arguments(image: Image, cache: Path) -> list[str]:
     linker = ["-reproducible"] if image.executable else ["-reproducible", "-install_name", f"@rpath/{image.leaf}"]
     linker += image.linker
-    return [item for value in linker for item in ("-Xlinker", value)]
+    libraries = ["-L", str(beside_folder(image, cache)), f"-l{image.beside}"] if image.beside else []
+    return [*(item for value in linker for item in ("-Xlinker", value)), *libraries]
 
 
 def published_flags(image: Image) -> list[str]:
     flags = [value.replace(str(HERE), "@FIXTURES@")
              for value in compile_arguments(image, Path("@CACHE@"))[1:]]
-    return [*flags, output_kind(image), *link_arguments(image)]
+    return [*flags, output_kind(image), *link_arguments(image, Path("@CACHE@"))]
+
+
+def build_beside(image: Image, cache: Path) -> None:
+    """The module whose types the image takes from another module. It is linked against and not published."""
+    folder, module = beside_folder(image, cache), image.beside
+    folder.mkdir(parents=True, exist_ok=True)
+    run(["xcrun", "swiftc", "-swift-version", "6", "-target", image.target, *OPTIMIZED, "-enable-library-evolution",
+         "-module-name", module, "-module-cache-path", str(cache), "-emit-library", "-emit-module",
+         "-emit-module-path", str(folder / f"{module}.swiftmodule"), "-Xlinker", "-install_name",
+         "-Xlinker", f"@rpath/lib{module}.dylib", f"sources/{module}.swift", "-o", str(folder / f"lib{module}.dylib")])
 
 
 def build_one(image: Image, output: Path, cache: Path) -> None:
     work = output / "work" / image.name
     work.mkdir(parents=True, exist_ok=True)
+    if image.beside:
+        build_beside(image, cache)
     common = compile_arguments(image, cache)
     source = f"sources/{image.source}"
     # Through an object file, so that dsymutil can read the debug records. The leaf name of
@@ -201,7 +232,7 @@ def build_one(image: Image, output: Path, cache: Path) -> None:
     linked = work / image.leaf
     full = output / f"{image.name}.full"
     run([*common, "-c", source, "-o", str(member)])
-    run([*common, output_kind(image), str(member), *link_arguments(image),
+    run([*common, output_kind(image), str(member), *link_arguments(image, cache),
          "-Xlinker", "-map", "-Xlinker", str(output / f"{image.name}.map"), "-o", str(linked)])
     shutil.copyfile(linked, full)
     run(["xcrun", "dsymutil", str(full), "-o", str(output / f"{image.name}.dSYM")])
@@ -239,7 +270,8 @@ def main() -> int:
             failed.append(image.name)
             continue
         data = (output / f"{image.name}.macho").read_bytes()
-        records.append({"name": image.name, "sources": [f"sources/{image.source}"], "flags": published_flags(image),
+        records.append({"name": image.name, "sources": [f"sources/{name}.swift" for name in (image.source[:-6], image.beside) if name],
+                        "flags": published_flags(image),
                         "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
                         "toolchain": toolchain, "sdk": sdk})
         print(f"{image.name:18} {len(data):8}", flush=True)

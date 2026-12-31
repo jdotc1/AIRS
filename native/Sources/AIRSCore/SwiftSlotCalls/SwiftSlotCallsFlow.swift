@@ -1,4 +1,4 @@
-/// Slot flow `swift-slot-flow-v6` (contract §3): the blocks, order, meet, stack slots and calls of the
+/// Slot flow `swift-slot-flow-v7` (contract §3): the blocks, order, meet, stack slots and calls of the
 /// static data flow with other values.
 
 struct SCFlow {
@@ -147,6 +147,8 @@ struct SCFlow {
         let lost: UInt32
         let losesSlots: Bool
         let short: SDBody?
+        /// The registers of x19 to x29 that it restores, asked of those that the flow walks through.
+        let restores: UInt32
     }
 
     private let program: SDProgram
@@ -209,6 +211,8 @@ struct SCFlow {
     private var walkedCall = false
     /// The numbers of the places of the calls inside walks, by the `BL`s that lead to each and its call word.
     private var walkedPlaces: [[UInt64]: UInt64] = [:]
+    /// The words of the functions that the walk at hand has gone through.
+    private var walked: [Range<UInt64>] = []
     private let helpers: Set<UInt64>
     private let arm64e: Bool
     private var isAsync = false
@@ -382,7 +386,7 @@ struct SCFlow {
             blockWords.insert(body.address(position))
         }
         try resolver.work.add(count)
-        quiet = SCStack.quiet(body, plain)
+        quiet = SCStack.quiet(body)
         var direct = Set<UInt64>()
         if !everyCallReadsX8 {
             for instruction in body.instructions where !instruction.isData {
@@ -451,6 +455,7 @@ struct SCFlow {
                     } else if states[to]!.meet(state, &reloads, terms) {
                         mark(to)
                     }
+                    try resolver.work.add(values: reloads.taken())
                 }
             }
             while unreached < blocks, states[unreached] != nil { unreached += 1 }
@@ -734,6 +739,9 @@ struct SCFlow {
             return source.under(terms.number(.plus(source.term, signed)))
         }
     }
+
+    /// The number of a term that no word of the function gave, such as metadata behind an imported record.
+    mutating func number(_ term: SCTerm) -> Int32 { terms.number(term) }
 
     private mutating func markNumber(_ mark: SCMark) -> Int32 {
         if let known = markPositions[mark] { return known }
@@ -1074,9 +1082,8 @@ struct SCFlow {
                     let offset = stack &+ Int64(displacement) &+ Int64(index * 8)
                     guard let slot = state.slot(offset) else { continue }
                     var value = slot.value
-                    let before = reloads.without(value.kept[0], slot: offset, load: address)
-                    value.kept[0] = reloads.number(SCReload(slot: offset, load: address, stores: slot.stores,
-                                                            before: before))
+                    value.kept[0] = reloads.adding(value.kept[0], slot: offset, load: address, stores: slot.stores)
+                    try resolver.work.add(values: reloads.taken())
                     results.add(effect.register(index), value)
                 }
             } else if single, effect.registerCount <= 2, base.term != 0 {
@@ -1156,8 +1163,9 @@ struct SCFlow {
             if last, effect.kind != .return, effect.kind != .branch { short = false }
         }
         if body.instructions.last?.isData == true || callCount > 1 { short = false }
+        let restores = short ? try SCRestores(program: program, stubs: stubs).registers(body, &resolver) : 0
         let result = Callee(lost: written & ~saved & 0x1ff8_0000, losesSlots: storesAtSP && !writesSP,
-                            short: short ? body : nil)
+                            short: short ? body : nil, restores: restores)
         callees[index] = result
         return result
     }
@@ -1224,6 +1232,22 @@ struct SCFlow {
         }
     }
 
+    /// Whether a term of the value is built on a load word of these functions, or on a select by a word of them.
+    private func isFromWalk(_ value: SCValue, _ words: ArraySlice<Range<UInt64>>) -> Bool {
+        func within(_ address: UInt64) -> Bool { words.contains { $0.contains(address) } }
+        func built(_ term: Int32) -> Bool {
+            terms.contains(term) {
+                switch $0 {
+                case .load(_, _, let at), .word(let at, _), .isa(_, let at): within(at)
+                case .either(let flags, _, _, _): within(flags)
+                default: false
+                }
+            }
+        }
+        if built(value.term) { return true }
+        return (0..<8).contains { value.marks[$0] != 0 && built(marks[Int(value.marks[$0])].modifier) }
+    }
+
     /// `word` is the call or the branch, `linked` when it is no `B`, and `chain` the `BL`s that lead to it.
     private mutating func call(_ target: UInt64?, symbol: String?, depth: Int, word: UInt64, linked: Bool,
                                chain: [UInt64],
@@ -1261,7 +1285,12 @@ struct SCFlow {
                 }
             }
             let outer = inCallee
-            if !outer { walkedCall = false }
+            if !outer { walkedCall = false; walked = [] }
+            // The words of this function and of those that its walk goes through.
+            let since = walked.count
+            walked.append(body.address(0)..<body.address(body.instructions.count))
+            let restores = known?.restores ?? 0
+            let held = restores == 0 ? [] : (19...29).map { state.registers[$0] }
             inCallee = true
             defer { inCallee = outer }
             for (position, instruction) in body.instructions.enumerated() {
@@ -1279,6 +1308,11 @@ struct SCFlow {
                              linked: effect.kind != .branch, chain: linked ? chain + [word] : chain, &state,
                              &resolver)
                 }
+            }
+            // §3: what the callee restores holds what it held, after all that the walk made unknown.
+            for register in 19...29 where restores & (1 << UInt32(register)) != 0 {
+                let value = held[register - 19]
+                if !isFromWalk(value, walked[since...]) { state.registers[register] = value }
             }
         } else {
             for register in 0...18 { state.registers[register] = SCValue() }

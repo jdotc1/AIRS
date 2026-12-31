@@ -1,10 +1,12 @@
 /// §5.3: the convention of a value witness call.
 
 /// A term with the number of the source of the metadata or witness table that it is loaded from, 0 for none or
-/// for no one source. What two calls gave is one term and two values.
+/// for no one source. What two calls gave is one term and two values. `marked` is set when a self argument in the
+/// term stands on a mark that it may not have.
 private struct SCPlaced: Hashable {
     let term: Int32
     let source: Int32
+    let marked: Bool
 }
 
 /// One entry of `kept`: a value, by its place among `target`, `table` and `type`, and a load of it.
@@ -29,14 +31,16 @@ extension SCBuilding {
     mutating func convention(_ call: inout SwiftSlotCalls.Call, _ site: SCSite, _ start: UInt64,
                              _ uses: SCUses, jump: Bool = false, _ flow: inout SCFlow) throws {
         guard case .load(let table, let offset, _) = flow.terms[site.target.term],
-              case .load(let metadata, -8, _) = flow.terms[table] else { return }
+              let metadata = metadataBehind(table, &flow) else { return }
         try resolver.work.add(values: 1 + uses.used.count + uses.sized.count)
         let arm64e = self.metadata.image.architecture == "arm64e"
         guard let role = Self.roles[offset], !arm64e || signsSlot(site, table, offset, role.discriminator, &flow)
         else { call.conventionReason = "slotNotAFunction"; return }
         if arm64e {
             let mark = site.target.marks[1]
-            let front = flow.sum(SCValue(term: metadata), UInt64(bitPattern: -8)).term
+            // For a full record the address of the slot is what the import gave.
+            var front = flow.sum(SCValue(term: metadata), UInt64(bitPattern: -8)).term
+            if case .plus(let of, 8) = flow.terms[metadata], isFullRecord(of, flow) { front = of }
             guard mark != 0, flow.marks[Int(mark)].key == 2, front != 0,
                   case .blend(let of, 0x2e3f) = flow.terms[flow.marks[Int(mark)].modifier], of == front
             else { call.conventionReason = "typeNotProven"; return }
@@ -49,20 +53,25 @@ extension SCBuilding {
         let own = valueWitnesses[start]
         var values: [SCPlaced: String?] = [:]
         var proofs: [String: Bool] = [:]
-        /// `term` with the source of its root, which stands `lane` lanes down in `from` plus one for each load.
-        func placed(_ term: Int32, _ from: SIMD8<Int32>, _ lane: Int) -> SCPlaced {
-            var root = term, lane = lane
+        /// `term`, which stands `lane` lanes down in `value`, with the source of its root, one lane further for
+        /// each load.
+        func placed(_ term: Int32, _ value: SCValue, _ lane: Int) -> SCPlaced {
+            var root = term, lane = lane, marked = false
             while case .load(let base, _, _) = flow.terms[root] {
+                if isSelfArgument(root, start, flow), !hasPlainMarks(value, lane, flow) { marked = true }
                 root = base
                 lane += 1
             }
-            return SCPlaced(term: term, source: lane < 8 ? from[lane] : 0)
+            return SCPlaced(term: term, source: lane < 8 ? value.from[lane] : 0, marked: marked)
         }
         /// Whether the words of what the term points to do not change: metadata or a witness table.
         func holds(_ of: SCPlaced) throws -> Bool {
             switch flow.terms[of.term] {
             case .metadata, .witness: return true
             case .address(let address): return tables.protocolWitness[address] != nil
+            case .imported, .plus: if isImportedMetadata(of.term, flow) { return true }
+            case .load where isBoxWord(of.term, start, flow): return true
+            case .load where !of.marked && isSelfArgument(of.term, start, flow): return true
             case .arg(let register):
                 if let own, own.register == register { return true }
                 if jump { break }
@@ -92,8 +101,17 @@ extension SCBuilding {
             case .metadata, .witness: if of.source != 0 { result = "m\(of.source)" }
             case .address(let address): result = "w\(address)"
             case .word(let at, let index): if uses.graph.isOnce(at) { result = "d\(at) \(index)" }
+            case .imported, .plus:
+                if isImportedMetadata(of.term, flow) { result = "i\(of.term)" }
+            // The words of a full record are those of the metadata 8 bytes behind it.
+            case .load(let base, let offset, _) where isFullRecord(base, flow):
+                result = "r\(base) \(offset - 8)"
+            case .load(_, let offset, _) where isBoxWord(of.term, start, flow):
+                result = "b\(offset)"
+            case .load(_, let offset, _) where !of.marked && isSelfArgument(of.term, start, flow):
+                result = "g\(offset)"
             case .load(let base, let offset, let at):
-                let below = SCPlaced(term: base, source: of.source)
+                let below = SCPlaced(term: base, source: of.source, marked: of.marked)
                 if let inner = try value(below), try holds(below) { result = "\(inner) \(offset)" }
                 else if uses.graph.isOnce(at) { result = "t\(of.term)" }
             default: break
@@ -106,7 +124,8 @@ extension SCBuilding {
             if let known = proofs[wanted] { return known }
             proofs[wanted] = false
             var positions: [Int] = [], behind: [Int] = []
-            for use in uses.used where try value(placed(use.value.term, use.value.from, 0)) == wanted {
+            for use in uses.used where !isMarkedImport(use.value, flow) {
+                guard try value(placed(use.value.term, use.value, 0)) == wanted else { continue }
                 positions.append(use.position)
                 if use.behind { behind.append(use.position) }
             }
@@ -124,8 +143,9 @@ extension SCBuilding {
         }
         /// The value of the metadata in front of which `table` stands.
         func sizedType(_ table: SCValue) throws -> String? {
-            guard case .load(let of, -8, _) = flow.terms[table.term] else { return nil }
-            return try value(placed(of, table.from, 1))
+            guard let of = metadataBehind(table.term, &flow),
+                  !(isImportedMetadata(of, flow) && table.marks[1] != 0) else { return nil }
+            return try value(placed(of, table, 1))
         }
 
         var origin: String?
@@ -139,17 +159,25 @@ extension SCBuilding {
             }
         }
         var sized = false
-        // The table stands one lane down in the target, and the metadata two.
-        let wanted = try value(placed(metadata, site.target.from, 2))
+        // The table stands one lane down in the target, and the metadata, or the import under it, two. An
+        // import with a mark is no imported metadata.
+        let marked = isImportedMetadata(metadata, flow) && site.target.marks[2] != 0
+        let wanted = marked ? nil : try value(placed(metadata, site.target, 2))
         if let wanted, try proven(wanted) {
             for block in uses.sized where try sizedType(block.table) == wanted { sized = true }
             if origin == nil {
-                for use in uses.used where try value(placed(use.value.term, use.value.from, 0)) == wanted {
+                for use in uses.used where !isMarkedImport(use.value, flow) {
+                    guard try value(placed(use.value.term, use.value, 0)) == wanted else { continue }
                     origin = "typeParameter"
                 }
             }
         }
         if origin == nil && sized { origin = "stackSize" }
+        if origin == nil && !marked && isImportedMetadata(metadata, flow) { origin = "importedSymbol" }
+        if origin == nil && isBoxWord(metadata, start, flow) { origin = "captureDescriptor" }
+        if origin == nil && isSelfArgument(metadata, start, flow) && hasPlainMarks(site.target, 2, flow) {
+            origin = "selfArgument"
+        }
         // On arm64e the table of (b) was authenticated above as the basis `pointerAuth` says.
         if origin == nil && arm64e && wanted != nil { origin = "signedTable" }
         guard let origin else { call.conventionReason = "typeNotProven"; return }
@@ -161,8 +189,12 @@ extension SCBuilding {
         }
         let passing = site.last[role.register - 1]
         // `m` itself, or the same value, such as a second load of one word out of metadata.
+        if isMarkedImport(passing, flow) {
+            call.conventionReason = "typeNotPassed"
+            return
+        }
         if passing.term != metadata {
-            guard let wanted, try value(placed(passing.term, passing.from, 0)) == wanted else {
+            guard let wanted, try value(placed(passing.term, passing, 0)) == wanted else {
                 call.conventionReason = "typeNotPassed"
                 return
             }
@@ -170,9 +202,17 @@ extension SCBuilding {
 
         var root = metadata
         var offsets: [Int64] = []
-        while case .load(let base, let offset, _) = flow.terms[root] {
-            offsets.append(offset)
-            root = base
+        // An `isa` is a load at 0.
+        while true {
+            if case .load(let base, let offset, _) = flow.terms[root] {
+                offsets.append(offset)
+                root = base
+            } else if case .isa(let base, _) = flow.terms[root] {
+                offsets.append(0)
+                root = base
+            } else {
+                break
+            }
         }
         // Two calls of an accessor give one term and can give two types: the pointer, two loads further from
         // the metadata, and the register must come from the same one source.
@@ -186,6 +226,17 @@ extension SCBuilding {
         // The one source of the metadata, and the loads from there to it.
         var source = SwiftSlotCalls.Convention.Source(root: "", loads: offsets.reversed())
         switch flow.terms[root] {
+        case .imported, .plus:
+            // `loads` is empty for imported metadata, so a word loaded out of it has no source to state.
+            var symbol: String?
+            if case .imported(let name) = flow.terms[root] { symbol = name }
+            if case .plus(let of, _) = flow.terms[root], case .imported(let name) = flow.terms[of] { symbol = name }
+            guard offsets.isEmpty, isImportedMetadata(root, flow), let symbol else {
+                call.conventionReason = "typeNotProven"
+                return
+            }
+            source.root = "import"
+            source.symbol = symbol
         case .arg(let register): source.root = "argument"; source.register = register
         case .stackArg(let slot): source.root = "stackArgument"; source.slot = slot
         case .word(let at, let index): source.root = "word"; source.address = at; source.index = index
@@ -207,14 +258,17 @@ extension SCBuilding {
         // Each reload of the pointer (lane 0 of the target), of the table (lane 1) and of the metadata, on the
         // way to the load of the table (lane 2) and in the register that the witness takes.
         var found: [SCKept: Set<UInt64>] = [:]
-        for (name, first) in [(0, site.target.kept[0]), (1, site.target.kept[1]), (2, site.target.kept[2]),
-                              (2, passing.kept[0])] {
-            var number = first
-            while number != 0 {
-                try resolver.work.add(values: 1)
-                let reload = flow.reloads[number]
-                found[SCKept(load: reload.load, slot: reload.slot, name: name), default: []].formUnion(reload.stores)
-                number = reload.before
+        for (name, number) in [(0, site.target.kept[0]), (1, site.target.kept[1]), (2, site.target.kept[2]),
+                               (2, passing.kept[0])] {
+            let members = flow.reloads.members(number)
+            try resolver.work.add(values: members.count)
+            for reload in members {
+                let entry = SCKept(load: reload.load, slot: reload.slot, name: name)
+                if reload.store == SCReload.none {
+                    found[entry] = found[entry] ?? []
+                } else {
+                    found[entry, default: []].insert(reload.store)
+                }
             }
         }
         let names = ["target", "table", "type"]
@@ -241,5 +295,48 @@ extension SCBuilding {
         let mark = site.target.marks[0]
         return (site.form == "blr" || site.form == "br") && mark != 0 && flow.marks[Int(mark)].key == 0
             && isSlot(flow.marks[Int(mark)].modifier)
+    }
+}
+
+extension SCBuilding {
+    /// Whether the term is an import that names the start of a full record.
+    private func isFullRecord(_ term: Int32, _ flow: SCFlow) -> Bool {
+        if case .imported(let symbol) = flow.terms[term] { return metadataImports.fullRecords.contains(symbol) }
+        return false
+    }
+
+    func isImportedMetadata(_ term: Int32, _ flow: SCFlow) -> Bool {
+        switch flow.terms[term] {
+        case .imported(let symbol): metadataImports.addressPoints.contains(symbol)
+        case .plus(let of, 8): isFullRecord(of, flow)
+        default: false
+        }
+    }
+
+    /// Whether the value is imported metadata whose import has a mark, under `plus` or not.
+    private func isMarkedImport(_ value: SCValue, _ flow: SCFlow) -> Bool {
+        guard isImportedMetadata(value.term, flow) else { return false }
+        if case .plus = flow.terms[value.term] { return value.marks[0] != 0 || value.marks[1] != 0 }
+        return value.marks[0] != 0
+    }
+
+    /// Whether the term is a metadata word of the context, in the box destroyer at `start`.
+    func isBoxWord(_ term: Int32, _ start: UInt64, _ flow: SCFlow) -> Bool {
+        guard let words = destroyers[start], case .load(let base, let offset, _) = flow.terms[term],
+              case .arg(20) = flow.terms[base] else { return false }
+        return words.contains(offset)
+    }
+
+    /// Whether the term is the table in front of metadata, as §5.3 reads it: `load(m, -8)`, or the first word of
+    /// an imported full record.
+    func isTypeTable(_ term: Int32, _ flow: SCFlow) -> Bool {
+        guard case .load(let base, let offset, _) = flow.terms[term] else { return false }
+        return offset == -8 || offset == 0 && isFullRecord(base, flow)
+    }
+
+    /// The `m` of such a table.
+    private func metadataBehind(_ table: Int32, _ flow: inout SCFlow) -> Int32? {
+        guard case .load(let base, let offset, _) = flow.terms[table], isTypeTable(table, flow) else { return nil }
+        return offset == -8 ? base : flow.number(.plus(base, 8))
     }
 }

@@ -54,6 +54,10 @@ extension SCBuilding {
         if let parameter = genericArgument(number, own, flow) {
             return SCFed(values: [parameter ? .otherType : .witness])
         }
+        if isImportedMetadata(number, flow) || isBoxWord(number, caller, flow)
+            || isSelfArgument(number, caller, flow) {
+            return SCFed(values: [.otherType])
+        }
         switch flow.terms[number] {
         case .address(let address) where tables.protocolWitness[address] != nil:
             return SCFed(values: [.tables([address])])
