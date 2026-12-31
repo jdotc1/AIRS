@@ -451,6 +451,14 @@ class Flow(D.Flow):
             elif base is not None and effect.kind == 'load' and effect.rn in via:
                 for r in effect.registers:
                     reloads[r] = via[effect.rn]
+        # §5.3 (c): arithmetic on an address leaves what the pointer came from.
+        base = effect.rn if what in (D.ADD, D.MEMORY) else None
+        if base is not None and base in via and base in writes:
+            reloads.setdefault(base, via[base])
+        if what == D.ADD and writes and base in via:
+            found = frozenset(x for x in via[base] if x[0] in ('result', 'address'))
+            if found:
+                reloads[effect.rd] = found
         self.made = None
         self.one(state, op, place, facts)
         if self.made is not None:
@@ -2296,7 +2304,7 @@ class Reader:
         expected = ('DA', ('blend', ('plus', m, -8), VALUE_DIVERSITY)) if signed else None
         if signed and (not form.startswith(('blraa', 'braa')) or k != ROLE_DISCRIMINATORS.get(offset)):
             return None, 'slotNotAFunction'
-        if mark != expected or marked_within(m):
+        if mark != expected:
             return None, 'typeNotProven'
         origin, sized = self.origin(m, function, place, signed)
         if origin is None:
