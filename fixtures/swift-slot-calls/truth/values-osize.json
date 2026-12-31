@@ -1,0 +1,52 @@
+{
+ "gaps": [
+  {"address": "0x18e0", "branch": "br", "demangled": "_OUTLINED_FUNCTION_0", "function": "OUTLINED_FUNCTION_0", "line": ["<compiler-generated>", 0, 0], "reason": "no IR call can be tied to this branch", "start": "0x18d4", "tiedBy": "line"},
+  {"address": "0x1920", "branch": "br", "demangled": "_OUTLINED_FUNCTION_4", "function": "OUTLINED_FUNCTION_4", "line": ["<compiler-generated>", 0, 0], "reason": "no IR call can be tied to this branch", "start": "0x1914", "tiedBy": "line"},
+  {"address": "0x1a0c", "branch": "br", "demangled": "_OUTLINED_FUNCTION_20", "function": "OUTLINED_FUNCTION_20", "line": ["Values.swift", 0, 0], "reason": "no IR call can be tied to this branch", "start": "0x1a04", "tiedBy": "line"},
+  {"address": "0x1a18", "branch": "br", "demangled": "_OUTLINED_FUNCTION_21", "function": "OUTLINED_FUNCTION_21", "line": ["<compiler-generated>", 0, 0], "reason": "no IR call can be tied to this branch", "start": "0x1a10", "tiedBy": "line"},
+  {"address": "0x1a24", "branch": "br", "demangled": "_OUTLINED_FUNCTION_22", "function": "OUTLINED_FUNCTION_22", "line": ["Values.swift", 0, 0], "reason": "no IR call can be tied to this branch", "start": "0x1a1c", "tiedBy": "line"}
+ ],
+ "image": "values-osize",
+ "irCallsWithoutBranch": [
+  ["$s6Values4PairOwCP", 1],
+  ["$s6Values4PairOwca", 2],
+  ["$s6Values4PairOwcp", 1],
+  ["$s6Values4PairOwta", 2],
+  ["$s6Values4PairOwxx", 1],
+  ["$s6Values6ChoiceOwCP", 1],
+  ["$s6Values6ChoiceOwca", 3],
+  ["$s6Values6ChoiceOwcp", 1],
+  ["$s6Values6ChoiceOwta", 3],
+  ["$s6Values6ChoiceOwtk", 1],
+  ["$s6Values6unwrap_2orxxSg_xtlF", 1],
+  ["$s6Values7discardyyxnlF", 1]
+ ],
+ "jumpTables": [
+  "0xeb0",
+  "0x1064",
+  "0x1108",
+  "0x1234",
+  "0x12d0",
+  "0x1378",
+  "0x1408",
+  "0x14b8",
+  "0x1570",
+  "0x166c",
+  "0x1758",
+  "0x17b4"
+ ],
+ "records": [
+  {"address": "0x750", "async": false, "baseType": null, "branch": "blr", "chain": [["load", -8], ["load", 16]], "closed": false, "declaration": "initializeWithCopy", "demangled": "Values.duplicate<A>(A) -> (A, A)", "error": false, "exactType": false, "function": "$s6Values9duplicateyx_xtxlF", "line": ["Values.swift", 14, 6], "self": false, "slotOffset": 16, "start": "0x718", "table": "valueWitness", "targets": [["0x1290", "$s6Values4PairOwcp"], ["0xb58", "$s6Values6ChoiceOwcp"]], "throughSlot": true, "throws": false, "tiedBy": "line"},
+  {"address": "0x774", "async": false, "baseType": null, "branch": "br", "chain": [["load", -8], ["load", 16]], "closed": false, "declaration": "initializeWithCopy", "demangled": "Values.duplicate<A>(A) -> (A, A)", "error": false, "exactType": false, "function": "$s6Values9duplicateyx_xtxlF", "line": ["Values.swift", 14, 9], "self": false, "slotOffset": 16, "start": "0x718", "table": "valueWitness", "targets": [["0x1290", "$s6Values4PairOwcp"], ["0xb58", "$s6Values6ChoiceOwcp"]], "throughSlot": true, "throws": false, "tiedBy": "line"},
+  {"address": "0x7a4", "async": false, "baseType": null, "branch": "blr", "chain": [["load", -8], ["load", 8]], "closed": false, "declaration": "destroy", "demangled": "Values.replace<A>(inout A, A) -> ()", "error": false, "exactType": false, "function": "$s6Values7replaceyyxz_xtlF", "line": ["<compiler-generated>", 0, 0], "self": false, "slotOffset": 8, "start": "0x77c", "table": "valueWitness", "targets": [["0x1288", "$s6Values4PairOwxx"], ["0xb0c", "$s6Values6ChoiceOwxx"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
+  {"address": "0x7ec", "branch": "blr", "chain": [], "demangled": "Values.initialize<A>(Swift.UnsafeMutablePointer<A>, A) -> ()", "function": "$s6Values10initializeyySpyxG_xtlF", "kind": "stackProbe", "line": ["<stdin>", 0, 0], "start": "0x7c0", "table": null, "throughSlot": false, "tiedBy": "code"},
+  {"address": "0x80c", "async": false, "baseType": null, "branch": "blr", "chain": [["load", -8], ["load", 16]], "closed": false, "declaration": "initializeWithCopy", "demangled": "Values.initialize<A>(Swift.UnsafeMutablePointer<A>, A) -> ()", "error": false, "exactType": false, "function": "$s6Values10initializeyySpyxG_xtlF", "line": ["Values.swift", 22, 22], "self": false, "slotOffset": 16, "start": "0x7c0", "table": "valueWitness", "targets": [["0x1290", "$s6Values4PairOwcp"], ["0xb58", "$s6Values6ChoiceOwcp"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
+  {"address": "0x820", "async": false, "baseType": null, "branch": "blr", "chain": [["load", -8], ["load", 32]], "closed": false, "declaration": "initializeWithTake", "demangled": "Values.initialize<A>(Swift.UnsafeMutablePointer<A>, A) -> ()", "error": false, "exactType": false, "function": "$s6Values10initializeyySpyxG_xtlF", "line": ["<compiler-generated>", 0, 0], "self": false, "slotOffset": 32, "start": "0x7c0", "table": "valueWitness", "targets": [["0x13c8", "$s6Values4PairOwtk"], ["0xc9c", "$s6Values6ChoiceOwtk"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
+  {"address": "0x83c", "async": false, "baseType": null, "branch": "br", "chain": [["load", -8], ["load", 40]], "closed": false, "declaration": "assignWithTake", "demangled": "Values.assignTake<A>(Swift.UnsafeMutablePointer<A>, __owned A) -> ()", "error": false, "exactType": false, "function": "$s6Values10assignTakeyySpyxG_xntlF", "line": ["Values.swift", 28, 15], "self": false, "slotOffset": 40, "start": "0x834", "table": "valueWitness", "targets": [["0x1458", "$s6Values4PairOwta"], ["0xd2c", "$s6Values6ChoiceOwta"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
+  {"address": "0x868", "async": false, "baseType": null, "branch": "blr", "chain": [["load", -8], ["load", 16]], "closed": false, "declaration": "initializeWithCopy", "demangled": "Values.wrap<A>(A) -> Values.Choice<A>", "error": false, "exactType": false, "function": "$s6Values4wrapyAA6ChoiceOyxGxlF", "line": ["Values.swift", 31, 12], "self": false, "slotOffset": 16, "start": "0x840", "table": "valueWitness", "targets": [["0x1290", "$s6Values4PairOwcp"], ["0xb58", "$s6Values6ChoiceOwcp"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
+  {"address": "0x890", "async": false, "baseType": null, "branch": "br", "chain": [["load", -8], ["load", 56]], "closed": false, "declaration": "storeEnumTagSinglePayload", "demangled": "___swift_storeEnumTagSinglePayload", "error": false, "exactType": false, "function": "__swift_storeEnumTagSinglePayload", "line": ["<compiler-generated>", 0, 0], "self": false, "slotOffset": 56, "start": "0x888", "table": "valueWitness", "targets": [["0x1604", "$s6Values4PairOwst"], ["0xf54", "$s6Values6ChoiceOwst"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
+  {"address": "0x8d0", "async": false, "baseType": null, "branch": "br", "chain": [["load", -8], ["load", 48]], "closed": false, "declaration": "getEnumTagSinglePayload", "demangled": "___swift_getEnumTagSinglePayload", "error": false, "exactType": false, "function": "__swift_getEnumTagSinglePayload", "line": ["<compiler-generated>", 0, 0], "self": false, "slotOffset": 48, "start": "0x8c8", "table": "valueWitness", "targets": [["0x1508", "$s6Values4PairOwet"], ["0xde0", "$s6Values6ChoiceOwet"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
+  {"address": "0xb54", "async": false, "baseType": null, "branch": "br", "chain": [["load", 16], ["load", -8], ["load", 8]], "closed": false, "declaration": "destroy", "demangled": "destroy value witness for Values.Choice", "error": false, "exactType": false, "function": "$s6Values6ChoiceOwxx", "line": ["<compiler-generated>", 0, 0], "self": false, "slotOffset": 8, "start": "0xb0c", "table": "valueWitness", "targets": [["0x1288", "$s6Values4PairOwxx"], ["0xb0c", "$s6Values6ChoiceOwxx"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
+  {"address": "0x1444", "async": false, "baseType": null, "branch": "blr", "chain": [["load", 16], ["load", -8], ["load", 32]], "closed": false, "declaration": "initializeWithTake", "demangled": "initializeWithTake value witness for Values.Pair", "error": false, "exactType": false, "function": "$s6Values4PairOwtk", "line": ["<compiler-generated>", 0, 0], "self": false, "slotOffset": 32, "start": "0x13c8", "table": "valueWitness", "targets": [["0x13c8", "$s6Values4PairOwtk"], ["0xc9c", "$s6Values6ChoiceOwtk"]], "throughSlot": true, "throws": false, "tiedBy": "call"}
+ ]
+}

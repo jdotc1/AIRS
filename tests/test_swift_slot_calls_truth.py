@@ -1,0 +1,51 @@
+"""The committed slot call documents agree with the compiler, and the scorer notices what does not."""
+import copy
+import importlib.util
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('swift_slot_calls_truth', ROOT / 'tests/swift_slot_calls_truth.py')
+T = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(T)
+
+
+class SlotCallTruthTests(unittest.TestCase):
+    def test_no_answer_is_wrong(self):
+        for name in T.image_names():
+            with self.subTest(image=name):
+                result = T.score(T.document_of(name), T.load_truth(name))
+                self.assertEqual(result['twice'], [])
+                self.assertEqual(result['wrong'], [])
+                self.assertEqual(sum(counts['notFound'] for counts in result['counts'].values()), 0)
+
+    def test_the_readme_states_the_answers(self):
+        self.assertIn(T.table(T.image_names()), (T.FIXTURES / 'README.md').read_text())
+
+    def test_a_changed_row_is_wrong(self):
+        for name in ('classes-onone', 'classes-arm64e', 'protocols-onone'):
+            truth, original = T.load_truth(name), T.document_of(name)
+            records = {record['address'] for record in truth['records'] if record.get('throughSlot')}
+            seen = set()
+            for index, row in enumerate(original['calls']):
+                key = row.get('table'), row.get('basis'), row.get('closed')
+                if row['state'] != 'proven' or row['address'] not in records or key in seen:
+                    continue
+                seen.add(key)
+                changes = [('offset', row['offset'] + 4096),
+                           ('table', 'valueWitness' if row['table'] == 'class' else 'class'),
+                           ('targets', row['targets'] + ['0x4']), ('record', 'coroutine')]
+                if 'base' in row:
+                    changes.append(('base', '0x4'))
+                for changed_key, value in changes:
+                    changed = copy.deepcopy(original)
+                    changed['calls'][index][changed_key] = value
+                    self.assertTrue(T.score(changed, truth)['wrong'], (name, row, changed_key))
+                changed = copy.deepcopy(original)
+                changed['calls'][index] = {'address': row['address'], 'state': 'notSlot'}
+                self.assertTrue(T.score(changed, truth)['wrong'], (name, row))
+            self.assertTrue(seen, name)
+
+
+if __name__ == '__main__':
+    unittest.main()
