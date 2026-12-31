@@ -266,6 +266,7 @@
 "v9-anchor-stated-by-its-own-word":"30b0cf2397fd7e5207c1495daf1eef56f0987880615973e68b7b0a05934c69e4",
 "v9-anchor-register-read-before-the-add":"0ecc86cd3e7d18d8723a52c7f9fe3813b51c7d7f2b881ae00a41a10968e11520",
 "v9-anchor-register-stored-by-stlr":"f08d665d41ee04ef1108924d5ca67fb588680382de2015ff4b62d19546358d30",
+"v9-anchor-register-stored-by-casp":"2032330e35de002fa8bc18de0d7d5815368835f6d8cc51369980fccd428c2997",
 "v9-anchor-that-is-the-adr-itself":"77a7d7557f196ab4914463d1bce45cc9b41847ebfcf961f280f79d7f6ccfb935",
 "v9-anchor-register-read-by-a-called-function":"30babb1414a52339895bf81d3d6a2cebbd52fb87d44f1eb5a4857d2840e721c6",
 "v9-anchor-in-x20-at-a-call":"5c01af247f6161888ca4d45949d4dccca43310e910cf2eb24a5cc9f146731f34",

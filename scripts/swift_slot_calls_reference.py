@@ -1882,6 +1882,9 @@ class Reader:
     def may_read(self, flow, index, register):
         """§3: whether a word between the forming word and its use can give the register away."""
         what, word = flow.ops[index][0], flow.words[index]
+        # An atomic can store a register that no field names: CASP its second ones.
+        if what == D.MEMORY and flow.ops[index][1].kind == 'update':
+            return True
         return (what in (D.B, D.COND, D.BR, D.RET, D.TRAP, D.BL, D.BLR, D.REFUSED, D.DATA)
                 or index in self.leaders
                 or any(word >> at & 31 == register for at in (0, 5, 10, 16)))
