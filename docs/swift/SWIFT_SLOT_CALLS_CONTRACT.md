@@ -564,7 +564,7 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
   - a `BL` or `BLR` form that is no transparent call, and a branch that leaves `h`, unless it goes to the start of a function
     of F that takes no context, to the start of `h`, or to a stub that form 1 or 2 names;
   - a `BR` form that is no table jump, and an open switch;
-  - a word that the table of effects refuses, a data word, and the end of `h` when the last word is no `RET`, `B` or trap.
+  - a word that the table of effects refuses, a data word, and the end of `h` when a way runs past its last word and that is no `BL`; a `BL` there does not return and is judged as the call that it is.
 
   A *save* is a 64-bit store of `X20`, alone or in a pair, in the first instruction block of `h`, before any call, with the base
   `SP` or `x29` and an address `stack(d)`, when at least one word of `h` loads 8 bytes at `stack(d)` into `X20` and no word of
