@@ -98,7 +98,9 @@ post-indexed form writes back. Everything else, and the start of the block, ends
 A function is closed inside when nothing in the image states an address in it other than its start: no pointer slot resolves to one, no use of D §4.5
 names one, no `ADR` gives one, and no function of the code has both an `ADRP` of a page and a 64-bit `ADD` of an unshifted immediate, in any order,
 whose sum is one. The address of the anchor and that of the table of a proven `jumpTable` record of D that has a table jump of the function in `provenBy` do not count.
-No function is closed inside when the `pointers` of the image are declined, or any fixup chain of it has a format or a start that M §4.1 declines. A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
+No function is closed inside, and none has a receiver (§5) or is a value witness (§5.1), when the `pointers` of the image in D's document (D §7) have `declined`, or any fixup chain of it has a format or a start that M §4.1 declines.
+Where this section, §5 and §5.1 say that a pointer slot resolves to an address, the slots are those that D reads: in an image without chained fixups those of its opcodes (M §4.2). Every other rule reads pointers as S does,
+and S reads no table through opcodes. A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
 
 | Term | Meaning |
 | --- | --- |
