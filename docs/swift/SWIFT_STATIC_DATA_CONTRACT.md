@@ -2,22 +2,23 @@
 
 A Swift image holds many small records that no section lists: the name and the cache of a type that
 code looks up, the strings that spell types, the patterns of key paths, the layouts of what closures
-capture. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
+capture and the metadata of the boxes that hold it. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
 - Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v2`, flow model
-  `swift-address-flow-v1`.
+  `swift-address-flow-v2`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
-  Version 2 adds key path patterns and what only they refer to. The metadata of boxes and closure
-  contexts is not recognized: an address in it is `unknown`, and its bytes are part of an unclaimed
-  range. A later model that recognizes it has its own identity.
+  Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
+  refer to, and to the flow the calls that allocate (§4.5). An address in anything else is `unknown`,
+  and its bytes are part of an unclaimed range. A later model that recognizes more has its own
+  identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
   here. These parts of M hold as they stand there: the order of checks and the arithmetic (M §1), the
   image and its refusals (M §2), limits (M §3.1), pointers (M §4), text (M §5), type references
   (M §6, §8) and the form of a document (M §12.1). An image that M refuses is refused here with the
   same code.
 - Layout authority: the compiler and runtime sources at `swift-6.4.4-RELEASE`
-  (`lib/IRGen/{GenReflection,GenKeyPath,MetadataRequest}.cpp`, `stdlib/public/core/KeyPath.swift`,
+  (`lib/IRGen/{GenReflection,GenKeyPath,GenHeap,GenMeta,MetadataRequest}.cpp`, `stdlib/public/core/KeyPath.swift`,
   `include/swift/ABI/KeyPath.h`, `include/swift/RemoteInspection/Records.h`),
   confirmed against compiler output for the owned fixtures. The layout of `selfNamedTypeCell` is that
   of releases up to 6.3.
@@ -212,12 +213,18 @@ the flow went through a short function to reach it (§4.3).
 - **lookup**: a call of a function with the role `(c, r)` while `c` holds `address(p)` and `r` holds
   `address(q)` is a lookup of the reference `q` with the cell `p`. It is also a use of `p` as `cell`
   with the register `c` and of `q` as `reference` with the register `r`.
+- **allocation function**: a function that calls a stub that leads to `swift_allocObject` or
+  `swift_initStackObject`, or another allocation function with the register `r'`, while `x0`, or `r'`,
+  holds `entry(r)`, allocates with the metadata in `r`. It can do so with several.
+- **allocation**: a call of such a stub while `x0` holds `address(v)`, or of an allocation function
+  while its register holds it, is a use of `v` as `allocated` with that register.
 
 ## 5. Records
 
 A record is tried only at an address in a data place that is reached: used by code (§4.5), the target
 of a pointer slot of the image (M §4.1; every slot of every chain of the image is tried), given by the
-walk of §5.2, named by a metadata section (§5.3), or named by a reference of a recognized record.
+walk of §5.2, named by a metadata section (§5.3), or named by a reference of a recognized record. A
+`boxMetadata` is tried at 16 bytes before such an address, too, and is then reached by it.
 Records are recognized until no more addresses are reached.
 
 "A name" is a mangled name that starts in the names and scans without failure (M §5) to at least one
@@ -236,6 +243,7 @@ code address.
 | `keyPathOnceToken` | 8 | not in `__TEXT` |
 | `keyPathArgumentWitnesses` | 32 | not in `__TEXT` |
 | `genericEnvironment` | §5.5 | the names |
+| `boxMetadata` | 40 | not in `__TEXT` |
 | `typeName` | the name and its zero byte | the names |
 | `metadataSource` | the string and its zero byte | the names |
 
@@ -337,7 +345,25 @@ the kinds 1, 2 and 4 the second word is a name, too (`requirementType`).
 The compiler counts a requirement to a marker protocol in `q` but writes no record of it, so nothing says
 where such an environment ends. It does not fit and stays unknown.
 
-### 5.6 Overlap
+### 5.6 Box metadata
+
+The metadata of a heap object that the compiler lays out itself: a box for a captured variable, or the
+context of a closure. At a multiple of 8. Code and the runtime use the address 16 bytes after the start,
+the `addressPoint`.
+
+| Offset | Content | Rule |
+| --- | --- | --- |
+| 0 | destructor | a pointer slot that resolves to a code address |
+| 8 | value witnesses, eight bytes | zero |
+| 16 | kind, eight bytes | `0x400` |
+| 24 | offset of the first capture, u32 | 0 or at least 16 |
+| 28 | u32 | zero |
+| 32 | capture descriptor | a pointer slot that resolves to a recognized `captureDescriptor`, or eight zero bytes |
+
+With zero at 32, the address point must be `allocated` (§4.5), too. The compiler shares one metadata
+between boxes of one layout, so the capture descriptor is that of one of them, not of every one.
+
+### 5.7 Overlap
 
 Records are recognized without regard to each other, then compared once. Where two of them overlap, or
 two kinds fit one address, none of them is proven. What their references reached stays reached.
@@ -354,7 +380,7 @@ address in a data place that no proven record covers. Ordered by address.
 
 | `by` | `from` | `register` |
 | --- | --- | --- |
-| `accessed`, `cell`, `formed`, `moved`, `reference` | the instruction | as §4.5 says |
+| `accessed`, `allocated`, `cell`, `formed`, `moved`, `reference` | the instruction | as §4.5 says |
 | `metadata` | the word of the metadata section that refers to it (§5.3) | |
 | `pointer` | the pointer slot | |
 | `record` | the record that refers to it | |
@@ -363,17 +389,18 @@ address in a data place that no proven record covers. Ordered by address.
 `offset` is the distance of the address used from the start of the record; 0 is left out. The zero byte
 that ends a name is part of its record.
 
-`provenBy` lists addresses, ascending, of recognized records also when §5.6 drops them: of a
+`provenBy` lists addresses, ascending, of recognized records also when §5.7 drops them: of a
 `typeNameReference` and a `selfNamedTypeCell`, the name; of a `typeNameCell`, the calls that look it up
 and the `typeNameReference`; of a `captureDescriptor`, the start of the walk; of a `keyPathPattern`,
-the names of the root and value types; of any other, the records and the words of metadata sections that
+the names of the root and value types; of a `boxMetadata`, the capture descriptor, or the calls that
+allocate with it when it has none; of any other, the records and the words of metadata sections that
 refer to it.
 
 `reason` of an unknown record is the first that applies:
 
 | Reason | When |
 | --- | --- |
-| `overlap` | a record was recognized at this address and dropped by §5.6 |
+| `overlap` | a record was recognized at this address and dropped by §5.7 |
 | `cellNotZero` | a lookup has it as the cell, but it is not eight zero bytes at a multiple of 8 outside `__TEXT` |
 | `lookupsDisagree` | its lookups have different references |
 | `lookupReference` | its lookups have one reference that is not a proven `typeNameReference` |
@@ -390,6 +417,8 @@ that is allowed has no row.
 | `captureType`, `sourceType` | `captureDescriptor` | a `typeName` |
 | `metadataSource` | `captureDescriptor` | a `metadataSource` |
 | `symbolic` | `typeName` | as the control byte says (M §8.2) |
+| `destructor` | `boxMetadata` | code |
+| `captureDescriptor` | `boxMetadata` | a `captureDescriptor` |
 | `onceToken`, `genericEnvironment`, `argumentWitnesses` | `keyPathPattern` | the record of that kind |
 | `rootType`, `valueType`, `componentType`, `externalArgument` | `keyPathPattern` | a `typeName` |
 | `objcKeyPath` | `keyPathPattern` | a string |
@@ -398,7 +427,7 @@ that is allowed has no row.
 | `destroy`, `copy`, `equals`, `hash` | `keyPathArgumentWitnesses` | code or a symbol, in this order |
 | `requirementSubject`, `requirementType` | `genericEnvironment` | a `typeName` |
 
-References of a `keyPathArgumentWitnesses` are pointer slots: 8 bytes wide, with the form `absolute` when
+References of a `boxMetadata` and a `keyPathArgumentWitnesses` are pointer slots: 8 bytes wide, with the form `absolute` when
 the slot resolves to an address and `bind` when it resolves to a symbol. Every other one is 4 bytes wide
 and relative to its own address, with the form `relative`.
 
@@ -446,7 +475,7 @@ captures   records! proven! stopped
 elsewhere  code! other!
 counts     proven! unknown! references! unclaimed! unclaimedBytes!
 record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings
-           components parameters requirements name text
+           addressPoint firstCapture components parameters requirements name text
 use        by! from! register offset
 component  offset! kind! header!
 reference  record! offset! width! form! role! indirect tag control slot address symbol targetKind declined
@@ -468,6 +497,7 @@ start      address! kind!
 | `writable` | true when the initial protection of the segment has the write bit and its flags do not have `0x10` (read-only once the image is loaded) |
 | `register` | a number, 0 to 31; 31 is the stack pointer |
 | `captures`, `sources`, `bindings` of a record | the three counts of a capture descriptor |
+| `addressPoint`, `firstCapture` | of a `boxMetadata`: its start plus 16, and the word at 24 |
 | `components` | of a `keyPathPattern` that has any, in order: `offset` in the record, `kind` as in §5.4, `header` in hexadecimal |
 | `parameters`, `requirements` | the two counts of a `genericEnvironment` |
 | `name` | of a `typeName`: the typeRef of M §8, with its `declined` when the program fails |
