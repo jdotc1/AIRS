@@ -287,7 +287,8 @@ struct SwiftViewTreeLiterals {
                 if load {
                     if register != 31 { state.registers[register] = state.slots[slot] ?? .unknown }
                 } else {
-                    state.slots[slot] = read(register)
+                    // §8.6: a key that goes through the stack is not followed.
+                    if case .key = read(register) { state.slots[slot] = .unknown } else { state.slots[slot] = read(register) }
                 }
             }
             return
