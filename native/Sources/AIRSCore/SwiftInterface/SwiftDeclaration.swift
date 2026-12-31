@@ -35,7 +35,7 @@ public struct SwiftDeclaration: Sendable, Equatable {
         for scalar in text.unicodeScalars {
             marks = extends(scalar) ? marks + 1 : 0
             switch scalar.value {
-            case 0..<0x20, 0x7F...0x9F, 0x200E, 0x200F, 0x2028...0x202E, 0x2066...0x2069: escape(scalar)
+            case 0..<0x20, 0x7F...0x9F, 0x061C, 0x200E, 0x200F, 0x2028...0x202E, 0x2066...0x2069: escape(scalar)
             default: if marks > longestRun { escape(scalar) } else { result.unicodeScalars.append(scalar) }
             }
         }

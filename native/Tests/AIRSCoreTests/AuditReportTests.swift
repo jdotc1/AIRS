@@ -281,4 +281,19 @@ final class AuditReportTests: XCTestCase {
         XCTAssertEqual(change.afterVerdict, .agreement)
         XCTAssertEqual(change.matchBasis, "exact_image_offset")
     }
+
+    func testSearchWordsFindWhatFoundationFinds() {
+        let texts = ["", "a", "sub_100001a90", "App.Größe", "GRÖSSE", "Metadata accessor of App.Item", "aab", "éclair",
+                     "e\u{301}clair", "[Kk]\u{212a}", "A\u{301}", "line\nbreak", "0x100001A90"]
+        let queries = ["a", "A", "SUB_1", "größe", "accessor OF", "ab", "aab", "aabb", "ec", "É", "k", "[k", "@", "`",
+                       "{", "x100001a", "\u{301}", "  item \n", "break"]
+        for text in texts {
+            for query in queries {
+                let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                XCTAssertEqual(SearchWords(query).isIn(text), text.localizedCaseInsensitiveContains(trimmed),
+                               "\(query) in \(text)")
+            }
+            XCTAssertTrue(SearchWords(" \n").isIn(text))
+        }
+    }
 }
