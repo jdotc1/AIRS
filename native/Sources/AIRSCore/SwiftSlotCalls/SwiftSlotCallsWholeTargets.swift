@@ -11,18 +11,11 @@ extension SCBuilding {
         guard register != 31 else { return false }
         let framed = try frameBases(body, graph)
 
-        /// Whether the load at `address` of this function has a base that holds no frame address. One in a
-        /// callee that the flow walked through is not asked and may hold one.
-        func unframed(_ address: UInt64) -> Bool {
-            guard let at = graph.position(of: address), at < body.instructions.count,
-                  let base = body.instructions[at].effect?.rn else { return false }
-            return framed[at] & (1 << UInt32(base)) == 0
-        }
-        func whole(_ term: Int32) -> Bool {
+        func whole(_ term: Int32) throws -> Bool {
             switch terms[term] {
             case .arg, .stackArg, .returned: true
-            case .load(_, _, let at): unframed(at)
-            case .word(let at, _): unframed(at)
+            case .load(_, _, let at): try isUnframed(at, body, graph)
+            case .word(let at, _): try isUnframed(at, body, graph)
             default: false
             }
         }
@@ -33,8 +26,8 @@ extension SCBuilding {
         }
         if site.target.term != 0 {
             if case .code(let of) = terms[site.target.term] {
-                guard whole(of) else { return false }
-            } else if !whole(site.target.term) {
+                guard try whole(of) else { return false }
+            } else if try !whole(site.target.term) {
                 return false
             }
         } else if try !setWhole(register, position, body, graph, before, framed) {
@@ -56,72 +49,96 @@ extension SCBuilding {
         return true
     }
 
-    /// §3, a base that holds a frame address: before each word, the registers that can hold one.
+    /// §3, a base that holds a frame address: before each word, the registers that can hold one. A word of
+    /// the frame can hold one too, named by its base and offset.
     private mutating func frameBases(_ body: SDBody, _ graph: SCGraph) throws -> [UInt32] {
         if let known = bases, known.function == graph.start { return known.masks }
-        let count = body.instructions.count
+        struct Held: Equatable {
+            var registers: UInt32 = 1 << 31 | 1 << 29
+            var words = Set<Int64>()
+        }
         // A word that no path leads to from the start or from a word that nothing leads to may have any.
-        var masks = [UInt32](repeating: .max, count: count)
+        var masks = [UInt32](repeating: .max, count: body.instructions.count)
         var led = [Bool](repeating: false, count: graph.starts.count)
         for successors in graph.successors {
             try resolver.work.add(values: 1 + successors.count)
             for to in successors { led[to] = true }
         }
-        let entry: UInt32 = 1 << 31 | 1 << 29
-        var stored = false
-        while true {
-            var found = false
-            var at = [UInt32?](repeating: nil, count: graph.starts.count)
-            var waiting: [Int] = []
-            for block in graph.starts.indices where block == 0 || !led[block] {
-                at[block] = entry
-                waiting.append(block)
-            }
-            while let block = waiting.popLast() {
-                var held = at[block]!
-                for position in graph.starts[block]..<graph.end(of: block) {
-                    try resolver.work.add(1)
-                    masks[position] = held
-                    let instruction = body.instructions[position]
-                    guard !instruction.isData, let effect = instruction.effect else { continue }
-                    let word = instruction.word
-                    let isStore = effect.kind == .store || effect.kind == .update
-                    if isStore && !effect.vector
-                        && effect.registers.contains(where: { $0 != 31 && held & (1 << UInt32($0)) != 0 }) {
-                        found = true
-                    }
-                    if effect.kind == .call || effect.kind == .callRegister {
-                        held &= ~(0x0003_ffff | 1 << 30)
-                        continue
-                    }
+        var at = [Held?](repeating: nil, count: graph.starts.count)
+        var waiting: [Int] = []
+        for block in graph.starts.indices where block == 0 || !led[block] {
+            at[block] = Held()
+            waiting.append(block)
+        }
+        while let block = waiting.popLast() {
+            var held = at[block]!
+            try resolver.work.add(values: held.words.count)
+            for position in graph.starts[block]..<graph.end(of: block) {
+                try resolver.work.add(1)
+                masks[position] = held.registers
+                let instruction = body.instructions[position]
+                guard !instruction.isData, let effect = instruction.effect else { continue }
+                let word = instruction.word
+                if effect.kind == .call || effect.kind == .callRegister {
+                    held.registers &= ~(0x0003_ffff | 1 << 30)
+                    continue
+                }
+                var writes = effect.writes & 0x7fff_ffff
+                if effect.kind == .load || effect.kind == .store || effect.kind == .update {
                     let base = effect.rn.map(Int.init)
-                    // ADD and SUB of SP, with an immediate or an extended register.
-                    let ofStack = word >> 5 & 31 == 31
-                        && (word & 0x1f80_0000 == 0x1100_0000 || word & 0x1fe0_0000 == 0x0b20_0000)
-                    let computes = effect.kind != .load && !isStore && [5, 10, 16].contains { (shift: UInt32) in
-                        let register = word >> shift & 31
-                        return register != 31 && held & (1 << register) != 0
+                    let back = Self.writesItsBase(word) ? base : nil
+                    if let back { writes &= ~(1 << UInt32(back)) }
+                    /// The name of the frame word of register `index`.
+                    func name(_ index: Int) -> Int64? {
+                        guard let base, base == 29 || base == 31, let offset = effect.offset, !effect.vector
+                        else { return nil }
+                        return (Int64(offset) + Int64(effect.width) * Int64(index)) * 2 + (base == 29 ? 1 : 0)
                     }
-                    let loads = (effect.kind == .load || effect.kind == .update) && stored
-                        && base.map { held & (1 << UInt32($0)) != 0 } ?? false
-                    var writes = effect.writes & 0x7fff_ffff
-                    if Self.writesItsBase(word), let base { writes &= ~(1 << UInt32(base)) }
-                    if ofStack || computes || loads { held |= writes } else { held &= ~writes }
+                    for (index, register) in effect.registers.enumerated() {
+                        let bit = register == 31 ? 0 : UInt32(1) << UInt32(register)
+                        if effect.kind != .load {
+                            guard let name = name(index) else { continue }
+                            if held.registers & bit != 0 { held.words.insert(name) } else { held.words.remove(name) }
+                        } else if !effect.vector && register != back {
+                            writes &= ~bit
+                            if name(index).map(held.words.contains) ?? false { held.registers |= bit }
+                            else { held.registers &= ~bit }
+                        }
+                    }
+                    held.registers &= ~writes
+                    continue
                 }
-                for to in graph.successors[block] {
-                    try resolver.work.add(values: 1)
-                    let joined = (at[to] ?? 0) | held
-                    if joined != at[to] {
-                        at[to] = joined
-                        waiting.append(to)
-                    }
+                // ADD and SUB of SP, with an immediate or an extended register.
+                let ofStack = word >> 5 & 31 == 31
+                    && (word & 0x1f00_0000 == 0x1100_0000 || word & 0x1fe0_0000 == 0x0b20_0000)
+                let computes = [5, 10, 16].contains { (shift: UInt32) in
+                    let register = word >> shift & 31
+                    return register != 31 && held.registers & (1 << register) != 0
+                }
+                if ofStack || computes { held.registers |= writes } else { held.registers &= ~writes }
+            }
+            for to in graph.successors[block] {
+                try resolver.work.add(values: 1 + held.words.count)
+                var joined = at[to] ?? held
+                joined.registers |= held.registers
+                joined.words.formUnion(held.words)
+                if joined != at[to] {
+                    at[to] = joined
+                    waiting.append(to)
                 }
             }
-            if stored || !found { break }
-            stored = true
         }
         bases = (graph.start, masks)
         return masks
+    }
+
+    /// §3: whether the load at `address`, one of the function, has a base that holds no frame address. One in
+    /// a callee that the flow walked through is not asked and may hold one.
+    mutating func isUnframed(_ address: UInt64, _ body: SDBody, _ graph: SCGraph) throws -> Bool {
+        let masks = try frameBases(body, graph)
+        guard let at = graph.position(of: address), at < body.instructions.count,
+              let base = body.instructions[at].effect?.rn else { return false }
+        return masks[at] & (1 << UInt32(base)) == 0
     }
 
     /// (1) when nothing is known of the target: on every path back the register was last set by a whole load,
