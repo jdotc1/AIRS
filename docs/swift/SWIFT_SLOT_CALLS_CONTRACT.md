@@ -129,8 +129,9 @@ comes before the lines of §4, whatever the term is):
 1. The function is async and has released its frame there (as for a witness jump).
 2. **The load.** Looking backwards from the branch in its instruction block, beginning with the target register
    and led on by 64-bit register moves and `PAC`, `AUT` and `XPAC` words as for a pointer jump, the search ends at
-   `LDR Xt, [Xb, #8]` (64-bit, unsigned offset) or `LDR Xt, [Xb, #8]!` (64-bit, pre-indexed). `Xb` is neither
-   `x29` nor `SP`.
+   `LDR Xt, [Xb, #8]` (64-bit, unsigned offset) or `LDR Xt, [Xb, #8]!` (64-bit, pre-indexed), or at the same load
+   as one half of a pair: `LDP Xt, Xo, [Xb, #8]` or `LDP Xo, Xt, [Xb]` (64-bit, signed offset), with `Xo` neither
+   `Xt` nor `Xb`; a pair counts as the unsigned offset form in 3. `Xb` is neither `x29` nor `SP`.
 3. **The context.** One of these, with no call between the first word that it names and the branch:
    a. `Xb` is `x22`, the form is the unsigned offset, and no word after the load writes `x22`;
    b. `Xb` is not `x22`, its last write before the load in the block is `MOV Xb, X22`, and no word from that move
