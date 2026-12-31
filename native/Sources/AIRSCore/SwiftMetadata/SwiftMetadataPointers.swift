@@ -5,7 +5,8 @@ enum SMSlotTarget: Equatable {
     case symbol(String)
 }
 
-/// Pointer slots of `swift-metadata-pointer-v1`: chained fixups only.
+/// Pointer slots of `swift-metadata-pointer-v1`, chained fixups only, and of version 2, which reads the
+/// opcodes of an image that has no chained fixups.
 struct SMPointers {
     private struct Header {
         let data: Int, size: Int, starts: Int, imports: Int, symbols: Int, count: Int, format: UInt32
@@ -15,6 +16,9 @@ struct SMPointers {
     private var headerFailure: String?
     /// Per segment record offsets; nil when the per-image table is unusable.
     private var table: [Int]?
+    /// The fixups of an image whose pointers are opcodes; nil when they are not read.
+    private var opcodes: SMOpcodes?
+    private let version: Int
     /// Per segment and page, one bit for each byte offset that the chain reaches.
     private var pages: [Int: [Int: [UInt64]]] = [:]
     let encoding: String
@@ -22,9 +26,17 @@ struct SMPointers {
     private(set) var importsFormat: Int?
     private(set) var importCount: Int?
 
-    init(_ image: SMImage) {
+    init(_ image: SMImage, version: Int = 1) {
         self.image = image
-        encoding = image.fixups.isEmpty ? "none" : "chained"
+        self.version = version
+        let stated = version == 2 && image.fixups.isEmpty
+        encoding = !image.fixups.isEmpty ? "chained" : stated && !image.opcodeCommands.isEmpty ? "opcodes" : "none"
+        if stated {
+            guard !image.opcodeCommands.isEmpty else { headerFailure = "noFixups"; return }
+            opcodes = SMOpcodes(image)
+            if opcodes == nil { headerFailure = "fixupOpcodes" }
+            return
+        }
         guard !image.fixups.isEmpty else { headerFailure = "noChainedFixups"; return }
         guard image.fixups.count == 1, let header = Self.header(image, image.fixups[0]) else {
             headerFailure = "fixupHeader"; return
@@ -45,6 +57,11 @@ struct SMPointers {
         formats = found.sorted()
     }
 
+    /// The reason that declines every slot, as version 2 states it.
+    var declined: String? {
+        version == 2 ? headerFailure ?? (opcodes == nil && table == nil ? "fixupSegment" : nil) : nil
+    }
+
     private static func header(_ image: SMImage, _ command: (offset: Int, size: Int)) -> Header? {
         let (offset, size) = command
         guard offset <= image.bytes.count, size <= image.bytes.count - offset, size >= 28 else { return nil }
@@ -60,6 +77,7 @@ struct SMPointers {
     mutating func resolve(_ slot: UInt64, _ work: inout SMWork) throws -> SMSlotTarget {
         try image.requireRecord(slot, 8)
         if let headerFailure { throw SMDeclined(headerFailure) }
+        if let opcodes { return try opcodes.resolve(slot, image, &work) }
         guard let header, let table else { throw SMDeclined("fixupSegment") }
         guard let index = image.segmentIndex(slot) else { throw SMDeclined("unmappedAddress") }
         let segment = image.segments[index]
@@ -87,8 +105,13 @@ struct SMPointers {
         return try decode(image.quad(slot), format: format, header: header, &work)
     }
 
-    /// Every address that a chain of the image reaches, by segment and page. `resolve` judges each one.
-    mutating func chained(_ work: inout SMWork) throws -> [UInt64] {
+    /// Every address that a chain of the image reaches, by segment and page, or that has a fixup of the
+    /// opcodes. `resolve` judges each one.
+    mutating func slots(_ work: inout SMWork) throws -> [UInt64] {
+        if let opcodes {
+            try work.add(values: opcodes.fixups.count)
+            return opcodes.fixups.map(\.address)
+        }
         guard let header, let table else { return [] }
         var slots: [UInt64] = []
         for (index, entry) in table.enumerated() where entry != 0 && index < image.segments.count {
@@ -176,6 +199,169 @@ struct SMPointers {
         if name.utf8.first == UInt8(ascii: "_") { name = String(decoding: name.utf8.dropFirst(), as: UTF8.self) }
         guard !name.isEmpty else { throw SMDeclined("importName") }
         guard addend == 0 else { throw SMDeclined("boundAddend") }
+        return .symbol(name)
+    }
+}
+
+/// The fixups that the rebase, bind, weak bind and lazy bind opcodes state (metadata contract §4.2).
+struct SMOpcodes {
+    struct Fixup {
+        let address: UInt64
+        /// The order in which the loader applies the fixups: a later one replaces an earlier one.
+        let order: UInt32
+        /// An index into `bindings`; -1 for a rebase.
+        let binding: Int32
+    }
+    /// A symbol, as a range of the file without its zero byte, and an addend.
+    private struct Binding { let name: Range<Int>, addend: UInt64 }
+    private enum Stream { case rebase, bind, lazy, weak }
+    private struct Unreadable: Error {}
+
+    /// By address, one for each.
+    private(set) var fixups: [Fixup] = []
+    private var bindings: [Binding] = []
+
+    /// Nil when the command or a stream cannot be read.
+    init?(_ image: SMImage) {
+        guard image.opcodeCommands.count == 1, image.opcodeCommands[0].size >= 48 else { return nil }
+        let command = image.opcodeCommands[0].at
+        var left = min(image.bytes.count / 4, 1 << 24)
+        for (field, kind) in [(0, Stream.rebase), (1, .bind), (3, .lazy), (2, .weak)] {
+            let offset = Int(image.u32(file: command + 8 + field * 8))
+            let size = Int(image.u32(file: command + 12 + field * 8))
+            if size == 0 { continue }
+            guard offset <= image.bytes.count, size <= image.bytes.count - offset,
+                  (try? read(offset..<(offset + size), kind, image, &left)) != nil else { return nil }
+        }
+        fixups.sort { ($0.address, $0.order) < ($1.address, $1.order) }
+        var kept = 0
+        for index in fixups.indices where index + 1 == fixups.count || fixups[index + 1].address != fixups[index].address {
+            fixups[kept] = fixups[index]
+            kept += 1
+        }
+        fixups.removeSubrange(kept...)
+    }
+
+    private mutating func read(_ stream: Range<Int>, _ kind: Stream, _ image: SMImage, _ left: inout Int) throws {
+        var at = stream.lowerBound
+        var type = kind == .lazy ? 1 : 0
+        var segment: SMSegment?
+        var name: Range<Int>?
+        var address: UInt64 = 0, addend: UInt64 = 0
+        /// The entry of `bindings` for the symbol and addend in force, once a fixup has used them.
+        var binding: Int32?
+
+        /// ULEB128 or SLEB128 of at most 10 bytes; bits above the 64th are dropped.
+        func number(signed: Bool = false) throws -> UInt64 {
+            var value: UInt64 = 0, shift = 0, byte: UInt8 = 0
+            repeat {
+                guard at < stream.upperBound, shift < 70 else { throw Unreadable() }
+                byte = image.bytes[at]
+                at += 1
+                value |= UInt64(byte & 0x7f) << UInt64(shift)
+                shift += 7
+            } while byte & 0x80 != 0
+            if signed && byte & 0x40 != 0 && shift < 64 { value |= .max << UInt64(shift) }
+            return value
+        }
+        /// `count` fixups, `step` bytes apart.
+        func fix(_ count: UInt64, _ step: UInt64) throws {
+            guard count <= UInt64(left) else { throw Unreadable() }
+            if count == 0 { return }
+            left -= Int(count)
+            guard type == 1, let segment, segment.size >= 8 else { throw Unreadable() }
+            var index: Int32 = -1
+            if kind != .rebase {
+                guard let name else { throw Unreadable() }
+                if binding == nil {
+                    binding = Int32(bindings.count)
+                    bindings.append(.init(name: name, addend: addend))
+                }
+                index = binding!
+            }
+            for _ in 0..<count {
+                guard address &- segment.address <= segment.size - 8 else { throw Unreadable() }
+                fixups.append(.init(address: address, order: UInt32(fixups.count), binding: index))
+                address &+= step
+            }
+        }
+
+        while at < stream.upperBound {
+            var opcode = image.bytes[at] & 0xf0
+            let immediate = UInt64(image.bytes[at] & 0x0f)
+            at += 1
+            if opcode == 0 {
+                if kind == .lazy { continue }
+                return
+            }
+            if kind != .rebase {
+                // The binds have opcodes of their own; the others do what a rebase opcode does.
+                switch opcode {
+                case 0x10, 0x30: continue
+                case 0x20: _ = try number(); continue
+                case 0x40:
+                    guard let end = image.bytes[at..<stream.upperBound].firstIndex(of: 0) else { throw Unreadable() }
+                    name = at..<end
+                    binding = nil
+                    at = end + 1
+                    continue
+                case 0x60:
+                    addend = try number(signed: true)
+                    binding = nil
+                    continue
+                case 0x50: opcode = 0x10
+                case 0x70: opcode = 0x20
+                case 0x80: opcode = 0x30
+                case 0x90: try fix(1, 8); continue
+                case 0xa0: opcode = 0x70
+                case 0xb0: try fix(1, 8 &+ 8 * immediate); continue
+                case 0xc0: opcode = 0x80
+                default: throw Unreadable()
+                }
+            }
+            switch opcode {
+            case 0x10: type = Int(immediate)
+            case 0x20:
+                guard Int(immediate) < image.segments.count else { throw Unreadable() }
+                segment = image.segments[Int(immediate)]
+                address = image.segments[Int(immediate)].address &+ (try number())
+            case 0x30: address &+= try number()
+            case 0x40: address &+= 8 * immediate
+            case 0x50: try fix(immediate, 8)
+            case 0x60: try fix(try number(), 8)
+            case 0x70:
+                try fix(1, 8)
+                address &+= try number()
+            case 0x80:
+                let count = try number()
+                try fix(count, 8 &+ (try number()))
+            default: throw Unreadable()
+            }
+        }
+    }
+
+    /// The slot is aligned and mapped.
+    func resolve(_ slot: UInt64, _ image: SMImage, _ work: inout SMWork) throws -> SMSlotTarget {
+        var low = 0, high = fixups.count
+        while low < high {
+            let middle = (low + high) / 2
+            if fixups[middle].address < slot { low = middle + 1 } else { high = middle }
+        }
+        guard low < fixups.count, fixups[low].address == slot,
+              low == 0 || slot - fixups[low - 1].address >= 8,
+              low + 1 == fixups.count || fixups[low + 1].address - slot >= 8 else { throw SMDeclined("slotNotAFixup") }
+        guard fixups[low].binding >= 0 else {
+            let target = try image.quad(slot)
+            guard target >> 56 == 0 else { throw SMDeclined("taggedPointer") }
+            guard image.isMapped(target, 1) else { throw SMDeclined("unmappedAddress") }
+            return .local(target)
+        }
+        let binding = bindings[Int(fixups[low].binding)]
+        guard var name = try image.text(file: binding.name.lowerBound, room: binding.name.count + 1, &work)
+        else { throw SMDeclined("importName") }
+        if name.utf8.first == UInt8(ascii: "_") { name = String(decoding: name.utf8.dropFirst(), as: UTF8.self) }
+        guard !name.isEmpty else { throw SMDeclined("importName") }
+        guard binding.addend == 0 else { throw SMDeclined("boundAddend") }
         return .symbol(name)
     }
 }

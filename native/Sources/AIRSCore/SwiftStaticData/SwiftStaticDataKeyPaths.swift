@@ -194,7 +194,7 @@ extension SDShapes {
         var result = SDCandidate(address: address, end: address + 32, kind: "keyPathArgumentWitnesses")
         for (index, role) in ["destroy", "copy", "equals", "hash"].enumerated() {
             let offset = UInt64(index * 8)
-            if index == 0, try image.quad(address) == 0 { continue }
+            if index == 0, isZero(address) { continue }
             switch try slotTarget(address + offset, &resolver) {
             case .local(let target) where isCode(target):
                 result.links.append(.init(offset: offset, role: role, target: target, width: 8, form: "absolute"))

@@ -112,6 +112,54 @@ final class SwiftStaticDataTests: XCTestCase {
         }
     }
 
+    /// The case format does not state `image`: its `pointers` for opcodes, for neither command and for
+    /// opcodes that are refused.
+    func testImagePointers() throws {
+        func pointers(_ edits: String) throws -> NSDictionary {
+            let list = try JSONDecoder().decode([SwiftTables.Edit].self, from: Data(edits.utf8))
+            let found = try Self.object(Self.document(SwiftTables.changed(Self.image("synthetic-opcodes"), list)))
+            return try XCTUnwrap((found["image"] as? [String: Any])?["pointers"] as? NSDictionary)
+        }
+        XCTAssertEqual(try pointers("[]"), ["encoding": "opcodes"])
+        XCTAssertEqual(try pointers(#"[[1072, "7f000000"]]"#), ["encoding": "none", "declined": "noFixups"])
+        XCTAssertEqual(try pointers(#"[[1120, "22000000"]]"#), ["encoding": "opcodes", "declined": "fixupOpcodes"])
+    }
+
+    /// An array whose stated count leads past the last address, in an image that is loaded near it.
+    func testArrayThatEndsPastTheLastAddress() throws {
+        var bytes = try Self.image("synthetic-objects")
+        func number(_ at: Int, _ size: Int) -> UInt64 {
+            (0..<size).reduce(0) { $0 | UInt64(bytes[at + $1]) << UInt64(8 * $1) }
+        }
+        func put(_ value: UInt64, _ at: Int) {
+            for index in 0..<8 { bytes[at + index] = UInt8(truncatingIfNeeded: value >> UInt64(8 * index)) }
+        }
+        func arrays() throws -> [[String: Any]] {
+            let records = try XCTUnwrap(Self.object(Self.document(bytes))["records"] as? [[String: Any]])
+            return records.filter { $0["kind"] as? String == "staticArray" }
+        }
+        let shift: UInt64 = 0xffff_fff0_0000_0000
+        var at = 32, segments: [(address: UInt64, size: UInt64, offset: UInt64)] = []
+        for _ in 0..<number(16, 4) {
+            if number(at, 4) == 0x19 {
+                let address = number(at + 24, 8)
+                segments.append((address &+ shift, number(at + 48, 8), number(at + 40, 8)))
+                put(address &+ shift, at + 24)
+                for section in 0..<Int(number(at + 64, 4)) {
+                    put(number(at + 104 + 80 * section, 8) &+ shift, at + 104 + 80 * section)
+                }
+            }
+            at += Int(number(at + 4, 4))
+        }
+        let before = try arrays()
+        let array = try XCTUnwrap(before.first { $0["element"] as? String == "Sb" })
+        let start = try XCTUnwrap(UInt64(XCTUnwrap(array["address"] as? String).dropFirst(2), radix: 16))
+        let segment = try XCTUnwrap(segments.first { $0.address <= start && start - $0.address < $0.size })
+        put(UInt64(Int64.max), Int(start - segment.address + segment.offset) + 24)
+        put(UInt64(Int64.max) << 1, Int(start - segment.address + segment.offset) + 32)
+        XCTAssertEqual(try arrays().count, before.count - 1)
+    }
+
     private static func object(_ data: Data) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }

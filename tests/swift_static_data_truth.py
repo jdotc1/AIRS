@@ -170,7 +170,7 @@ def score(document: dict, truth: dict) -> dict:
 
 
 def setting_of(name: str) -> str:
-    return next(title for title, end in SETTINGS if name.endswith(end))
+    return next(title for title, end in SETTINGS if (OLDER if OLDER in name else name).endswith(end))
 
 
 def table(names: list[str]) -> str:
@@ -210,8 +210,9 @@ NAMED = (
     (re.compile(r"_Wz$"), "once token of a global variable"),
     (re.compile(r"^__MergedGlobals\.\d+$"), "merged globals"),
 )
+OLDER = "-macos11"  # any setting, for a system whose images state their pointers as opcodes
 SETTINGS = (("-Onone", "-onone"), ("-O", "-o"), ("-Osize", "-osize"), ("-O, arm64e", "-arm64e"),
-            ("-O, library evolution", "-library"), ("-O, macOS 14", "-macos14"))
+            ("-O, library evolution", "-library"), ("-O, macOS 14", "-macos14"), ("macOS 11", OLDER))
 
 
 def standing(address: int, section: str, symbols: list[tuple[int, dict]]) -> str:
@@ -241,7 +242,8 @@ def unknown_table(names: list[str]) -> str:
             if record["state"] == "unknown":
                 found.setdefault(standing(int(record["address"], 16), record["section"], symbols), Counter())[setting] += 1
     # The column of an older target stands only where such an image is among the named ones.
-    titles = [title for title, end in SETTINGS if end != "-macos14" or any(name.endswith(end) for name in names)]
+    titles = [title for title, end in SETTINGS
+              if end not in ("-macos14", OLDER) or any(setting_of(name) == title for name in names)]
     lines = ["| What stands there | " + " | ".join(f"`{title}`" for title in titles) + " |",
              "| --- |" + " ---: |" * len(titles)]
     for kind, counts in sorted(found.items(), key=lambda item: (-sum(item[1].values()), item[0])):

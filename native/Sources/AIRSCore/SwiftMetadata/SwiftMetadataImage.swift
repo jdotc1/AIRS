@@ -62,6 +62,8 @@ struct SMImage {
     var swiftABI: Int?
     var swiftLanguage: String?
     var fixups: [(offset: Int, size: Int)] = []
+    /// Where each `LC_DYLD_INFO` or `LC_DYLD_INFO_ONLY` command is, and how long it is.
+    var opcodeCommands: [(at: Int, size: Int)] = []
 
     static let recordSections = ["__swift5_types", "__swift5_types2", "__swift5_protos", "__swift5_proto",
                                  "__swift5_fieldmd", "__swift5_assocty", "__swift5_builtin"]
@@ -113,6 +115,8 @@ struct SMImage {
                 sdk = version(u32(file: offset + 16))
             case 0x8000_0034:
                 fixups.append((Int(u32(file: offset + 8)), Int(u32(file: offset + 12))))
+            case 0x22, 0x8000_0022:
+                opcodeCommands.append((offset, size))
             default: break
             }
             offset += size

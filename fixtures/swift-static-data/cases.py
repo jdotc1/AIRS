@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import multiprocessing
 from pathlib import Path
 import struct
 import sys
@@ -624,7 +625,7 @@ def rows(model):
 def document(model):
     return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v4",
             "flowModel": "swift-address-flow-v3", "metadataModel": "swift-runtime-metadata-v1",
-            "pointerModel": "swift-metadata-pointer-v1", **rows(model)}
+            "pointerModel": "swift-metadata-pointer-v2", **rows(model)}
 
 
 # ------------------------------------------------------------------ the cases
@@ -989,18 +990,25 @@ def objects():
     return load("swift_static_object_case_table", HERE / "object_cases.py")
 
 
+def pointers():
+    """The image with opcodes and its cases, of pointer_cases.py, which takes its helpers the same way."""
+    return load("swift_static_opcode_cases", HERE / "pointer_cases.py")
+
+
 def files():
-    second, others, third = patterns(), shapes(), objects()
+    second, others, third, fourth = patterns(), shapes(), objects(), pointers()
     images = {NAME: document(BASE), second.NAME: second.document(),
-              **{name: made() for name, _, made in [*others.IMAGES, *third.IMAGES]}}
+              **{name: made() for name, _, made in [*others.IMAGES, *third.IMAGES]}, fourth.NAME: fourth.document()}
     lines = ['{"kind":"airs.swift-static-data-cases","schemaVersion":1,', '"images":{']
     lines += [f"{json.dumps(name)}:{json.dumps(made, sort_keys=True, separators=(',', ':'))}," for name, made in images.items()]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"cases":[')
-    lines += [json.dumps(case_, sort_keys=True, separators=(",", ":")) + "," for case_ in CASES + second.CASES + others.CASES + third.CASES]
+    lines += [json.dumps(case_, sort_keys=True, separators=(",", ":")) + ","
+              for case_ in CASES + second.CASES + others.CASES + third.CASES + fourth.H.CASES]
     lines[-1] = lines[-1][:-1] + "]}"
     return {f"images/{NAME}.macho": DATA, f"images/{second.NAME}.macho": second.DATA,
             **{f"images/{name}.macho": data for name, data, _ in [*others.IMAGES, *third.IMAGES]},
+            f"images/{fourth.NAME}.macho": fourth.DATA,
             "cases.json": ("\n".join(lines) + "\n").encode()}
 
 
@@ -1034,30 +1042,56 @@ def code_words(data):
     return [group for group in groups if group]
 
 
+def side_by_side(calls: list, workers: int = 8) -> list:
+    """The results of the calls, in order. The reader takes seconds for one image, so processes share them."""
+    context, pipes = multiprocessing.get_context("fork"), []
+    for first in range(workers):
+        ours, theirs = context.Pipe(False)
+        context.Process(target=lambda: theirs.send([call() for call in calls[first::workers]])).start()
+        theirs.close()
+        pipes.append(ours)
+    parts = [pipe.recv() for pipe in pipes]
+    return [parts[index % workers][index // workers] for index in range(len(calls))]
+
+
 def digests():
     M = load("swift_metadata_expected", HERE.parent / "swift-runtime-metadata" / "expected.py")
     reader = reader_of_the_static_data()
     names = sorted(path.stem for path in (HERE / "images").glob("*.macho"))
-    lines = ['{"kind":"airs.swift-static-data-digests","schemaVersion":1,', '"images":{']
     images = {name: (HERE / "images" / f"{name}.macho").read_bytes() for name in names}
-    lines += [f"{json.dumps(name)}:{json.dumps(M.outcome(reader, images[name])[0])}," for name in names]
+    cases = CASES + patterns().CASES + shapes().CASES + objects().CASES + pointers().H.CASES
+
+    def outcome(data):
+        return lambda: M.outcome(reader, data)[0]
+
+    def copies(name):
+        groups = M.interesting(images[name]) + code_words(images[name]) * 2
+        return lambda: M.changed_copies(reader, name, images[name], groups, ROWS)
+
+    moved = []
+    # A weak bind moved to eight bytes that the file holds as zeros: the value witnesses of a box, and the first of
+    # the argument witnesses of a key path.
+    for name, offset in (("closures-macos11", 0x48), ("keypaths-macos11", 0x40)):
+        opcodes = b"@__ZdlPv\0Qq"
+        moved.append((name, images[name].index(opcodes) + len(opcodes), bytes((offset | 0x80, 0))))
+    # Code that covers the names and the data, so that direct references lead to code.
+    moved.append(("synthetic-shapes", header_of(images["synthetic-shapes"], "__TEXT", "__text") + 40,
+                  (0x40000).to_bytes(8, "little")))
+
+    found = iter(side_by_side(
+        [copies(name) for name in names] + [outcome(images[name]) for name in names]
+        + [outcome(M.changed(images[case_["image"]], case_["edits"])) for case_ in cases]
+        + [outcome(M.changed(images[name], [[at, written.hex()]])) for name, at, written in moved]))
+    rows = [row for _ in names for row in next(found)]
+    lines = ['{"kind":"airs.swift-static-data-digests","schemaVersion":1,', '"images":{']
+    lines += [f"{json.dumps(name)}:{json.dumps(next(found))}," for name in names]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"cases":{')
-    for case_ in CASES + patterns().CASES + shapes().CASES + objects().CASES:
-        result = M.outcome(reader, M.changed(images[case_["image"]], case_["edits"]))[0]
-        lines.append(f"{json.dumps(case_['name'])}:{json.dumps(result)},")
+    lines += [f"{json.dumps(case_['name'])}:{json.dumps(next(found))}," for case_ in cases]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"changed":[')
-    for name in names:
-        data = images[name]
-        groups = M.interesting(data) + code_words(data) * 2
-        lines += [json.dumps(row, separators=(",", ":")) + ","
-                  for row in M.changed_copies(reader, name, data, groups, ROWS)]
-    # Code that covers the names and the data, so that direct references lead to code.
-    name, written = "synthetic-shapes", (0x40000).to_bytes(8, "little")
-    at = header_of(images[name], "__TEXT", "__text") + 40
-    row = [name, at, written.hex(), M.outcome(reader, images[name][:at] + written + images[name][at + 8:])[0]]
-    lines.append(json.dumps(row, separators=(",", ":")) + ",")
+    rows += [[name, at, written.hex(), next(found)] for name, at, written in moved]
+    lines += [json.dumps(row, separators=(",", ":")) + "," for row in rows]
     lines[-1] = lines[-1][:-1] + "]}"
     return ("\n".join(lines) + "\n").encode()
 

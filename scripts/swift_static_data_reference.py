@@ -648,7 +648,7 @@ class Place:
 class Reader:
     def __init__(self, data: bytes):
         # M reads first: an image that it refuses is refused here with the same code.
-        self.m = M.Reader(data)
+        self.m = M.Reader(data, pointers=2)
         self.metadata = self.m.document()
         self.image, self.fixups = self.m.image, self.m.fixups
         self.commands()
@@ -658,9 +658,9 @@ class Reader:
         self.tried_environments: set[int] = set()  # tried as one
         self.tries: list = []  # (control byte, target, name) of the symbolic references to try
         self.shape_forms: dict = {}  # target: the control bytes of shapes that lead to it
-        self.linked = 0  # the rows of conformance descriptors: those of overlapping ones count each time
+        self.linked = 0  # the rows of conformance descriptors and arrays: those of overlapping ones count each time
         self.misfits: set = set()  # (address, kind) of a shape or reference that does not fit
-        self.pointer_slots: list[int] = []  # every slot of every chain, ascending
+        self.pointer_slots = None  # every address with a fixup, ascending, once asked for
         self.bound: dict = {}  # slot: the symbol it resolves to, or None
         self.initializations: dict = {}  # object: (calls, references)
         self.layouts: dict = {}  # address: the calls that take a layout there
@@ -720,8 +720,17 @@ class Reader:
             return self.ordered[index]
         return None
 
+    def every_slot(self) -> list:
+        """Every address with a fixup, ascending."""
+        if self.pointer_slots is None:
+            self.pointer_slots = sorted(self.fixups.all())
+        return self.pointer_slots
+
     def zero(self, address: int) -> bool:
-        """§2: eight bytes are zero."""
+        """§2: eight bytes are zero, and the loader writes to none of them."""
+        slots = self.every_slot()
+        if bisect_right(slots, address + 7) > bisect_right(slots, address - 8):
+            return False
         if self.image.mapped(address, 8):
             return self.image.read(address, 8) == bytes(8)
         if any(start <= address and address + 8 <= end for start, end in self.sections):
@@ -807,6 +816,10 @@ class Reader:
     @staticmethod
     def stub_slot(words, address):
         register = words[0] & 31
+        if words[0] == 0xD503201F and len(words) == 3 and words[1] & 0xFF00001F == 0x58000010 \
+                and words[2] == 0xD61F0200:
+            distance = words[1] >> 5 & 0x7FFFF
+            return (address + 4 + 4 * (distance - (distance >> 18 << 19))) & MASK
         if words[0] & 0x9F000000 != 0x90000000 or register == 31:
             return None
         page = A.decode_effect(words[0], address).value
@@ -828,36 +841,16 @@ class Reader:
         held.add((by, source, register))
 
     def slots(self):
-        """§5: every slot of every chain of the image."""
-        fixups, image = self.fixups, self.image
-        if fixups.failure or fixups.table is None:
-            return
-        blob = fixups.blob
-        for segment, at in zip(image.segments, fixups.table):
-            if not at or at + 22 > len(blob):
+        """§5: every pointer slot that the image states."""
+        for slot in self.every_slot():
+            try:
+                kind, target = self.fixups.resolve(slot)
+            except Declined:
                 continue
-            form, pages = struct.unpack_from('<H', blob, at + 6)[0], struct.unpack_from('<H', blob, at + 20)[0]
-            if at + 22 + 2 * pages > len(blob) or form not in (2, 6, 12):
-                continue
-            for page in range(min(pages, (segment.mapped + 0x3FFF) // 0x4000)):
-                start = struct.unpack_from('<H', blob, at + 22 + 2 * page)[0]
-                if start & 0x8000:
-                    continue
-                try:
-                    positions = fixups._chain(segment, page, start, form)
-                except Declined:
-                    continue
-                for position in sorted(positions):
-                    self.pointer_slots.append(segment.address + position)
-                    try:
-                        kind, target = fixups.resolve(segment.address + position)
-                    except Declined:
-                        continue
-                    if kind == 'local':
-                        self.reach(target, 'pointer', segment.address + position)
-                    elif target == STATIC_ARRAY:  # §5.10: whether or not anything reaches it
-                        self.complete_array(segment.address + position)
-        self.pointer_slots.sort()
+            if kind == 'local':
+                self.reach(target, 'pointer', slot)
+            elif target == STATIC_ARRAY:  # §5.10: whether or not anything reaches it
+                self.complete_array(slot)
 
     def bound_symbol(self, slot: int):
         """§4.1: the symbol that the pointer slot at an address resolves to, or None."""
@@ -928,6 +921,12 @@ class Reader:
         place = self.place(address, 8)
         return (place is not None and place.segment != b'__TEXT' and not address % 8
                 and self.zero(address))
+
+    def link(self, rows: int):
+        """Counts reference rows that are held until the overlaps are known, of records that are dropped, too."""
+        self.linked += rows
+        if self.linked > M.ITEM_LIMIT:
+            raise Refusal('workLimit')
 
     def candidate(self, address, kind, end, **more):
         found = self.candidates.get((address, kind))
@@ -1391,8 +1390,8 @@ class Reader:
         place = self.place(address, 40)
         if place is None or address % 8 or place.segment == b'__TEXT' or not self.image.mapped(address, 40):
             return
-        _, witnesses, kind, first, rest, _ = struct.unpack('<3Q2IQ', self.image.read(address, 40))
-        if witnesses or kind != 0x400 or rest or 0 < first < 16:
+        kind, first, rest = struct.unpack('<Q2I', self.image.read(address + 16, 16))
+        if not self.zero(address + 8) or kind != 0x400 or rest or 0 < first < 16:
             return
         destructor = self.resolved(address)
         if destructor is None or destructor.get('targetKind') != 'code':
@@ -1609,9 +1608,7 @@ class Reader:
         if read is None:
             return
         size, more, rows, names = read
-        self.linked += len(rows)
-        if self.linked > M.ITEM_LIMIT:
-            raise Refusal('workLimit')
+        self.link(len(rows))
         record, _ = self.candidate(address, kind, address + size, traits=entry.get('traits', []), **more)
         record['provenBy'].add(source)
         record['references'].extend(rows)
@@ -1818,7 +1815,7 @@ class Reader:
     def static_object(self, address: int, calls, references):
         """The object at `address`, which `calls` initialize with the types of `references`."""
         start = address - 8
-        if not self.writable_record(start, 24) or self.image.read(start, 24) != bytes(24):
+        if not self.writable_record(start, 24) or not all(self.zero(start + at) for at in (0, 8, 16)):
             return
         reference = next(iter(references)) if len(references) == 1 else None
         element = None if reference is None else self.element_type(reference)
@@ -1840,8 +1837,10 @@ class Reader:
                 return
             record, _ = self.candidate(start, 'staticArray', end, addressPoint=address, count=count,
                                        stride=stride, element=element.decode('ascii'))
-            first = bisect_left(self.pointer_slots, address + 32)
-            for slot in self.pointer_slots[first:bisect_left(self.pointer_slots, end)]:
+            slots = self.every_slot()
+            slots = slots[bisect_left(slots, address + 32):bisect_left(slots, end)]
+            self.link(len(slots))
+            for slot in slots:
                 try:
                     kind, target = self.fixups.resolve(slot)
                 except Declined as error:
@@ -1993,6 +1992,8 @@ class Reader:
                     reason = 'lookupsDisagree'
                 elif looked and kept.get(next(iter(looked)), {}).get('kind') != 'typeNameReference':
                     reason = 'lookupReference'
+                elif self.fixups.failure:
+                    reason = 'pointersNotRead'
                 else:
                     reason = 'notRecognized'
                 entry.update(state='unknown', reason=reason)

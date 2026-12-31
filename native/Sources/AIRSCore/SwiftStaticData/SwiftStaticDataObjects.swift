@@ -4,9 +4,9 @@ struct SDSlot {
     let target: SMSlotTarget?
     let declined: String?
 
-    /// Every slot of every chain of the image, by address.
+    /// Every pointer slot that the image states, by address.
     static func all(_ resolver: inout SMResolver) throws -> [SDSlot] {
-        try resolver.pointers.chained(&resolver.work).sorted().map { address in
+        try resolver.pointers.slots(&resolver.work).sorted().map { address in
             do {
                 return SDSlot(address: address, target: try resolver.resolve(address), declined: nil)
             } catch let error as SMDeclined {
@@ -57,8 +57,8 @@ extension SDShapes {
                                     symbols: [UInt64: String],
                                     _ resolver: inout SMResolver) throws -> SDCandidate? {
         let start = object &- 8
-        guard object % 8 == 0, object >= 8, holdsData(start, 24), try image.quad(start) == 0,
-              try image.quad(object) == 0, try image.quad(object + 8) == 0 else { return nil }
+        guard object % 8 == 0, object >= 8, holdsData(start, 24), isZero(start), isZero(object),
+              isZero(object + 8) else { return nil }
         var result = SDCandidate(address: start, end: start + 24, kind: "staticObjectHeader")
         result.provenBy = calls.sorted()
         result.addressPoint = object
@@ -70,9 +70,10 @@ extension SDShapes {
         var end = object + 32
         if let stride = Self.strides[element] {
             let (bytes, overflow) = count.multipliedReportingOverflow(by: stride)
-            guard !overflow, bytes <= UInt64(Int.max) else { return nil }
+            let (last, beyond) = end.addingReportingOverflow(bytes)
+            guard !overflow, !beyond else { return nil }
             kind = "staticArray"
-            end += bytes
+            end = last
             result.stride = stride
             result.element = element
         }
@@ -90,6 +91,7 @@ extension SDShapes {
                 if slots[middle].address < object + 32 { low = middle + 1 } else { high = middle }
             }
             while low < slots.count, slots[low].address < end {
+                guard array.links.count < 2_000_000 else { throw SwiftMetadataRefusal(code: "workLimit") }
                 try resolver.work.add(values: 1)
                 let slot = slots[low]
                 var link = SDLink(offset: slot.address - start, role: "element", target: nil, width: 8,
