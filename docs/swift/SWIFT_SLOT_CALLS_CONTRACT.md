@@ -115,7 +115,7 @@ As in D §4.2 everything written becomes unknown and then the results are taken 
 | 64-bit `ADD`/`SUB` of an immediate | of `page`, `address`, `stack` as D; of `plus(t, a)`: `plus(t, a ± k)`; of any other term `t`: `plus(t, ± k)`, and `t` when `k` is 0 |
 | load of one or two 8-byte general registers with a constant offset | per register, at `b` = the base term and offset `a`, a `page(v)` counting as `address(v)`: of `address(v)` with `v` + `a` a pointer slot that binds the symbol `s`: `import(s)`; of `import(_swift_isaMask)` at 0: `mask`; of `address(v)` with `v` in a proven `protocolWitness` table of S that starts at `w`: `load(address(w), v − w + a, p)`; of `plus(t, c)`: `load(t, c + a, p)`; of any other term: `load(b, a, p)`. A literal load and every other load of an `address` give nothing |
 | pre- or post-indexed forms | the base register as for `ADD` |
-| `LDRSW` or `LDURSW` with a constant offset, at offset 0 of `t` | `offset(t)`; an `LDPSW` gives nothing |
+| `LDRSW` or `LDURSW` with a constant offset, at offset 0 of `t` | `offset(t)`; the other loads that extend the sign, `LDPSW`, `LDTRSW` and `LDAPURSW`, give nothing |
 | any other load of 32-bit general registers with a constant offset, `LDUR`, `LDAR` and `LDP` included, at offset 0 of `t` | the first register gets `half(t)` |
 | `SXTW Xd, Wn` | `offset(t)` of `half(t)` |
 | `ADD Xd, Xn, Xm, LSL #0` | `code(t)` of `offset(t)` and `t`, in either order |
@@ -200,10 +200,13 @@ with self in `x20`; these checks exclude the ways in which the same code can be 
 2. No other declaration of F (witnesses, resilient witnesses, defaults, value witnesses, completion and
    accessor functions) has `function` `f`, and every pointer slot that resolves to `f`, or to a mapped
    address whose signed 32-bit word leads to `f` (a *record* of `f`), is a word of a table of the kind `class` in S or a method entry of a descriptor.
-3. No `B`, `BL` or conditional branch outside `f` leads to `f`, and no code gives the address `a` of `f` or of a
+3. No `B`, `BL` or conditional branch in a *code word* leads to `f`, but for one of the function that starts at `f`, and no code gives the address `a` of `f` or of a
    record of it: no use of D §4.5 names it, no `ADR` gives it, and no function has both an `ADRP` of the page of `a` and
    a 64-bit `ADD` of the unshifted immediate `a` mod 4096, in any order.
-4. The export trie has at most one name at `f`.
+4. The export trie has at most one name at `f`; a stub and its resolver at one address are one.
+
+The **code words** are the words at multiples of 4 of the sections that hold code (F §3), stubs and data words left out,
+as far as they are mapped, each once. The uses of D §4.5 are those of D's own flow with the larger table of §2.
 
 The element's `instance` says which: a receiver object when true, a receiver type when false. For an async
 method only the entry function has a receiver.
@@ -287,7 +290,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open!
 | `reason` | of a row that is not `proven` |
 | `discriminator` | of a row whose branch takes its modifier from a register: the constant `k` of a modifier `blend(a, k)` of the branch |
 | `counts.sites` | the number of rows |
-| `counts.outsideFunctions` | indirect branch words of code sections, stubs left out, that are in no function and are not data |
+| `counts.outsideFunctions` | indirect branches among the code words (§5) that are in no function |
 | `counts.state`, `counts.reason`, `counts.table` | objects from each value that occurs to its number of rows |
 | `counts.closed`, `counts.open` | `proven` rows with `closed` true and false |
 

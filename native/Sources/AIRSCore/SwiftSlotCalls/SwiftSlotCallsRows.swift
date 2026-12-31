@@ -254,9 +254,8 @@ extension SCBuilding {
                 for position in found { try take(tables.all[position]) }
             }
         } else if proof.table == "valueWitness", let base, call.exact == true, kind == "struct" || kind == "enum" {
-            if generic.contains(base) { runtime = true }
             if let table {
-                if table.types.contains(where: { generic.contains($0) }) { runtime = true }
+                if generic.contains(base) || table.types.contains(where: { generic.contains($0) }) { runtime = true }
                 try take(table)
             }
         } else if proof.table == "protocolWitness", proof.basis == "address", let table {

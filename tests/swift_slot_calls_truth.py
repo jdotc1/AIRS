@@ -33,7 +33,7 @@ R = _load('swift_slot_calls_reference', ROOT / 'scripts/swift_slot_calls_referen
 
 
 def image_names() -> list:
-    return sorted(path.stem for path in (FIXTURES / 'images').glob('*.macho'))
+    return sorted(path.stem for path in (FIXTURES / 'truth').glob('*.json'))
 
 
 def load_truth(name: str) -> dict:
@@ -73,7 +73,7 @@ def faults(row: dict, truth: dict, names: dict) -> list:
     if not stated <= wanted:
         found.append(('targets', 'targets not in truth: %s' % sorted(stated - wanted)))
     if row['closed']:
-        if stated != wanted:
+        if stated != wanted or any(address is None for address, _ in truth['targets']):
             found.append(('closed', 'closed, truth has %s' % sorted(wanted)))
         if not truth['closed']:
             found.append(('open', 'closed, truth says open'))

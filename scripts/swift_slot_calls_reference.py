@@ -97,7 +97,7 @@ def added(word: int):
             return PAC, compute, written, (key, d, None)
     if word & 0xFFFFFFE0 in (0xDAC143E0, 0xDAC147E0):
         return PAC, compute, written, (None, d, None)
-    if word & 0xFF9FFFE0 == 0xD2800000:
+    if word & 0xFFFFFFE0 == 0xD2800000:
         return ZERO, compute, written, d
     if word & 0xFFE00000 == 0xF2E00000:
         return MOVK, compute, written, (d, (word >> 5) & 0xFFFF)
@@ -187,11 +187,21 @@ def isa_load(term):
     return None
 
 
+class DataFlow(D.Flow):
+    """D's own flow with the larger table of §2: its uses are those of condition 3 of §5."""
+
+    def decode(self, index):
+        if index not in self.data:
+            word = self.words[index]
+            if branch_form(word) is not None or word in (0xD65F0BFF, 0xD65F0FFF):
+                return added(word)
+        return super().decode(index)
+
+
 class Flow(D.Flow):
     def __init__(self, reader, base, words, starts, data):
         self.reader = reader
         self.sites: dict = {}  # address: registers before the branch
-        self.given: set = set()  # addresses that a use of D §4.5 names
         super().__init__(base, words, starts, data, reader.stubs.stub_symbol)
 
     def decode(self, index):
@@ -358,11 +368,15 @@ class Flow(D.Flow):
                             results.append((r, state.slots.get(base[1] + offset + 8 * i)))
                         else:
                             results.append((r, self.loaded(base, offset + 8 * i, place)))
-                elif effect.width == 4 and offset == 0 and base[0] not in ('p', 'a', 's'):
-                    signed = (word & 0xFF800000 in (0xB9800000, 0xB8800000)
-                              or word & 0xFFC00000 == 0x69400000)
-                    if signed:  # LDRSW of one register; LDPSW is not named
-                        if len(registers) == 1:
+                elif effect.width == 4 and offset == 0:
+                    # LDRSW and LDURSW give offset(t). The other loads that extend a sign
+                    # (LDPSW, LDTRSW, LDAPURSW) give nothing.
+                    named = (word & 0xFF800000 in (0xB9800000, 0xB8800000)
+                             and word & 0xFFE00C00 != 0xB8800800)
+                    signed = (named or word & 0xFFE00C00 in (0xB8800800, 0x99800000)
+                              or word & 0xFE400000 == 0x68400000)
+                    if signed:
+                        if named:
                             results = [(registers[0], bounded(('offset', base)))]
                     else:
                         results = [(registers[0], bounded(('half', base)))]
@@ -384,12 +398,12 @@ class Flow(D.Flow):
             return False, None
         symbol = self.symbol_of(target)
         if symbol == ALLOCATE:
-            if x0 is not None and x0[0] == 'metadata' and x0[1] is not None:
+            if x0 is not None and x0[0] == 'metadata' and self.reader.class_of(x0[1]):
                 return True, ('object', x0[1])
             return True, None
-        known = self.reader.accessors.get(target)
-        if known is not None:
-            return True, ('metadata', known)
+        if target in self.reader.accessors:
+            known = self.reader.accessors[target]
+            return True, None if known is None else ('metadata', known)
         if symbol is not None:
             if symbol.startswith('$s') and symbol.endswith('Ma'):
                 return True, ('metadata', ('symbol', symbol))
@@ -507,8 +521,6 @@ class Flow(D.Flow):
             block = order[unreached]
             states[block] = State()
             pending, queued = [block], {block}
-        for found in facts.values():
-            self.given.update(use[0] for use in found.uses)
 
 
 # The reader -------------------------------------------------------------------
@@ -644,7 +656,10 @@ class Reader:
         for known in self.s.map['types']:
             function = known.get('accessor', {}).get('function')
             if function is not None:
-                self.accessors[int(function, 16)] = ('type', int(known['address'], 16))
+                # Two descriptors with one accessor name no type.
+                found = 'type', int(known['address'], 16)
+                if self.accessors.setdefault(int(function, 16), found) != found:
+                    self.accessors[int(function, 16)] = None
                 self.accessor_of.setdefault(int(known['address'], 16), []).append(int(function, 16))
 
     def witness_at(self, address):
@@ -703,7 +718,7 @@ class Reader:
             if found and found[0] == 'local' and not any(low <= slot < high for low, high in ranges):
                 pointed.update(leads_to(found[1]))
 
-        entered: set = set()  # targets of a branch from outside the function
+        entered = self.branch_targets(flow)
         given: set = set()  # functions whose address, or that of a record, code gives
         for number, start in enumerate(flow.starts):
             end = flow.ends[number]
@@ -713,11 +728,6 @@ class Reader:
                 op = flow.ops[index]
                 if op[0] == D.DATA:
                     continue
-                if op[0] in (D.B, D.BL, D.COND):
-                    target = op[3]
-                    inside = flow.base + 4 * start <= target < flow.base + 4 * end
-                    if not inside:
-                        entered.add(target)
                 word = flow.words[index]
                 if word & 0x9F000000 == 0x90000000:
                     pages.add(A.decode_effect(word, flow.base + 4 * index).value)
@@ -729,7 +739,9 @@ class Reader:
             for page in pages:
                 for immediate in immediates:
                     given.update(leads_to((page + immediate) & MASK))
-        for address in flow.given:
+        uses = DataFlow(flow.base, flow.words, [flow.base + 4 * start for start in flow.starts], flow.data,
+                        self.stubs.stub_symbol, self.bound_symbol).facts()[0]
+        for address in {use[0] for use in uses}:
             given.update(leads_to(address))
 
         for function, elements in methods.items():
@@ -963,8 +975,18 @@ class Reader:
         at = int(stated[0]['address'], 16) + offset
         if self.s.resolved(at) is None:
             return False
+        if not self.signing_chain(at):
+            return True
         value = int.from_bytes(self.image.read(at, 8), 'little')
         return not value >> 63 or not value >> 48 & 1 or (value >> 32) & 0xFFFF != k
+
+    def signing_chain(self, slot):
+        """Whether the chain of this pointer slot has the arm64e format, the one that authenticates."""
+        table = getattr(self.fixups, 'table', None)  # opcode fixups have none
+        if table is None:
+            return False
+        at = table[self.image.segments.index(self.image.segment_of(slot, 8))]
+        return struct.unpack_from('<H', self.fixups.blob, at + 6)[0] == 12
 
     # §5 base
 
@@ -1037,7 +1059,8 @@ class Reader:
         elif stated is not None and (table == 'protocolWitness' or local and exact):
             runtime = bool(stated[0].get('provisional'))
             if table == 'valueWitness':
-                runtime = runtime or self.generic(identity[1])
+                runtime = runtime or self.generic(identity[1]) or any(
+                    self.generic(int(address, 16)) for address in stated[0].get('types', ()))
             slots.append(stated[1].get(offset))
         return slots, runtime, unknown
 
@@ -1117,9 +1140,9 @@ class Reader:
                 return False
             what, _, writes, _ = flow.ops[i]
             word = flow.words[i]
-            if what == D.COND and word & 0x7E000000 == 0x34000000 and word & 31 == 21:
+            if what == D.COND and word & 0xFE000000 == 0xB4000000 and word & 31 == 21:
                 return True
-            if what in (D.BL, D.BLR) or what in D.ENDS or 21 in writes:
+            if what in (D.BL, D.BLR, D.REFUSED) or what in D.ENDS or 21 in writes:
                 return False
             self.m.work(1)
         return False
@@ -1214,7 +1237,35 @@ class Reader:
         keep = tuple(key for key in ('exact', 'closed', 'targets') if key in row)
         return compact(row, keep)
 
-    def outside_functions(self, flow, start, end):
+    def bound_symbol(self, slot):
+        found = self.s.resolved(slot)
+        return found[1] if found and found[0] == 'import' else None
+
+    def branch_targets(self, flow):
+        """§5: the targets of the B, BL and conditional branches of all code words, but for a
+        branch of a function to its own start."""
+        found = set()
+        low, high = flow.base + 4 * (flow.starts[0] if flow.starts else 0), flow.base + 4 * len(flow.words)
+        for address, word in self.code_words():
+            kind = D.classify(word, address)
+            if kind[0] not in (D.B, D.BL, D.COND):
+                continue
+            target = kind[3]
+            if flow.starts and low <= address < high:
+                number = bisect_right(flow.starts, (address - flow.base) // 4) - 1
+                if target == flow.base + 4 * flow.starts[number]:
+                    continue
+            found.add(target)
+        return found
+
+    def code_words(self):
+        """§5: (address, word) of each word at a multiple of 4 of the code sections, stubs and data
+        words left out, as far as it is mapped, each once."""
+        if self.words_of_code is None:
+            self.words_of_code = list(self.read_code_words())
+        return self.words_of_code
+
+    def read_code_words(self):
         data = set()
         if D.LC_DATA_IN_CODE in self.stubs.linkedit:
             entries = self.stubs.linkedit_data(D.LC_DATA_IN_CODE) or b''
@@ -1222,21 +1273,38 @@ class Reader:
                 offset, length = struct.unpack_from('<IH', entries, at)
                 first = self.image.base + offset
                 data.update(range(first & ~3, first + length, 4))
-        count = 0
+        seen: list = []  # ascending ranges that do not touch
         sections = self.s.f.targets.sections.raw
-        for segment in self.image.segments:
-            for address, size, flags in sections[id(segment)]:
-                if not flags & F.INSTRUCTIONS or flags & 0xFF == F.SYMBOL_STUBS or address % 4:
+        for owner in self.image.segments:
+            for address, size, flags in sections[id(owner)]:
+                if not flags & F.INSTRUCTIONS or flags & 0xFF == F.SYMBOL_STUBS or size < 4:
                     continue
-                if not self.image.mapped(address, size - size % 4):
+                segment = self.image.segment_of(address, 1)
+                if segment is None:
                     continue
-                words = struct.unpack('<%dI' % (size // 4), self.image.read(address, size - size % 4))
-                for i, word in enumerate(words):
-                    at = address + 4 * i
-                    if word >> 25 == 0x6B and not start <= at < end and at not in data \
-                            and branch_form(word) is not None:
-                        count += 1
-        return count
+                end = min(address + size, segment.address + segment.mapped)
+                self.m.work(end - address + len(seen))
+                free, at, kept = [], address, []
+                for low, high in seen:
+                    if high < address or low > end:
+                        kept.append((low, high))
+                        continue
+                    if low > at:
+                        free.append((at, low))
+                    at = max(at, high)
+                if at < end:
+                    free.append((at, end))
+                joined = [pair for pair in seen if not (pair[1] < address or pair[0] > end)]
+                kept.append((min([address] + [low for low, _ in joined]), max([end] + [high for _, high in joined])))
+                seen = sorted(kept)
+                for low, high in free:
+                    for place in range(low + -low % 4, high, 4):
+                        if place + 4 <= end and place not in data:
+                            yield place, struct.unpack('<I', self.image.read(place, 4))[0]
+
+    def outside_functions(self, start, end):
+        return sum(1 for address, word in self.code_words()
+                   if word >> 25 == 0x6B and not start <= address < end and branch_form(word) is not None)
 
     def document(self) -> dict:
         declined, words, starts, data = self.stubs.functions()
@@ -1244,7 +1312,7 @@ class Reader:
         self.m.work(len(words))
         flow = Flow(self, base, words, starts, data)
         sites = []
-        self.leaders = set()
+        self.leaders, self.words_of_code = set(), None
         for number in range(len(flow.starts)):
             first, end = flow.starts[number], flow.ends[number]
             for index in range(first, end):
@@ -1273,7 +1341,7 @@ class Reader:
 
         low = base + 4 * flow.starts[0] if flow.starts else 0
         high = base + 4 * len(words) if flow.starts else 0
-        counts = {'sites': len(calls), 'outsideFunctions': self.outside_functions(flow, low, high),
+        counts = {'sites': len(calls), 'outsideFunctions': self.outside_functions(low, high),
                   'state': {}, 'reason': {}, 'table': {}, 'closed': 0, 'open': 0}
         for call in calls:
             for key in ('state', 'reason', 'table'):

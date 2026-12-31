@@ -16,8 +16,8 @@ enum SCImage {
         let field = found.command == 0x8000_0033 ? 8 : 40
         guard found.size >= field + 8 else { return nil }
         let start = Int(image.u32(file: found.at + field)), size = Int(image.u32(file: found.at + field + 4))
-        if size == 0 { return [:] }
         guard start <= image.bytes.count, size <= image.bytes.count - start else { return nil }
+        if size == 0 { return [:] }
         try work.add(values: size)
 
         func number(_ position: inout Int, _ end: Int) -> UInt64? {
@@ -36,8 +36,7 @@ enum SCImage {
         var seen: Set<Int> = [0]
         var pending = [0]
         func name(_ value: UInt64) {
-            let (address, overflow) = image.imageBase.addingReportingOverflow(value)
-            if !overflow { names[address, default: 0] += 1 }
+            names[image.imageBase &+ value, default: 0] += 1
         }
         while var position = pending.popLast() {
             guard let length = number(&position, size), length <= UInt64(size - position) else { return nil }
@@ -49,7 +48,7 @@ enum SCImage {
                     if flags & 16 != 0 {
                         guard let second = number(&position, end) else { return nil }
                         name(first)
-                        name(second)
+                        if second != first { name(second) }
                     } else if flags & 3 != 2 {
                         name(first)
                     }

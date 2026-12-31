@@ -236,24 +236,37 @@ struct SCBuilding {
         return found
     }
 
-    /// Every word of a code section, stubs left out, with its address and whether a function holds it.
+    /// Every word at a multiple of 4 of the code sections, stubs and data words left out, once, with its address
+    /// and whether a function holds it.
     private mutating func codeWords(_ program: SDProgram, _ end: UInt64, _ data: [(start: UInt64, end: UInt64)],
                                     _ body: (UInt32, UInt64, Bool) -> Void) throws {
-        var seen: [(low: UInt64, high: UInt64)] = []
+        var seen: [(low: UInt64, high: UInt64)] = []  // ascending ranges that do not touch
         for section in image.sections where section.flags & 0x8000_0400 != 0 && section.flags & 0xff != 8 {
             guard section.size >= 4, let region = image.region(section.address) else { continue }
             let length = min(section.size, UInt64(region.available))
-            let first = (4 - section.address % 4) % 4
-            guard length >= first + 4 else { continue }
             try resolver.work.add(Int(length) + seen.count)
-            for delta in stride(from: first, through: length - 4, by: 4) {
-                let address = section.address + delta
-                if seen.contains(where: { address >= $0.low && address < $0.high }) { continue }
-                if SCImage.isData(address, data) { continue }
-                body(image.u32(file: region.offset + Int(delta)), address,
-                     Self.function(containing: address, program, end) != nil)
+            let start = section.address, limit = start + length
+            var low = 0, high = seen.count
+            while low < high {
+                let middle = (low + high) / 2
+                if seen[middle].high < start { low = middle + 1 } else { high = middle }
             }
-            seen.append((section.address, section.address + length))
+            var next = low, at = start, whole = (low: start, high: limit)
+            func visit(until stop: UInt64) {
+                for address in stride(from: at + (4 - at % 4) % 4, to: stop, by: 4)
+                where limit - address >= 4 && !SCImage.isData(address, data) {
+                    body(image.u32(file: region.offset + Int(address - start)), address,
+                         Self.function(containing: address, program, end) != nil)
+                }
+            }
+            while next < seen.count, seen[next].low <= limit {
+                if seen[next].low > at { visit(until: seen[next].low) }
+                at = max(at, seen[next].high)
+                whole = (min(whole.low, seen[next].low), max(whole.high, seen[next].high))
+                next += 1
+            }
+            if at < limit { visit(until: limit) }
+            seen.replaceSubrange(low..<next, with: [whole])
         }
     }
 

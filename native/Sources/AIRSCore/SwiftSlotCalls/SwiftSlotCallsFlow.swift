@@ -451,12 +451,12 @@ struct SCFlow {
                 }
             } else if displacement == 0, base.term != 0, effect.firstRegister != 31 {
                 let first = Int(effect.firstRegister)
-                // LDRSW, then LDR and LDP of 32-bit registers.
-                if word & 0xffc0_0000 == 0xb980_0000 || word & 0xffe0_0400 == 0xb880_0400 {
+                // LDRSW and LDURSW, then the loads that do not extend the sign: not LDPSW, LDTRSW and LDAPURSW.
+                if word & 0xff80_0000 == 0xb980_0000 || word & 0xff80_0000 == 0xb880_0000 && word & 0xc00 != 0x800 {
                     let term = terms.number(.offset(base.term))
                     if term != 0 { results.add(first, SCValue(term: term, marks: base.over)) }
-                } else if word & 0xffc0_0000 == 0xb940_0000 || word & 0xffe0_0400 == 0xb840_0400
-                            || word & 0xffc0_0000 == 0x2940_0000 || word & 0xfec0_0000 == 0x28c0_0000 {
+                } else if effect.width == 4, word & 0xffe0_0c00 != 0xb880_0800, word & 0xffe0_0c00 != 0x9980_0000,
+                          word & 0xfe40_0000 != 0x6840_0000 {
                     let term = terms.number(.half(base.term))
                     if term != 0 { results.add(first, SCValue(term: term, marks: base.over)) }
                 }
@@ -530,12 +530,12 @@ struct SCFlow {
                 // An address of class metadata is `metadata(T)` from the start.
                 if case .metadata(let type) = terms[x0], isClass(type) { return (true, terms.number(.object(type))) }
                 return (true, 0)
+            case _ where accessors[target] != nil: break
             case "swift_getObjectType", "swift_getAssociatedTypeWitness":
                 return (true, terms.number(.metadata(.unnamed)))
             case "swift_getWitnessTable", "swift_getAssociatedConformanceWitness":
                 return (true, terms.number(.witness))
             default:
-                if let type = accessors[target] { return (true, type.map { terms.number(.metadata($0)) } ?? 0) }
                 if symbol.utf8.starts(with: "$s".utf8), symbol.utf8.suffix(2).elementsEqual("Ma".utf8) {
                     return (true, terms.number(.metadata(.symbol(symbol))))
                 }
