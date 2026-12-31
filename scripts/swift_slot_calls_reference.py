@@ -1972,6 +1972,7 @@ class Reader:
                 given.update(leads_to(value))
         # §3: the words that form the anchor of a table jump for that jump state nothing for "closed inside".
         forming = self.anchor_words(flow)
+        own_start: set = set()  # the functions whose own words give their start as a value
         for number, start in enumerate(flow.starts):
             end = flow.ends[number]
             pages, immediates, counted = set(), set(), set()
@@ -1991,19 +1992,28 @@ class Reader:
                     value = A.decode_effect(word, flow.base + 4 * index).value
                     if index not in forming:
                         stated.add(value)
+                        if value == flow.base + 4 * start:
+                            own_start.add(number)
                     given.update(leads_to(value))
             self.m.work(len(pages) * len(immediates))
             for page in pages:
                 for immediate in immediates:
                     if immediate in counted:
                         stated.add((page + immediate) & MASK)
+                        if (page + immediate) & MASK == flow.base + 4 * start:
+                            own_start.add(number)
                     given.update(leads_to((page + immediate) & MASK))
         uses = DataFlow(flow.base, flow.words, [flow.base + 4 * start for start in flow.starts], flow.data,
                         self.stubs.stub_symbol, self.bound_symbol).facts()[0]
+        starts = [flow.base + 4 * start for start in flow.starts]
+        slots_to = {slot: found[1] for slot, found in self.entry_pointers() if found[0] == 'local'}
         for use in uses:
             index = (use[2] - flow.base) // 4
             if not (index in forming or use[1] == 'table' and index in self.tables_read):
                 stated.add(use[0])
+                number = bisect_right(flow.starts, index) - 1
+                if number >= 0 and starts[number] in (use[0], slots_to.get(use[0])):
+                    own_start.add(number)
         for address in {use[0] for use in uses}:
             given.update(leads_to(address))
         self.declared = declared | set(methods)
@@ -2011,7 +2021,6 @@ class Reader:
             self.declared.update(int(e['function'], 16) for e in mapped.get(key, ()) if 'function' in e)
         self.pointed, self.given = led_all, given
         ordered = sorted(stated)
-        starts = [flow.base + 4 * start for start in flow.starts]
         unread = self.unread = self.pointers_unread()
         self.m.work(len(ordered) + len(flow.starts) + len(self.edges))
         for number, start in enumerate(starts):
@@ -2019,6 +2028,8 @@ class Reader:
             index = bisect_right(ordered, start)
             if unread or index < len(ordered) and ordered[index] < end:
                 self.open_functions[number] = None if unread else ordered[index]
+            elif number in own_start:
+                self.open_functions[number] = start
 
         def conditions(function):
             """§5: conditions 3 and 4 of a receiver."""
