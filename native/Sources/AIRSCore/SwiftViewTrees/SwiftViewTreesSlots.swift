@@ -1064,8 +1064,10 @@ struct SwiftViewTreeSlots {
         var found = Access(registers: [rt], vector: word >> 26 & 1 == 1)
         if pair {
             let operation = word >> 30, mode = word >> 23 & 3
-            found.modelled = mode != 0 && operation != 3 && (found.vector || operation != 1)
-            found.width = found.vector ? 4 << Int64(operation) : (operation == 0 ? 4 : 8)
+            // Operation 1 is LDPSW when it loads; the store of that form tags memory.
+            found.modelled = mode != 0 && operation != 3 && (found.vector || operation != 1 || word >> 22 & 1 == 1)
+            found.width = found.vector ? 4 << Int64(operation) : (operation == 2 ? 8 : 4)
+            found.extends = !found.vector && operation == 1
             let immediate = signed(word >> 15, 7) * found.width
             found.offset = mode == 1 ? 0 : immediate
             if mode != 2 { found.writeback = immediate }

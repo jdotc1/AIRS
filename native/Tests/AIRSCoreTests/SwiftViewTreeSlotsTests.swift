@@ -201,7 +201,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
     func testAnAddressInAWordThatIsNotModelled() throws {
         // and x9, x21, x9; mov w9, w21; fmov d0, x21; then str w21, [sp, #0x60], a store, and cmp x21, x9, which writes flags.
         for (word, expected) in [(UInt32(0x8a09_02a9), "usedByCall"), (0x2a15_03e9, "usedByCall"),
-                                 (0x9e67_02a0, "usedByCall"), (0xb900_63f5, "slot 0 T"), (0xeb09_02bf, "slot 0 T")] {
+                                 (0x9e67_02a0, "usedByCall"), (0xb900_63f5, "slot 0 T"), (0xeb09_02bf, "slot 0 T"), (0x6940_26a8, "slot 0 T")] {
             var f = Function.tuple()
             f.element(); f.emit(word); f.consume(); f.emit(Self.ret)
             XCTAssertEqual(try outcomes(f), [expected], String(word, radix: 16))
