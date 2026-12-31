@@ -36,7 +36,7 @@ IMPLIED = {("Button", "label"), ("Toggle", "label"), ("Label", "label"), ("Label
 # (right, not checked) of the `literal` rows of each build, at -Onone, -O, -Osize and arm64e.
 COUNTS = {"views": [(10, 1), (10, 1), (9, 2), (9, 2)], "shelf": [(7, 0), (10, 0), (10, 0), (6, 4)],
           "words": [(9, 0), (8, 0), (8, 0), (8, 0)], "forms": [(15, 2), (18, 2), (13, 1), (13, 7)],
-          "paths": [(6, 4), (7, 3), (4, 3), (5, 5)],
+          "paths": [(6, 4), (7, 3), (5, 2), (5, 5)],
           "kept": [(3, 0), (11, 0), (1, 0), (0, 11)]}
 
 
@@ -223,7 +223,7 @@ def symbols(name: str) -> dict:
     return json.loads((FIXTURES / "truth" / "symbols" / f"{name}.json").read_text())
 
 
-def compare_literals(name: str, version2: bool = False, document: dict | None = None) -> dict:
+def compare_literals(name: str, document: dict | None = None) -> dict:
     """§8.5 and §8.6: `literal` rows as right, not checked or wrong.
 
     A title or an id is right when the call that makes its parent row has that text in the truth, and not
@@ -231,7 +231,7 @@ def compare_literals(name: str, version2: bool = False, document: dict | None = 
     `judge` of the literal reader's tests: not checked for a function or a callee that the truth cannot name,
     and for a text that only a helper is given. Such a text must still stand in the sources of its root or in
     a helper's call."""
-    document = document or V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes(), version2=version2)
+    document = document or V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
     truth = json.loads((FIXTURES / "truth" / f"{name}.json").read_text())
     helpers = {text for _, _, text in truth["unplaced"]}
     of = {v["type"]: strings(v) for v in truth["views"]}
@@ -374,8 +374,8 @@ def compare_code(name: str, document: dict | None = None) -> dict:
     return result
 
 
-def compare(name: str, version2: bool = False) -> Compared:
-    document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes(), version2=version2)
+def compare(name: str) -> Compared:
+    document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
     truth = json.loads((FIXTURES / "truth" / f"{name}.json").read_text())
     compared = Compared(document)
     rows = document["rows"]
@@ -409,7 +409,7 @@ def compare(name: str, version2: bool = False) -> Compared:
     return compared
 
 
-# Version 2, at -Onone, -O, -Osize and arm64e: the actions of the source found and all of them, the rows
+# The images of version 2, at -Onone, -O, -Osize and arm64e: the actions of the source found and all of them, the rows
 # with a right `source`, the reasons for the others, and (right, not checked) of the `literal` rows.
 VERSION_2 = {
     "slots-onone": (36, 81, 0, {"notProven": 2}, (37, 1)),
@@ -428,9 +428,9 @@ PLACED_SOURCE, PLACED_FUNCTION = ("stored-osize", "source", True), ("stored-osiz
 class VersionTwoTests(unittest.TestCase):
     def test_no_row_of_the_new_images_is_wrong(self):
         for name in VERSION_2:
-            document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes(), version2=True)
+            document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
             self.assertEqual(document["declined"], [], name)
-            self.assertEqual(compare(name, True).wrong, [], name)
+            self.assertEqual(compare(name).wrong, [], name)
             code, literals = compare_code(name, document), compare_literals(name, document=document)
             self.assertEqual((code["wrong"], literals["wrong"]), ([], []), name)
             unknown = Counter(row["sourceUnknown"] for row in document["rows"] if "sourceUnknown" in row)
@@ -441,7 +441,7 @@ class VersionTwoTests(unittest.TestCase):
         """The document of an image, and two action rows with different `key`; if `placed`, of rows
         that a tail reaches."""
         data = (FIXTURES / "images" / f"{name}.macho").read_bytes()
-        document = V.read_image(data, version2=True)
+        document = V.read_image(data)
         rows = [row for row in document["rows"] if row["kind"] == "action" and key in row
                 and (not placed or any(one.startswith("through:") for one in row["evidence"]))]
         other = next(row for row in rows if row[key] != rows[0][key])

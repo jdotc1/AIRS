@@ -338,7 +338,7 @@ def captured_values(captures, place: int, register: int, values: dict) -> list:
 
 def rows_from_code(data: bytes, walk, types, described=None) -> None:
     """§8: add the `action` and `closure` rows under the roots that `walk` holds. `described`, the
-    type entries of the metadata, asks for version 2: a row for each place that reaches a shared
+    type entries of the metadata, asks for a row for each place that reaches a shared
     tail (§8.8), and §8.9 on the rows that name no function."""
     table = initializers()
 

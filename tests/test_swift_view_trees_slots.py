@@ -305,7 +305,7 @@ class UnlistedInitializers(unittest.TestCase):
         changed = data.replace(name, name[:13] + b'N' + name[14:])
 
         def placed(image):
-            return {key: row[key] for row in R.read_image(image, True)['rows'] if row.get('id') == 153
+            return {key: row[key] for row in R.read_image(image)['rows'] if row.get('id') == 153
                     for key in ('slot', 'slotUnknown') if key in row}
 
         self.assertEqual(placed(data)['slot']['element'], 1)
@@ -318,7 +318,7 @@ class Fixtures(unittest.TestCase):
     def test_truth(self):
         checked = 0
         for image in sorted((FIXTURES / 'images').glob('slots-*.macho')):
-            rows = R.read_image(image.read_bytes(), True)['rows']
+            rows = R.read_image(image.read_bytes())['rows']
             truth = json.loads((FIXTURES / 'truth' / (image.stem + '.json')).read_text())
             groups = [(view['type'], group) for view in truth['views'] for group in view.get('groups', [])]
             titles = {row['parent']: row['value'] for row in rows if row['kind'] == 'literal' and 'parent' in row}

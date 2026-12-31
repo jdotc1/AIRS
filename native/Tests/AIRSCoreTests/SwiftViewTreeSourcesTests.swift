@@ -10,7 +10,6 @@ final class SwiftViewTreeSourcesTests: XCTestCase {
     /// The documents of an image with the rows of the second version.
     private static func rows(_ name: String) throws -> [[String: Any]] {
         var reader = SwiftViewTreesReader()
-        reader.version2 = true
         let bytes = try Data(contentsOf: folder.appendingPathComponent("images/\(name).macho"))
         let document = try reader.read(Array(bytes)).canonicalData()
         if let out = ProcessInfo.processInfo.environment["AIRS_VIEW_TREES_OUT"] {

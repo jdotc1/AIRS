@@ -8,7 +8,7 @@ modifier was given, or that nothing else is there. Whatever the type does not sa
 `unknown`. Nothing is run, nothing is taken from a symbol of the image's own functions, and nothing is
 inferred from names of values or from counting.
 
-- Document kind `airs.swift-view-trees`, schema 1, model `swift-view-trees-v1`.
+- Document kind `airs.swift-view-trees`, schema 1, model `swift-view-trees-v2`.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
   here, and on [SWIFT_FUNCTION_MAP_CONTRACT.md](SWIFT_FUNCTION_MAP_CONTRACT.md), called F. An image
   that M or F refuses is refused here with the same code.
@@ -402,11 +402,11 @@ an `address` has no row here.
 `order` counts from 0 for each parent and role, as in §2: the `action`, `closure` and `literal` rows of
 one root are three counts.
 
-## Version 2: places, sources and slots
+## Places, sources and slots
 
-§8.8 to §8.10 belong to version 2. They are read only behind the reader's version 2 switch, and the
-model name stays `swift-view-trees-v1` until all of version 2 is in. §8.8 adds rows; §8.9 and §8.10
-add keys to `action` and `closure` rows and nothing else.
+§8.8 to §8.10 are new in `swift-view-trees-v2`. §8.8 adds rows; §8.9 and §8.10 add keys to `action`
+and `closure` rows and nothing else. No key of `swift-view-trees-v1` has another meaning, so the
+schema stays 1.
 
 ### 8.8 Places
 
@@ -420,7 +420,7 @@ title. `captures` are read by 8.4 at c, from the register that the chain's 64-bi
 context register of i; when it comes from no register, or a word of the chain writes memory, every
 value is unknown for `changedInTail`. Values of different places are never joined. A function read through only as such a tail gets no
 row of its own if every `B`, `BL`, conditional branch and address formation that names it is a recorded
-place or a link of one; any other reference keeps that row, with its values as in version 1. `evidence`
+place or a link of one; any other reference keeps that row, with the values of its own call. `evidence`
 has `call:` c and, when c ≠ i, `through:` i after it. 8.7 orders by (c, i).
 
 ### 8.9 `source`

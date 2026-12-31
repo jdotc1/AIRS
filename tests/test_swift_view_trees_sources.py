@@ -184,7 +184,7 @@ class ImageTests(unittest.TestCase):
                         if action.get("form") == "stored":
                             stated[view["type"], element["literals"][0]] = action["type"], action["field"]
             every = {(t, f) for t, f in stated.values()}
-            document = V.read_image(data, version2=True)
+            document = V.read_image(data)
             rows = {row["id"]: row for row in document["rows"]}
             right, untitled = set(), 0
             for row in document["rows"]:
@@ -203,7 +203,6 @@ class ImageTests(unittest.TestCase):
                     self.assertIn(found, {stated[key] for key in stated if key[0] == root["type"]}, (level, row))
                     untitled += 1
             self.assertEqual((len(right), untitled), self.COUNTS[level], level)
-            self.assertNotIn("source", json.dumps(V.read_image(data)["rows"]), level)  # the switch
 
 
 class UnknownWordInACalledFunctionTests(unittest.TestCase):
@@ -211,7 +210,7 @@ class UnknownWordInACalledFunctionTests(unittest.TestCase):
         data = (ROOT / "fixtures" / "swift-view-trees" / "images" / "stored-o.macho").read_bytes()
 
         def stated(image):
-            return {row["id"]: row.get("source") for row in V.read_image(bytes(image), version2=True)["rows"]}[279]
+            return {row["id"]: row.get("source") for row in V.read_image(bytes(image))["rows"]}[279]
 
         made = bytearray(data)
         made[0x17D0:0x17D4] = bytes.fromhex("80fdff97")  # `bl swift_retain` to the 29-word function at 0x100000dd0
@@ -251,17 +250,14 @@ class PlaceTests(unittest.TestCase):
         self.assertEqual(self.only_tails([0x10000000 | 2 << 5])[1], set())  # ADR x0 of the tail
 
     def test_the_images_with_shared_tails(self):
-        # (rows, rows with a function, actions of the source found), in version 1 and in version 2.
-        for name, counts in {"kept-osize": ((10, 9, 7), (12, 12, 10)),
-                             "paths-osize": ((8, 3, 2), (10, 8, 7))}.items():
+        # (rows, rows with a function, actions of the source found)
+        for name, expected in {"kept-osize": (12, 12, 10), "paths-osize": (10, 8, 7)}.items():
             data = (HERE / "images" / f"{name}.macho").read_bytes()
-            for version2, expected in enumerate(counts):
-                document = V.read_image(data, version2=bool(version2))
-                rows = [row for row in document["rows"] if row["kind"] in ("action", "closure")]
-                compared = compare_code(name, document)
-                self.assertEqual(compared["wrong"], [], name)
-                self.assertEqual((len(rows), sum("function" in row for row in rows), compared["found"]),
-                                 expected, (name, version2))
+            document = V.read_image(data)
+            rows = [row for row in document["rows"] if row["kind"] in ("action", "closure")]
+            compared = compare_code(name, document)
+            self.assertEqual(compared["wrong"], [], name)
+            self.assertEqual((len(rows), sum("function" in row for row in rows), compared["found"]), expected, name)
 
 
 if __name__ == "__main__":

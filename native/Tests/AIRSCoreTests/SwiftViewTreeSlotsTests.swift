@@ -436,8 +436,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         for program in ["slots", "stored"] {
             for build in ["o", "onone", "osize", "arm64e"] {
                 let name = program + "-" + build
-                var reader = SwiftViewTreesReader()
-                reader.version2 = true
+                let reader = SwiftViewTreesReader()
                 let bytes = try Data(contentsOf: Self.folder.appendingPathComponent("images/\(name).macho"))
                 let document = try reader.read(Array(bytes)).canonicalData()
                 if let out = ProcessInfo.processInfo.environment["AIRS_VIEW_TREES_OUT"] {
