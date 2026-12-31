@@ -1,4 +1,4 @@
-/// Address flow `swift-address-flow-v7`: the values that registers and stack slots hold (contract §4).
+/// Address flow `swift-address-flow-v8`: the values that registers and stack slots hold (contract §4).
 
 /// A known value, or nothing known. `bits` is an address (for `size` the one the four bytes are read at), a
 /// stack offset, a register number, a number, or

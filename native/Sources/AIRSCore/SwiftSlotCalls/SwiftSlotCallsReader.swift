@@ -355,7 +355,7 @@ struct SCBuilding {
                 }
                 if !leaves, site.stackAtStart, let load = taken ?? site.pointerLoad {
                     leaves = try isUnframed(load, program.body(index), result.uses.graph)
-                        && isClosedInside(start, next, silent)
+                        && isClosedInside(index, start, next, silent, &flow)
                 }
                 // What neither case makes a tail call can be a witness jump, which only its row proves.
                 if !leaves, isWitnessJump(site, flow) {
@@ -368,7 +368,7 @@ struct SCBuilding {
                 // Nor any of these: a jump with a whole target.
                 if !leaves {
                     leaves = try leavesWithWholeTarget(site, program.body(index), result.uses.graph, flow.terms)
-                        && isClosedInside(start, next, silent)
+                        && isClosedInside(index, start, next, silent, &flow)
                         && noWordLeadsInside(start, next, program, end, data)
                 }
                 if leaves { result.tails.insert(site.address) } else { result.entered = true }
@@ -671,7 +671,9 @@ struct SCBuilding {
 
     /// §3: nothing states an address in the function from `start` to `end` but its start, and no word of its own
     /// gives that start as a value. A statement of the words in `silent` alone states nothing.
-    private mutating func isClosedInside(_ start: UInt64, _ end: UInt64, _ silent: Set<UInt64>) throws -> Bool {
+    /// The words of a callee that the flow of the function walks through count like its own.
+    private mutating func isClosedInside(_ index: Int, _ start: UInt64, _ end: UInt64, _ silent: Set<UInt64>,
+                                         _ flow: inout SCFlow) throws -> Bool {
         guard entriesReadable else { return false }
         var low = 0, high = stated.count
         while low < high {
@@ -683,6 +685,12 @@ struct SCBuilding {
             let words = stated[low].words
             if stated[low].address == start {
                 if words.contains(where: { $0 >= start && $0 < end && !silent.contains($0) }) { return false }
+                let outside = words.filter { ($0 < start || $0 >= end) && !silent.contains($0) }
+                if !outside.isEmpty {
+                    let walked = try flow.walkedFrom(index, &resolver)
+                    try resolver.work.add(values: outside.count * walked.count)
+                    if outside.contains(where: { word in walked.contains { $0.contains(word) } }) { return false }
+                }
             } else if words.isEmpty || !words.allSatisfy(silent.contains) {
                 return false
             }
@@ -893,12 +901,20 @@ struct SCBuilding {
         try resolver.work.add(values: named.count)
         stated = named.sorted { $0.address < $1.address }
 
+        // The async functions of F are declared as well.
+        var recorded = Set<UInt64>()
+        for list in [functions.asyncEntries, functions.asyncReturns, functions.asyncContinuations] {
+            try resolver.work.add(values: list.count)
+            for part in list { if let f = part.function.function { recorded.insert(f) } }
+        }
+
         // §5.4: the first condition of §5.2 that a function fails, for those that fail one of the first four.
         var open: [UInt64] = []
         let entryAddresses = entryPoints()
         for f in program.starts {
             try resolver.work.add(values: 1)
-            if declared[f] != nil || other.contains(f) || witnessed.contains(f) || reached.contains(f) {
+            if declared[f] != nil || recorded.contains(f) || other.contains(f) || witnessed.contains(f)
+                || reached.contains(f) {
                 notInternal[f] = 1
             } else if exports == nil || exports?[f] != nil || entryAddresses?.contains(f) != false {
                 // Without a trie no function passes condition 2.
@@ -937,7 +953,7 @@ struct SCBuilding {
         var candidates: [UInt64: Set<Int>] = [:]
         for f in program.starts {
             try resolver.work.add(values: 1)
-            guard declared[f] == nil, !other.contains(f), !witnessed.contains(f), !reached.contains(f),
+            guard declared[f] == nil, !recorded.contains(f), !other.contains(f), !witnessed.contains(f), !reached.contains(f),
                   exports[f] == nil, !entries.contains(f), let found = targeted[f], !found.outside else { continue }
             candidates[f] = found.within
         }
@@ -948,7 +964,8 @@ struct SCBuilding {
         let records = try boxRecords(pointers, Set(pointerSlots), program)
         let recordSlots = Set(records.map(\.slot))
         var boxed = Set(records.map(\.destroyer)).filter {
-            declared[$0] == nil && !other.contains($0) && !witnessed.contains($0) && !coded.contains($0)
+            declared[$0] == nil && !recorded.contains($0) && !other.contains($0) && !witnessed.contains($0)
+                && !coded.contains($0)
                 && targeted[$0] == nil && exports[$0] == nil && !entries.contains($0)
         }
         for pointer in pointers where !recordSlots.contains(pointer.slot) {

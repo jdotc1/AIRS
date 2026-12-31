@@ -1070,10 +1070,7 @@ struct SCFlow {
                         let register = effect.register(index)
                         // A constant is no term of §3, so the slot holds nothing known and its reload is a word.
                         if register != 31 {
-                            switch terms[state.registers[register].term] {
-                            case .constant, .aligned: continue
-                            default: break
-                            }
+                            if case .constant = terms[state.registers[register].term] { continue }
                             state.keep(state.registers[register], at: offset &+ Int64(index * 8), store: address)
                         }
                     }
@@ -1138,6 +1135,32 @@ struct SCFlow {
     }
 
     // MARK: Calls
+
+    /// The words of the functions that the flow of the function at `index` walks through (D §4.3).
+    mutating func walkedFrom(_ index: Int, _ resolver: inout SMResolver) throws -> [Range<UInt64>] {
+        var found = Set<Int>(), front = [index]
+        for _ in 0..<4 {
+            var next: [Int] = []
+            for number in front {
+                let body = program.body(number)
+                try resolver.work.add(body.instructions.count)
+                for instruction in body.instructions {
+                    guard let effect = instruction.effect, let target = effect.target,
+                          effect.kind == .call || effect.kind == .branch || effect.kind == .branchIf,
+                          let other = program.function(at: target), !found.contains(other),
+                          returned(target, 0, 0).listed != true, try callee(other, &resolver).short != nil
+                    else { continue }
+                    found.insert(other)
+                    next.append(other)
+                }
+            }
+            front = next
+        }
+        return found.map { other in
+            let body = program.body(other)
+            return body.address(0)..<body.address(body.instructions.count)
+        }
+    }
 
     private mutating func callee(_ index: Int, _ resolver: inout SMResolver) throws -> Callee {
         if let known = callees[index] { return known }
