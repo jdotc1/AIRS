@@ -621,8 +621,10 @@ class HarnessTests(unittest.TestCase):
         # Frozen before generated mode was introduced, using the same synthetic pins.
         # The rows digest is of the uncompressed content: compressed bytes differ
         # between zlib builds, and the content must not.
+        # The summary records the digests of arm64.py and cfg.py: an edit to either file
+        # moves its pin, also where no row changes.
         expected = {
-            'summary.json': '5186fe9fddd0ae6ac3cc520d7b34caf060e9b50b0aaeb73d5dbf290d018346ec',
+            'summary.json': '87a159a0f5b8ee379517d71183e4d696df6adefdf120df4b67545ab02244a63c',
             'disagreements.tsv': '2a04057e5624cec91bc79e7d85f5c1b4906f9ca1eda8a1036d9ab9f3c0e0dbd7',
             'rows.tsv.gz': 'a64d19c600eee63fb6e4216af73d0bd327a34f395114b0d57e1c287607229d8a',
         }
