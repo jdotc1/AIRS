@@ -236,6 +236,37 @@ the form of a value witness call; they are scored by themselves, never as proven
 | opcodes | indicated | 12 | 0 | 0 | 0 | 0 | 0 | 0 |
 | nowmo | valueWitness | 3 | 0 | 1 | 0 | 0 | 0 | 0 |
 
+## Refusals
+
+Why a call of the compiled images has no pair or no closed set (contract, §5.4, `refusal`). The rows of the first three columns have the key; an
+open row of a slot has only `openReason`, which stands under `by` here.
+
+<!--refusals-->
+| `by` | Condition | `untracked` | `noTable` | Open `function` | Open slot | With `at` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `baseUnknown` |  | 0 | 0 | 0 | 1003 | 0 |
+| `callerUnknown` |  | 0 | 31 | 29 | 0 | 54 |
+| `candidateUnknown` |  | 5 | 0 | 0 | 63 | 0 |
+| `contextNotSet` |  | 33 | 78 | 0 | 0 | 104 |
+| `exportedClass` |  | 0 | 0 | 0 | 8 | 0 |
+| `noRule` |  | 0 | 34 | 0 | 0 | 0 |
+| `noSibling` |  | 282 | 0 | 0 | 0 | 282 |
+| `notInternal` | 1 | 0 | 23 | 8 | 0 | 22 |
+| `notInternal` | 2 | 0 | 43 | 69 | 0 | 0 |
+| `notInternal` | 5 | 0 | 0 | 3 | 0 | 0 |
+| `outsideImage` |  | 0 | 0 | 0 | 338 | 0 |
+| `resultUnknown` |  | 12 | 0 | 0 | 0 | 12 |
+| `runtimeTable` |  | 0 | 0 | 0 | 88 | 0 |
+| `targetUnknown` |  | 81 | 0 | 0 | 0 | 0 |
+| all | | 413 | 209 | 109 | 1500 | 474 |
+<!--/refusals-->
+
+## Words of proven records
+
+Two rows of these images are proven because a word of a proven record counts from its own address alone (contract, §5.2): `0x1a5c`
+in `protocols-osize` and `0x1744` in `types-osize`. In both the callers pass the metadata, and the truth has the same
+value witness.
+
 ## Hand-made cases
 
     python3 -B cases.py
@@ -254,10 +285,13 @@ landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contex
 state their context by what their targets read, with `cases_v8.py` also `synthetic-restored` and
 `synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
-the context of a box destroyer, and `cases.json`. Each of the <!--cases-->723<!--/--> cases changes bytes of one of
-them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->80<!--/--> images and each case, and for <!--copies-->1920<!--/--> copies of the images with a few bytes
-changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.
+the context of a box destroyer, with `cases_v12.py` also `synthetic-records`, for words of proven records and for
+`refusal`, and `cases.json`. Each of the <!--cases-->754<!--/--> cases changes bytes of one of
+them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
+of the rows of the cases that are older than that key is in `case_refusals.json`, written from the reader's documents after
+a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document
+for each of the <!--images-->81<!--/--> images and each case, and for <!--copies-->1944<!--/--> copies of the images with a few bytes
+changed. `expected.py` writes it, and counts the three numbers of this paragraph and the table of the refusals from the files. A second reader must give the same.
 
 ## Closures images
 
