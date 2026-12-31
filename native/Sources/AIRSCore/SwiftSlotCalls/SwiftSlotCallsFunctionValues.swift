@@ -427,39 +427,52 @@ extension SCBuilding {
             calls.append(target)
             return true
         }
-        var seen = [Bool](repeating: false, count: graph.starts.count)
-        var waiting = [0]
-        seen[0] = true
-        while let block = waiting.popLast() {
+        // On a way x20 is given, as at the start, or replaced; a block is followed once in each state.
+        var seen = [[Bool]](repeating: [Bool](repeating: false, count: graph.starts.count), count: 2)
+        var waiting = [(block: 0, replaced: false)]
+        seen[0][0] = true
+        while var (block, replaced) = waiting.popLast() {
             var ended = false
             for position in graph.starts[block]..<graph.end(of: block) {
                 try resolver.work.add(1)
                 let instruction = body.instructions[position]
                 guard !instruction.isData, let effect = instruction.effect else { return (true, []) }
                 let address = body.address(position)
-                if readsContext(instruction) && !saved.words.contains(position) { return (true, []) }
+                if !replaced && readsContext(instruction) && !saved.words.contains(position) { return (true, []) }
                 switch effect.kind {
                 case .call:
-                    if !leads(effect.target) { return (true, []) }
+                    if !replaced && !leads(effect.target) { return (true, []) }
                 case .callRegister:
+                    if replaced { break }
                     guard let site = sites.first(where: { $0.address == address }) else { return (true, []) }
                     if case .imported(let symbol) = flow.terms[site.target.term], Self.takingNothing.contains(symbol) {
                         break
                     }
                     guard !entered, try takesNothing(site, start, uses, &flow) else { return (true, []) }
                 case .branch, .branchIf:
+                    // With x20 replaced a way ends where it leaves.
+                    if replaced { break }
                     if let target = effect.target, target != body.address(0), body.index(of: target) == nil,
                        !leads(target) { return (true, []) }
                     if effect.target == nil { return (true, []) }
                 case .branchRegister:
-                    if tableJumps[address] == nil { return (true, []) }
+                    if flow.openSwitches.contains(address) || !replaced && tableJumps[address] == nil {
+                        return (true, [])
+                    }
                 default:
                     break
                 }
-                if writesContext(effect) && !isReload(effect, framed[address], saved.slots)
-                    || effect.kind == .return || effect.kind == .trap {
+                if effect.kind == .return || effect.kind == .trap {
                     ended = true
                     break
+                }
+                if writesContext(effect) {
+                    replaced = !isReload(effect, framed[address], saved.slots)
+                    // Without a save nothing gives x20 back.
+                    if replaced && saved.words.isEmpty {
+                        ended = true
+                        break
+                    }
                 }
             }
             if ended { continue }
@@ -468,9 +481,10 @@ extension SCBuilding {
                ![.return, .branch, .branchRegister, .trap, .call].contains(last) {
                 return (true, [])
             }
-            for to in graph.successors[block] where !seen[to] {
-                seen[to] = true
-                waiting.append(to)
+            let state = replaced ? 1 : 0
+            for to in graph.successors[block] where !seen[state][to] {
+                seen[state][to] = true
+                waiting.append((to, replaced))
             }
         }
         return (false, calls)
