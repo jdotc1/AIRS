@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 from collections import deque
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from functools import lru_cache
 import gc
 import hashlib
 import importlib.util
@@ -66,6 +67,11 @@ def start() -> None:
     M, IMAGES = metadata_script(), {}
     READER = load("swift_slot_calls_reference", ROOT / "scripts/swift_slot_calls_reference.py")
     READER.read_image = READER.read_slot_calls  # the name that the metadata script calls
+    # What these say depends on the word and its address alone, and nothing changes it afterwards. The copies of an
+    # image differ in one word, so it is kept from one copy to the next.
+    data = READER.D
+    for module, name in ((data.A, "decode_effect"), (data, "classify"), (READER, "added"), (READER, "branch_form")):
+        setattr(module, name, lru_cache(1 << 18)(getattr(module, name)))
     gc.collect()
     gc.freeze()
 
