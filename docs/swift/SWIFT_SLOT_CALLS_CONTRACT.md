@@ -121,6 +121,9 @@ the same register before it; a load of 8-byte general registers, one or two, in 
 neither `x29` nor the stack pointer, ends the search and makes it a pointer jump, unless the register is the base that a pre- or
 post-indexed form writes back. Everything else, and the start of the block, ends it without one.
 
+**The check of the return address.** In an arm64e image the compiler puts the four words `D50323FF CA1E07D0 B6F00050 D4388E20` (`AUTIBSP`, `EOR X16, X30, X30, LSL #1`, `TBZ X16, #62` over the next word, `BRK #0xC471`) before the word that leaves a function. Every rule of this contract that looks backwards from a `BR` form in its block, or that
+asks for no branch, call or return before it, passes over these four words, wherever they stand on that way, as if the block of the first of them went on behind them, when no other branch of the function, no `case` of a table jump or an open switch and no other entry leads to one of them or to the word behind them. They count for no number of words. A search for a write of `X16` ends there without a result. In any other image, and when one of the words differs, nothing is passed over.
+
 A witness jump is a `BR` form whose term is `load(load(m, -8), o)` with the `o` of a function witness (S §5), in a function that has *released its frame* there: the function stores `x29` and `x30` nowhere, or it loads both again in the 16 words before the `BR`, in one word, with no branch, call or return between.
 All of §5.3 (a) to (c) must hold for its own row, with an `origin` other than `passed`, which rests on what other functions do. In this check, which is that of the whole row, the checks of §4 and the reasons of §3 included, an argument that has the origin `passed` alone has none. The function has another entry (D §4) if one such `BR` of it fails this; otherwise these jumps give it none. A `BR` that is a tail call by one of the other cases needs none of this and is no witness jump. A store of `x29` or of `x30` alone counts as one of both. The shape alone proves nothing: a computed jump in a function written by hand can look the same.
 
@@ -529,7 +532,7 @@ In the last line `(a, a')` and `(b, b')` are each siblings by a line above, or `
 order `a`, `b`; with none it is left out.
 
 **`x20` is set for this call.** All words below are words of the site's function, and paths follow the edges of
-the flow.
+the flow. A path ends at a return, a tail call, a trap and the last word of the function, also when that is a `BL` of a function that does not return.
 
 - A *write* is a word that writes `x20` or `w20`.
 - The *writes of the site* are found backwards from the site: the first write on each path. There is none, and
