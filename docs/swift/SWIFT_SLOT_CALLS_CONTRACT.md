@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v3`, flow `swift-slot-flow-v3`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v4`, flow `swift-slot-flow-v4`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -58,7 +58,7 @@ Each `PAC`, `AUT` and `XPAC` word writes `Xd` only. A `BLR` form is a call, a `B
 in the flow, for the short functions and for the words of a callee (D §4.3), and for the ends of blocks (D §4.4). `AUTIA` and the other words without `Z` and the `BLRA` and
 `BRA` forms take the modifier from the register named; register 31 there is the stack pointer.
 
-## 3. Flow (`swift-slot-flow-v3`)
+## 3. Flow (`swift-slot-flow-v4`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
 one difference: a block that nothing reaches starts with nothing known and then passes its state on like any
@@ -112,8 +112,7 @@ A function is closed inside when nothing in the image states an address in it ot
 names one, no `ADR` gives one, and no function of the code has both an `ADRP` of a page and a 64-bit `ADD` of an unshifted immediate, in any order,
 whose sum is one. The anchors and the tables of the table jumps and the open switches of the function do not count.
 No function is closed inside, and none has a receiver (§5) or is a value witness (§5.1), when the `pointers` of the image in D's document (D §7) have `declined`, or any fixup chain of it has a format or a start that M §4.1 declines.
-Where this section, §5, §5.1 and §5.2 say that a pointer slot resolves to an address, the slots are those that D reads: in an image without chained fixups those of its opcodes (M §4.2). Every other rule reads pointers as S does,
-and S reads no table through opcodes. A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
+Every rule reads pointers as S and D do: in an image without chained fixups those of its opcodes (M §4.2). A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
 
 | Term | Meaning |
 | --- | --- |
