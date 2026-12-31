@@ -554,6 +554,7 @@ struct SwiftViewTreeSources {
                         }
                     }
                 }
+                if body.holdsRefusedWord { (written, saved) = (.max, 0) }
                 for register in 19...28 where written & ~saved & (1 << UInt32(register)) != 0 {
                     state.registers[register] = 0
                 }

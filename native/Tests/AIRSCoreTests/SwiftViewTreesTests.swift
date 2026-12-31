@@ -165,6 +165,21 @@ final class SwiftViewTreesTests: XCTestCase {
     }
 
     /// §8.5 and §8.6: only a 64-bit move, store and load carry a part of a result.
+    /// A function of more than 16 words that holds a refused word, called between a key and the initializer that
+    /// takes it, keeps none of x19 to x28. Changed bytes of `stored-o`; the Python reader gives the same document.
+    func testARefusedWordInACalledFunctionEndsWhatItKeeps() throws {
+        func titled(_ bytes: [UInt8]) throws -> Bool {
+            try SwiftViewTreesReader().read(bytes).rows.contains {
+                $0.kind == "literal" && $0.role == "title" && $0.evidence.first == "call:0x1000011c0"
+            }
+        }
+        var bytes = try Self.image("stored-o")
+        XCTAssertTrue(try titled(bytes))
+        // LDRAA in the function at 0x4164, which the flow does not go through.
+        bytes.replaceSubrange(0x4180..<0x4184, with: [0x8a, 0x05, 0x20, 0xf8])
+        XCTAssertFalse(try titled(bytes))
+    }
+
     func testThirtyTwoBitWordsCarryNoPartOfAResult() throws {
         let image = try SMImage(try Self.image("views-o"))
         // Any zero byte of `__TEXT` ends an empty string.
