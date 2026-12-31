@@ -198,13 +198,23 @@ class FrameTable:
         return state
 
     def _find_overlaps(self) -> set[int]:
+        # A linker can leave copies of a record. One with the same range, the same common
+        # state and the same program but for its padding says nothing new and is no overlap.
+        common = {offset: state.code if isinstance(state, RuleRefusal) else
+                  (state.cfa, tuple(sorted(state.saved.items())), tuple(sorted(state.undefined)))
+                  for offset, state in self._cies.items()}
+        repeats: dict[tuple, list[int]] = {}
+        for offset, record in self._records.items():
+            program = self._data[record.program:record.limit].rstrip(b'\0')
+            repeats.setdefault((record.start, record.end, common[record.cie], program), []).append(offset)
         found: set[int] = set()
         furthest = None
-        for offset, record in sorted(self._records.items(), key=lambda item: (item[1].start, item[1].end, item[0])):
-            if furthest is not None and record.start < furthest[1].end:
-                found.update((furthest[0], offset))
-            if furthest is None or record.end > furthest[1].end:
-                furthest = offset, record
+        for (start, end, _, _), offsets in sorted(repeats.items(), key=lambda item: (*item[0][:2], item[1][0])):
+            if furthest is not None and start < furthest[0]:
+                found.update(furthest[1])
+                found.update(offsets)
+            if furthest is None or end > furthest[0]:
+                furthest = end, offsets
         return found
 
     def rows(self, offset: int, start: int, end: int) -> tuple[tuple[int, Rule], ...]:

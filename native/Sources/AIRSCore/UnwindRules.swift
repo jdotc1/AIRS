@@ -121,8 +121,13 @@ public struct UnwindFrameTable: Sendable {
         let program: Range<Int>
     }
 
-    private struct State: Sendable {
-        var frame: (register: Int, offset: Int64)?
+    private struct Frame: Hashable, Sendable {
+        var register: Int
+        var offset: Int64
+    }
+
+    private struct State: Hashable, Sendable {
+        var frame: Frame?
         var saved: [Int: Int64] = [:]
         var undefined: Set<Int> = []
     }
@@ -226,7 +231,7 @@ public struct UnwindFrameTable: Sendable {
             records[offset] = Record(common: common, start: start.partialValue, end: stop.partialValue,
                                      program: body.position..<end)
         }
-        overlapping = Self.overlaps(in: records)
+        overlapping = Self.overlaps(in: records, commons: commons, of: section)
     }
 
     private static func common(_ span: Range<Int>, in bytes: [UInt8]) -> Result<State, UnwindRuleRefusal> {
@@ -239,14 +244,38 @@ public struct UnwindFrameTable: Sendable {
         }
     }
 
-    private static func overlaps(in records: [Int: Record]) -> Set<Int> {
+    private struct Content: Hashable {
+        let start: UInt64
+        let end: UInt64
+        let common: State?
+        let refusal: UnwindRuleRefusal.Code?
+        let program: ArraySlice<UInt8>
+    }
+
+    private static func overlaps(in records: [Int: Record], commons: [Int: Result<State, UnwindRuleRefusal>],
+                                 of bytes: [UInt8]) -> Set<Int> {
+        // A linker can leave copies of a record. One with the same range, the same common
+        // state and the same program but for its padding says nothing new and is no overlap.
+        let repeats = Dictionary(grouping: records.keys) { offset in
+            let record = records[offset]!
+            let program = bytes[record.program]
+            let used = program.lastIndex { $0 != 0 }.map { $0 + 1 } ?? program.startIndex
+            var common: State?
+            var refusal: UnwindRuleRefusal.Code?
+            switch commons[record.common]! {
+            case .success(let state): common = state
+            case .failure(let error): refusal = error.code
+            }
+            return Content(start: record.start, end: record.end, common: common, refusal: refusal,
+                           program: program[..<used])
+        }
         var found: Set<Int> = []
-        var furthest: (offset: Int, end: UInt64)?
-        for (offset, record) in records.sorted(by: {
-            ($0.value.start, $0.value.end, $0.key) < ($1.value.start, $1.value.end, $1.key)
+        var furthest: (offsets: [Int], end: UInt64)?
+        for (content, offsets) in repeats.sorted(by: {
+            ($0.key.start, $0.key.end, $0.value.min()!) < ($1.key.start, $1.key.end, $1.value.min()!)
         }) {
-            if let previous = furthest, record.start < previous.end { found.formUnion([previous.offset, offset]) }
-            if record.end > furthest?.end ?? 0 { furthest = (offset, record.end) }
+            if let previous = furthest, content.start < previous.end { found.formUnion(previous.offsets + offsets) }
+            if content.end > furthest?.end ?? 0 { furthest = (offsets, content.end) }
         }
         return found
     }
@@ -361,13 +390,14 @@ public struct UnwindFrameTable: Sendable {
                 state = previous
             case (0, 12):
                 let number = try reader.uleb(), offset = try reader.uleb()
-                state.frame = (try base(number), try bounded(offset))
+                state.frame = Frame(register: try base(number), offset: try bounded(offset))
             case (0, 13), (0, 14):
                 let value = try reader.uleb()
                 guard let frame = state.frame else {
                     throw UnwindRuleRefusal(.noFrameAddress, "No frame address is defined")
                 }
-                state.frame = opcode == 13 ? (try base(value), frame.offset) : (frame.register, try bounded(value))
+                state.frame = opcode == 13 ? Frame(register: try base(value), offset: frame.offset)
+                    : Frame(register: frame.register, offset: try bounded(value))
             default:
                 throw UnwindRuleRefusal(.unsupportedOpcode, "Opcode \(opcode) is not supported")
             }

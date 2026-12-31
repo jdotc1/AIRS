@@ -261,6 +261,21 @@ def written_tables():
           {'name': 'second', 'offset': second, 'start': FUNCTION + 60, 'end': FUNCTION + 68, 'refusal': 'overlapping_records'},
           {'name': 'third', 'offset': third, 'start': FUNCTION + 68, 'end': FUNCTION + 132,
            'rows': [[FUNCTION + 68, [31, 0], {}, []]]})
+    copy = fde(bytes(4), at=second)
+    first = {key: good[key] for key in ('name', 'offset', 'start', 'end')}
+    again = {'name': 'again', 'offset': second, 'start': good['start'], 'end': good['end']}
+    table('exact_repeat', whole + copy, good, again | {'rows': good['rows']})
+    head = whole + CIE
+    table('repeat_with_a_copied_common_record', head + fde(b'', at=len(head)).replace(
+          (len(head) + 4).to_bytes(4, 'little'), (len(head) + 4 - second).to_bytes(4, 'little'), 1),
+          good, again | {'offset': len(head), 'rows': good['rows']})
+    other = fde(bytes.fromhex('0e10'), at=second)
+    table('repeat_with_another_program', whole + other, first | {'refusal': 'overlapping_records'},
+          again | {'refusal': 'overlapping_records'})
+    table('repeat_beside_another_program', whole + copy + fde(bytes.fromhex('0e10'), at=second + len(copy)),
+          first | {'refusal': 'overlapping_records'}, again | {'refusal': 'overlapping_records'},
+          {'name': 'other', 'offset': second + len(copy), 'start': good['start'], 'end': good['end'],
+           'refusal': 'overlapping_records'})
     table('end_marker', whole + bytes(8), good)
     table('empty_section', b'', {'name': 'none', 'offset': 0, 'start': FUNCTION, 'end': FUNCTION + 64, 'refusal': 'no_record'})
 

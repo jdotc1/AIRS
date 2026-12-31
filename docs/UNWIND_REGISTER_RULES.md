@@ -52,7 +52,8 @@ return-address signing, is refused.
 - An unsupported or malformed program refuses only its own record. No rows from
   before the defect are kept.
 - A record is used only if its range is exactly the function's and no other record
-  covers part of it.
+  covers part of it. A copy is not another record: a linker can leave several with the
+  same range, the same common state and the same program but for its padding.
 
 Refusals carry a stable code, listed in the Swift enumeration. The limits are 64 MiB
 and 262,144 records per section, 4,096 rows and 64 remembered states per record, and
