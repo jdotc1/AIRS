@@ -67,6 +67,46 @@ MANGLED_HELPERS = tuple(tuple(None if w == 'BL' else int(w, 16) for w in text.sp
 ))
 
 
+def sources(word, kind):
+    """The general registers that a word of data processing reads; 31 stands for `sp` only where the
+    word takes `sp`. A word that only sets flags has none."""
+    rd, rn, rm, ra = word & 31, word >> 5 & 31, word >> 16 & 31, word >> 10 & 31
+    def general(*registers):
+        return tuple(r for r in registers if r != 31)
+    if kind == 'vector' or word >> 25 & 7 == 7:  # a general register moved into a vector one
+        moved = word & 0x7F3FFC00 == 0x1E270000 or word & 0x7F3EFC00 == 0x1E220000 \
+            or word & 0xBFE0FC00 == 0x0E000C00 or word & 0xFFE0FC00 == 0x4E001C00 or word & 0xFFFFFC00 == 0x9EAF0000
+        return general(rn) if moved else ()
+    group = word >> 25 & 15
+    if group in (8, 9):
+        family = word >> 23 & 7
+        if family == 2:  # add, sub: `sp` as rn; CMP and CMN write flags only
+            return () if word >> 29 & 1 and rd == 31 else (rn,)
+        if family == 4:
+            return () if word >> 29 & 3 == 3 and rd == 31 else general(rn)
+        if family == 5:
+            return general(rd) if word >> 29 & 3 == 3 else ()
+        if family == 6:
+            return general(rn, rd) if word >> 29 & 3 == 1 else general(rn)
+        return general(rn, rm) if family == 7 else ()
+    if group not in (5, 13):
+        return ()
+    if not word >> 28 & 1:
+        if word >> 29 & 1 and rd == 31:  # TST, CMP, CMN
+            return ()
+        if word >> 24 & 1 and word >> 21 & 1:  # extended: `sp` as rn
+            return (rn, *general(rm))
+        return general(rn, rm)
+    if word >> 24 & 1:
+        return general(rn, rm, ra)
+    family = word >> 21 & 7
+    if family == 2:  # CCMN, CCMP
+        return ()
+    if family == 6 and word >> 30 & 1:
+        return general(rn)
+    return general(rn, rm)
+
+
 def address(region, constant=0, loaded=()):
     """('a', region, constant, loaded offsets): `region` is 'res', 'frame' or ('dynamic', word)."""
     return ('a', region, constant, loaded)
@@ -185,6 +225,7 @@ class State:
         self.live: dict = {}    # address: (place of the initializer, path, word that moved it there)
         self.tuples: dict = {}  # tuple base: metadata
         self.spent = self.written = frozenset()
+        self.unsafe: frozenset = frozenset()  # regions that a word outside the model reached
         self.dirty = False      # something else was written into the result region
 
     def copy(self):
@@ -193,6 +234,7 @@ class State:
         other.ghosts = dict(self.ghosts)
         other.live, other.tuples = dict(self.live), dict(self.tuples)
         other.spent, other.written, other.dirty = self.spent, self.written, self.dirty
+        other.unsafe = self.unsafe
         return other
 
     def meet(self, other, lost) -> bool:
@@ -223,6 +265,9 @@ class State:
             if key not in self.tuples:
                 self.tuples[key] = value
                 changed = True
+        if not other.unsafe <= self.unsafe:
+            self.unsafe |= other.unsafe
+            changed = True
         if not (other.spent <= self.spent and other.written <= self.written and other.dirty <= self.dirty):
             self.spent |= other.spent
             self.written |= other.written
@@ -357,6 +402,7 @@ class FunctionFlow:
                 return
             if word >> 16 == 0xDAC1:  # §8.4.2: signing and authentication keep an address
                 return
+            self.reaches_outside(state, (word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31))
             for register in range(31):  # a word that is not modelled
                 state.regs.pop(register, None)
 
@@ -412,6 +458,10 @@ class FunctionFlow:
         if old and old[0] != value[0]:
             self.lost(old[0], 'writtenOver')
         self.write(state, at)
+        if at[1] in state.unsafe:
+            state.live.pop(at, None)
+            self.lost(value[0], 'usedByCall')
+            return
         state.live[at] = value
         if len(state.live) > VALUE_LIMIT:
             raise Declined('flowLimit')
@@ -425,6 +475,15 @@ class FunctionFlow:
             state.written |= {at}
         if at[1] == 'res' and at != address('res'):
             state.dirty = True
+
+    def reaches_outside(self, state, registers):
+        """A word with a result the model does not follow read these registers: a region whose
+        address one holds is unsafe until it is made again."""
+        for register in registers:
+            value = state.regs.get(register)
+            if value and value[0] == 'a':
+                self.forget_region(state, value[1])
+                state.unsafe |= {value[1]}
 
     def overwrite(self, state, at, size):
         """Bytes are stored: every value whose first word they touch is gone."""
@@ -648,6 +707,7 @@ class FunctionFlow:
             for key in [k for k in table if k[1] == region]:
                 del table[key]
         state.spent = frozenset(k for k in state.spent if k[1] != region)
+        state.unsafe = state.unsafe - {region}
         state.written = frozenset(k for k in state.written if k[1] != region)
         return address(region)
 
@@ -681,6 +741,8 @@ class FunctionFlow:
                     value = address(base[1], base[2], tuple(sorted(base[3] + (term,), key=repr)))
                     if metadata[5] is not None and k >= 0x30 and not (k - 0x20) % 16:
                         state.tuples[base] = metadata
+        if value is None:
+            self.reaches_outside(state, sources(word, kind))
         for register in effect.writes:
             regs.pop(register, None)
         if effect.writes_sp:

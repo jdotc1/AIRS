@@ -543,6 +543,14 @@ Only these calls give metadata in `x0`:
   an unknown base.
 - Hints and the signing and authentication words keep every register. Every other word forgets the
   registers it writes; a word whose effect is not modelled forgets `x0` to `x30`.
+- A word that reads a register holding an address and whose result is none of those above (`ADD` of an
+  address and a register that is no loaded offset, a shifted `ADD`, a 32-bit or logical operation, a
+  select, a bit field, a move into a vector register; for a word that is not modelled, a register in any
+  of the fields at bits 0, 5, 10 and 16, 31 being `sp`) makes that address's region **unsafe**: its live
+  values are lost (`usedByCall`), and a value that arrives in it later is lost at once, until the region
+  is made again (the frame and result region: for the rest of F). Words that only set flags, loads,
+  stores, hints, signing and authentication words and the `SUB` that makes a dynamic region are not such
+  words.
 
 #### Tuples and elements
 
@@ -622,7 +630,7 @@ Any other `BLR` is a callee on no list.
 
 A register, cell or live value stays when both sides have it (a live value: same place and `path`, the
 lower moving word). A live value that does not stay is lost (`unlikeOnPaths`). Tuple bases, spent bases,
-written elements and dirty are united.
+written elements, unsafe regions and dirty are united.
 
 #### Consumption, exits and what a row states
 

@@ -185,6 +185,13 @@ class CellsACallCanWrite(unittest.TestCase):
         self.assertEqual([element(o) for o in flow(body)], ['resultNotFollowed'])
 
 
+class PointersOutsideTheModel(unittest.TestCase):
+    def test_a_region_that_such_a_pointer_reaches_is_unsafe(self):
+        # x9 is element 1 plus an unknown register: what it writes can be either element
+        body = PAIR + SECOND + built(19) + built(21) + [add(9, 21, 10), 0xF900013F]    # str xzr, [x9]
+        self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'])
+
+
 class Fixtures(unittest.TestCase):
     """Where a slot is stated, the element index and the shared instances agree with the source."""
 
