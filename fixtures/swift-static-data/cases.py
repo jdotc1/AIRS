@@ -1057,6 +1057,11 @@ def digests():
         at, written = images[name].index(opcodes) + len(opcodes), bytes((offset | 0x80, 0))
         row = [name, at, written.hex(), M.outcome(reader, images[name][:at] + written + images[name][at + 2:])[0]]
         lines.append(json.dumps(row, separators=(",", ":")) + ",")
+    # Code that covers the names and the data, so that direct references lead to code.
+    name, written = "synthetic-shapes", (0x40000).to_bytes(8, "little")
+    at = header_of(images[name], "__TEXT", "__text") + 40
+    row = [name, at, written.hex(), M.outcome(reader, images[name][:at] + written + images[name][at + 8:])[0]]
+    lines.append(json.dumps(row, separators=(",", ":")) + ",")
     lines[-1] = lines[-1][:-1] + "]}"
     return ("\n".join(lines) + "\n").encode()
 

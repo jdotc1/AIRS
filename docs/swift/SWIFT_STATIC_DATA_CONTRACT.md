@@ -503,7 +503,8 @@ ends after the last:
 
 - **Conforming type.** Kind 0 is a direct reference into a segment. Kind 1 is a direct reference to a
   pointer slot that resolves; the row is `indirect`. Kind 2 is a direct reference to a C string (M §5) that
-  is not empty, the name of an Objective-C class. A descriptor with another kind stays unknown.
+  is not empty, the name of an Objective-C class. A descriptor with another kind stays unknown. The kinds 0
+  and 1 lead to the descriptor of the type, or with `conformanceOfProtocol` to that of the extension.
 - **Conditional requirements.** Flags u32, a name as the subject (`requirementSubject`) and a second word,
   as the table of §5.7 says for the flags `0x80`, `0x00`, `0x01`, `0x02`, `0x05` and `0x1F`, and with these
   changes: flags may also have bit `0x20`, and of every kind but 0 also `0x100`; the kind 4, same shape,
@@ -515,16 +516,17 @@ ends after the last:
   second word is a `tag`, as in a tagged name, and no part of the offset, which is not 0 without it. With
   the tag the witness is the encoded name of a type, or of the function that gives a witness table (§6.2),
   and not a function itself. It reaches a `typeName` when a name starts there.
-- **Generic witness table.** The first u16 is the size of the table in words, and the second twice the number
-  of its private words, plus 1; an even number does not fit. `instantiator` is null or a code reference,
+- **Generic witness table.** The first u16 is the number of words of the table at offset 8, which is 0 when
+  the compiler leaves the table to the runtime, and the second twice the number of private words, plus 1; an even number does not fit. `instantiator` is null or a code reference,
   `privateData` null or a direct reference into a segment.
 - **Global actor.** `globalActor` is a direct reference to a name, `globalActorConformance` an indirectable
   reference, not null.
 
 `traits` are the names that M §10 gives to the flags. `requirements`, `packs` and `witnesses` are `c`, `d` and
 `w`, each only when it is not 0. **`instantiation`** is there exactly with `genericWitnessTable`: the runtime
-then builds the witness table that code uses, of `words` words with `privateWords` before them, and the table
-at offset 8, if there is one, is only the pattern for it. Without `instantiation` the table at offset 8 is the
+then builds the witness table that code uses, and the table at offset 8, if there is one, is only the pattern
+for it. `words` is how many words of the pattern it copies, `privateWords` how many words stand before the
+table that it builds. The size of that table follows from the protocol and is not stated here. Without `instantiation` the table at offset 8 is the
 one that code uses.
 
 ### 5.10 Overlap
@@ -620,7 +622,8 @@ resolves to, not the slot. A reference without an `address` reaches nothing.
 `targetKind` of an address is `propertyDescriptor` for that role, `protocolDescriptor` for
 `requirementProtocol` and `protocol`, `witnessTable` for that role, `conformanceDescriptor` for
 `globalActorConformance`, `contextDescriptor` for `retroactiveContext`, `protocolRequirement` for
-`witnessRequirement`, `typeDescriptor` for a `conformingType` of the kinds 0 and 1, `code` for a code address,
+`witnessRequirement`, `typeDescriptor` for a `conformingType` of the kinds 0 and 1, or with
+`conformanceOfProtocol` `contextDescriptor`, `code` for a code address,
 and `data` otherwise. A symbol has none, but `destroy`,
 `copy`, `equals` and `hash` are always `code`. For a symbolic reference it follows from M's `kind`, and is
 left out when M gives none:

@@ -455,12 +455,9 @@ def run_bounded(command, output, deadline, root, limit=512 * 1024 * 1024):
         process.wait()
 
     temporary = root / 'compiler-tmp'
-    cache = root / 'module-cache'
     temporary.mkdir(exist_ok=True)
-    cache.mkdir(exist_ok=True)
-    environment = dict(os.environ, TMPDIR=str(temporary.resolve()),
-                       CLANG_MODULE_CACHE_PATH=str(cache.resolve()),
-                       SWIFT_MODULECACHE_PATH=str(cache.resolve()))
+    # The compiler keeps its shared module cache: an empty one for each run costs seconds per file.
+    environment = dict(os.environ, TMPDIR=str(temporary.resolve()))
     with output.open('wb') as stream:
         process = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT,
                                    start_new_session=True, env=environment)
@@ -562,7 +559,6 @@ def compile_corpus(source_dir, output, swiftc=None, version_evidence=None):
         library = output / f'BroadOwned-{mode}.dylib'
         command = [swift, '-swift-version', '6', '-target', receipt['target'], '-sdk', sdk,
                    '-emit-library', '-module-name', 'BroadOwned', '-enable-library-evolution',
-                   '-module-cache-path', str(output / 'module-cache'),
                    '-' + mode, str(captured_source), '-o', str(library)]
         run_bounded(command, output / f'compile-{mode}.log', deadline, output)
         receipt['modes'][mode] = dict(command=command, **capture_library_identity(library))

@@ -168,6 +168,8 @@
 "shapes-objc-slot-that-does-not-resolve":"36c9412b7db43713ae82341845b70d28671ea23ca7444fe8da7be3786ded059a",
 "shapes-objc-name-with-a-reference":"085b41699149ac2ac1c5707a91337ac3cafafd7c2a691d219d18922b0950025e",
 "conformances-image-as-built":"6453346ebfd2a6c75a209634cb15e15692bd2319bfc356cdc8c88d1cf03c51c3",
+"conformances-of-a-protocol-static":"00e21d60d241a126e05d10f8634dec0c13034c11d26fe66e6033fe9be7699208",
+"conformances-of-a-protocol-indirect":"1eb8d809d91abca73c22441b260e8b9d61c872f24f437c272caa4b44fc1dd306",
 "conformances-protocol-null":"e74badc1a537f8f1a72af79df9eb657e097756e30df68fca54f7327d5decc03a",
 "conformances-type-null":"5ade3b82803c2ba2d3825b999c3b75352dcae05fc8c9d4aaa3297952b4c7168a",
 "conformances-table-null-without-generic-table":"7aae99dd8eb6d02deb59b1bc426eeeef842c9de21ac3b25c7f702a9768a5607d",
@@ -261,6 +263,10 @@
 "opcodes-command-of-40-bytes":"bfcf5e09e0a79a9314b5398c8bce53730a61602142944fd9d1a0ad43b54e7a2f",
 "opcodes-no-command":"ef2acdf7dfaa6e3ab819e5a1a2ad31c7cb21c06da61f5a53acc802b88f6f4aad",
 "opcodes-chained-fixups-beside-the-opcodes":"281ccd6638f192c3a14d64d61d418852deee48bc1615557c772ed5928857f341",
+"opcodes-cell-that-is-bound":"dcea6a6ff06bc60c90318dcc5b4d9fa65cf604f592ce5d781e8949a7bd1574f3",
+"opcodes-cell-that-is-bound-weakly":"586cd91845bda845272fb512ef7ac9d28d591c5d9d8d3a78ded55f703565f49f",
+"opcodes-fixup-across-two-cells":"8728ad3d3ebb7c0750c4a39b2dfd902ef2d6798d0adf9d6b39d7422857dc4860",
+"opcodes-fixup-next-to-a-cell":"cc717407c79a763f640689993ddf03d5fd8a2937e72565a1c0c9687925db69f4",
 "opcodes-stub-slot-only-rebased":"768c0dfbb46e60213d37acec43474eee597b320ba03bd322c54e9a75d019737a",
 "opcodes-stub-literal-behind-it":"110fa7e149268f31f9f363336a758d33db0ff7230628826c2188f574c2c5fa19",
 "opcodes-stub-without-the-nop":"601605185f7b7e8bf921348b8e0d9e61aad07597ab0a9194971ad3d7df951bb4"},
@@ -1488,4 +1494,7 @@
 ["typenames-osize",34360,"6a000080","4e39511d9f753ee8bd15e7b438046b5a3178f5788881237b18208b0941ceb098"],
 ["typenames-osize",33540,"fcff0f80","dc05e8cb5e195c66eee00c2b27e13f78292f4ea9a46f2c7162eae65e8ff3ee1f"],
 ["typenames-osize",71340,"64890194","5033fc195e0a7a02e75fc37e5d9688ad999437b5bc065335ae0b90510cd359ba"],
-["typenames-osize",5232,"030000f0","d47a187aa201bbc677c201bb235e0112be6f14b7814ea288f8eaf709ed7e5663"]]}
+["typenames-osize",5232,"030000f0","d47a187aa201bbc677c201bb235e0112be6f14b7814ea288f8eaf709ed7e5663"],
+["closures-macos11",66563,"c800","0d7200f8efb099d3eeb366140ce8a49253c2a62bae0b101fdff4466a7394b909"],
+["keypaths-macos11",83579,"c000","a68f3b806a45345c4c16d68d39e07284e84004af5c3dc307d2e5f589437f8250"],
+["synthetic-shapes",144,"0000040000000000","de0f1dd7e7b6eb0c2968d88f672c941ce3622ea35c792bee771c3bc0fd282ae8"]]}
