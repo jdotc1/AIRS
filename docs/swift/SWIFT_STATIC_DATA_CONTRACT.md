@@ -224,7 +224,8 @@ the flow went through a short function to reach it (§4.3).
 A record is tried only at an address in a data place that is reached: used by code (§4.5), the target
 of a pointer slot of the image (M §4.1; every slot of every chain of the image is tried), given by the
 walk of §5.2, named by a metadata section (§5.3), or named by a reference of a recognized record. A
-`boxMetadata` is tried at 16 bytes before such an address, too, and is then reached by it.
+`boxMetadata` is tried at 16 bytes before each such address, too. That alone does not make its start a
+reached address: nothing else is tried there, and it has no unknown row.
 Records are recognized until no more addresses are reached.
 
 "A name" is a mangled name that starts in the names and scans without failure (M §5) to at least one
@@ -316,8 +317,8 @@ its kind and bits 0–23 its payload.
 | 4 | `optionalChain`, `optionalWrap`, `optionalForce` | 0, 1, 2; no other | none |
 | 0 | `external` | the count `a` of arguments | property descriptor, then `a` tagged names. A component of kind 1, 2 or 3 follows, without a name between them |
 
-- Offset `0x7ffffd`: one word, an indirectable reference (`fieldOffset`). `0x7ffffe` and `0x7fffff`: one
-  word, a number. Any other offset: no body.
+- Offset `0x7ffffd`: one word, an indirectable reference (M §4.2) that is not null (`fieldOffset`).
+  `0x7ffffe` and `0x7fffff`: one word, a number. Any other offset: no body.
 - Flags of `computed`: `0x800000` mutating, `0x400000` settable, `0x200000` and `0x100000` the
   identifier is a number, `0x80000` arguments, and in bits 0–3 how the identifier is found: 0; 1, a
   function; 2, a pointer slot. Any other bit or value, both identifier flags at once, and one of them
@@ -326,8 +327,10 @@ its kind and bits 0–23 its payload.
   a segment; with 1 a code reference; with 2 to a pointer slot that resolves.
 - `getter`, `setter`, `argumentLayout`, `argumentInitializer`: code references.
 - `argumentWitnesses`: null, or a direct reference to a `keyPathArgumentWitnesses`.
-- `propertyDescriptor`: an indirectable reference (M §4.2); null is allowed. A word with bit 0 set must
-  lead to a pointer slot that resolves.
+- `propertyDescriptor`: an indirectable reference; null is allowed.
+- An address is in a segment when the memory range of one holds it, zero-fill included. With bit 0
+  clear, an indirectable reference must lead into a segment; with bit 0 set, to a pointer slot that
+  resolves.
 
 A **`keyPathOnceToken`** is eight zero bytes at a multiple of 8. A **`keyPathArgumentWitnesses`** is four
 pointer slots at a multiple of 8, each of which resolves to a code address or a symbol; the first may be
@@ -338,12 +341,23 @@ pattern is recognized only when its token and its witnesses are, whether or not 
 
 At a multiple of 4. Flags u32 (levels `l` in bits 0–11, at least 1; requirements `q` in bits 12–27; no
 other bit), `l` u16 counts that do not decrease, one byte for each parameter that the last of them
-counts, zero bytes to a multiple of 4 of the offset in the record, and `q` requirements of 12 bytes
-(M §7.3), each with flags and a kind that M knows and a name as its subject (`requirementSubject`). For
-the kinds 1, 2 and 4 the second word is a name, too (`requirementType`).
+counts, zero bytes to a multiple of 4 of the offset in the record, and then requirements of 12 bytes
+(M §7.3): first `q` of them, then those that `q` does not count.
 
-The compiler counts a requirement to a marker protocol in `q` but writes no record of it, so nothing says
-where such an environment ends. It does not fit and stays unknown.
+- Every requirement has flags whose bits 0–4 are 0, 1, 2, 4, 5 or 31 and which have no other bit than
+  these, `0x20`, `0x80` and `0x100`, and a name as its subject (`requirementSubject`).
+- For the kinds 1, 2 and 4 the second word is a name, too (`requirementType`). For the kind 0 it is an
+  indirectable reference to a protocol (`requirementProtocol`), not null and with bit 1 clear. For the
+  others it is no reference and is not checked.
+- After the first `q`, the compiler writes one requirement of kind 5 for each parameter that suppresses
+  `Copyable` or `Escapable`. So the next 12 bytes belong to the record, again and again, while they
+  have the flags `0x05` or `0x25`, a name as the subject, a u16 parameter index below the number of
+  parameters and above that of every earlier requirement of kind 5 whose index is not `0xffff`, and a u16
+  set of 1, 2 or 3.
+
+`requirements` is the number of those read, counted by `q` or not. The compiler counts a requirement to a
+marker protocol in `q` but writes none. An environment whose first `q` requirements do not all fit stays
+unknown.
 
 ### 5.6 Box metadata
 
@@ -389,7 +403,7 @@ address in a data place that no proven record covers. Ordered by address.
 `offset` is the distance of the address used from the start of the record; 0 is left out. The zero byte
 that ends a name is part of its record.
 
-`provenBy` lists addresses, ascending, of recognized records also when §5.7 drops them: of a
+`provenBy` lists addresses, ascending and each once, of recognized records also when §5.7 drops them: of a
 `typeNameReference` and a `selfNamedTypeCell`, the name; of a `typeNameCell`, the calls that look it up
 and the `typeNameReference`; of a `captureDescriptor`, the start of the walk; of a `keyPathPattern`,
 the names of the root and value types; of a `boxMetadata`, the capture descriptor, or the calls that
@@ -400,7 +414,7 @@ refer to it.
 
 | Reason | When |
 | --- | --- |
-| `overlap` | a record was recognized at this address and dropped by §5.7 |
+| `overlap` | a record that starts at this address was recognized and dropped by §5.7 |
 | `cellNotZero` | a lookup has it as the cell, but it is not eight zero bytes at a multiple of 8 outside `__TEXT` |
 | `lookupsDisagree` | its lookups have different references |
 | `lookupReference` | its lookups have one reference that is not a proven `typeNameReference` |
@@ -426,10 +440,11 @@ that is allowed has no row.
 | `getter`, `setter`, `argumentLayout`, `argumentInitializer` | `keyPathPattern` | code |
 | `destroy`, `copy`, `equals`, `hash` | `keyPathArgumentWitnesses` | code or a symbol, in this order |
 | `requirementSubject`, `requirementType` | `genericEnvironment` | a `typeName` |
+| `requirementProtocol` | `genericEnvironment` | a protocol descriptor |
 
-References of a `boxMetadata` and a `keyPathArgumentWitnesses` are pointer slots: 8 bytes wide, with the form `absolute` when
-the slot resolves to an address and `bind` when it resolves to a symbol. Every other one is 4 bytes wide
-and relative to its own address, with the form `relative`.
+References of a `boxMetadata` and a `keyPathArgumentWitnesses` are pointer slots: 8 bytes wide, with the
+form `absolute` when the slot resolves to an address and `bind` when it resolves to a symbol. Every other
+one is 4 bytes wide and relative to its own address, with the form `relative`.
 
 - `tag` is bit 0 of a tagged name, 1, and `address` is then the start of the name.
 - An indirectable reference with bit 0 set, and an `identifier` with 2, is `indirect`: `slot` is the
@@ -442,10 +457,10 @@ For a symbolic one
 the address of the pointer slot and `indirect` is true. The reference then reaches what the slot
 resolves to, not the slot. A reference without an `address` reaches nothing.
 
-`targetKind` of an address is `propertyDescriptor` for that role, `code` for a code address, and `data`
-otherwise. A symbol has none, but `destroy`, `copy`, `equals` and `hash` are always `code`. For a symbolic
-reference it follows from M's `kind`,
-and is left out when M gives none:
+`targetKind` of an address is `propertyDescriptor` for that role, `protocolDescriptor` for
+`requirementProtocol`, `code` for a code address, and `data` otherwise. A symbol has none, but `destroy`,
+`copy`, `equals` and `hash` are always `code`. For a symbolic reference it follows from M's `kind`, and is
+left out when M gives none:
 
 | M's `kind` | `targetKind` |
 | --- | --- |

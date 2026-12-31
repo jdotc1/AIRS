@@ -34,7 +34,10 @@ import sys
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "swift-static-data"
 TRUTH = FIXTURES / "truth"
 EXPECTED = FIXTURES / "expected"
-KINDS = ("typeNameReference", "typeNameCell", "captureDescriptor", "typeName", "metadataSource")
+KINDS = ("typeNameReference", "typeNameCell", "captureDescriptor", "boxMetadata", "keyPathPattern",
+         "keyPathOnceToken", "keyPathArgumentWitnesses", "genericEnvironment", "typeName", "metadataSource")
+# The roles whose word has bit 0 set when it leads to a pointer slot. The truth keeps the bit.
+INDIRECTABLE = ("fieldOffset", "propertyDescriptor", "requirementProtocol")
 ANSWERS = ("right", "wrong", "unknown", "unreached")
 
 
@@ -48,7 +51,7 @@ def load_truth(name: str) -> dict:
 
 def wanted(truth: dict) -> dict[int, dict]:
     """The records of the truth that the model recognizes, by address."""
-    sections = {symbol["address"]: symbol.get("section") for symbol in truth["symbols"]}
+    symbols = sorted((int(symbol["address"], 16), symbol["section"]) for symbol in truth["symbols"] if "section" in symbol)
     found = {}
     sources = set()
     for entry in truth["records"]:
@@ -59,10 +62,13 @@ def wanted(truth: dict) -> dict[int, dict]:
         kind = entry["kind"]
         if kind == "typeName" and entry["address"] in sources:
             kind = "metadataSource"
+        kind = {"keyPathOnce": "keyPathOnceToken"}.get(kind, kind)
         if kind not in KINDS:
             continue
         address = int(entry["address"], 16)
-        found[address] = {"kind": kind, "end": address + entry["size"], "section": sections[entry["address"]],
+        # With -Osize a record can stand inside a symbol for several merged ones.
+        section = symbols[bisect.bisect_right(symbols, address, key=lambda item: item[0]) - 1][1]
+        found[address] = {"kind": kind, "end": address + entry["size"], "section": section,
                           "references": {offset: target for offset, target in entry["references"]},
                           "lookup": entry.get("reference"), "counts": entry.get("counts")}
     return found
@@ -72,6 +78,17 @@ def source_offsets(entry: dict) -> list[int]:
     """Offsets of the metadata sources of a capture descriptor, from its counts."""
     captures, sources, _ = entry["counts"]
     return [12 + 4 * captures + 8 * index + 4 for index in range(sources)]
+
+
+def target_of(item: dict) -> str:
+    """Where the word of a reference leads, as the truth writes it: with the tag, and a symbol with its underscore."""
+    if item.get("tag"):
+        return hex(int(item["address"], 16) + item["tag"])
+    if item.get("indirect") and item["role"] in INDIRECTABLE:
+        return hex(int(item["slot"], 16) + 1)
+    if item["form"] == "bind":
+        return "_" + item["symbol"]
+    return item.get("slot") or item.get("address") or item.get("symbol")
 
 
 def differences(record: dict, references: dict[int, dict], want: dict, slots: dict[str, str]) -> list[str]:
@@ -84,7 +101,8 @@ def differences(record: dict, references: dict[int, dict], want: dict, slots: di
             found.append(f"{key} is {record.get(key)}, not {value}")
     if want["counts"] and [record.get(key, 0) for key in ("captures", "sources", "bindings")] != want["counts"]:
         found.append(f"the counts are not {want['counts']}")
-    given = {offset: item.get("slot") or item.get("address") or item.get("symbol") for offset, item in references.items()}
+    slots = {**slots, **{hex(int(slot, 16) + 1): f"{target} with bit 0" for slot, target in slots.items()}}
+    given = {offset: target_of(item) for offset, item in references.items()}
     if {k: slots.get(v, v) for k, v in given.items()} != {k: slots.get(v, v) for k, v in want["references"].items()}:
         found.append(f"references are {given}, not {want['references']}")
     for offset, item in references.items():
@@ -99,7 +117,8 @@ def score(document: dict, truth: dict) -> dict:
     """Counts of answers for each kind, what is wrong, and where the unknown records are."""
     want = wanted(truth)
     symbols = {int(symbol["address"], 16): symbol for symbol in truth["symbols"]}
-    slots = dict(truth["slots"])
+    # A record can begin with a pointer slot. A reference to it is not one through that slot.
+    slots = {slot: target for slot, target in truth["slots"] if int(slot, 16) not in want}
     references: dict[str, dict[int, dict]] = {}
     for item in document["references"]:
         references.setdefault(item["record"], {})[item["offset"]] = item
@@ -149,6 +168,7 @@ NAMED = (
     (re.compile(r"^l_type_layout_"), "layout string"),
     (re.compile(r"^l?_?lJTI|^lJTI"), "jump table"),
     (re.compile(r"-byte-literal$"), "vector literal"),
+    (re.compile(r"^l_\.str\."), "string literal"),
 )
 SETTINGS = (("-Onone", "-onone"), ("-O", "-o"), ("-Osize", "-osize"), ("-O, arm64e", "-arm64e"),
             ("-O, library evolution", "-library"))

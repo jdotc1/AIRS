@@ -1,7 +1,7 @@
 """Write expected/ and digests.json with the reference reader of the static data.
 
 expected/NAME.json is the reference reader's document for each compiled image of manifest.json, and
-lines/closures-o.jsonl is that of closures-o as JSON lines.
+lines/NAME.jsonl is that of closures-o and keypaths-o as JSON lines.
 digests.json is what cases.py makes of the reader: for every image of this folder, every case and a
 table of changed copies. Both pin the native reader and the reference reader to each other, byte for
 byte. They are not evidence that a value is right: truth/ and the cases say that.
@@ -39,8 +39,9 @@ def files() -> dict[str, bytes]:
     for entry in json.loads((HERE / "manifest.json").read_text())["images"]:
         data = (HERE / "images" / f"{entry['name']}.macho").read_bytes()
         written[f"expected/{entry['name']}.json"] = reader.canonical(reader.read_static_data(data))
-    data = (HERE / "images/closures-o.macho").read_bytes()
-    written["lines/closures-o.jsonl"] = reader.lines(reader.read_static_data(data))
+    for name in ("closures-o", "keypaths-o"):
+        data = (HERE / f"images/{name}.macho").read_bytes()
+        written[f"lines/{name}.jsonl"] = reader.lines(reader.read_static_data(data))
     written["digests.json"] = load("swift_static_data_cases", HERE / "cases.py").digests()
     return written
 

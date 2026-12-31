@@ -9,7 +9,7 @@ inspected as data. Nothing here is loaded or executed.
 | `typenames-onone`, `-o`, `-osize` | `TypeNames.swift` | Types that code looks up by name: concrete, generic, nested, tuples, functions, existentials, imported ones; functions that the optimizer merges or outlines |
 | `closures-onone`, `-o`, `-osize`, `closures-arm64e` | `Closures.swift` | Closures and boxes that capture values, references, generic values with their metadata sources, and other closures |
 | `keypaths-onone`, `-o`, `-osize`, `keypaths-library` | `KeyPaths.swift` | Key paths of every component kind; the last with library evolution |
-| `synthetic-*` | `cases.py` (assembled, no compiler) | Base images for the cases of `cases.json` |
+| `synthetic-static`, `synthetic-patterns` | `cases.py`, `pattern_cases.py` (assembled, no compiler) | Base images for the cases of `cases.json` |
 
 `manifest.json` records each compiled image's source, flags, size, SHA-256 and toolchain.
 
@@ -22,53 +22,76 @@ recognizes. The images are stripped; the truth comes from their unstripped twins
 - wrong: proven, but different in one of them, or not a record at all;
 - unknown: reached, but not recognized;
 - unreached: neither code nor a record that the model reads leads to it. Its bytes are in an
-  unclaimed range. Names that only key path patterns use are the main case.
+  unclaimed range. These are names that only an associated conformance or a witness table accessor uses.
 
 | Image | Kind | Right | Wrong | Unknown | Unreached |
 | --- | --- | ---: | ---: | ---: | ---: |
 | `closures-arm64e` | `typeNameReference` | 7 | 0 | 0 | 0 |
 | `closures-arm64e` | `typeNameCell` | 7 | 0 | 0 | 0 |
 | `closures-arm64e` | `captureDescriptor` | 27 | 0 | 0 | 0 |
+| `closures-arm64e` | `boxMetadata` | 27 | 0 | 0 | 0 |
 | `closures-arm64e` | `typeName` | 38 | 0 | 0 | 0 |
 | `closures-arm64e` | `metadataSource` | 2 | 0 | 0 | 0 |
 | `closures-o` | `typeNameReference` | 7 | 0 | 0 | 0 |
 | `closures-o` | `typeNameCell` | 7 | 0 | 0 | 0 |
 | `closures-o` | `captureDescriptor` | 27 | 0 | 0 | 0 |
+| `closures-o` | `boxMetadata` | 27 | 0 | 0 | 0 |
 | `closures-o` | `typeName` | 38 | 0 | 0 | 0 |
 | `closures-o` | `metadataSource` | 2 | 0 | 0 | 0 |
 | `closures-onone` | `typeNameReference` | 7 | 0 | 0 | 0 |
 | `closures-onone` | `typeNameCell` | 7 | 0 | 0 | 0 |
 | `closures-onone` | `captureDescriptor` | 28 | 0 | 0 | 0 |
+| `closures-onone` | `boxMetadata` | 28 | 0 | 0 | 0 |
 | `closures-onone` | `typeName` | 36 | 0 | 0 | 0 |
 | `closures-onone` | `metadataSource` | 2 | 0 | 0 | 0 |
 | `closures-osize` | `typeNameReference` | 7 | 0 | 0 | 0 |
 | `closures-osize` | `typeNameCell` | 7 | 0 | 0 | 0 |
 | `closures-osize` | `captureDescriptor` | 27 | 0 | 0 | 0 |
+| `closures-osize` | `boxMetadata` | 27 | 0 | 0 | 0 |
 | `closures-osize` | `typeName` | 38 | 0 | 0 | 0 |
 | `closures-osize` | `metadataSource` | 2 | 0 | 0 | 0 |
 | `keypaths-library` | `typeNameReference` | 32 | 0 | 0 | 0 |
 | `keypaths-library` | `typeNameCell` | 32 | 0 | 0 | 0 |
-| `keypaths-library` | `typeName` | 56 | 0 | 0 | 16 |
+| `keypaths-library` | `keyPathPattern` | 35 | 0 | 0 | 0 |
+| `keypaths-library` | `keyPathOnceToken` | 24 | 0 | 0 | 0 |
+| `keypaths-library` | `keyPathArgumentWitnesses` | 7 | 0 | 0 | 0 |
+| `keypaths-library` | `genericEnvironment` | 4 | 0 | 0 | 0 |
+| `keypaths-library` | `typeName` | 71 | 0 | 0 | 1 |
 | `keypaths-o` | `typeNameReference` | 32 | 0 | 0 | 0 |
 | `keypaths-o` | `typeNameCell` | 32 | 0 | 0 | 0 |
-| `keypaths-o` | `typeName` | 56 | 0 | 0 | 16 |
+| `keypaths-o` | `keyPathPattern` | 35 | 0 | 0 | 0 |
+| `keypaths-o` | `keyPathOnceToken` | 24 | 0 | 0 | 0 |
+| `keypaths-o` | `keyPathArgumentWitnesses` | 7 | 0 | 0 | 0 |
+| `keypaths-o` | `genericEnvironment` | 4 | 0 | 0 | 0 |
+| `keypaths-o` | `typeName` | 71 | 0 | 0 | 1 |
 | `keypaths-onone` | `typeNameReference` | 30 | 0 | 0 | 0 |
 | `keypaths-onone` | `typeNameCell` | 30 | 0 | 0 | 0 |
-| `keypaths-onone` | `typeName` | 54 | 0 | 0 | 14 |
+| `keypaths-onone` | `keyPathPattern` | 35 | 0 | 0 | 0 |
+| `keypaths-onone` | `keyPathOnceToken` | 24 | 0 | 0 | 0 |
+| `keypaths-onone` | `keyPathArgumentWitnesses` | 7 | 0 | 0 | 0 |
+| `keypaths-onone` | `genericEnvironment` | 4 | 0 | 0 | 0 |
+| `keypaths-onone` | `typeName` | 67 | 0 | 0 | 1 |
 | `keypaths-osize` | `typeNameReference` | 32 | 0 | 0 | 0 |
 | `keypaths-osize` | `typeNameCell` | 32 | 0 | 0 | 0 |
-| `keypaths-osize` | `typeName` | 56 | 0 | 0 | 16 |
+| `keypaths-osize` | `keyPathPattern` | 35 | 0 | 0 | 0 |
+| `keypaths-osize` | `keyPathOnceToken` | 24 | 0 | 0 | 0 |
+| `keypaths-osize` | `keyPathArgumentWitnesses` | 7 | 0 | 0 | 0 |
+| `keypaths-osize` | `genericEnvironment` | 4 | 0 | 0 | 0 |
+| `keypaths-osize` | `typeName` | 71 | 0 | 0 | 1 |
 | `typenames-o` | `typeNameReference` | 39 | 0 | 0 | 0 |
 | `typenames-o` | `typeNameCell` | 39 | 0 | 0 | 0 |
 | `typenames-o` | `captureDescriptor` | 2 | 0 | 0 | 0 |
+| `typenames-o` | `boxMetadata` | 2 | 0 | 0 | 0 |
 | `typenames-o` | `typeName` | 51 | 0 | 0 | 3 |
 | `typenames-onone` | `typeNameReference` | 55 | 0 | 0 | 0 |
 | `typenames-onone` | `typeNameCell` | 55 | 0 | 0 | 0 |
 | `typenames-onone` | `captureDescriptor` | 3 | 0 | 0 | 0 |
+| `typenames-onone` | `boxMetadata` | 3 | 0 | 0 | 0 |
 | `typenames-onone` | `typeName` | 68 | 0 | 0 | 3 |
 | `typenames-osize` | `typeNameReference` | 42 | 0 | 0 | 0 |
 | `typenames-osize` | `typeNameCell` | 42 | 0 | 0 | 0 |
 | `typenames-osize` | `captureDescriptor` | 2 | 0 | 0 | 0 |
+| `typenames-osize` | `boxMetadata` | 2 | 0 | 0 | 0 |
 | `typenames-osize` | `typeName` | 54 | 0 | 0 | 3 |
 
 What the compiler put at the addresses that are reached but not recognized. "Inside" is an address behind
@@ -79,8 +102,6 @@ unclaimed ranges.
 
 | What stands there | `-Onone` | `-O` | `-Osize` | `-O, arm64e` | `-O, library evolution` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| boxMetadata, inside | 31 | 29 | 29 | 27 | 0 |
-| keyPathPattern | 35 | 35 | 4 | 0 | 35 |
 | nominal type descriptor | 17 | 17 | 17 | 3 | 10 |
 | async function pointer | 21 | 13 | 13 | 13 | 0 |
 | type metadata | 15 | 15 | 15 | 3 | 8 |
@@ -88,21 +109,21 @@ unclaimed ranges.
 | lazy protocol witness table | 18 | 7 | 7 | 1 | 2 |
 | value witness table | 9 | 9 | 9 | 2 | 6 |
 | field offset | 8 | 8 | 8 | 1 | 7 |
-| boxMetadata | 31 | 0 | 0 | 0 | 0 |
-| keyPathPattern, inside | 0 | 0 | 31 | 0 | 0 |
 | protocol conformance descriptor | 6 | 4 | 4 | 2 | 1 |
 | vector literal | 0 | 5 | 7 | 3 | 1 |
+| method descriptor | 3 | 3 | 3 | 0 | 4 |
 | jump table | 0 | 0 | 12 | 0 | 0 |
 | metaclass | 3 | 3 | 3 | 1 | 2 |
 | full type metadata | 11 | 0 | 0 | 0 | 0 |
+| protocol descriptor | 3 | 3 | 3 | 1 | 1 |
 | static array object | 0 | 5 | 5 | 1 | 0 |
-| protocol descriptor | 3 | 2 | 2 | 1 | 0 |
 | layout string | 2 | 2 | 2 | 0 | 1 |
 | associated type descriptor | 1 | 1 | 1 | 0 | 1 |
 | protocol requirements base | 1 | 1 | 1 | 0 | 1 |
+| string literal | 1 | 1 | 1 | 0 | 1 |
 | opaque type descriptor | 1 | 1 | 1 | 0 | 0 |
 | static array object, inside | 0 | 0 | 2 | 0 | 0 |
-| all | 222 | 166 | 182 | 67 | 75 |
+| all | 129 | 107 | 123 | 40 | 46 |
 
 ## Regenerate
 
@@ -118,7 +139,7 @@ The cases, the expected documents and the table above need no tool:
 
 ```bash
 python3 cases.py                             # images/synthetic-* and cases.json
-python3 expected.py                          # expected/ and digests.json
+python3 expected.py                          # expected/, lines/ and digests.json
 python3 expected.py --check                  # compare, change nothing
 python3 ../../tests/swift_static_data_truth.py
 ```
