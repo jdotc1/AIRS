@@ -37,23 +37,11 @@ REASONS = ('functionNotRead', 'flowLimit', 'unlikeOnPaths', 'notALoad', 'offsetN
 
 
 def join(one, two):
-    """What stays of two values where two paths meet; None when nothing is known."""
+    """What stays of two values where two paths meet: a fact only when both paths have the same one,
+    with the same loads, metadata call, offset load and address. None when nothing is known."""
     if one == two:
         return one
-    kinds = [value[0] if value else None for value in (one, two)]
-    if not any(kind in FACTS for kind in kinds):
-        return None
-    if kinds[0] != kinds[1] or kinds[0] == 'x?':
-        return UNLIKE
-    if kinds[0] == 'xm':
-        return ('xm', one[1], one[2], one[3] | two[3]) if one[1:3] == two[1:3] else UNLIKE
-    if kinds[0] == 'xo':
-        return ('xo', one[1], one[2], one[3] | two[3], one[4] | two[4]) if one[1:3] == two[1:3] else UNLIKE
-    # An address or a word at one: the same type, field and constant; the base is any value.
-    if one[2:4] != two[2:4] or one[6] != two[6]:
-        return UNLIKE
-    joined = (one[0], one[1] | two[1], one[2], one[3], one[4] | two[4], one[5] | two[5], one[6])
-    return joined + ((one[7] | two[7],) if kinds[0] == 'xf' else ())
+    return UNLIKE if any(value and value[0] in FACTS for value in (one, two)) else None
 
 
 class State(D.State):
@@ -154,6 +142,8 @@ class SourceFlow(L.ConstantFlow):
         extended = word & 0xFFE01C00 == 0x8B200000 and word >> 13 & 7 in (3, 6, 7)  # UXTX, SXTW, SXTX
         if shifted or extended:
             values = [state.regs.get(r) if r != 31 else None for r in (rn, rm)]
+            if extended and word >> 13 & 7 == 6 and values[0] and values[0][0] == 'xo':
+                return None  # SXTW widens the other operand: the sum is not B + o
             offsets = [value for value in values if value and value[0] == 'xo']
             if UNLIKE in values:
                 return {rd: UNLIKE}
@@ -210,6 +200,8 @@ class SourceFlow(L.ConstantFlow):
             other = state.regs.get(index) if index != 31 else None
             plain = not word >> 12 & 1 and word >> 13 & 7 in (3, 6, 7)
             pair = [value for value in (base, other) if value and value[0] == 'xo']
+            if word >> 13 & 7 == 6 and base and base[0] == 'xo':
+                pair = []  # SXTW widens the index, which must then be the offset
             if UNLIKE in (base, other):
                 return {r: (UNLIKE, True) for r in registers}
             if plain and len(pair) == 1:
@@ -272,10 +264,10 @@ class Sources(L.Literals):
             return 'functionNotRead'
         if number not in self.read:
             flow = self.flow
-            if flow.ends[number] - flow.starts[number] > WORD_LIMIT:
-                self.read[number] = 'flowLimit'
-            elif self._refusal(number) is not None:
+            if any(flow.ops[i][0] == D.BR for i in range(flow.starts[number], flow.ends[number])):
                 self.read[number] = 'functionNotRead'
+            elif flow.ends[number] - flow.starts[number] > WORD_LIMIT:
+                self.read[number] = 'flowLimit'
             else:
                 flow.seen, flow.at_call, flow.visits, flow.limited = {}, {}, {}, False
                 plain, D.State = D.State, State
@@ -284,8 +276,27 @@ class Sources(L.Literals):
                 finally:
                     D.State = plain
                 self.read[number] = 'flowLimit' if flow.limited else flow.at_call
+        if index not in self._reached(number):  # the place: the call that stands in this function
+            return 'functionNotRead'
         found = self.read[number]
         return found if isinstance(found, str) else found.get((place, call), 'functionNotRead')
+
+    def _reached(self, number):
+        """The words that a path of direct branches reaches from the start of a function."""
+        flow = self.flow
+        first, end = flow.starts[number], flow.ends[number]
+        reached, pending = set(), [first]
+        while pending:
+            index = pending.pop()
+            while first <= index < end and index not in reached:
+                reached.add(index)
+                op = flow.ops[index]
+                if op[0] in (D.B, D.COND) and self.base + 4 * first <= op[3] < self.base + 4 * end:
+                    pending.append((op[3] - self.base) // 4)
+                if op[0] in (D.B, D.BR, D.RET, D.TRAP, D.DATA):
+                    break
+                index += 1
+        return reached
 
     def _function_of(self, index):
         flow = self.flow
@@ -305,7 +316,7 @@ class Sources(L.Literals):
             return 'notALoad'
         if one[0] == 'xl' or two[0] == 'xl':
             return 'offsetNotFromMetadata'
-        if one[1:4] != two[1:4] or one[6] != 0 or two[6] != 8:
+        if one[1:6] != two[1:6] or one[6] != 0 or two[6] != 8:  # one P, by one offset load
             return 'notALoad'
         return None
 

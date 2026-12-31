@@ -81,7 +81,8 @@ class WordTests(unittest.TestCase):
             words = self.two_paths(first, second)
             return words
 
-        self.assert_source(read(body(("run", 0), ("run", 0))), "M.T0", "run")
+        # One field on both paths, by two calls of its accessor: the evidence would name two words.
+        self.assert_unknown(read(body(("run", 0), ("run", 0))), "unlikeOnPaths")
         self.assert_unknown(read(body(("run", 0), ("maybe", 0))), "unlikeOnPaths")  # another field
         self.assert_unknown(read(body(("run", 0), ("run", 1))), "unlikeOnPaths")    # another type
         self.assert_unknown(read(self.two_paths(plain("run"), [0xD503201F])), "unlikeOnPaths")
@@ -96,6 +97,33 @@ class WordTests(unittest.TestCase):
         # The context from another place than the eight bytes behind the function.
         self.assert_unknown(read([("a", 0), ldrsw(8, 0, FIELD["run"]), ADD,
                                   0xA9400000 | 1 << 15 | 5 << 10 | 8 << 5 | 4]), "notALoad")
+
+    def test_the_same_facts_on_every_path(self):
+        offset = ldrsw(8, 0, FIELD["run"])
+        # The paths meet after all is loaded, and change none of it.
+        self.assert_source(read([*plain("run"), 0xB4000000 | 2 << 5 | 19, 0xD503201F]), "M.T0", "run")
+        # One metadata call, and then two loads of one field.
+        shared = [("a", 0), *self.two_paths([offset, ADD, LDP], [offset, ADD, LDP])]
+        self.assert_unknown(read(shared), "unlikeOnPaths")
+        # One offset load, and another B on the second path.
+        other = 0x8B000000 | 8 << 16 | 19 << 5 | 8
+        self.assert_unknown(read([("a", 0), offset, *self.two_paths([ADD], [other]), LDP]), "unlikeOnPaths")
+
+    def test_the_operands_of_the_last_addition(self):
+        head = [("a", 0), ldrsw(8, 0, FIELD["run"])]
+        self.assert_source(read(head + [0x8B000000 | 20 << 16 | 8 << 5 | 8, LDP]), "M.T0", "run")  # o + B
+        both = [ldrsw(9, 0, FIELD["maybe"]), 0x8B000000 | 9 << 16 | 8 << 5 | 8, LDP]
+        self.assert_unknown(read(head + both), "offsetNotFromMetadata")
+        # ADD x8, x8, w20, SXTW widens B and not the offset.
+        self.assert_unknown(read(head + [0x8B200000 | 20 << 16 | 6 << 13 | 8 << 5 | 8, LDP]),
+                            "offsetNotFromMetadata")
+
+    def test_what_is_not_read(self):
+        # An indirect branch anywhere in the function; a call that no path reaches.
+        self.assert_unknown(read([0xB4000000 | 2 << 5 | 19, 0xD61F0100, *plain("run")]), "functionNotRead")
+        self.assert_unknown(read([RET, *plain("run")]), "functionNotRead")
+        # Words that no path reaches, and that do not lead to the call, take nothing from it.
+        self.assert_source(read([0x14000003, 0xAA0203E1, RET, *plain("run")]), "M.T0", "run")
 
     def test_shapes_that_look_like_a_stored_closure(self):
         rest = [ldrsw(8, 0, FIELD["run"]), ADD, LDP]
