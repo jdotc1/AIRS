@@ -37,6 +37,14 @@ A record has `address`, `branch` (the mnemonic), `function`, `start`,
   address point), `async`, `throws`, `exactType`, `closed`, `targets`
   (`[address, symbol]`), `self` and `error` (the call passes the self or error
   register). A call in a dispatch thunk of a library has `dispatchThunk`.
+- A `valueWitness` record states `baseType`, with `exactType`, only where the
+  IR operand that the table is loaded from says it: the metadata parameter of a
+  value witness function whose symbol names the type, or metadata that an
+  accessor returns or the code names. It is null for the metadata of a generic
+  parameter or associated type and for metadata that is known only at run time.
+- `genericArgument` with `offset` is set on a `valueWitness` or
+  `protocolWitness` record whose pointer is loaded from the metadata of the
+  enclosing type at that offset, 16 or more. No scorer reads it yet.
 - Without: `kind` is `functionValue`, `cFunctionPointer`, `coroutineResume`,
   `asyncReturn`, `asyncDirect` (the async record of a named function) or
   `stackProbe`.
