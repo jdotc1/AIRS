@@ -59,7 +59,8 @@ def concluded(data):
         result = check.conclude()
         words = [result.verdict]
         if result.verdict == 'inconsistency':
-            words.append('sp' if result.mismatch.register == 31 else f'x{result.mismatch.register}')
+            number = result.mismatch.register
+            words.append('sp' if number == 31 else f'x{number}' if number < 31 else f'd{number - 64}')
         elif result.verdict == 'unresolved':
             words.append(result.reason)
         words += sorted(result.assumed)
