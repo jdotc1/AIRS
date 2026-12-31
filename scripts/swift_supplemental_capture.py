@@ -131,7 +131,7 @@ def validate_inputs(args):
 
 def compile_plan(args,root,source_name):
     return {mode:[str(args.swiftc),'-swift-version','6','-target',args.target,'-sdk',str(args.sdk),
-        '-emit-library','-module-name',args.module,'-enable-library-evolution','-module-cache-path',str(root/'module-cache'),
+        '-emit-library','-module-name',args.module,'-enable-library-evolution',
         '-'+mode,str(root/source_name),'-o',str(root/(args.module+'-'+mode+'.dylib'))] for mode in MODES}
 
 

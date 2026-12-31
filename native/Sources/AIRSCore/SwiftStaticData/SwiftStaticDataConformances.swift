@@ -75,7 +75,8 @@ extension SDShapes {
             guard count >= 1, isConstant(address, at + 8 * UInt64(count)) else { return nil }
             witnesses = Int(count)
             for _ in 0..<witnesses {
-                try resolver.work.add(values: 1)
+                // Overlapping descriptors can share one long list, and each reads all of it.
+                try resolver.work.add(values: 4)
                 guard let pair = take(8),
                       var requirement = try indirectableLink(address + pair, pair, "witnessRequirement", &resolver)
                 else { return nil }

@@ -46,7 +46,8 @@ is refused. There is no resume/retry or verification-bypass switch.
 
 The 30-minute budget begins at compilation and is shared with indexing. The
 512 MiB bound covers the evidence directory including source snapshot, libraries,
-logs and disassembly. Compiler temporary files and module caches remain inside that bound. The
+logs and disassembly. Compiler temporary files remain inside that bound; the compiler's shared
+module cache lies outside it. The
 launcher monitors its active subprocess group, kills and drains the group on a
 bound violation, and checks the final output size, preserving partial outputs. Library code is never loaded
 or executed. Indexing reads the captured manifest and existing receipt; it does

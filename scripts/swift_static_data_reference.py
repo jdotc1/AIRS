@@ -71,6 +71,7 @@ STRIDES = {name: stride for stride, names in (
     (8, (b'Si', b'Su', b'Sd', b's5Int64V', b's6UInt64V')), (4, (b'Sf', b's5Int32V', b's6UInt32V')),
     (2, (b's5Int16V', b's6UInt16V')), (1, (b'Sb', b's4Int8V', b's5UInt8V')), (16, (b'SS',)),
     (24, (b's12StaticStringV',))) for name in names}
+PAIR_WORK = 64  # of the work limit, for each resilient witness
 TARGET_KINDS = {'class': 'typeDescriptor', 'struct': 'typeDescriptor', 'enum': 'typeDescriptor',
                 'nominal': 'typeDescriptor', 'protocol': 'protocolDescriptor',
                 'opaqueType': 'opaqueTypeDescriptor', 'accessor': 'code'}
@@ -657,6 +658,7 @@ class Reader:
         self.tried_environments: set[int] = set()  # tried as one
         self.tries: list = []  # (control byte, target, name) of the symbolic references to try
         self.shape_forms: dict = {}  # target: the control bytes of shapes that lead to it
+        self.linked = 0  # the rows of conformance descriptors: those of overlapping ones count each time
         self.misfits: set = set()  # (address, kind) of a shape or reference that does not fit
         self.pointer_slots: list[int] = []  # every slot of every chain, ascending
         self.bound: dict = {}  # slot: the symbol it resolves to, or None
@@ -969,7 +971,7 @@ class Reader:
                     row.update(address=hexadecimal(at + value), declined=None, targetKind='data')
                 if value and (control != OBJC_REFERENCE or found.get('declined') is None):
                     self.tries.append((control, at + value, address))
-            if control == 7 and self.in_code(at + self.image.i32(at)):
+            if control == 7 and self.image.i32(at) and self.in_code(at + self.image.i32(at)):
                 row.update(address=hexadecimal(at + self.image.i32(at)), declined=None, targetKind='code')
             if 'kind' in found:
                 row['targetKind'] = TARGET_KINDS.get(found['kind'], 'data')
@@ -1435,6 +1437,8 @@ class Reader:
         if bool(value & 2) != objc:
             return None
         offset = value & ~3
+        if not offset:
+            return None
         if value & 1:
             slot = at + offset
             found = self.resolved(slot) if 0 <= slot <= MASK else None
@@ -1443,7 +1447,7 @@ class Reader:
             row = dict(found, indirect=True, slot=hexadecimal(slot))
         else:
             target = at + offset
-            if not offset or not self.in_segment(target):
+            if not self.in_segment(target):
                 return None
             row = {'address': hexadecimal(target)}
         if 'address' in row:
@@ -1484,7 +1488,7 @@ class Reader:
         def name(at, role, found):
             if found is None:
                 return False
-            rows.append(dict(offset=at - address, role=role, address=hexadecimal(found[0]), targetKind='data'))
+            rows.append(self.direct_row(at - address, role, found[0]))
             names.append(found)
             return True
 
@@ -1493,7 +1497,7 @@ class Reader:
             cache = image.direct(address)
             if cache is None or not self.cell_place(cache):
                 return None
-            rows.append(dict(offset=0, role='uniqueCache', address=hexadecimal(cache), targetKind='data'))
+            rows.append(self.direct_row(0, 'uniqueCache', cache))
         flags = image.u32(address + b)
         special = flags & 0xFF
         general, expressed = bool(flags & 0x100), bool(flags & 0x200)
@@ -1578,8 +1582,7 @@ class Reader:
             return
         record, _ = self.candidate(address, 'objcProtocolReference', address + 8)
         record['provenBy'].add(source)
-        record['references'].append(dict(offset=0, role='protocolSlot', address=hexadecimal(slot),
-                                         targetKind='data'))
+        record['references'].append(self.direct_row(0, 'protocolSlot', slot))
         self.reach(slot, 'record', address)
         self.name_reference(record, address + 4, 'protocolName', *name)
 
@@ -1606,6 +1609,9 @@ class Reader:
         if read is None:
             return
         size, more, rows, names = read
+        self.linked += len(rows)
+        if self.linked > M.ITEM_LIMIT:
+            raise Refusal('workLimit')
         record, _ = self.candidate(address, kind, address + size, traits=entry.get('traits', []), **more)
         record['provenBy'].add(source)
         record['references'].extend(rows)
@@ -1719,6 +1725,7 @@ class Reader:
             more['witnesses'] = count
             at += 4
             for _ in range(count):
+                self.m.work(PAIR_WORK)
                 if not add('witnessRequirement', self.indirectable(at), 'protocolRequirement'):
                     return None
                 at += 4

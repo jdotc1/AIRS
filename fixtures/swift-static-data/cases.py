@@ -1053,6 +1053,11 @@ def digests():
         groups = M.interesting(data) + code_words(data) * 2
         lines += [json.dumps(row, separators=(",", ":")) + ","
                   for row in M.changed_copies(reader, name, data, groups, ROWS)]
+    # Code that covers the names and the data, so that direct references lead to code.
+    name, written = "synthetic-shapes", (0x40000).to_bytes(8, "little")
+    at = header_of(images[name], "__TEXT", "__text") + 40
+    row = [name, at, written.hex(), M.outcome(reader, images[name][:at] + written + images[name][at + 8:])[0]]
+    lines.append(json.dumps(row, separators=(",", ":")) + ",")
     lines[-1] = lines[-1][:-1] + "]}"
     return ("\n".join(lines) + "\n").encode()
 
