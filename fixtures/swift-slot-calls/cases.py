@@ -752,12 +752,14 @@ def document(rows, outside=1):
             if key in call and (key != "table" or call["state"] == "proven"):
                 counts[key][call[key]] = counts[key].get(call[key], 0) + 1
         if call["state"] == "function":
-            counts["function"][call["call"]] = counts["function"].get(call["call"], 0) + 1
+            # §8: a context row, which has no pair, counts apart.
+            kind = "swiftContext" if call["call"] == "swift" and "pair" not in call else call["call"]
+            counts["function"][kind] = counts["function"].get(kind, 0) + 1
             if "closed" in call:
                 counts["functionClosed" if call["closed"] else "functionOpen"] += 1
         elif "closed" in call and call["state"] == "proven":
             counts["closed" if call["closed"] else "open"] += 1
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v6",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v7",
             "flowModel": "swift-slot-flow-v6", "slotModel": "swift-dispatch-slots-v3",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
@@ -1552,6 +1554,7 @@ load("swift_slot_calls_cases_v2", HERE / "cases_v2.py").build(globals())
 load("swift_slot_calls_cases_v3", HERE / "cases_v3.py").build(globals())
 load("swift_slot_calls_cases_v5", HERE / "cases_v5.py").build(globals())
 load("swift_slot_calls_cases_v6", HERE / "cases_v6.py").build(globals())
+load("swift_slot_calls_cases_v7", HERE / "cases_v7.py").build(globals())
 
 
 def files():

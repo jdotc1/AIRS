@@ -523,7 +523,11 @@ def build(G):
 
     made("unstated-target-without-context", "no target reads x20: context none", probe=value_of(("g1", {"context": "none"})),
          maker=full("maker", [adr(0, "g1"), RET]))
-    made("unstated-target-with-context", "the target reads x20", probe=value_of(("c2", {})),
+    # Version 7: a target that reads x20 makes this a context row, with the caller's own context.
+    made("unstated-target-with-context", "the target reads x20", probe=[
+        bl("maker"), site(blr(0), "blr", {"state": "function", "call": "swift", "context": "x20",
+                                          "contextFrom": "own context", "closed": True, "targets": ["c2"],
+                                          "basis": "returned", "loads": []}), RESTORE, RET],
          maker=full("maker", [adr(0, "c2"), RET]), c2=[mov(0, 20)])
 
     # ------------------------------------------------------------------ loads out of a result
