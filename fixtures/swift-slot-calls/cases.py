@@ -745,7 +745,8 @@ def base_rows(a):
 def document(rows, outside=1):
     calls = [rows[address] for address in sorted(rows)]
     counts = {"sites": len(calls), "outsideFunctions": outside, "state": {}, "reason": {}, "table": {},
-              "closed": 0, "open": 0, "function": {}, "functionClosed": 0, "functionOpen": 0}
+              "closed": 0, "open": 0, "function": {}, "functionClosed": 0, "functionOpen": 0,
+              "functionComplete": 0}
     for call in calls:
         for key in ("state", "reason", "table"):
             # counts.table is of the proven rows only.
@@ -757,6 +758,8 @@ def document(rows, outside=1):
             counts["function"][kind] = counts["function"].get(kind, 0) + 1
             if "closed" in call:
                 counts["functionClosed" if call["closed"] else "functionOpen"] += 1
+            elif "complete" in call:
+                counts["functionComplete"] += 1
         elif "closed" in call and call["state"] == "proven":
             counts["closed" if call["closed"] else "open"] += 1
     return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v11",
