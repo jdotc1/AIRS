@@ -31,7 +31,7 @@ def build(G):
     encoded, uleb, B = G["encoded"], G["uleb"], G["B"]
 
     SYMBOLS = {"retain": "_swift_retain", "cast": "_swift_dynamicCast", "willThrow": "_swift_willThrow",
-               "ext": "_other"}
+               "ext": "_other", "alloc": "_swift_allocObject", "accessor": "_$s4Main5ThingVMa"}
 
     def csel(d, n, m, condition=1):
         return 0x9A800000 | m << 16 | condition << 12 | n << 5 | d
@@ -65,6 +65,7 @@ def build(G):
         for label, name in (("__swift_as_cont", "listed"), ("__swift_as_ret", "returns")):
             entry = section("__TEXT", label, 4).label(label)
             entry.u32((at[name] - at[label]) & 0xFFFFFFFF if at else 0)
+        section("__TEXT", "__const", 4).label("jt").u32(0, 4)  # the two cases of the switch
         got = section("__DATA_CONST", "__got", 8)
         section("__DATA", "__data", 8).label("plain.word").u64(0)
         for name in ORDER:
@@ -113,24 +114,19 @@ def build(G):
     images = {IMAGE: Contexts(False), SIGNED: Contexts(True)}
     G["IMAGES"].update(images)
 
-    def at(name, index=0, image=IMAGE):
-        return hex(G["IMAGES"][image].at[name] + 4 * index)
-
     def made(name, why, rows=None, image=IMAGE, edits=(), rule="5.4", **bodies):
         case(name, rule, why, bodies, edits, rows, image=image)
 
     # ------------------------------------------------------------------ the rows
 
-    def members(state, targets, frm=None, writes=(), basis="returned", image=IMAGE):
-        """The row of a closed set: `context` is a context row, `from` and the writes of x20 belong to it."""
+    def members(state, targets, frm=None, basis="returned"):
+        """The row of a closed set: `context` is a context row, and `from` belongs to it."""
         row = {"state": "function", "call": "swift" if state == "context" else "unstated", "closed": True,
                "targets": list(targets), "basis": basis, "loads": []}
         if state == "context":
-            row["context"] = "x20"
+            row.update(context="x20", contextBy="targets")
             if frm:
                 row["contextFrom"] = frm
-            if writes:
-                row["contextWrites"] = [at("probe", i, image) for i in writes]
         elif state == "none":
             row["context"] = "none"
         return row
@@ -147,11 +143,11 @@ def build(G):
 
     RECEIVER = (mov(20, 5),)
 
-    def member(name, why, state, body, also=None, image=IMAGE, **keys):
+    def member(name, why, state, body, also=None, image=IMAGE, frm="argument", **keys):
         """A closed set of `reads`, whose words are `body`, and of `also`, with a receiver in x20."""
         targets = ("reads",) if also is None else ("reads", "other")
         bodies = {"maker": returning(*targets), "reads": body,
-                  "probe": called(members(state, targets, "receiver", (0,), image=image), *RECEIVER, **keys)}
+                  "probe": called(members(state, targets, frm), *RECEIVER, **keys)}
         if also is not None:
             bodies["other"] = also
         made(name, why, image=image, **bodies)
@@ -194,10 +190,10 @@ def build(G):
          rows={("take", 1): takes}, take=[mov(20, 5), site(blr(0), "blr", takes), RET],
          c1=[adr(0, "reads"), b("take")], c2=[ldr(0, 1, 8), b("take")], **reading)
     made("v7-blraaz-at-a-reader", "a C pointer call: no context row", image=SIGNED, maker=returning("reads"),
-         probe=called(members("unstated", ("reads",), image=SIGNED), *RECEIVER, word=blraaz(0), form="blraaz"), **reading)
+         probe=called(members("unstated", ("reads",)), *RECEIVER, word=blraaz(0), form="blraaz"), **reading)
     made("v7-blraa-at-a-reader", "a signed call with a discriminator is a context row", image=SIGNED,
          maker=returning("reads"), probe=called(
-             members("context", ("reads",), "receiver", (0,), image=SIGNED), *RECEIVER, word=blraa(0, 17),
+             members("context", ("reads",), "argument"), *RECEIVER, word=blraa(0, 17),
              form="blraa"), **reading)
 
     # ------------------------------------------------------------------ swift_dynamicCast
@@ -226,7 +222,7 @@ def build(G):
             site(blr(16), "blr", {"state": "notSlot", "reason": "importPointer", "symbol": "swift_retain"}),
             mov(0, 20), RET])
     made("v7-thunk-that-branches-to-a-reader", "a B to the start of a function is followed", maker=returning("reads"),
-         reads=[b("other")], other=READ, probe=called(members("context", ("reads",), "receiver", (0,)), *RECEIVER))
+         reads=[b("other")], other=READ, probe=called(members("context", ("reads",), "argument"), *RECEIVER))
     for name, why, body, other in (
             ("one member reads and one takes no context", "v7-mixed-set", READ, QUIET),
             ("one member reads and one does neither", "v7-mixed-set-with-neither", READ, NEITHER),
@@ -238,36 +234,36 @@ def build(G):
 
     # ------------------------------------------------------------------ where the context comes from
 
-    def context_from(name, why, frm, writes, *words, **bodies):
+    def context_from(name, why, frm, *words, **bodies):
         made(name, why, maker=returning("reads"),
-             probe=called(members("context", ("reads",), frm, writes), *words), **reading, **bodies)
+             probe=called(members("context", ("reads",), frm), *words), **reading, **bodies)
 
-    context_from("v7-from-an-argument", "arg(x5)", "receiver", (0,), mov(20, 5))
-    context_from("v7-from-the-last-argument-register", "arg(x7)", "receiver", (0,), mov(20, 7))
-    context_from("v7-from-a-stack-argument", "a word that the caller left", "receiver", (0,), ldr(20, SP, 0))
-    context_from("v7-from-the-own-context", "x20 is never written: no writes", "own context", ())
-    context_from("v7-from-the-own-context-given-back", "written back from a copy", "own context", (1,),
+    context_from("v7-from-an-argument", "arg(x5)", "argument", mov(20, 5))
+    context_from("v7-from-the-last-argument-register", "arg(x7)", "argument", mov(20, 7))
+    context_from("v7-from-a-stack-argument", "a word that the caller left", "argument", ldr(20, SP, 0))
+    context_from("v7-from-the-own-context", "x20 is never written", "ownContext")
+    context_from("v7-from-the-own-context-given-back", "written back from a copy", "ownContext",
                  mov(19, 20), mov(20, 19))
-    context_from("v7-from-a-load", "a field of an argument", "loaded", (0,), ldr(20, 1, 16))
+    context_from("v7-from-a-load", "a field of an argument", "loaded", ldr(20, 1, 16))
     made("v7-from-a-word-of-a-result", "a load out of a result", maker=returning("reads"),
          probe=[bl("quiet"), ldr(20, 0, 16), bl("maker"),
-                site(blr(0), "blr", members("context", ("reads",), "loaded", (1,))), RET], **reading)
-    context_from("v7-from-an-address", "a constant is none of the kinds", None, (0,), adr(20, "plain.word", 4))
-    context_from("v7-from-a-higher-register", "arg(x21)", None, (0,), mov(20, 21))
+                site(blr(0), "blr", members("context", ("reads",), "loaded")), RET], **reading)
+    context_from("v7-from-an-address", "a constant is none of the kinds", None, adr(20, "plain.word", 4))
+    context_from("v7-from-a-higher-register", "arg(x21)", None, mov(20, 21))
     made("v7-from-the-sibling-with-another-user", "the pair fails, and a sibling is left out",
          maker=returning("reads"), probe=[
              bl("maker"), mov(20, 1), mov(19, 0),
-             site(blr(19), "blr", members("context", ("reads",), None, (1,))), bl("stub.ext"), RET], **reading)
+             site(blr(19), "blr", members("context", ("reads",))), bl("stub.ext"), RET], **reading)
     made("v7-from-the-target-itself", "returned(p, 0) is none of the kinds", maker=returning("reads"),
-         probe=[bl("maker"), mov(20, 0), site(blr(0), "blr", members("context", ("reads",), None, (1,))), RET],
+         probe=[bl("maker"), mov(20, 0), site(blr(0), "blr", members("context", ("reads",))), RET],
          **reading)
 
-    # ------------------------------------------------------------------ the writes of the site
+    # ------------------------------------------------------------------ two writes
 
-    made("v7-two-writes-on-two-paths", "both, ascending; the two arguments meet", maker=returning("reads"),
+    made("v7-two-writes-on-two-paths", "two different arguments meet: no kind", maker=returning("reads"),
          probe=[cbz(2, "other"), mov(20, 5), b("done"), At("other", mov(20, 6)), At("done", bl("maker")),
-                site(blr(0), "blr", members("context", ("reads",), None, (1, 3))), RET], **reading)
-    made("v7-a-path-from-the-start", "one path writes nothing: no writes", maker=returning("reads"),
+                site(blr(0), "blr", members("context", ("reads",))), RET], **reading)
+    made("v7-a-path-from-the-start", "x20 is not the same on both paths", maker=returning("reads"),
          probe=[cbz(2, "done"), mov(20, 5), At("done", bl("maker")),
                 site(blr(0), "blr", members("context", ("reads",))), RET], **reading)
 
@@ -276,23 +272,76 @@ def build(G):
     def passed(*words):
         return [*words, adr(0, "reads"), b("take")]
 
-    taken = members("context", ("reads",), "receiver", basis="arguments")
-    taken["contextWrites"] = [at("take")]
+    taken = members("context", ("reads",), "argument", basis="arguments")
     made("v7-context-row-of-a-passed-function", "the set comes from the callers",
          rows={("take", 1): taken}, take=[mov(20, 5), site(blr(0), "blr", taken), RET], c1=passed(), **reading)
     kept = {**TAKEN, "closed": True, "targets": ["reads"], "basis": "arguments"}
     del kept["openReason"], kept["openDetail"]
     made("v7-pair-row-and-context-row", "a pair row counts under swift, a context row under swiftContext",
          rows={("take", 1): kept}, c1=passed(), maker=returning("reads"),
-         probe=called(members("context", ("reads",), "receiver", (0,)), *RECEIVER), **reading)
+         probe=called(members("context", ("reads",), "argument"), *RECEIVER), **reading)
 
     # ------------------------------------------------------------------ a new object
 
     # A new object needs a class, which the image of the calls has. `mrecv` is made the reader there and
     # `jumper` the maker.
     calls = G["PLAIN"]
-    new = members("context", ("mrecv",), "new", image=calls)
-    new["contextWrites"] = [at("probe", 2, calls)]
+    new = members("context", ("mrecv",), "new")
     made("v7-from-a-new-object", "object(T) of swift_allocObject", image=calls,
          jumper=Full([adr(0, "mrecv"), RET] + [BRK] * 14),
          mrecv=READ, probe=[bl("acc.Root"), bl("stub.alloc"), mov(20, 0), bl("jumper"), site(blr(0), "blr", new), RET])
+
+    # ------------------------------------------------------------------ how a way goes on
+
+    made("v7-conditional-branch-to-a-reader", "only a B goes on into another function", maker=returning("reads"),
+         reads=[cbz(0, "other"), RET], other=READ, probe=called(members("unstated", ("reads",)), *RECEIVER))
+    for name, function, why in (("v7-branch-into-a-continuation", "listed", "a B into asyncContinuations ends"),
+                                ("v7-branch-into-an-async-return", "returns", "a B into asyncReturns ends")):
+        made(name, why, maker=returning("reads"), reads=[b(function)],
+             probe=called(members("unstated", ("reads",)), *RECEIVER), **{function: READ})
+    # cmp x0, #1; csel x0, x0, xzr, ls; then the entry of `jt` behind the anchor.
+    switch = [0xF100001F | 1 << 10, 0x9A800000 | 31 << 16 | 9 << 12, adr(9, "anchor"), adrp(8, "jt"),
+              lo(8, 8, "jt"), 0xB8A07800 | 8 << 5 | 10, G["add"](10, 9, 10),
+              site(br(10), "br", {"state": "jumpTable", "jumpTable": "jt", "targets": ["anchor", "c1"]}),
+              At("anchor", RET), At("c1", mov(0, 20)), RET]
+    member("v7-read-in-a-case-of-a-table-jump", "the edges of a table jump are followed", "context", switch)
+    member("v7-read-behind-an-accessor", "a BL to an accessor stub ends the way", "unstated",
+           [bl("stub.accessor"), mov(0, 20), RET])
+    member("v7-store-of-w20-to-the-frame", "a 32-bit store is no use", "unstated", [0xB9000000 | 31 << 5 | 20, RET])
+    member("v7-stur-of-x20-to-the-frame", "STUR with base x29 is no use", "unstated",
+           [0xF8000000 | 0x1F8 << 12 | 29 << 5 | 20, RET])
+    member("v7-pre-indexed-store-of-x20", "writeback of SP is no use of x20", "unstated",
+           [0xF8000C00 | 0x1F0 << 12 | 31 << 5 | 20, RET])
+    member("v7-post-indexed-store-of-x20", "writeback of SP is no use of x20", "unstated",
+           [0xF8000400 | 16 << 12 | 31 << 5 | 20, RET])
+    member("v7-word-that-reads-and-writes-x20", "LDR X20, [X20] is a use", "context", [ldr(20, 20), RET])
+
+    context_from("v7-from-an-object-of-no-known-class", "swift_allocObject of unknown metadata: no new", None,
+                 bl("stub.alloc"), mov(20, 0))
+    made("v7-x20-changed-by-a-call", "a callee that the flow walks through writes x20 between the write and the "
+         "site: what it wrote is no kind", maker=returning("reads"), other=[adr(20, "plain.word", 4), RET],
+         probe=called(members("context", ("reads",)), mov(20, 5), bl("other")), **reading)
+
+    # ------------------------------------------------------------------ the cases of the design review
+
+    split = members("context", ("reads",), "argument", basis="arguments")
+    made("v7-function-in-x7-and-context-on-the-stack", "a closure's own context as a word of the stack: argument",
+         rows={("take", 1): split}, take=[ldr(20, SP, 0), site(blr(7), "blr", split), RET],
+         c1=[adr(7, "reads"), b("take")], **reading)
+    arms = {"state": "function", "call": "swift", "context": "x20", "closed": True, "targets": ["quiet", "other"],
+            "basis": "returned", "loads": []}
+    made("v7-either-row-without-pair-beside-a-context-row", "P with arms (address, zero) and (address, stack): "
+         "swift, no pair and no contextBy", maker=returning("reads"), probe=[
+             CMP, adr(1, "quiet"), adr(2, "other"), csel(8, 1, 2), G["addi"](9, SP, 16), csel(20, 31, 9),
+             site(blr(8), "blr", arms), ldr(20, SP, 0), ldr(20, 19, 16), bl("maker"),
+             site(blr(0), "blr", members("context", ("reads",), "loaded")), RET], **reading)
+    # Limits of §10, declared here: the row names x20 although what runs may take nothing there.
+    stale = members("context", ("reads", "quiet"), "argument", basis="arguments")
+    made("v7-reader-from-a-register-a-caller-leaves", "one caller passes what it did not set for this call: a "
+         "context row (limit)", rows={("take", 1): stale}, take=[mov(20, 5), site(blr(0), "blr", stale), RET],
+         c1=[adr(0, "quiet"), b("take")], c2=[adr(0, "reads"), b("take")], **reading)
+    member("v7-c-function-that-reads-x20", "a hand-made C function among others: a context row on arm64 (limit)",
+           "context", [str_(20, 2), RET], QUIET)
+    made("v7-c-function-that-reads-x20-by-blraaz", "the same set called as a C pointer: unstated", image=SIGNED,
+         maker=returning("reads", "other"), reads=[str_(20, 2), RET], other=QUIET,
+         probe=called(members("unstated", ("reads", "other")), *RECEIVER, word=blraaz(0), form="blraaz"))

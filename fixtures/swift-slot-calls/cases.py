@@ -752,8 +752,8 @@ def document(rows, outside=1):
             if key in call and (key != "table" or call["state"] == "proven"):
                 counts[key][call[key]] = counts[key].get(call[key], 0) + 1
         if call["state"] == "function":
-            # §8: a context row, which has no pair, counts apart.
-            kind = "swiftContext" if call["call"] == "swift" and "pair" not in call else call["call"]
+            # §8: a context row counts apart.
+            kind = "swiftContext" if "contextBy" in call else call["call"]
             counts["function"][kind] = counts["function"].get(kind, 0) + 1
             if "closed" in call:
                 counts["functionClosed" if call["closed"] else "functionOpen"] += 1
