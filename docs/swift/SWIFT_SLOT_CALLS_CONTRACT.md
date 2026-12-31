@@ -370,7 +370,7 @@ The checks `noSlot`, `recordDisagrees` and `discriminatorDisagrees` of §4 are m
 A row has the key `convention` when all of this holds at the site, in the state that the flow has there, thus on every path to it:
 
 (a) **Slot.** The target is `load(t, o)` of 8 bytes, on arm64e authenticated as the ABI says, and `o` is the offset of a function witness of S §5. The sizes, the strides, the flags and the extra inhabitants are none.
-(b) **Table and type.** `t` is `load(m, -8)` of 8 bytes, on arm64e authenticated as the ABI says, and `m` is **type metadata**, which one of these proves. `origin` names it, the first that holds:
+(b) **Table and type.** `t` is `load(m, -8)` of 8 bytes, on arm64e authenticated as the ABI says and in any other image without a mark, and `m` is **type metadata**, which one of these proves. `origin` names it, the first that holds:
 
 | `origin` | `m` |
 | --- | --- |
