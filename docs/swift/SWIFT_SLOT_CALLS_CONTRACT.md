@@ -416,7 +416,7 @@ For the last three, terms are the same when they are the same value: the same ar
 **Uses.** The words that show `typeParameter` or `stackSize` are *uses* of `m`: the `BL` or `BLR` that takes the term as metadata, and the block word. A use on one path says nothing about a word that is something else on another. So one of these must hold in the graph of the function:
 
 - every path from its start to the site goes through a use of `m`, and there is such a path;
-- every path from the site to an end of the function goes through a use of `m`, before any other call. Uses of both kinds count together here. An end is a return, a tail call, a trap or another word without a successor, and a branch that the flow cannot follow. For a site that is itself a tail call only the first can hold.
+- every path from the site to an end of the function goes through a use of `m`, before any other call. Uses of both kinds count together here. A use in a callee that the flow walks through (D §4.3) is one at the `BL` in this function that begins the walk, since such a callee runs from its first word to its last; for the second condition it counts only when no other call stands before it in the walk. An end is a return, a tail call, a trap or another word without a successor, and a branch that the flow cannot follow. For a site that is itself a tail call only the first can hold.
 
 A runtime function takes metadata in the registers that this table names; `r` counts from `x0`. They are those of the functions' declarations in the Swift runtime.
 
