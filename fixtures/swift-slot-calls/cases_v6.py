@@ -175,6 +175,18 @@ def build(G):
          probe=jump({**returned, "loads": of_x22}, mov(3, 22), At("l", 0xF8408C00 | 3 << 5 | 1)))
     made("async-return-that-gives-x22-later", "MOV X22, Xb after the load", "3 async returns",
          probe=jump({**returned, "loads": of_x22}, At("l", ldr(1, 4, 8)), mov(22, 4)))
+    for name, why, pair_word, taken in (
+            ("async-return-by-the-first-of-a-pair", "LDP Xt, Xo, [Xb, #8]", ldp(1, 9, 22, 8), True),
+            ("async-return-by-the-second-of-a-pair", "LDP Xo, Xt, [Xb]", ldp(9, 1, 22), True),
+            ("no-async-return-by-the-first-half-at-0", "LDP Xt, Xo, [Xb] takes the word at 0", ldp(1, 9, 22), False),
+            ("no-async-return-by-the-second-half-at-16", "LDP Xo, Xt, [Xb, #8] takes the word at 16",
+             ldp(9, 1, 22, 8), False),
+            ("no-async-return-by-a-pair-over-its-base", "Xo is Xb", ldp(1, 22, 22, 8), False)):
+        loads = [("l", "slot", 8 if pair_word in (ldp(1, 9, 22, 8), ldp(9, 1, 22), ldp(1, 22, 22, 8))
+                  else 0 if pair_word == ldp(1, 9, 22) else 16)]
+        made(name, why, "3 async returns", probe=jump(
+            {**returned, "loads": loads} if taken else unknown("untypedTable", loads, tailCall=True),
+            At("l", pair_word)))
     made("no-async-return-without-an-async-function", "no record, no list and no frame mark", "3 async returns",
          probe=jump(plain_jump, load, mark=False))
     made("no-async-return-with-x22-written-behind-the-load", "the context is another then", "3 async returns",

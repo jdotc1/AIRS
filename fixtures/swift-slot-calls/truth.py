@@ -1835,8 +1835,11 @@ def closure_records(folder: Path, name: str, document: dict, ties: dict, linked)
 def score_functions(document: dict, truth: dict) -> dict:
     """The score of the rows of version 6 that are no slot calls (contract, §9.3), beside the score of the slot
     calls, which this does not change. A closed row that holds more than the truth's set counts as `wider`, one
-    that lacks a member as wrong. A row whose set the truth leaves unsettled is `untied` when closed."""
-    counts = dict.fromkeys(("right", "wider", "wrong", "unknown", "notFound", "untied"), 0)
+    that lacks a member as wrong. A row whose set the truth leaves unsettled is `untied` when closed. A
+    `constantTarget` row at a call of a function value is right only when the truth's set is closed and is
+    exactly that one target; `constant` counts these rows again under their own name, so that they never look
+    like rows of the state `function`."""
+    counts = dict.fromkeys(("right", "wider", "wrong", "unknown", "notFound", "untied", "constant"), 0)
     wrong, wider = [], []
     rows = {row["address"]: row for row in document["calls"]}
 
@@ -1854,7 +1857,13 @@ def score_functions(document: dict, truth: dict) -> dict:
             counts["notFound"] += 1
             continue
         state, reason = row["state"], row.get("reason")
-        if state == "notSlot" and reason in ("asyncReturn", "constantTarget"):
+        if state == "notSlot" and reason == "constantTarget" and kind == "function":
+            if record["set"] == "closed" and record["targets"] == [row.get("target")]:
+                counts["right"] += 1
+                counts["constant"] += 1
+            else:
+                bad(address, "a constant target that the truth's set does not equal")
+        elif state == "notSlot" and reason in ("asyncReturn", "constantTarget"):
             wanted = "asyncReturn" if reason == "asyncReturn" else "asyncDirect"
             if kind != wanted:
                 bad(address, f"{reason} at a {kind}")

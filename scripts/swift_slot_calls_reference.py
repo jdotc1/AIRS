@@ -2015,9 +2015,17 @@ class Reader:
             elif what != PAC:
                 break
         pre = word & 0xFFFFFC00 == 0xF8408C00
-        if not (pre or word & 0xFFFFFC00 == 0xF9400400) or word & 31 != target:
-            return False
         context, load = word >> 5 & 31, before
+        first_word, second_word = word & 31, word >> 10 & 31
+        if pre or word & 0xFFFFFC00 == 0xF9400400:
+            if first_word != target:
+                return False
+        else:
+            # One half of a pair: LDP Xt, Xo, [Xb, #8] or LDP Xo, Xt, [Xb].
+            halves = {0xA9408000: (first_word, second_word), 0xA9400000: (second_word, first_word)}
+            taken, other = halves.get(word & 0xFFFF8000, (None, None))
+            if taken != target or other in (taken, context):
+                return False
         if context in (29, 31):
             return False
 
