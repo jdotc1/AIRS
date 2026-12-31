@@ -68,7 +68,8 @@ protocol (a `ViewModifier`) has no root.
 A root has no content but an `unknown` edge when its `Body` is `Never` (`noBody`: a representable, a
 primitive), when it is SwiftUI's `_ShapeView` (`shape`), or when one descriptor has several `Body`
 records for the same protocol (`severalRecords`). Where several types conform to `App`, each is a root
-with an `unknown` edge `entryPoint`: which one starts is not stated.
+with an `unknown` edge `entryPoint`: which one starts is not stated. A declined app counts as one of
+them, and one whose descriptor is not read as a type of its own; two records of one type are one app.
 These edges, in the order of the app roots, follow the rows of all trees (every root and what stands
 under it) and come before the first row of §8.
 
@@ -146,6 +147,9 @@ Two parts are declined as a whole when their rows would take the document over t
 `reason` alone, after the entries of the bodies: the `entryPoint` edges of §3 (`entryPoint:rowLimit`),
 then all rows of §8 (`code:rowLimit`). The rows before them stay. No part is ever cut short.
 
+The rows of §8 are also declined as a whole, as `code:` and the reason, when the reading of the code
+is refused, for one at a limit on work. Such a limit is each reader's own.
+
 ## 8. Rows from code
 
 An `action` row says that code reached from a root gives this closure value to a `Button` initializer;
@@ -189,8 +193,10 @@ for actions, closures, captures, titles and ids.
 - `forwarder`: `function` again, when the context is a box for captures (§8.4): it is entered through a
   forwarder of the compiler's.
 - `branchesTo`: the function start where a forwarder goes, when it does nothing but load from its
-  context, move registers and branch there; there may be no load and no move, only the branch. It is not stated as the closure: a closure that was inlined into its forwarder
-  and ends in a call looks the same.
+  context (64-bit `LDR` and `LDP` from `x20` while it holds the context), move 64-bit registers and
+  branch to another function, with at most 31 words before the branch and no data among them; there may
+  be no load and no move, only the branch. It is not stated as the closure: a closure that was inlined into its forwarder and ends in a
+  call looks the same.
 
 A signed function pointer (`arm64e`) is no address to the flow: the row then has none of these.
 
@@ -346,7 +352,8 @@ rule 1, to the same depth), and so keeps what that function does not write. Any 
 `x19` to `x28` and the frame, except what outlined code writes (§8.6). The `word:`
 entries are the instructions that form the two words, moves included, ascending, then the address of
 the bytes for the large and initializer forms; for the initializer form they are those of `x0` and `x1`
-and the initializer's call, and later moves of its result are not listed.
+and the initializer's call, and later moves of its result are not listed. Only a 64-bit move, store
+or load carries a word of such a result.
 
 The `evidence` is `call:`, `symbol:`, `function:`, `register:`, `form:` (how the string is built) and
 `word:` entries, the addresses that make it; `sharedFunction` as in §8.1.

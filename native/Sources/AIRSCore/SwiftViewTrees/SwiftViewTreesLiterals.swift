@@ -22,6 +22,9 @@ struct SwiftViewTreeLiterals {
         var keyCall: UInt64?
     }
 
+    /// The most instructions that may form one word.
+    private static let wordLimit = 64
+
     private enum Value: Equatable {
         case unknown
         case number(UInt64, Set<UInt64>)
@@ -219,7 +222,10 @@ struct SwiftViewTreeLiterals {
         let mask: UInt64 = wide ? .max : 0xffff_ffff
         func read(_ register: Int) -> Value { register == 31 ? .number(0, []) : state.registers[register] }
         func write(_ value: Value) { if rd != 31 { state.registers[rd] = value } }
-        func constant(_ value: UInt64, _ from: Set<UInt64>) -> Value { .number(value & mask, from.union([address])) }
+        func constant(_ value: UInt64, _ from: Set<UInt64>) -> Value {
+            let words = from.union([address])
+            return words.count > Self.wordLimit ? .unknown : .number(value & mask, words)
+        }
 
         if let effect = instruction.effect,
            effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch {
@@ -243,7 +249,7 @@ struct SwiftViewTreeLiterals {
             let operation = word >> 29 & 3
             let source = read(rn)
             guard operation < 2, let immediate = Self.bitMask(word) else { return write(.unknown) }
-            if operation == 0, immediate == 1, case .key(_, 2) = source { return write(source) }
+            if !wide, operation == 0, immediate == 1, case .key(_, 2) = source { return write(source) }
             guard case .number(let held, let from) = source else { return write(.unknown) }
             return write(constant(operation == 0 ? held & immediate : held | immediate, from))
         }
@@ -252,7 +258,8 @@ struct SwiftViewTreeLiterals {
             if rn == 31, shift == 0, amount == 0 {
                 switch read(rm) {
                 case .number(let held, let from): return write(constant(held, from))
-                case let other: return write(other)
+                // A 32-bit move clears the upper half: only a 64-bit one carries a part of a result.
+                case let other: return write(wide ? other : .unknown)
                 }
             }
             guard shift == 0, case .number(let first, let one) = read(rn),

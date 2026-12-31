@@ -114,6 +114,23 @@ class LiteralTests(unittest.TestCase):
             found = reader.text(BASE + 4 * (call + 3), 0)
             self.check(found, expected) if expected else self.check(found, reason="notConstant")
 
+    def test_only_a_64_bit_move_carries_a_word_of_a_made_string(self):
+        stored = b"abcdefghijklmnopqrst\0"
+        make = formed(0, DATA) + formed(1, 20) + [0x52800022]  # the address, the count, ASCII
+        target = BASE + 4 * (len(make) + 0x200)
+
+        def made(moves):
+            words = make + [0x94000200, *moves, 0x94000100, RET]
+            reader = L.Literals(BASE, words, [BASE], symbol_of=lambda at: L.D.STRING_LITERAL if at == target else None,
+                                section=lambda at, length: stored[at - DATA:at - DATA + length])
+            return reader.text(BASE + 4 * (len(words) - 2), 0)
+
+        to_x8, back, back_low = 0xAA0103E8, 0xAA0803E1, 0x2A0803E1  # MOV x8, x1; MOV x1, x8; MOV w1, w8
+        self.check(made([]), "abcdefghijklmnopqrst")
+        self.check(made([to_x8, back]), "abcdefghijklmnopqrst")
+        for moves in ([0x2A0103E1], [0x2A0003E0], [to_x8, back_low]):  # MOV w1, w1; MOV w0, w0
+            self.check(made(moves), reason="notConstant")
+
     def test_what_is_not_known(self):
         self.check(answer(small(b"abc")[:4]), reason="notConstant")
         self.check(answer(formed(0, 1) + formed(1, 2)), reason="notAString")

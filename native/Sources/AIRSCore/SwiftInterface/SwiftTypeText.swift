@@ -45,6 +45,13 @@ public indirect enum SwiftTypeText: Hashable, Sendable {
         self = parser.whole()
     }
 
+    /// Also the elements that were kept whole only because a type may not be so deep.
+    static func parsed(_ text: String) -> (type: SwiftTypeText, tooDeep: Set<String>) {
+        var parser = SwiftTypeTextParser(text)
+        let type = parser.whole()
+        return (type, parser.tooDeep)
+    }
+
     /// The name without any arguments, for a nominal type.
     public var name: String? {
         guard case .nominal(let levels) = self else { return nil }
@@ -105,33 +112,58 @@ public indirect enum SwiftTypeText: Hashable, Sendable {
 private struct SwiftTypeTextParser {
     private let bytes: [UInt8]
     private var at = 0
-    /// Something that needs an end has none. The parser goes to the end of the text and the type stays whole.
-    private var isUnterminated = false
-    /// Deeper types stay whole, so a hostile name cannot exhaust the stack.
+    /// What the parser notes on its way, behind one reference: a debug build copies the parser at each use of
+    /// its text, and 200 levels of those copies must fit on 512 KB.
+    private final class Notes {
+        /// Something that needs an end has none. The parser goes to the end of the text and the type stays whole.
+        var isUnterminated = false
+        /// The depth of the deepest place in what has been read of the type at hand, its `?` counted.
+        var deepest = 0
+        /// The elements that were kept whole because of the limit.
+        var tooDeep: Set<String> = []
+    }
+    private let notes = Notes()
+    var tooDeep: Set<String> { notes.tooDeep }
+    /// Deeper types stay whole, so a hostile name cannot exhaust the stack: the depth of the place of a type plus
+    /// the height of what is read there is at most this.
     private static let depthLimit = 200
 
     init(_ text: String) { bytes = Array(text.utf8) }
 
     mutating func whole() -> SwiftTypeText {
         let type = self.type(0, inBrackets: false)
-        return at == bytes.count && !isUnterminated ? type : .other(slice(0, bytes.count))
+        return at == bytes.count && !notes.isUnterminated ? type : .other(slice(0, bytes.count))
     }
 
     /// One type, up to a character that ends it. When what follows is something else, the element is kept whole.
     private mutating func type(_ depth: Int, inBrackets: Bool) -> SwiftTypeText {
-        let start = at
-        if depth < Self.depthLimit, var result = simple(depth) {
-            var optionals = depth
-            while at < bytes.count, bytes[at] == 0x3F || bytes[at] == 0x21, optionals < Self.depthLimit { // ? !
+        let start = at, outer = notes.deepest
+        notes.deepest = depth
+        return finished(depth < Self.depthLimit ? simple(depth) : nil, from: start, depth, outer, inBrackets)
+    }
+
+    /// What was read at `depth`, with the `?` and `!` behind it, or the element from `start` whole.
+    private mutating func finished(_ read: SwiftTypeText?, from start: Int, _ depth: Int, _ outer: Int,
+                                   _ inBrackets: Bool) -> SwiftTypeText {
+        var deep = depth >= Self.depthLimit
+        if var result = read {
+            while at < bytes.count, bytes[at] == 0x3F || bytes[at] == 0x21 { // ? !
+                if notes.deepest >= Self.depthLimit { deep = true; break }
                 result = .optional(result, implicitlyUnwrapped: bytes[at] == 0x21)
                 at += 1
-                optionals += 1
+                notes.deepest += 1
             }
-            if endsType(inBrackets: inBrackets) { return result }
+            if !deep && endsType(inBrackets: inBrackets) {
+                notes.deepest = max(outer, notes.deepest)
+                return result
+            }
         }
+        notes.deepest = max(outer, depth)
         at = start
         skipElement(inBrackets: inBrackets)
-        return .other(slice(start, at))
+        let text = slice(start, at)
+        if deep { notes.tooDeep.insert(text) }
+        return .other(text)
     }
 
     private func endsType(inBrackets: Bool) -> Bool {
@@ -280,7 +312,7 @@ private struct SwiftTypeTextParser {
     }
 
     private mutating func unterminated() -> SwiftTypeText? {
-        isUnterminated = true
+        notes.isUnterminated = true
         at = bytes.count
         return nil
     }
@@ -295,7 +327,7 @@ private struct SwiftTypeTextParser {
         } else {
             return end
         }
-        isUnterminated = true
+        notes.isUnterminated = true
         return end
     }
 

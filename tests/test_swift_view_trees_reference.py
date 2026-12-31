@@ -496,6 +496,49 @@ class ViewTreeReaderTests(unittest.TestCase):
                 self.assertEqual(document["rows"], rows if complete else rows[:trees])
                 self.assertEqual(document["declined"], [] if complete else [{"reason": "code:rowLimit"}])
 
+    def test_the_app_that_is_left_is_not_the_only_one(self):
+        data = (FIXTURES / "images" / "views-o.macho").read_bytes()
+        app = next(row for row in V.read_image(data)["rows"] if row["kind"] == "app")
+        read = V.Bodies.document
+
+        def edges(change):
+            def document(reader):
+                found = read(reader)
+                record, node = next(pair for pair in reader.bodies
+                                    if pair[0].get("protocol", {}).get("text", "").endswith(".App"))
+                reader.bodies.append((change(json.loads(json.dumps(record))), None))
+                return found
+            with mock.patch.object(V.Bodies, "document", document):
+                return [r["parent"] for r in V.read_image(data)["rows"] if r.get("role") == "entryPoint"]
+
+        def other(record):
+            record["conforming"]["references"][0]["address"] = "0x10"
+            return record
+
+        self.assertEqual(edges(other), [app["id"]])  # another type, declined
+        self.assertEqual(edges(lambda record: record), [])  # the same type again
+
+    def test_what_a_forwarder_may_do(self):
+        load, pair, move, go = 0xF9400A80, 0xA9410680, 0xAA0003E2, 0x14000040  # x0 and x0, x1 from x20; to x2; B
+
+        def goes(*words, data=()):
+            code = object.__new__(V.C.Code)
+            code.words, code.known = lambda _: ((0x1000 + 4 * i, word) for i, word in enumerate(words)), set()
+            code.known = {0x1000, 0x1000 + 4 * (len(words) - 1) + 0x100}
+            code.is_data = lambda at: (at - 0x1000) // 4 in data
+            return code.forwards(0x1000) is not None
+
+        self.assertTrue(goes(go))
+        self.assertTrue(goes(load, move, pair, go))
+        self.assertTrue(goes(*[move] * 31, go))
+        self.assertFalse(goes(*[move] * 32, go))
+        self.assertFalse(goes(0xF9400800, go))  # from x0
+        self.assertFalse(goes(0xAA0003F4, load, go))  # x20 is written before
+        self.assertFalse(goes(0xB9400A80, go))  # 32 bits
+        self.assertFalse(goes(0x2A0003E2, go))
+        self.assertFalse(goes(load, 0x17FFFFFF))  # to itself
+        self.assertFalse(goes(load, move, go, data=(1,)))
+
     def test_a_row_under_a_wrong_root_is_wrong(self):
         document = V.read_image((FIXTURES / "images" / "shelf-o.macho").read_bytes())
         rows = document["rows"]

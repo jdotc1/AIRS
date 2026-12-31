@@ -147,7 +147,9 @@ def build(G):
 
     conformance("v12-conformance-in-no-list", "nothing says that a record stands there",
                 a.rel("rec.conf", "spare.conf"))
-    conformance("v12-conformance-with-an-unknown-flag", "bit 24 has no meaning", a.u32(("conf", 12), 0x1010000))
+    # With a pack descriptor the count of the witnesses is the word at 24, and they reach over the type.
+    head("v12-conformance-with-an-unknown-flag", "bit 24 counts pack descriptors, which are not read",
+         a.u32(("conf", 12), 0x1010000), more={"r12conf": takes(rejected(3, ("conf", 4)))})
     conformance("v12-conformance-with-a-global-actor", "words that are not read stand behind it",
                 a.u32(("conf", 12), 0x90000))
     conformance("v12-conformance-without-a-protocol", "M declines it", a.u32("conf", 0))
@@ -186,6 +188,62 @@ def build(G):
          SINGLETON[0], a.rel(("type", 28), "s.demo"), *SINGLETON[2:])
     head("v12-type-with-a-table-in-its-head", "an entry of the list leads behind its start",
          a.rel("rec.more", ("type", 24)))
+
+    # ------------------------------------------------------------------ the length of a record that is not proven
+
+    def in_front(entry, size, words, over=4):
+        """The list entry leads to a record of `size` bytes, whose last `over` bytes the type descriptor begins with."""
+        start = over - size
+        edits = [a.rel(entry, ("type", start))]
+        for offset, value in words.items():
+            assert offset < size - over
+            write = a.u32 if isinstance(value, int) else a.rel
+            edits.append(write(("type", start + offset), value))
+        return edits
+
+    UNLISTED = {"r12conf": takes(rejected(3, ("conf", 4)))}  # the entry of the list leads to the other conformance
+
+    def behind_conformance(name, why, size, flags, words={}, met=True, over=4):
+        parts = {0: "P", 4: "other", 8: "cache", 12: flags, **words}  # the word at 8 leads to no witness table
+        head(f"v12-length-of-a-conformance-{name}", why, *in_front("rec.conf", size, parts, over), met=met,
+             more=UNLISTED)
+
+    behind_conformance("with-a-generic-table", "28 bytes that are not proven, and the type at 16", 28, 0x20000, over=12)
+    behind_conformance("with-every-part", "4, 24, 8, 4 + 8 and 12 bytes and the global actor", 84, 0x010B0240, {52: 1})
+    behind_conformance("with-an-unknown-flag", "what the known flags state counts", 28, 0x120000, over=12)
+    behind_conformance("that-ends-there", "no byte belongs to both", 28, 0x20000, met=False, over=0)
+
+    def behind_type(name, why, size, flags, words={}, met=True, over=4, entry="rec.more"):
+        head(f"v12-length-of-a-{name}", why,
+             *in_front(entry, size, {0: flags, 4: "module", 8: "s.other", **words}, over), met=met)
+
+    CLASS, STRUCT, GENERIC = 0x50, 0x51, 0x80
+    behind_type("class-with-methods", "the table behind the head: two words and 8 bytes for each", 68, CLASS | 1 << 31,
+                {48: 2})
+    behind_type("class-with-countless-methods", "the count reaches far behind the image", 56, CLASS | 1 << 31,
+                {48: 0xFFFFFFFF})
+    behind_type("class-with-overrides", "a count and 12 bytes for each", 72, CLASS | 1 << 30, {44: 2})
+    behind_type("class-with-a-stub", "the superclass, a table and the Objective-C stub", 56, CLASS | 3 << 29,
+                {28: 1, 48: 0})
+    behind_type("class-with-default-overrides", "a count and 12 bytes for each", 60, CLASS | 1 << 22, {44: 1})
+    behind_type("class-with-prespecialized-metadata", "a count, two words for each and a token", 76,
+                CLASS | GENERIC | 1 << 19, {60: 1})
+    behind_type("struct-with-foreign-metadata", "one word", 32, STRUCT | 1 << 17)
+    behind_type("struct-with-a-singleton", "three words", 40, STRUCT | 1 << 16)
+    behind_type("struct-with-a-singleton-pointer", "one word", 32, STRUCT | 1 << 19)
+    behind_type("struct-with-an-inverted-protocol", "one half word", 30, STRUCT | 0x20, over=2)
+    behind_type("struct-with-requirements", "one parameter and two requirements", 72, STRUCT | GENERIC,
+                {36: 2 << 16 | 1, 44: 0x80})
+    behind_type("struct-with-every-generic-part", "packs, conditions and values", 88, STRUCT | GENERIC,
+                {40: 7 << 16, 44: 1, 56: 1 << 16 | 1, 72: 3})
+    behind_type("struct-with-an-unknown-flag", "what the known flags state counts", 40, STRUCT | 1 << 16 | 1 << 24)
+    behind_type("struct-that-ends-there", "no byte belongs to both", 40, STRUCT | 1 << 16, met=False, over=0)
+    behind_type("declined-type", "M declines the entry: the type has no module", 40, STRUCT | 1 << 16, {4: 0})
+    behind_type("type-of-another-version", "only the fixed part is known", 28, STRUCT | 1 << 8 | 1 << 16)
+    behind_type("type-of-another-version-that-ends-there", "the rest is not known", 28, STRUCT | 1 << 8 | 1 << 16,
+                met=False, over=0)
+    behind_type("declined-protocol", "M declines the entry: the protocol has no module", 52, 0x10043,
+                {4: 0, 12: 1, 16: 2}, entry="rec.P")
 
     # ------------------------------------------------------------------ negative: its own address stays
 

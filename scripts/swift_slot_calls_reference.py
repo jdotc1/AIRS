@@ -2907,7 +2907,7 @@ class Reader:
         for known in document['types']:
             at = int(known['address'], 16)
             size = 44 if known['kind'] == 'class' else 28
-            extents.append((at, at + size, ('type', at)))
+            extents.append((at, self.record_end('type', at), ('type', at)))
             fields = image.direct(at + 16)
             if fields is not None and image.mapped(fields, 16):
                 extents.append((fields, fields + 16 + image.u16(fields + 10) * image.u32(fields + 12),
@@ -2917,11 +2917,10 @@ class Reader:
                 proven.append((at, at + size, ('type', at)))
         for known in document['protocols']:
             at = int(known['address'], 16)
-            extents.append((at, at + 24 + 12 * image.u32(at + 12) + 8 * image.u32(at + 16),
-                            ('protocol', at)))
+            extents.append((at, self.record_end('protocol', at), ('protocol', at)))
         for known in document['conformances']:
             at = int(known['address'], 16)
-            extents.append((at, at + 16, ('conformance', at)))
+            extents.append((at, self.record_end('conformance', at), ('conformance', at)))
             size = self.conformance_size(known, at, slots)
             if size:
                 proven.append((at, at + size, ('conformance', at)))
@@ -2939,7 +2938,8 @@ class Reader:
                         found = slots.get(target)
                         target = found[1] if found and found[0] == 'local' else None
                     if value and target is not None:
-                        extents.append((target, target + 1, (RECORD_LISTS[name], target)))
+                        kind = RECORD_LISTS[name]
+                        extents.append((target, self.record_end(kind, target), (kind, target)))
         for slot in slots:
             extents.append((slot, slot + 8, None))
         # An address that M states behind the start of a record is another thing in it.
@@ -2970,6 +2970,110 @@ class Reader:
                 self.m.work((end - start) // 4)
                 found.update(range(start, end, 4))
         return found
+
+    def record_end(self, kind, at):
+        """§5.2: the end of the record of this kind at `at` as its flags and counts state it, proven or not; it ends in
+        front of a part whose count cannot be read. It can lie behind the mapped bytes."""
+        end = at + 1
+        try:
+            for end in getattr(self, kind + '_ends')(at):
+                pass
+        except D.M.Declined:
+            pass
+        return end
+
+    def protocol_ends(self, at):
+        flags = self.image.u32(at)
+        if flags & 31 != 3:
+            yield at + 4
+            return
+        end = at + 24
+        yield end
+        if flags & 0xFF00:  # the version of the layout
+            return
+        end += 12 * self.image.u32(at + 12)
+        yield end
+        yield end + 8 * self.image.u32(at + 16)
+
+    def conformance_ends(self, at):
+        yield at + 16
+        flags = self.image.u32(at + 12)
+        end = at + 16 + (4 if flags & 0x40 else 0) + 12 * (flags >> 8 & 0xFF) + 8 * (flags >> 24)
+        yield end
+        if flags & 0x10000:
+            end += 4 + 8 * self.image.u32(end)
+        yield end + (12 if flags & 0x20000 else 0) + (8 if flags & 0x80000 else 0)
+
+    def type_ends(self, at):
+        u16, u32, align4 = self.image.u16, self.image.u32, D.M.align4
+        flags = u32(at)
+        kind, size = D.M.CONTEXT_KINDS.get(flags & 31, (None, 0))
+        if kind not in D.M.NOMINAL:
+            yield at + 4
+            return
+        end = at + size
+        yield end
+        if flags & 0xFF00:
+            return
+        bits, generic, is_class = flags >> 16, flags & 0x80, kind == 'class'
+        if generic:  # two pointers, then the generic context
+            yield end + 8
+            parts = u16(end + 14)
+            end = align4(end + 16 + u16(end + 8)) + 12 * u16(end + 10)
+            yield end
+            if parts & 1:
+                end += 4 + 8 * u16(end)
+                yield end
+            if parts & 2:
+                protocols, last = u16(end), 0
+                end += 2
+                yield end
+                if protocols & ~3:
+                    return
+                for bit in range(2):
+                    if protocols >> bit & 1:
+                        last = u16(end)
+                        end += 2
+                        yield end
+                end = align4(end) + 12 * last
+                yield end
+            if parts & 4:
+                end = align4(end)
+                end += 4 + 4 * u32(end)
+                yield end
+            if parts & ~7:
+                return
+            end = align4(end)
+        if is_class and bits & 0x2000:  # the resilient superclass
+            end += 4
+            yield end
+        if bits & 3 == 3:
+            return
+        if bits & 3:
+            end += 12 if bits & 1 else 4
+            yield end
+        if is_class:
+            if bits & 0x8000:  # methods
+                end += 8 + 8 * u32(end + 4)
+                yield end
+            if bits & 0x4000:  # overrides
+                end += 4 + 12 * u32(end)
+                yield end
+            if bits & 0x2000 and u32(at + 28) & 1:  # the Objective-C stub
+                end += 4
+                yield end
+        if generic and bits & 8:  # prespecialized metadata, for a class with accessors, and a token
+            end += 8 + (8 if is_class else 4) * u32(end)
+            yield end
+        if flags & 0x20:  # invertible protocols
+            end += 2
+            yield end
+        if not generic and bits & 8:  # the pointer to the singleton metadata
+            end = align4(end) + 4
+            yield end
+        if is_class and bits & 0x40:  # default overrides
+            end = align4(end)
+            yield end + 4 + 12 * u32(end)
 
     def in_data(self, address, writable=False):
         """Whether 4 aligned bytes stand in a section without code, or in a data segment behind its bytes in the file;

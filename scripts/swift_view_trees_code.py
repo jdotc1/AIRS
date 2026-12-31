@@ -166,6 +166,9 @@ class Code:
                 if self.containing(call) == link and link not in formed
                 and named.get(link, set()) <= recorded.get(link, set())}
 
+    def is_data(self, place: int) -> bool:
+        return self.flow.ops[(place - self.flow.base) // 4][0] == D.DATA
+
     def containing(self, place: int) -> int | None:
         i = bisect.bisect_right(self.starts, place) - 1
         return self.starts[i] if i >= 0 else None
@@ -237,14 +240,23 @@ class Code:
 
     def forwards(self, function: int) -> int | None:
         """§8.3: where a function goes that only loads from its context and branches on."""
+        context = True  # whether x20 still is the context
         for at, word in self.words(function):
-            if word & 0xFC000000 == 0x14000000:  # B
+            if self.is_data(at):
+                return None
+            if word & 0xFC000000 == 0x14000000 and at < function + 4 * 32:  # B
                 offset = word & 0x3FFFFFF
                 target = at + 4 * (offset - (offset >> 25 << 26))
-                return target if target in self.known else None
-            # Anything but an LDR or an LDP of 64 bits and a MOV between registers is more than that.
-            if word & 0xFFC00000 not in (0xF9400000, 0xA9400000) and word & 0xFFE0FFE0 != 0xAA0003E0:
+                return target if target in self.known and target != function else None
+            # Anything but an LDR or an LDP of 64 bits from x20 and a MOV between registers is more than that.
+            pair = word & 0xFFC00000 == 0xA9400000
+            if pair or word & 0xFFC00000 == 0xF9400000:
+                if not context or word >> 5 & 31 != 20:
+                    return None
+            elif word & 0xFFE0FFE0 != 0xAA0003E0:
                 return None
+            if word & 31 == 20 or pair and word >> 10 & 31 == 20:
+                context = False
         return None
 
     def captured(self, metadata: int, types) -> list | None:

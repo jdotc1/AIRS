@@ -34,6 +34,14 @@ struct SwiftViewTreeCode {
         "$s7SwiftUI6WindowV_2id7contentACyxGAA18LocalizedStringKeyV_SSxyXEtcfC": 4,
     ]
 
+    /// The rows from code would take the document over its limit.
+    private struct TooManyRows: Error {}
+
+    private static func add(_ row: SwiftViewTrees.Row, _ result: inout SwiftViewTrees, _ rowLimit: Int) throws {
+        guard result.rows.count < rowLimit else { throw TooManyRows() }
+        result.rows.append(row)
+    }
+
     /// One call of an initializer, with what it states.
     private struct Stated {
         let site, caller: UInt64
@@ -44,7 +52,24 @@ struct SwiftViewTreeCode {
     private let program: SDProgram
     private let image: SMImage
 
-    static func append(to result: inout SwiftViewTrees, _ resolver: inout SMResolver) throws {
+    /// All the rows of §8, or none of them and one declined entry, whatever stops the reading but a cancellation.
+    static func append(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, rowLimit: Int) throws {
+        let mark = result.rows.count
+        let reason: String
+        do {
+            return try rows(to: &result, &resolver, rowLimit)
+        } catch is TooManyRows {
+            reason = "rowLimit"
+        } catch let refusal as SwiftMetadataRefusal {
+            reason = refusal.code
+        } catch let declined as SMDeclined {
+            reason = declined.reason
+        }
+        result.rows.removeSubrange(mark...)
+        result.declined.append(.init(record: nil, descriptor: nil, reason: "code:" + reason))
+    }
+
+    private static func rows(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, _ rowLimit: Int) throws {
         let roots = result.rows.indices.filter { result.rows[$0].parent == nil && result.rows[$0].address != nil }
         if roots.isEmpty { return }
         var reader = try SDCodeReader(&resolver)
@@ -127,7 +152,7 @@ struct SwiftViewTreeCode {
                 row.evidence = ["call:0x" + String(entry.site, radix: 16), "symbol:" + entry.symbol,
                                 "function:0x" + String(entry.caller, radix: 16)]
                 if times[entry.caller, default: 0] > 1 { row.evidence.append("sharedFunction") }
-                result.rows.append(row)
+                try add(row, &result, rowLimit)
                 let id = result.rows.count - 1
                 // Which node or scene it belongs to is not stated.
                 var edge = SwiftViewTrees.Row(kind: "unknown")
@@ -135,11 +160,11 @@ struct SwiftViewTreeCode {
                 edge.role = entry.kind == "action" ? "node" : "scene"
                 edge.order = 0
                 edge.reason = "notProven"
-                result.rows.append(edge)
+                try add(edge, &result, rowLimit)
                 guard let known = initializers[entry.symbol] else {
                     edge.role = "closure"
                     edge.reason = "unlistedInitializer"
-                    result.rows.append(edge)
+                    try add(edge, &result, rowLimit)
                     continue
                 }
                 let found = try calls(entry.caller, &resolver.work)
@@ -151,7 +176,7 @@ struct SwiftViewTreeCode {
                     title.parent = id
                     title.role = "title"
                     title.order = 0
-                    result.rows.append(title)
+                    try add(title, &result, rowLimit)
                     tied[position].insert(site)
                 }
                 if let register = known.identifier, let literal = call.strings[register] {
@@ -160,7 +185,7 @@ struct SwiftViewTreeCode {
                     row.parent = id
                     row.role = "id"
                     row.order = 0
-                    result.rows.append(row)
+                    try add(row, &result, rowLimit)
                     // The id is not listed under the root a second time.
                     tied[position].insert(entry.site)
                 }
@@ -180,14 +205,13 @@ struct SwiftViewTreeCode {
                     row.role = "literal"
                     row.order = order
                     order += 1
-                    guard result.rows.count < SwiftViewTreesReader.rowLimit else { return }
-                    result.rows.append(row)
+                    try add(row, &result, rowLimit)
                     var edge = SwiftViewTrees.Row(kind: "unknown")
                     edge.parent = result.rows.count - 1
                     edge.role = "node"
                     edge.order = 0
                     edge.reason = "notProven"
-                    result.rows.append(edge)
+                    try add(edge, &result, rowLimit)
                 }
             }
         }
@@ -261,7 +285,7 @@ struct SwiftViewTreeCode {
             row.captures = .types(types.map { SwiftViewTrees.Captures.Capture(type: $0, value: .string("unknown")) })
             row.box = context.bits
             row.forwarder = row.function
-            row.branchesTo = row.function.flatMap(branch)
+            row.branchesTo = row.function.flatMap { Self.branch($0, program) }
         }
     }
 
@@ -290,8 +314,8 @@ struct SwiftViewTreeCode {
         return types
     }
 
-    /// Where a forwarder goes, when it only loads from its context, moves registers and branches there.
-    private func branch(_ forwarder: UInt64) -> UInt64? {
+    /// Where a forwarder goes, when it only loads from its context, moves 64-bit registers and branches there.
+    static func branch(_ forwarder: UInt64, _ program: SDProgram) -> UInt64? {
         guard let index = program.function(at: forwarder) else { return nil }
         let body = program.body(index)
         var holdsContext = true
@@ -303,11 +327,11 @@ struct SwiftViewTreeCode {
                       program.function(at: target) != nil, position < 32 else { return nil }
                 return target
             }
-            let single = word & 0xbfc0_0000 == 0xb940_0000, pair = word & 0x7fc0_0000 == 0x2940_0000
+            let single = word & 0xffc0_0000 == 0xf940_0000, pair = word & 0xffc0_0000 == 0xa940_0000
             if single || pair {
                 guard holdsContext, word >> 5 & 31 == 20 else { return nil }
                 if word & 31 == 20 || pair && word >> 10 & 31 == 20 { holdsContext = false }
-            } else if word & 0x7fe0_ffe0 == 0x2a00_03e0 {  // MOV
+            } else if word & 0xffe0_ffe0 == 0xaa00_03e0 {  // MOV
                 if word & 31 == 20 { holdsContext = false }
             } else {
                 return nil
