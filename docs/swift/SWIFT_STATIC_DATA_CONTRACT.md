@@ -2,14 +2,16 @@
 
 A Swift image holds many small records that no section lists: the name and the cache of a type that
 code looks up, the strings that spell types, the patterns of key paths, the layouts of what closures
-capture and the metadata of the boxes that hold it. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
+capture, the metadata of the boxes that hold it and the shapes of existential types. Code reaches them
+by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v2`, flow model
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v3`, flow model
   `swift-address-flow-v2`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
-  refer to, and to the flow the calls that allocate (§4.5). An address in anything else is `unknown`,
+  refer to, and to the flow the calls that allocate (§4.5). Version 3 adds the shapes of existential
+  types and the Objective-C protocol references that names lead to. An address in anything else is `unknown`,
   and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -245,6 +247,9 @@ code address.
 | `keyPathArgumentWitnesses` | 32 | not in `__TEXT` |
 | `genericEnvironment` | §5.5 | the names |
 | `boxMetadata` | 40 | not in `__TEXT` |
+| `existentialShape`, `nonUniqueExistentialShape` | §5.7 | `__TEXT,__const` |
+| `existentialShapeCache` | 8 | not in `__TEXT` |
+| `objcProtocolReference` | 8 | `__TEXT,__const` |
 | `typeName` | the name and its zero byte | the names |
 | `metadataSource` | the string and its zero byte | the names |
 
@@ -377,7 +382,91 @@ the `addressPoint`.
 With zero at 32, the address point must be `allocated` (§4.5), too. The compiler shares one metadata
 between boxes of one layout, so the capture descriptor is that of one of them, not of every one.
 
-### 5.7 Overlap
+### 5.7 Existential type shapes
+
+A shape is tried only where a symbolic reference `0x0a` (`existentialShape`) or `0x0b`
+(`nonUniqueExistentialShape`) of a recognized `typeName` leads. The control byte alone says which form it
+is. Code also hands shapes to the runtime; one that only code reaches is not recognized and stays unknown.
+A shape stands at a multiple of 4.
+
+Let `b` be 4 for `0x0b` and 0 for `0x0a`. All integers are little-endian.
+
+| Offset | Content | Rule |
+| --- | --- | --- |
+| 0 (`0x0b` only) | uniquing cache | direct reference, not null, to an `existentialShapeCache` |
+| b | flags u32 | see below |
+| b+4 | existential type | direct reference, not null, to a name without symbolic references |
+| b+8 | requirement header: four u16: parameters `p`, requirements `r`, key arguments `k`, flags | flags 0 |
+| b+16, with `0x100` | generalization header: the same four u16: `g`, `s`, `j`, flags | flags 0 |
+| next, with `0x200` | type expression | direct reference, not null, to a name without symbolic references |
+| next | parameter descriptors, one byte each | see below |
+| next | zero bytes until the offset from the record start is a multiple of 4 | |
+| next | `r` requirements of the requirement signature, then `s` of the generalization signature | 12 bytes each |
+
+Without `0x100`, `g`, `s` and `j` are 0 and there is no second header.
+
+**Flags.** Bits 0–7 are the special kind: 0 none, 1 class, 2 metatype. `0x100` generalization signature,
+`0x200` type expression, `0x800` implicit requirement parameters, `0x1000` implicit generalization
+parameters. Recognized only when: the special kind is 0, 1 or 2; no other bit is set; `0x200` is set
+exactly when the kind is 2; `0x1000` is set only with `0x100`. Special kind 3 (explicit layout), `0x400`
+(suggested value witnesses, one indirectable word after the type expression) and `0x2000` (type packs)
+are not read. Such a shape stays unknown.
+
+**Counts.** `p` is at least 1 and `p` = `g` + 1 (the generalization parameters, then `Self`). With
+`0x100`, `g` is at least 1. `k` equals `p` plus the number of the `r` requirements with flag bit `0x80`;
+`j` equals `g` plus the number of the `s` requirements with that bit. A parameter whose descriptor byte
+is 0 is not counted.
+
+**Parameter descriptors.** `p` bytes unless `0x800`, then `g` bytes unless `0x1000` or without `0x100`.
+Each is `0x80` or `0x00`. One padding run follows both lists together.
+
+**Type expression.** With special kind 2 the name is `x` followed by one or more `m` (`xm`, `xmm`). Any
+other text is not a shape.
+
+**Requirement.** Flags u32, subject (direct reference, not null, to a name; role `requirementSubject`),
+second word.
+
+| Flags | Kind | Second word | Condition |
+| --- | --- | --- | --- |
+| `0x80` | protocol with witness table | indirectable reference to a protocol descriptor | bit 1 clear |
+| `0x00` | Objective-C protocol | indirectable reference to a protocol | bit 1 set |
+| `0x01` | same type | direct reference to a name (`requirementType`) | |
+| `0x02` | base class | the same | |
+| `0x05` | inverted protocols | two u16, no reference: index, set | index `0xFFFF` and set `0xFFFE` or `0xFFFD`; or index below the parameter count of that signature and set 1, 2 or 3 |
+| `0x1F` | layout | u32 0, no reference | |
+
+A shape with any other flags value (same conformance, same shape, pack or value bits) stays unknown. The
+word for a protocol has two tags, bit 0 indirect and bit 1 Objective-C; with both cleared it is the offset.
+It is not null, and the rules of §5.4 for an indirectable reference hold for it. The order of the rows is
+the compiler's and is not checked.
+
+**Marker protocols.** A requirement on a marker protocol (`Sendable`) is neither written nor counted in a
+shape: `any P<Int> & Sendable` has the header and the rows of `any P<Int>`, and the source leaves the loop
+before it counts. The name omits `Sendable` too. This differs from a generic
+environment (§5.5).
+
+**End.** Stated by the record: `b + 16`, plus 8 with `0x100`, plus 4 with `0x200`, plus the descriptor
+bytes, rounded up to a multiple of 4, plus `12 (r + s)`.
+
+A shape is recognized only when its cache is. Reached both by `0x0a` and by `0x0b`, an address is
+two kinds, so neither (§5.9).
+
+An **`existentialShapeCache`** is eight zero bytes at a multiple of 8. It is tried only where a shape
+refers to it.
+
+### 5.8 Objective-C protocol references
+
+An `objcProtocolReference` is tried only where a symbolic reference `0x0c` of a recognized `typeName`
+leads, and only when M does not decline that reference. At a multiple of 4:
+
+| Offset | Content | Rule |
+| --- | --- | --- |
+| 0 | protocol slot | direct reference, not null, to a pointer slot at a multiple of 8 that resolves |
+| 4 | name | direct reference, not null, to a name without symbolic references |
+
+What the slot leads to, the structure of the Objective-C protocol, is not a record here.
+
+### 5.9 Overlap
 
 Records are recognized without regard to each other, then compared once. Where two of them overlap, or
 two kinds fit one address, none of them is proven. What their references reached stays reached.
@@ -403,7 +492,7 @@ address in a data place that no proven record covers. Ordered by address.
 `offset` is the distance of the address used from the start of the record; 0 is left out. The zero byte
 that ends a name is part of its record.
 
-`provenBy` lists addresses, ascending and each once, of recognized records also when §5.7 drops them: of a
+`provenBy` lists addresses, ascending and each once, of recognized records also when §5.9 drops them: of a
 `typeNameReference` and a `selfNamedTypeCell`, the name; of a `typeNameCell`, the calls that look it up
 and the `typeNameReference`; of a `captureDescriptor`, the start of the walk; of a `keyPathPattern`,
 the names of the root and value types; of a `boxMetadata`, the capture descriptor, or the calls that
@@ -414,7 +503,7 @@ refer to it.
 
 | Reason | When |
 | --- | --- |
-| `overlap` | a record that starts at this address was recognized and dropped by §5.7 |
+| `overlap` | a record that starts at this address was recognized and dropped by §5.9 |
 | `cellNotZero` | a lookup has it as the cell, but it is not eight zero bytes at a multiple of 8 outside `__TEXT` |
 | `lookupsDisagree` | its lookups have different references |
 | `lookupReference` | its lookups have one reference that is not a proven `typeNameReference` |
@@ -439,14 +528,19 @@ that is allowed has no row.
 | `identifier`, `fieldOffset`, `propertyDescriptor` | `keyPathPattern` | §5.4 |
 | `getter`, `setter`, `argumentLayout`, `argumentInitializer` | `keyPathPattern` | code |
 | `destroy`, `copy`, `equals`, `hash` | `keyPathArgumentWitnesses` | code or a symbol, in this order |
-| `requirementSubject`, `requirementType` | `genericEnvironment` | a `typeName` |
-| `requirementProtocol` | `genericEnvironment` | a protocol descriptor |
+| `requirementSubject`, `requirementType` | `genericEnvironment`, a shape | a `typeName` |
+| `requirementProtocol` | `genericEnvironment`, a shape | a protocol descriptor, or with `tag` an Objective-C protocol |
+| `uniqueCache` | `nonUniqueExistentialShape` | an `existentialShapeCache` |
+| `existentialType`, `typeExpression` | a shape | a `typeName` |
+| `protocolSlot` | `objcProtocolReference` | the pointer slot itself, not what it resolves to |
+| `protocolName` | `objcProtocolReference` | a `typeName` |
 
 References of a `boxMetadata` and a `keyPathArgumentWitnesses` are pointer slots: 8 bytes wide, with the
 form `absolute` when the slot resolves to an address and `bind` when it resolves to a symbol. Every other
 one is 4 bytes wide and relative to its own address, with the form `relative`.
 
-- `tag` is bit 0 of a tagged name, 1, and `address` is then the start of the name.
+- `tag` is bit 0 of a tagged name, 1, and `address` is then the start of the name. Of a
+  `requirementProtocol` it is 2 when bit 1 is set, and `targetKind` is then `data`.
 - An indirectable reference with bit 0 set, and an `identifier` with 2, is `indirect`: `slot` is the
   address of the pointer slot, and `address` or `symbol` what it resolves to. The reference reaches what
   the slot resolves to, not the slot.
@@ -470,6 +564,12 @@ left out when M gives none:
 | `accessor` | `code` |
 | any other | `data` |
 
+M declines a reference with the control byte `0x0a`. Here it leads to the target of its word: the row has
+that `address`, the `targetKind` `data` and no `declined`, unless the word is null or the target is not
+mapped. The name still has M's `declined`. When a proven record of the kind `existentialShape`,
+`nonUniqueExistentialShape` or `objcProtocolReference` starts at the target of a symbolic reference, its
+`targetKind` is that kind.
+
 ### 6.3 Unclaimed ranges
 
 For each data place, the longest ranges that no proven record covers, ordered by address.
@@ -490,9 +590,10 @@ captures   records! proven! stopped
 elsewhere  code! other!
 counts     proven! unknown! references! unclaimed! unclaimedBytes!
 record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings
-           addressPoint firstCapture components parameters requirements name text
+           addressPoint firstCapture components flags signatures parameters requirements name text
 use        by! from! register offset
 component  offset! kind! header!
+signature  parameters! requirements! keyArguments!
 reference  record! offset! width! form! role! indirect tag control slot address symbol targetKind declined
 range      address! end! section! writable metadata
 start      address! kind!
@@ -514,7 +615,8 @@ start      address! kind!
 | `captures`, `sources`, `bindings` of a record | the three counts of a capture descriptor |
 | `addressPoint`, `firstCapture` | of a `boxMetadata`: its start plus 16, and the word at 24 |
 | `components` | of a `keyPathPattern` that has any, in order: `offset` in the record, `kind` as in §5.4, `header` in hexadecimal |
-| `parameters`, `requirements` | the two counts of a `genericEnvironment` |
+| `flags`, `signatures` | of a shape: its flags in hexadecimal; the counts of the requirement signature and, with `0x100`, of the generalization signature, in this order |
+| `parameters`, `requirements` of a record | the two counts of a `genericEnvironment` |
 | `name` | of a `typeName`: the typeRef of M §8, with its `declined` when the program fails |
 | `text` | of a `metadataSource`: the string |
 | `form` | `relative`, `absolute` or `bind` |
