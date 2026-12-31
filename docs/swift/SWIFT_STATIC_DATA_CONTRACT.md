@@ -3,16 +3,18 @@
 A Swift image holds many small records that no section lists: the name and the cache of a type that
 code looks up, the strings that spell types, the patterns of key paths, the layouts of what closures
 capture, the metadata of the boxes that hold it, the shapes of existential types, the descriptors of
-conformances, the objects that the compiler lays out itself and the layouts of types. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
+conformances, the objects that the compiler lays out itself, the layouts of types, the tables of jumps and the pointers to async functions. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v4`, flow model
-  `swift-address-flow-v3`.
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v5`, flow model
+  `swift-address-flow-v4`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
   refer to, and to the flow the calls that allocate (§4.5). Version 3 adds the shapes of existential
   types, the Objective-C protocol references that names lead to and protocol conformance descriptors.
   Version 4 adds static arrays and objects (§5.10) and type layouts (§5.11), and to the flow what they need.
+  Version 5 adds the tables of jumps (§5.12) and async function pointers (§5.13), and to the flow table branches
+  (§4.6) and what tells an async function pointer (§4.5).
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -114,6 +116,7 @@ A register or a stack slot holds nothing known, or one of these. `r` is one of `
 | `word(r)` | the eight bytes at `entry(r)` |
 | `name(r)` | `entry(r)` plus the signed low half of `word(r)` |
 | `length(r)` | `word(r)` shifted right by 32, signed |
+| `size(v)` | the four bytes at `v`, unsigned |
 | `type(r)` | the result of looking up `name(r)`, `length(r)`, with or without bit 0 set |
 | `constant(n)` | the number `n` |
 | `bound(s, a)` | what the pointer slot `s` resolves to, a symbol, plus `a` |
@@ -146,6 +149,7 @@ base register that the same instruction loads and changes.
 | load of one 8-byte general register at offset 0 of `entry(r)` | `word(r)` |
 | load of 8-byte general registers at `stack(d)` plus an offset | the values of those slots |
 | load of one 8-byte general register at `page` or `address` plus a constant offset, when that is a pointer slot `s` that resolves to a symbol (M §4) | `bound(s, 0)` |
+| `LDR` of a `W` register, `page` or `address` base with a constant offset | `size` of the sum |
 | base register changed by a constant, 0 included | of `page` or `address`: `address` of the sum; of `stack`: `stack` of the sum; otherwise, and for a change by a register, unknown |
 
 - Sums of addresses are modulo 2^64.
@@ -260,6 +264,40 @@ the flow went through a short function to reach it (§4.3).
   else and are not among these.
 - **allocation**: a call of such a stub while `x0` holds `address(v)`, or of an allocation function
   while its register holds it, is a use of `v` as `allocated` with that register.
+- **async function pointer**: `v` is used as `asyncFunction`
+  - by a call of a stub that leads to `swift_task_create` or `swift_asyncLet_begin` while `x3` holds `address(v)`,
+    with the register `x3`;
+  - by a call of a stub that leads to `swift_task_alloc` while `x0` holds `size(v + 4)`, with the register `x0`:
+    a caller allocates the context that the pointer states.
+
+### 4.6 Table branches
+
+A switch reads how far to jump from a table. All of this must stand in the block (§4.4) of the `BR Xt`, and every
+register is looked up backwards: the *last write* of a register before a word is the nearest word before it
+in the block that writes it.
+
+1. The last write of `Xt` before the `BR` is a 64-bit `ADD Xt, Xa, Xe, LSL #s` of registers, `s` from 0 to 3; with `s` 0 the
+   two operands can stand in either order, and the order given is tried first.
+2. Before it, by the flow, `Xa` holds `address(a)`, the *anchor*.
+3. The last write of `Xe` before the `ADD` is a load of a general register with a register offset: `LDRB`, `LDRH` or `LDR` of a `W`
+   register, or `LDRSB`, `LDRSH` or `LDRSW` of an `X` register (these are the *signed* ones). Its width is `w` bytes, its index `Xm` or `Wm`, extended with `LSL`, `UXTW`
+   or `SXTW`, by a shift of log2 `w`. Its base holds `address(t)`, the *table*.
+4. No call stands between the load and the `BR`.
+
+The use of `t` is `table`; its place is the load, its register the base.
+
+The table is **checked** when, too:
+
+5. the block starts after a `B.HI` or `B.HS` that is not a data word, no direct branch of the function leads to its start, and the word before
+   that branch is in the same block as the branch and is a `CMP` of a register `Ri` and an unshifted immediate `n`;
+6. the index of the load is `Ri`, not written in the block before the load; or its last write there is a register move from `Ri`, and `Ri`
+   is not written in the block before that move;
+7. the whole index is checked: the `CMP` is a 64-bit one; or it is a 32-bit one, and the load takes `Wm` with `UXTW`, or the move of
+   point 6 is one of `W` registers, or the last write of `Ri` before the `CMP` in its block is a data-processing word with bit 31
+   clear or an `LDRB`, `LDRH` or `LDR` of a `W` register, all of which clear the high half.
+
+It then has `n` + 1 entries after a `B.HI` and `n` after a `B.HS`. A `BR` whose place is reached by two walks (§4.3) is looked at in
+its own function only.
 
 ## 5. Records
 
@@ -295,6 +333,8 @@ code address.
 | `staticArrayHeader` | 32 or 40 | not in `__TEXT` |
 | `staticObjectHeader` | 24 | not in `__TEXT` |
 | `typeLayout` | 24 | `__TEXT,__const` |
+| `jumpTable` | §5.12 | a data place of `__TEXT` |
+| `asyncFunctionPointer` | 8 | `__TEXT,__const` |
 | `typeName` | the name and its zero byte | the names |
 | `metadataSource` | the string and its zero byte | the names |
 
@@ -495,9 +535,9 @@ environment (§5.5).
 **End.** Stated by the record: `b + 16`, plus 8 with `0x100`, plus 4 with `0x200`, plus the descriptor
 bytes, rounded up to a multiple of 4, plus `12 (r + s)`.
 
-A shape is recognized only when its cache is; a cache that §5.12 drops does not drop its shape. A target
+A shape is recognized only when its cache is; a cache that §5.14 drops does not drop its shape. A target
 is tried also when M declines the reference. An address that both `0x0a` and `0x0b` lead to is dropped as
-two kinds (§5.12), also when only one of the two forms fits.
+two kinds (§5.14), also when only one of the two forms fits.
 
 An **`existentialShapeCache`** is eight zero bytes (§2) at a multiple of 8, which may be zero-fill. It is
 tried only where a shape refers to it.
@@ -640,7 +680,31 @@ runtime table states. A `typeLayout` is tried only at an address used as `layout
 It has no references. The call proves it, not the bytes: the same four words stand in every value witness
 table, at the offset 64, and many constants look like them.
 
-### 5.12 Overlap
+### 5.12 Jump tables
+
+A `jumpTable` is tried only at an address used as `table` (§4.6). It has `count` entries of `width` bytes, one after the other, and
+no terminator. An entry `e`, sign-extended when the load is, leads to `anchor` + (`e` << `shift`). It is proven when
+
+- every use of `t` as `table` is checked, and all of them have the same `width`, `signed`, `shift`, `anchor` and number of entries, and
+  belong to one function;
+- the number of entries is from 1 to 4096, `t` is a multiple of `width` and the entries are mapped;
+- every entry leads to a multiple of 4 inside that function that is not a data word.
+
+A table without a check has a start and no end that the image states: a switch over all cases of an enumeration has none. It is `unknown`,
+`tableExtent`. Each entry is a reference `case`. The code addresses that it leads to are reached.
+
+### 5.13 Async function pointers
+
+An async function is called through a constant that states its context size. An `asyncFunctionPointer` is tried at an address used
+as `asyncFunction` (§4.5), and at each `asyncRecord` that F gives a method, an override, a witness or a default whose declaration is `async`
+([SWIFT_FUNCTION_MAP_CONTRACT.md](SWIFT_FUNCTION_MAP_CONTRACT.md), called F, §3; not one with `calleeAllocated`, whose record is another), at a multiple of 4:
+
+| Offset | Content | Rule |
+| --- | --- | --- |
+| 0 | the function | a code reference that is not null and leads to the start of a function (§3.1) |
+| 4 | `contextSize`, u32 | a multiple of 16, at least 16 and below 2^31 |
+
+### 5.14 Overlap
 
 Records are recognized without regard to each other, then compared once. Where two of them overlap, or
 two kinds fit one address, none of them is proven. What their references reached stays reached.
@@ -657,7 +721,8 @@ address in a data place that no proven record covers. Ordered by address.
 
 | `by` | `from` | `register` |
 | --- | --- | --- |
-| `accessed`, `allocated`, `cell`, `formed`, `initialized`, `layout`, `moved`, `reference` | the instruction | as §4.5 says |
+| `accessed`, `allocated`, `asyncFunction`, `cell`, `formed`, `initialized`, `layout`, `moved`, `reference`, `table` | the instruction | as §4.5 and §4.6 say |
+| `declaration` | the word of F's descriptor that leads to it (§5.13) | |
 | `metadata` | the word of the metadata section that refers to it (§5.3, §5.9) | |
 | `pointer` | the pointer slot | |
 | `record` | the record that refers to it | |
@@ -666,22 +731,25 @@ address in a data place that no proven record covers. Ordered by address.
 `offset` is the distance of the address used from the start of the record; 0 is left out. The zero byte
 that ends a name is part of its record.
 
-`provenBy` lists addresses, ascending and each once, of recognized records also when §5.12 drops them: of a
+`provenBy` lists addresses, ascending and each once, of recognized records also when §5.14 drops them: of a
 `typeNameReference` and a `selfNamedTypeCell`, the name; of a `typeNameCell`, the calls that look it up
 and the `typeNameReference`; of a `captureDescriptor`, the start of the walk; of a `keyPathPattern`,
 the names of the root and value types; of a `boxMetadata`, the capture descriptor, or the calls that
 allocate with it when it has none; of a `conformanceDescriptor`, the word of `__swift5_proto`; of a
 complete `staticArrayHeader`, its two pointer slots; of the other objects of §5.10, the calls that initialize
-them and, but for a `staticObjectHeader`, the `typeNameReference`; of a `typeLayout`, the calls that use it;
+them and, but for a `staticObjectHeader`, the `typeNameReference`; of a `typeLayout`, the calls that use it; of a `jumpTable`, its table branches;
+of an `asyncFunctionPointer`, the calls that use it and the words of F;
 of any other, the records and the words of metadata sections that refer to it.
 
 `reason` of an unknown record is the first that applies:
 
 | Reason | When |
 | --- | --- |
-| `overlap` | a record that starts at this address was recognized and dropped by §5.12 |
+| `overlap` | a record that starts at this address was recognized and dropped by §5.14 |
 | `cellNotZero` | a lookup has it as the cell, but it is not eight zero bytes at a multiple of 8 in one data place outside `__TEXT` |
 | `lookupsDisagree` | its lookups have different references |
+| `tableExtent` | it is used as `table`, and a use is not checked |
+| `tableUse` | it is used as `table`, and another rule of §5.12 fails |
 | `lookupReference` | its lookups have one reference that is not a proven `typeNameReference` |
 | `pointersNotRead` | any other, in an image whose `pointers` have `declined`: no slot resolves, so nothing that holds a pointer can be recognized, and no call of an imported function |
 | `notRecognized` | any other |
@@ -717,9 +785,12 @@ that is allowed has no row.
 | `globalActor`, `globalActorConformance` | `conformanceDescriptor` | a `typeName`, and a conformance descriptor |
 | `metadata`, `referenceCount` | `staticArrayHeader` | a symbol |
 | `element` | `staticArray` | what the slot resolves to |
+| `case` | `jumpTable` | code |
+| `function` | `asyncFunctionPointer` | code |
 
 References of a `boxMetadata`, a `keyPathArgumentWitnesses` and the objects of §5.10 are pointer slots: 8 bytes
-wide, with the form `bind` when the slot resolves to a symbol and `absolute` otherwise. Every other
+wide, with the form `bind` when the slot resolves to a symbol and `absolute` otherwise. Those of a
+`jumpTable` are as wide as its entries, with the form `scaled`. Every other
 one is 4 bytes wide and relative to its own address, with the form `relative`.
 
 - `tag` is bit 0 of a tagged name or a `witness`, 1, and `address` is then the target without it. Of a
@@ -789,7 +860,7 @@ elsewhere  code! other!
 counts     proven! unknown! references! unclaimed! unclaimedBytes!
 record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings
            addressPoint firstCapture components flags signatures parameters requirements traits packs witnesses
-           instantiation count stride element size extraInhabitants name text
+           instantiation count stride element size extraInhabitants anchor shift signed contextSize name text
 use        by! from! register offset
 component  offset! kind! header!
 signature  parameters! requirements! keyArguments!
@@ -819,6 +890,8 @@ start      address! kind!
 | `addressPoint` | of a `boxMetadata`: its start plus 16; of an initialized object of §5.10: its start plus 8 |
 | `firstCapture` | of a `boxMetadata`: the word at 24 |
 | `count`, `stride`, `element` | of the arrays of §5.10; `stride` and `element` only of a `staticArray` |
+| `count`, `stride`, `anchor`, `shift`, `signed` | of a `jumpTable`: the entries, the `width` of one, the address and the shift of §5.12; `signed` only when true |
+| `contextSize` | of an `asyncFunctionPointer` |
 | `size`, `stride`, `flags`, `extraInhabitants` | of a `typeLayout`: numbers, `flags` in hexadecimal |
 | `components` | of a `keyPathPattern` that has any, in order: `offset` in the record, `kind` as in §5.4, `header` in hexadecimal |
 | `flags`, `signatures` | of a shape: its flags in hexadecimal; the counts of the requirement signature and, with `0x100`, of the generalization signature, in this order |
@@ -826,7 +899,7 @@ start      address! kind!
 | `traits`, `packs`, `witnesses`, `instantiation` | of a `conformanceDescriptor`, §5.9 |
 | `name` | of a `typeName`: the typeRef of M §8, with its `declined` when the program fails |
 | `text` | of a `metadataSource`: the string |
-| `form` | `relative`, `absolute` or `bind` |
+| `form` | `relative`, `absolute`, `bind` or `scaled` |
 
 Limits are those of M §3.1, where an item is an element of any list in the document.
 
