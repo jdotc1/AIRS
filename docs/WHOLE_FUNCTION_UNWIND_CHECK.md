@@ -63,6 +63,7 @@ neither is any register that the calling convention lets a callee change.
   not. Once an address made from x30 has gone where it is not followed, no address that is
   not known is taken to be that of a function. A branch, or a return through another
   register, to the caller's x30 is a return.
+  In an image with Swift metadata, x20 and x22 may differ, and SP must only be known.
 
 An instruction, call target or branch that cannot be followed leaves the function
 without a conclusion. So does code elsewhere that branches to, calls or forms an address
@@ -104,6 +105,23 @@ Each is named on the conclusion it was needed for.
 | `run_time_stack_space` | SP was moved by an amount that is not known; it made room and did not release any |
 | `callee_keeps_registers` | Code of the image was called that could not be followed to its exits, whose own exits rest on one of these assumptions, or that may write anywhere, and it keeps what the calling convention promises |
 | `point_is_reached` | An inconsistency lies after a branch, a call or a jump, even one that goes one way only, and that place can be reached |
+| `swift_error_register` | x21 is not in the rule because it is Swift's error register; see below |
+
+## Registers Swift does not preserve
+
+Some Swift functions do not promise x20, x21 or x22 to their caller, and their rules
+rightly say nothing about them. In an image with Swift metadata, a difference in only
+these registers is set aside, and listed, when the code shows why:
+
+- **x20 and x22**: the function marks x29 as a Swift async frame, or does nothing but
+  continue in the function its async context names.
+- **x21**: a caller tests x21 right after calling the function, and before the call x21
+  held zero or what that caller itself got in it. Without such a caller, x21 is set aside
+  only under the name `swift_error_register`.
+
+Nothing is set aside if the function saves the register together with the others or
+before its frame is complete: then the rule had to say where. x22 alone in the slot below
+the frame record is the function's own async context, not a saved register.
 
 ## Examples
 

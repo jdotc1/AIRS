@@ -16,10 +16,11 @@ from .arm64_effects import Effect
 from .macho_stubs import StubTable
 from .no_return import never_returns
 from .types import FunctionRange, MachOImage, UnwindEntry
-from .unwind_flow import (CONVENTION, UNSEEN, FP, LR, MARKED, PRESERVED, SLOTS_KEPT, SP, Callee, Exit, Flow, FlowRefusal,
+from .unwind_flow import (CONVENTION, UNSEEN, FP, LR, MARK, MARKED, PRESERVED, SLOTS_KEPT, SP, Callee, Exit, Flow, FlowRefusal,
                           Function, State, Value, decode_body, entry_value, is_stack, moved, span)
 from .unwind_rules import FrameTable, Rule, RuleRefusal, compact_rule, dwarf_offset, rule_at
 
+SWIFT_ERROR = 'swift_error_register'
 POINT_REACHED = 'point_is_reached'
 CALL_SITES, BODY = 'synchronous_call_sites', 'modeled_leaf_body'
 TABLE_WINDOW = 32           # instructions before a branch that can form its table
@@ -273,6 +274,71 @@ def points_to_check(flow: Flow) -> Points:
     return Points(BODY, points)
 
 
+# ------------------------------------------------------------------ registers Swift does not preserve
+
+def sets_async_mark(effects: Sequence[Optional[Effect]]) -> bool:
+    """Whether the entry block sets bit 60 of the caller's x29, as a Swift async function with a frame does."""
+    for effect in effects:
+        if effect is None or effect.kind in ENDS or FP in effect.writes:
+            return (effect is not None and effect.kind == 'logical' and effect.operation == 'orr'
+                    and effect.rn == effect.rd == FP and effect.value == MARK)
+    return False
+
+
+def resumes_parent(effects: Sequence[Optional[Effect]]) -> bool:
+    """Whether the whole function loads the resume function of its async context, x22 + 8, and jumps to it."""
+    last = len(effects) - 1
+    if last < 1 or any(e is None or e.kind in ENDS or e.kind in ('call', 'call_register') for e in effects[:last]) \
+            or effects[last] is None or effects[last].kind != 'branch_register':
+        return False
+    load = _definition(effects, last, effects[last].rn, 0)
+    if load is None or _definition(effects, load, 22, 0) is not None:
+        return False
+    effect = effects[load]
+    return (effect.kind == 'load' and not effect.vector and effect.width == 8 and effect.rn == 22
+            and effect.offset is not None and effects[last].rn in effect.registers
+            and effect.offset + 8 * effect.registers.index(effects[last].rn) == 8)
+
+
+def tests_error(words: Sequence[int], effects: Sequence[Optional[Effect]], call: int) -> bool:
+    """Whether the code after a call branches on x21 being zero before anything changes it."""
+    for i in range(call + 1, min(len(words), call + 9)):
+        effect = effects[i]
+        if words[i] & 0xfe00001f == 0xb4000015:  # cbz or cbnz x21
+            return True
+        if effect is None or 21 in effect.writes or effect.kind in ENDS or effect.kind in ('call', 'call_register'):
+            return False
+    return False
+
+
+def saved_in_set_up(flow: Flow, register: int) -> bool:
+    """Whether the function saves the caller's register the way it saves those its rule restores.
+
+    That is: before the frame is complete, or together with another of them, or in a
+    function that makes no frame. The compiler puts a copy it needs for itself
+    elsewhere. x22 alone, in the slot below the frame record, is the async context.
+    """
+    function = flow.function
+    completes = [effect is not None and (
+        effect.kind == 'add' and effect.rn == SP and (effect.rd == FP or effect.rd == SP and effect.value < 0)
+        or effect.kind == 'store' and effect.rn == SP and effect.step is not None and effect.step < 0)
+        for effect in function.effects]
+    frame = any(effect is not None and effect.kind == 'add' and effect.rn == SP and effect.rd == FP
+                for effect in function.effects)
+    before_complete = set()  # indices from which the rest of the block completes the frame
+    for first, block in function.blocks.items():
+        last = max((i for i in range(first, block.end) if completes[i]), default=-1)
+        before_complete.update(range(first, last + 1))
+    for i, effect, state in flow.states():
+        if effect.kind == 'store' and not effect.vector and register in effect.registers \
+                and state.registers[register] == entry_value(register) and is_stack(state.registers[effect.rn]):
+            together = any(n != register and 19 <= n < 31 and state.registers[n] in (entry_value(n), MARKED)
+                           for n in effect.registers)
+            if together or not (register == 22 and frame) and (not frame or i in before_complete):
+                return True
+    return False
+
+
 # ------------------------------------------------------------------ one function against its rule
 
 class Mismatch(NamedTuple):
@@ -300,6 +366,7 @@ class Check:
     given_back_assumed: frozenset[str] = frozenset()           # what that rests on
     different: list[Mismatch] = field(default_factory=list)   # a known value that is not the caller's
     unknown: list[Mismatch] = field(default_factory=list)
+    left_out: dict[int, str] = field(default_factory=dict)     # registers Swift does not preserve here, and why
     assumed: frozenset[str] = frozenset()
     marked_frame: bool = False
     refusal: str = ''
@@ -386,10 +453,12 @@ class ImageCheck:
         if image.architecture != 'arm64':  # arm64e signs return addresses, which is not modeled
             self.checks = {start: Check(refusal='unsupported_architecture') for start in self.functions}
             return
+        self._swift = any(s.segment == '__TEXT' and s.name.startswith('__swift5_') for s in image.sections)
         try:
             self._read_bodies()
             self._find_halting()
             self._follow_all()
+            self._leave_out_swift_registers()
         except _WorkLimit:
             self.exhausted = True
             self.checks = {start: Check(refusal='cfg_work_limit') for start in self._bodies}
@@ -628,15 +697,17 @@ class ImageCheck:
         A branch through a register is a tail call only where the function has given
         back every register, its address does not lie inside and is not made from the
         address of code in a way not followed, and no code is left over that it could
-        lead to. A table whose end is not in the
+        lead to. In Swift, x20 and x22 may differ, and an async function may leave
+        arguments below its entry stack pointer. A table whose end is not in the
         instructions must account for all the code too, and the addresses it was read
         with must hold on every path. A function that forms an address in its own
         middle for anything but such a table may go there in a way not seen.
         """
         function = flow.function
         left_over = any(function.effects[i] is None or function.effects[i].kind != 'trap' for i in function.left_over())
+        free = {20, 22, SP} if self._swift else set()
         doubtful = [leaving.index for leaving in exits if leaving.jumps
-                    and (left_over or leaving.lost or leaving.changes
+                    and (left_over or leaving.lost or leaving.changes - free
                          or leaving.sp is None or leaving.sp[0] != 'stack'
                          or leaving.target is not None and function.inside(leaving.target)
                          or leaving.index in self._lost_tables.get(function.start, ()))]
@@ -723,3 +794,46 @@ class ImageCheck:
                 check.unknown.append(Mismatch(address, number, value, rests_on))
             else:
                 check.different.append(Mismatch(address, number, value, rests_on))
+
+    # Registers that Swift does not preserve
+
+    def _leave_out_swift_registers(self) -> None:
+        """Set aside x20 and x22 of async functions and x21 of functions that can throw, only with evidence."""
+        open_checks = {start: registers for start, check in self.checks.items() if not check.refusal
+                       and (registers := {m.register for m in (*check.different, *check.unknown)})
+                       and registers <= {20, 21, 22}}
+        if not self._swift or not open_checks:
+            return
+        shown = self._shown_errors({start for start, registers in open_checks.items() if registers == {21}})
+        for start, registers in open_checks.items():
+            effects, check = self._bodies[start][1], self.checks[start]
+            if registers == {21}:
+                reason = 'swift_error_shown' if start in shown else 'swift_error_assumed'
+            elif 21 not in registers and (sets_async_mark(effects) or resumes_parent(effects)):
+                reason = 'swift_async'
+            else:
+                continue
+            flow = self._flow(start)
+            if any(saved_in_set_up(flow, register) for register in registers):
+                continue
+            check.left_out = {register: reason for register in sorted(registers)}
+            check.different.clear()
+            check.unknown.clear()
+            if reason == 'swift_error_assumed':
+                check.assumed |= {SWIFT_ERROR}
+
+    def _shown_errors(self, functions: set[int]) -> set[int]:
+        """Those of the functions of which a caller is seen to expect a Swift error in x21.
+
+        It tests x21 right after the call, and before it x21 held zero, for no error,
+        or what the caller itself got in it. A variable of its own shows nothing.
+        """
+        shown: set[int] = set()
+        for start, (words, effects) in self._bodies.items() if functions else ():
+            calls = {i for i, effect in enumerate(effects) if effect is not None and effect.kind == 'call'
+                     and effect.target in functions and tests_error(words, effects, i)}
+            if not calls or start in self.refused:
+                continue
+            shown |= {effect.target for i, effect, state in self._flow(start).states()
+                      if i in calls and state.registers[21] in (('number', 0), entry_value(21))}
+        return shown
