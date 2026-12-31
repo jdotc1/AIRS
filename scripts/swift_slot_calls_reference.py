@@ -1998,7 +1998,9 @@ class Reader:
                 given.update(leads_to(value))
         # §3: the words that form the anchor of a table jump for that jump state nothing for "closed inside".
         forming = self.anchor_words(flow)
-        own_start: set = set()  # the functions whose own words give their start as a value
+        starts = [flow.base + 4 * start for start in flow.starts]
+        # by the number of a function, the starts of functions that its words give as a value
+        starts_given: list = [set() for _ in starts]
         for number, start in enumerate(flow.starts):
             end = flow.ends[number]
             pages, immediates, counted = set(), set(), set()
@@ -2018,8 +2020,7 @@ class Reader:
                     value = A.decode_effect(word, flow.base + 4 * index).value
                     if index not in forming:
                         stated.add(value)
-                        if value == flow.base + 4 * start:
-                            own_start.add(number)
+                        starts_given[number].add(value)
                     given.update(leads_to(value))
             self.m.work(len(pages) * len(immediates))
             for page in pages:
@@ -2027,12 +2028,10 @@ class Reader:
                     named.add((page + immediate) & MASK)
                     if immediate in counted:
                         stated.add((page + immediate) & MASK)
-                        if (page + immediate) & MASK == flow.base + 4 * start:
-                            own_start.add(number)
+                        starts_given[number].add((page + immediate) & MASK)
                     given.update(leads_to((page + immediate) & MASK))
         uses = DataFlow(flow.base, flow.words, [flow.base + 4 * start for start in flow.starts], flow.data,
                         self.stubs.stub_symbol, self.bound_symbol).facts()[0]
-        starts = [flow.base + 4 * start for start in flow.starts]
         slots_to = {slot: found[1] for slot, found in self.entry_pointers() if found[0] == 'local'}
         named.update(use[0] for use in uses)
         for use in uses:
@@ -2040,8 +2039,8 @@ class Reader:
             if not (index in forming or use[1] == 'table' and index in self.tables_read):
                 stated.add(use[0])
                 number = bisect_right(flow.starts, index) - 1
-                if number >= 0 and starts[number] in (use[0], slots_to.get(use[0])):
-                    own_start.add(number)
+                if number >= 0:
+                    starts_given[number].update((use[0], slots_to.get(use[0])))
         for address in {use[0] for use in uses}:
             given.update(leads_to(address))
         self.declared = declared | set(methods)
@@ -2056,7 +2055,7 @@ class Reader:
             index = bisect_right(ordered, start)
             if unread or index < len(ordered) and ordered[index] < end:
                 self.open_functions[number] = None if unread else ordered[index]
-            elif number in own_start:
+            elif start in starts_given[number] or any(start in starts_given[n] for n in self.walked_from(flow, number)):
                 self.open_functions[number] = start
 
         def conditions(function):
@@ -2500,6 +2499,18 @@ class Reader:
             elif taken[0] == 'load' and (taken[3] - flow.base) // 4 in self.frame_based(flow, number):
                 return False
         return self.restored(flow, index, number, preds)
+
+    @staticmethod
+    def walked_from(flow, number):
+        """The numbers of the functions that the flow of a function walks through (D §4.3)."""
+        found, front = set(), {number}
+        for _ in range(D.SHORT_DEPTH):
+            called = {op[3] for n in front for op in flow.ops[flow.starts[n]:flow.ends[n]]
+                      if op[0] in (D.BL, D.B, D.COND) and op[3] in flow.function}
+            front = {flow.function[target] for target in called
+                     if flow.short(target) is not None and not flow.result(target, None)[0]} - found
+            found |= front
+        return found
 
     def led_inside(self, flow):
         """§3: the functions that a signed 32-bit word outside the code leads into behind their start."""

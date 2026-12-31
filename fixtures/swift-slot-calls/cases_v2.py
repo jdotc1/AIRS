@@ -5,6 +5,12 @@ are worked out from the contract."""
 import struct
 
 
+class Full(list):
+    """A function that fills its room."""
+
+    full = True
+
+
 def build(G):
     B, At, site, unknown, proven = G["B"], G["At"], G["site"], G["unknown"], G["proven"]
     imported, constant, other_entry, case = G["imported"], G["constant"], G["other_entry"], G["case"]
@@ -356,6 +362,13 @@ def build(G):
     probe = [adr(3, "probe"), At("l", ldr(16, 1)), site(br(16), "br", unknown("otherEntry")), RET]
     flow("v9-own-start-as-a-value", "3 closed inside", "offsets from the start lead inside", probe,
          {("probe", 2): unknown("otherEntry")})
+    # x3 is the start of `probe`, x2 a number: BR X16 can lead to the BLR, behind the word that forms its x9.
+    push, pop = 0xA9BF7BFD, 0xA8C17BFD  # stp x29, x30, [sp, #-16]!; ldp x29, x30, [sp], #16
+    helper = Full([adr(3, "probe"), *[NOP] * 14, RET])
+    probe = [push, bl("other"), add(4, 3, 2), G["str_"](4, 1), ldr(16, 1), pop, cbz(5, "L"),
+             site(br(16), "br", shut), At("L", adr(9, "other")), site(blr(9), "blr", shut), RET]
+    flow("v12-own-start-from-a-walked-callee", "3 closed inside", "the callee hands the start back", probe,
+         {("probe", 7): shut, ("probe", 9): shut}, helper)
     between("v9-anchor-register-stored-by-casp", "CASP x4, x5, x8, x9 stores x9, which no field names", 0x48247C08)
 
     # The form of arm64e: the anchor is the ADR itself, and the ADD leaves its register.
