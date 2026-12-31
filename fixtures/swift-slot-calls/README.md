@@ -247,7 +247,7 @@ the form of a value witness call; they are scored by themselves, never as proven
 indicated calls and addresses of the frame that move, with `cases_v5.py` also
 `synthetic-uses`, for loaded words, the uses that prove metadata on every path,
 uses in a callee that is walked through, the mangled name helper and witness
-jumps, and `cases.json`. Each of the 362 cases changes bytes of one of them and states the
+jumps, and `cases.json`. Each of the 367 cases changes bytes of one of them and states the
 rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
 for each image and case, and for 1296 copies of the images with a few bytes
 changed. A second reader must give the same.
