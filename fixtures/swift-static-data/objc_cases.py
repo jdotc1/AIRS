@@ -285,9 +285,11 @@ def document(model):
     facts += [(held, "pointer", slot, None) for slot, held in slots.items() if not held.startswith("_")]
     facts += [(target, "record", slot, None) for slot, (_, target, *_) in records.items()
               if not target.startswith("_")]
-    facts += [("pad.after", "formed", "t.t", 9), ("t.c", "formed", "t.base", 10), ("pad.after", "table", "t.load", 9)]
+    # What the second function does: its table branch, unless a case puts something else there.
+    facts += model.get("second", [("pad.after", "formed", "t.t", 9), ("t.c", "formed", "t.base", 10),
+                                  ("pad.after", "table", "t.load", 9)])
     made = plain_document({"proven": {}, "facts": [f for f in facts if not reference_place(f[0])], "reasons": {},
-                           "code": {"functions": 2, "words": len(TAKEN) + len(CALLS) + 1 + 8, "data": 0, "refused": 0,
+                           "code": {"functions": 2, "words": model.get("words", len(TAKEN) + len(CALLS) + 1 + 8), "data": 0, "refused": 0,
                                     "lookupFunctions": 0}, "captures": {"records": 0}})
     held: dict = {}
     for target, by, source, register in facts:
@@ -339,7 +341,8 @@ def document(model):
 H.document, H.CASES = document, []
 
 
-def case(name, rule, edits=(), proves=None, gone=(), image=NAME, slots=None, taken=None, calls=None, table=None):
+def case(name, rule, edits=(), proves=None, gone=(), image=NAME, slots=None, taken=None, calls=None, table=None, second=None,
+         words=None):
     """`proves` are records that the image as built has not or has otherwise, `gone` slots whose record is not
     proven any more, `slots` what a slot leads to instead (None: it holds no fixup)."""
     expected = as_built(image)
@@ -356,6 +359,10 @@ def case(name, rule, edits=(), proves=None, gone=(), image=NAME, slots=None, tak
         expected["table"] = table
     if calls is not None:
         expected["calls"] = calls
+    if second is not None:
+        expected["second"] = second
+    if words is not None:
+        expected["words"] = words
 
     def change(model):
         model.clear()
@@ -498,6 +505,21 @@ case("clamped-table-in-a-reference-place", "5.16 (4) the reason that it would ha
 INSIDE = jump(0x94000000, AT["stub.a"] + 4, AT["call.a"])
 case("call-into-a-stub", "5.16 the target is the start of a selector stub", [H.put("call.a", INSIDE)],
      calls=[call for call in CALLED if call[1] != "call.a"])
+
+# The second function becomes a stub of 12 bytes that stands inside the code: __text ends after it and
+# __objc_stubs is those three words. It is called, so its slot has the use selectorStub from the call; and its own
+# LDR is a word of the code like any other, a use `accessed`. No other entry is a selector stub any more, and what
+# followed in the second function is outside the code.
+TEXT = H.header_of(DATA, "__TEXT", "__text")
+SELECTOR_STUBS = H.header_of(DATA, "__TEXT", "__objc_stubs")
+INNER = load(1, 1, AT["stubsel.c"], AT["table"]) + [jump(0x14000000, AT["stub.send"], AT["table"] + 8)]
+case("stub-inside-the-code-that-is-a-short-function", "5.16 a stub inside the code: the call and its own LDR",
+     [word("table", INNER[0]), word("table", INNER[1], 4), word("table", INNER[2], 8),
+      H.put("call.b", jump(0x94000000, AT["table"], AT["call.b"])),
+      [TEXT + 40, struct.pack("<Q", AT["table"] + 12 - AT["main"]).hex()],
+      [SELECTOR_STUBS + 32, struct.pack("<2QI", AT["table"], 12, OFFSET["table"]).hex()]],
+     gone=["stubsel.a", "stubsel.b"], calls=[("stubsel.c", "call.b")],
+     second=[("stubsel.c", "accessed", "t.csel", 1)], words=len(TAKEN) + len(CALLS) + 1 + 3)
 
 adopt(NAME_12)
 H.BASE = as_built(NAME_12)

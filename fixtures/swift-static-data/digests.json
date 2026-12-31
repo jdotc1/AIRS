@@ -568,6 +568,7 @@
 "objc-stub-with-a-shifted-add":"663a0af66edbb7f992a55f91ae62423f93ab68c43a6debefbbf1de021ff72025",
 "objc-clamped-table-in-a-reference-place":"7af9999772ace3a552eb68b38b7ea0c34a40154e2bf94488625ab09184f58bb1",
 "objc-call-into-a-stub":"d26048861b098fcf81b37e1efa4336b90f37b200ea5d3ef314fcff5b7054c041",
+"objc-stub-inside-the-code-that-is-a-short-function":"6083433efa0274c33d93e4304b664c2321ee67b060dc011b4b0f83f37e3448f7",
 "objc-arm64e-image-as-built":"d020608027ef1503184381eb7354fba2019d89fcf003bcdb0f18f89eacbda6b6",
 "objc-arm64e-slot-with-authentication":"2953c9f5b991a2373e4b506abad54554c9bc9831d0a98e291e7ebbc66b7169cc",
 "objc-opcodes-image-as-built":"b3e2662ee6d8199f175936e08932765368872a282d8a7c27d4aaa8d35945206a",

@@ -24,7 +24,8 @@ the value witness tables of other modules that it passes 64 bytes after their st
 
 For the images of the references, `selectorReference`, `classReference` and `protocolReference` are the slots of
 the sections of contract §5.16, with what the loader writes there as the reference; `functions` of __text load
-from them, which the instructions of the linked twin say (ADRP, then LDR or ADD). `methodList` says that a
+from them, which the instructions of the linked twin say (ADRP, then LDR or ADD). `stubCalls` of a slot that a
+selector stub loads from are the B and BL of __text to such a stub. `methodList` says that a
 relative method list names a selector slot. `otherSlots` are the slots of
 those sections, `__got` apart, that the contract makes no record of.
 
@@ -1261,6 +1262,23 @@ def add_references(document: dict, build: Path, name: str) -> None:
     methods = {at + twin.number(at, 4, signed=True) for start, size, _, section in linked.sections
                if section == "__objc_methlist" for at in range(start, start + size, 4)}
 
+    # The calls of selector stubs: each B and BL of the text whose target is the start of a stub that loads from
+    # the slot.
+    calls: dict[int, list[str]] = defaultdict(list)
+    # A stub loads from two slots: that of its selector, and that of objc_msgSend in __got.
+    loaded_by = {linked.names[stub]: slot for slot, use in stubs.items() for stub in use["loaded"]
+                 if (linked.section(slot) or "").endswith(",__objc_selrefs")}
+    for start, size, segment, section in linked.sections:
+        if (segment, section) != ("__TEXT", "__text"):
+            continue
+        for at in range(start, start + size, 4):
+            word = twin.number(at, 4)
+            if word & 0x7C000000 == 0x14000000:
+                offset = word & 0x3FFFFFF
+                target = at + ((offset - (1 << 26) if offset >> 25 else offset) << 2)
+                if target in loaded_by:
+                    calls[loaded_by[target]].append(hex(at))
+
     records, others, gaps = [], [], defaultdict(list)
     for start, size, segment, section in linked.sections:
         kind = REFERENCE_SECTIONS.get(section)
@@ -1298,6 +1316,8 @@ def add_references(document: dict, build: Path, name: str) -> None:
             record["functions"] = sorted(code.get(at, {}).get("loaded", ()))
             record["formedBy"] = sorted(code.get(at, {}).get("formed", ()))
             record["stubs"] = at in stubs
+            if at in stubs:
+                record["stubCalls"] = calls.get(at, [])
             if section == "__objc_selrefs":
                 record["methodList"] = at in methods
             records.append(record)

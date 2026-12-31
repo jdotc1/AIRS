@@ -98,6 +98,7 @@ def wanted(truth: dict) -> dict[int, dict]:
                           "details": {offset: more[0] for offset, _, *more in entry["references"] if more},
                           # `size` of a truth record is its length; a type layout states a size of its own.
                           "notReachedBy": entry.get("notReachedBy"),
+                          "stubs": entry.get("stubs", False), "stubCalls": entry.get("stubCalls"),
                           "fields": {**({"size": entry["size"]} if kind == "stringLiteral" else {}),
                                      **{key: entry[key] for key in RECORD_FIELDS if key in entry},
                                      **({"size": entry["layoutSize"]} if "layoutSize" in entry else {})},
@@ -166,6 +167,22 @@ def differences(record: dict, references: dict[int, dict], want: dict, slots: di
     return found
 
 
+def stub_calls(record: dict) -> list[str]:
+    """The calls through selector stubs that a record lists."""
+    return sorted(use["from"] for use in record.get("uses", ()) if use["by"] == "selectorStub")
+
+
+def stub_differences(record: dict, want: dict) -> list[str]:
+    """A slot that the truth marks `stubs` has the use `selectorStub`, from the truth's `stubCalls` where it lists
+    them, and no other slot has it. It is compared whether or not the record is proven."""
+    calls = stub_calls(record)
+    if bool(calls) != want["stubs"]:
+        return [f"the use selectorStub is {'missing' if want['stubs'] else 'there, and no stub loads from the slot'}"]
+    if want["stubCalls"] is not None and calls != sorted(want["stubCalls"]):
+        return [f"the calls through selector stubs are {calls}, not {sorted(want['stubCalls'])}"]
+    return []
+
+
 def score(document: dict, truth: dict) -> dict:
     """Counts of answers for each kind, what is wrong, and where the unknown records are."""
     want = wanted(truth)
@@ -178,9 +195,15 @@ def score(document: dict, truth: dict) -> dict:
     counts = {kind: Counter() for kind in KINDS}
     wrong, elsewhere, not_reached = [], Counter(), Counter()
     seen = set()
+    stubs = Counter()
     for record in document["records"]:
         address = int(record["address"], 16)
         entry = want.get(address)
+        if entry is not None and entry["stubs"] or stub_calls(record) and "selectorReference" in truth.get("covers", ()):
+            found = stub_differences(record, entry) if entry else ["a use selectorStub, and the truth has no such slot"]
+            stubs["wrong" if found else "right"] += 1
+            stubs["calls"] += 0 if found else len(stub_calls(record))
+            wrong += [f"{record['address']}: {text}" for text in found]
         if record["state"] == "unknown":
             if entry is None:
                 symbol = symbols.get(address)
@@ -201,9 +224,12 @@ def score(document: dict, truth: dict) -> dict:
     for address, entry in want.items():
         if address not in seen:
             counts[entry["kind"]]["unreached"] += 1
+            if entry["stubs"]:
+                stubs["wrong"] += 1
+                wrong.append(f"{hex(address)}: a selector stub loads from the slot, and it has no record")
             if entry["kind"] == "stringLiteral":
                 not_reached[entry["notReachedBy"] or "other"] += 1
-    return {"counts": counts, "wrong": wrong, "elsewhere": elsewhere, "notReached": not_reached}
+    return {"counts": counts, "wrong": wrong, "elsewhere": elsewhere, "notReached": not_reached, "stubs": stubs}
 
 
 def setting_of(name: str) -> str:
@@ -307,6 +333,8 @@ if __name__ == "__main__":
         result = score(json.loads((EXPECTED / f"{chosen_name}.json").read_text()), load_truth(chosen_name))
         for text in result["wrong"]:
             print(chosen_name, text)
+        if result["stubs"]:
+            print(chosen_name, "slots of selector stubs:", dict(result["stubs"]))
         if result["notReached"]:
             print(chosen_name, "string literals not reached:", dict(result["notReached"].most_common()))
         print(chosen_name, "unknown elsewhere:", dict(result["elsewhere"].most_common()))

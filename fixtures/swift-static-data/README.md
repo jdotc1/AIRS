@@ -170,7 +170,7 @@ rest as `other`.
 
 A `selectorReference`, `classReference` or `protocolReference` is a slot of a reference place: 8 bytes, its
 section, `selector` (the text) or `symbol` (of the class or protocol), `functions` of `__text` that load from it,
-`formedBy` those that take its address, `stubs`, whether a selector stub loads from it, and `methodList`, whether
+`formedBy` those that take its address, `stubs`, whether a selector stub loads from it (then `stubCalls`, the calls of `__text` to such a stub), and `methodList`, whether
 a relative method list names it. A slot that no function
 reaches is a record too. `otherSlots` lists the slots of the four `__objc_` sections that are no record.
 
