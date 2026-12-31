@@ -134,6 +134,30 @@ IMAGES += tuple(
         ("osize", SIZE, TARGET),
     )
 )
+# Calls through function values, async returns and direct async calls. `nowmo` keeps the functions that
+# were specialized away.
+IMAGES += tuple(
+    Image(f"closures-{suffix}", "Closures.swift", "Closures", options, target)
+    for suffix, options, target in (
+        ("o", OPTIMIZED, TARGET),
+        ("osize", SIZE, TARGET),
+        ("onone", ONONE, TARGET),
+        ("arm64e", OPTIMIZED, ARM64E),
+        ("o-macos11", (*OPTIMIZED, "-Xfrontend", "-disable-availability-checking"), OLDER),
+        ("o-nowmo", ("-O",), TARGET),
+    )
+)
+# Function values that are received and called. No pass is turned off: each closure comes from a function that
+# makes it, which leaves closure specialization nothing to specialize.
+IMAGES += tuple(
+    Image(f"passing-{suffix}", "Passing.swift", "Passing", options, target)
+    for suffix, options, target in (("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET), ("arm64e", OPTIMIZED, ARM64E))
+)
+# Calls behind functions that restore the context register.
+IMAGES += tuple(
+    Image(f"restored-{suffix}", "Restored.swift", "Restored", OPTIMIZED, target)
+    for suffix, target in (("o", TARGET), ("arm64e", ARM64E))
+)
 BY_NAME = {image.name: image for image in IMAGES}
 
 

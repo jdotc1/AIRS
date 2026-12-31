@@ -6,6 +6,8 @@
 The truth is per branch address: fixtures/swift-slot-calls/truth/<image>.json.
 A `proven` row is right when what it states agrees with the dispatch at its
 address, else wrong; a row at an address without any truth is `untied`.
+`function` rows are scored by score_functions of fixtures/swift-slot-calls/truth.py;
+context rows are counted apart as well, and their `contextFrom` is held against the truth's.
 """
 from __future__ import annotations
 
@@ -20,7 +22,18 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'fixtures/swift-slot-calls'
 KINDS = {'classMetadata': 'class', 'protocolWitness': 'protocolWitness', 'valueWitness': 'valueWitness'}
 TABLES = ('class', 'protocolWitness', 'valueWitness', 'noSlot', 'jumpTable', 'indicated')
-SETTINGS = ('onone', 'o', 'osize', 'arm64e', 'library', 'macos11', 'opcodes')
+SETTINGS = ('onone', 'o', 'osize', 'arm64e', 'library', 'macos11', 'opcodes', 'nowmo')
+# Accessors of types that a mangled name writes as a standard substitution.
+STANDARD = {'$sSqMa': 'Optional', '$sScPMa': 'TaskPriority'}
+# How the truth names the values of `contextFrom`. Its `neighbour` and `none` are no value of the contract, so
+# they equal none; `unsettled` says that the truth has no answer.
+CONTEXT_FROM = {'receiver': 'argument', 'own context': 'ownContext'}
+CONTEXT_COLUMNS = ('right', 'wider', 'wrong', 'untied')
+# The answers at the branches that go through no slot: the first five add up to the right ones.
+FUNCTION_COLUMNS = {'closed': 'Function, closed: right', 'context': 'Context rows: right',
+                    'open': 'Function, open: right', 'jumps': 'Jumps: right', 'constant': 'Constant',
+                    'wider': 'Wider', 'wrong': 'Wrong', 'untied': 'Untied', 'unknown': 'Unknown',
+                    'notFound': 'Not found'}
 COLUMNS = ('right', 'wrong', 'unknown', 'notFound', 'closedRight', 'closedWrong', 'untied')
 
 def _load(name: str, path: Path):
@@ -31,6 +44,7 @@ def _load(name: str, path: Path):
 
 
 R = _load('swift_slot_calls_reference', ROOT / 'scripts/swift_slot_calls_reference.py')
+FUNCTIONS = _load('swift_slot_calls_fixture_truth', FIXTURES / 'truth.py')
 
 
 def image_names() -> list:
@@ -73,7 +87,7 @@ def faults(row: dict, truth: dict, names: dict) -> list:
         # A type outside the image is named by the symbol of its accessor, not by a name of the image's types.
         outside = re.fullmatch(r'\$s.*?%d%s[VOC]Ma' % (len(truth['baseType'] or ''), re.escape(truth['baseType'] or '')),
                                str(stated))
-        if 'base' not in row and stated == '$sSqMa' and truth['baseType'] == 'Optional':  # a standard substitution
+        if 'base' not in row and STANDARD.get(stated) == truth['baseType']:  # a standard substitution
             stated = truth['baseType']
         if outside and 'base' not in row:
             stated = truth['baseType']
@@ -131,6 +145,60 @@ def indicated_faults(row: dict, truth: dict) -> list:
     if truth['async'] != (row.get('record') == 'async'):
         found.append('record %s' % row.get('record'))
     return found
+
+
+def context_from_fault(row: dict, record: dict) -> str | None:
+    """Where a row and the truth both say where the context comes from, they say the same."""
+    given = record.get('contextFrom', 'unsettled')
+    if 'contextFrom' not in row or given == 'unsettled' or row['contextFrom'] == CONTEXT_FROM.get(given, given):
+        return None
+    return 'contextFrom %s, truth has %s' % (row['contextFrom'], given)
+
+
+def score_contexts(document: dict, truth: dict, functions: dict) -> tuple:
+    """(counts, wrong) of the context rows, and of `contextFrom`, beside the score of all `function` rows."""
+    records = {record['address']: record for record in truth['records']}
+    failed, wider = {address for address, _ in functions['wrong']}, set(functions['wider'])
+    counts, wrong = dict.fromkeys(CONTEXT_COLUMNS, 0), []
+    for row in document['calls']:
+        address = row['address']
+        record = records.get(address)
+        fault = context_from_fault(row, record) if record else None
+        if fault:
+            wrong.append((address, fault))
+        if 'contextBy' not in row:
+            continue
+        counts['wrong' if fault or address in failed
+               else 'untied' if record is None or record.get('set') == 'unsettled'
+               else 'wider' if address in wider else 'right'] += 1
+    return counts, wrong
+
+
+def function_columns(document: dict, truth: dict, functions: dict, contexts: dict, faulty: list) -> dict:
+    """The score of score_functions with its right rows taken apart; a row whose `contextFrom` is wrong is wrong."""
+    total = dict(functions['counts'])
+    failed, wider = {address for address, _ in functions['wrong']}, set(functions['wider'])
+    unsettled = {record['address'] for record in truth['records'] if record.get('set') == 'unsettled'}
+    for address in {address for address, _ in faulty} - failed:
+        total['wider' if address in wider else 'untied' if address in unsettled else 'right'] -= 1
+        total['wrong'] += 1
+        failed.add(address)
+    apart = failed | wider
+    rows = {row['address']: row for row in document['calls']}
+    found = {'closed': 0, 'context': contexts['right'], 'open': 0, 'jumps': 0, 'constant': total['constant']}
+    for record in truth['records']:
+        row = rows.get(record['address'], {})
+        if row.get('address') in apart or record.get('kind') not in ('function', 'asyncReturn', 'asyncDirect'):
+            continue
+        if row.get('state') == 'function' and not row.get('closed'):
+            found['open'] += 1
+        elif row.get('state') == 'function' and record['set'] != 'unsettled' and 'contextBy' not in row:
+            found['closed'] += 1
+        elif row.get('reason') == record['kind'] == 'asyncReturn' \
+                or row.get('reason') == 'constantTarget' and record['kind'] == 'asyncDirect' and 'target' in record:
+            found['jumps'] += 1
+    assert sum(found.values()) == total['right'], truth['image']
+    return {**found, **{key: total[key] for key in ('wider', 'wrong', 'untied', 'unknown', 'notFound')}}
 
 
 def score(document: dict, truth: dict) -> dict:
@@ -195,7 +263,11 @@ def score(document: dict, truth: dict) -> dict:
                 counts[row['table']]['untied'] += 1
             elif row['state'] == 'indicated':
                 counts['indicated']['untied'] += 1
-    return {'image': name, 'counts': counts, 'wrong': wrong, 'twice': twice}
+    functions = FUNCTIONS.score_functions(document, truth)
+    contexts, faulty = score_contexts(document, truth, functions)
+    wrong += [(name, address, text) for address, text in functions['wrong'] + faulty]
+    return {'image': name, 'counts': counts, 'wrong': wrong, 'twice': twice, 'contexts': contexts,
+            'functions': function_columns(document, truth, functions, contexts, faulty)}
 
 
 def setting(name: str) -> str:
@@ -216,6 +288,27 @@ def table(names: list, results: dict | None = None) -> str:
     return '\n'.join(lines) + '\n'
 
 
+def function_table(names: list, results: dict) -> str:
+    """The score of the function rows of the closures, passing and restored images, as the fixtures' README states it."""
+    lines = ['| Image | %s |' % ' | '.join(FUNCTION_COLUMNS.values()),
+             '| --- |%s' % (' ---: |' * len(FUNCTION_COLUMNS))]
+    for name in names:
+        if name.startswith(('closures-', 'passing-', 'restored-')):
+            counts = results[name]['functions']
+            lines.append('| %s | %s |' % (name, ' | '.join(str(counts[column]) for column in FUNCTION_COLUMNS)))
+    return '\n'.join(lines) + '\n'
+
+
+def context_table(names: list, results: dict) -> str:
+    """The score of the context rows of each image that has any."""
+    lines = ['| Image | Right | Wider | Wrong | Untied |', '| --- | ---: | ---: | ---: | ---: |']
+    for name in names:
+        counts = results[name]['contexts']
+        if any(counts.values()):
+            lines.append('| %s | %s |' % (name, ' | '.join(str(counts[column]) for column in CONTEXT_COLUMNS)))
+    return '\n'.join(lines) + '\n'
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description='Score slot call rows against the compiler.')
     parser.add_argument('images', nargs='*', help='image names; all of them by default')
@@ -224,6 +317,8 @@ def main(argv=None) -> int:
     names = options.images or image_names()
     results = {name: score(document_of(name), load_truth(name)) for name in names}
     print(table(names, results), end='')
+    print('\nFunction rows\n\n' + function_table(names, results), end='')
+    print('\nContext rows\n\n' + context_table(names, results), end='')
     bad = [entry for name in names for entry in results[name]['wrong']]
     for entry in bad:
         print('WRONG', *entry)

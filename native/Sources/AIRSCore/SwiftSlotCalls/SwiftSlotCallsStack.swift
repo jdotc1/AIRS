@@ -105,6 +105,146 @@ enum SCStack {
         return (quiet, spared)
     }
 
+    /// Whether the word can write the flags. A word of the vector length extension counts.
+    static func writesFlags(_ word: UInt32) -> Bool {
+        let sets = word >> 29 & 1 != 0, logical = word >> 29 & 3 == 3
+        if word & 0x1f80_0000 == 0x1100_0000 || word & 0x1f00_0000 == 0x0b00_0000 { return sets }
+        if word & 0x1f80_0000 == 0x1200_0000 || word & 0x1f00_0000 == 0x0a00_0000 { return logical }
+        // ADC, SBC, RMIF, SETF, CCMN and CCMP.
+        if word & 0x1fe0_0000 == 0x1a00_0000 || word & 0x1fe0_0000 == 0x1a40_0000 { return sets }
+        return word & 0xff20_fc07 == 0x1e20_2000 || word & 0xff20_0c00 == 0x1e20_0400  // FCMP, FCCMP
+            || word & 0x7ffe_fc00 == 0x1e7e_0000  // FJCVTZS
+            || word & 0xffe0_fc00 == 0xbac0_0000  // SUBPS
+            || word & 0xfff0_0000 == 0xd510_0000 || word & 0xffff_ff1f == 0xd500_401f  // MSR, CFINV and its like
+            || word & 0xffff_ffc0 == 0xd53b_2400  // MRS of a random number
+            || word & 0x3b20_0c00 == 0x1900_0400  // the memory copy and set words
+            || word & 0x1e00_0000 == 0x0400_0000
+    }
+
+    /// Whether the function has released its frame at `position` (§3): it stores x29 and x30 nowhere, or loads
+    /// both again in one word of the 16 in front, with no branch, call or return between.
+    static func released(_ body: SDBody, _ position: Int, _ checks: Set<Int>, _ resolver: inout SMResolver) -> Bool {
+        var stored = false
+        for instruction in body.instructions where !instruction.isData {
+            guard let effect = instruction.effect, effect.kind == .store || effect.kind == .update, !effect.vector
+            else { continue }
+            if effect.registers.contains(29) || effect.registers.contains(30) { stored = true }
+        }
+        if !stored { return true }
+        var back = position, counted = 0
+        while back > 0 && counted < 16 {
+            back -= 1
+            // The words of a check of the return address count for no number.
+            if checks.contains(back) { continue }
+            counted += 1
+            let instruction = body.instructions[back]
+            guard !instruction.isData, let effect = instruction.effect else { return false }
+            switch effect.kind {
+            case .branch, .branchIf, .branchRegister, .call, .callRegister, .return, .trap: return false
+            case .load:
+                if !effect.vector, effect.registers.contains(29), effect.registers.contains(30) { return true }
+            default: break
+            }
+        }
+        return false
+    }
+
+    /// The words of an async return (§3, 2 to 4) in the block of the `BR` form at `site`.
+    static func asyncReturn(_ body: SDBody, _ site: Int, _ leader: [Bool], _ checks: Set<Int>, arm64e: Bool)
+        -> Bool {
+        let branch = body.instructions[site].word
+        var first = site
+        while first > 0 && !leader[first] { first -= 1 }
+        /// The effect of a word that is understood and is no call.
+        func effect(_ position: Int) -> ARM64Effect? {
+            let instruction = body.instructions[position]
+            guard !instruction.isData, let effect = instruction.effect, effect.kind != .call,
+                  effect.kind != .callRegister else { return nil }
+            return effect
+        }
+        /// Whether no word of the range writes the register, and each is understood and is no call.
+        func keeps(_ range: Range<Int>, _ register: Int) -> Bool {
+            range.allSatisfy { position in
+                if checks.contains(position) { return register != 16 }
+                return effect(position).map { $0.writes & (1 << UInt32(register)) == 0 } ?? false
+            }
+        }
+
+        if arm64e {
+            guard branch & 0xffff_fc00 == 0xd71f_0800 else { return false }
+            let modifier = Int(branch & 31)
+            var position = site - 1
+            while position >= first {
+                if checks.contains(position) {
+                    if modifier == 16 { return false }
+                } else {
+                    guard let found = effect(position), found.writes & (1 << UInt32(modifier)) == 0 else { break }
+                }
+                position -= 1
+            }
+            guard position >= first, body.instructions[position].word == 0xf2fa_e0e0 | UInt32(modifier) else {
+                return false
+            }
+        } else {
+            guard branch & 0xffff_fc1f == 0xd61f_0000 else { return false }
+        }
+
+        var register = Int(branch >> 5 & 31)
+        var position = site - 1
+        var load: (position: Int, base: Int, unsigned: Bool)?
+        while position >= first, register != 31 {
+            if checks.contains(position) {
+                if register == 16 { return false }
+                position -= 1
+                continue
+            }
+            guard let found = effect(position) else { return false }
+            let word = body.instructions[position].word, operation = word >> 10 & 63
+            let pointerWord = word >> 16 == 0xdac1 && operation <= 17 && (operation < 8 || word >> 5 & 31 == 31)
+            if pointerWord && Int(word & 31) == register { position -= 1; continue }
+            if found.writes & (1 << UInt32(register)) == 0 { position -= 1; continue }
+            if word & 0xffe0_ffe0 == 0xaa00_03e0 {
+                register = Int(word >> 16 & 31)
+                position -= 1
+                continue
+            }
+            var unsigned = word & 0xffff_fc00 == 0xf940_0400
+            let indexed = word & 0xffff_fc00 == 0xf840_8c00
+            if !((unsigned || indexed) && Int(word & 31) == register) {
+                // One half of an `LDP` with a signed offset: the second word at [Xb] or the first at [Xb, #8]. It
+                // counts as the unsigned offset form.
+                let offset = word >> 15 & 0x7f, base = Int(word >> 5 & 31)
+                let low = Int(word & 31), high = Int(word >> 10 & 31)
+                let other = offset == 1 ? high : low
+                guard word & 0xffc0_0000 == 0xa940_0000, offset == 1 && low == register || offset == 0 && high == register,
+                      other != register, other != base else { return false }
+                unsigned = true
+            }
+            load = (position, Int(word >> 5 & 31), unsigned)
+            break
+        }
+        guard let load, load.base != 29, load.base != 31 else { return false }
+        let after = load.position + 1..<site
+        if load.base == 22 { return load.unsigned && keeps(after, 22) }
+        // b: the base was the context.
+        var back = load.position - 1
+        while back >= first {
+            if checks.contains(back) {
+                if load.base == 16 { back = first - 1; break }
+            } else {
+                guard let found = effect(back), found.writes & (1 << UInt32(load.base)) == 0 else { break }
+            }
+            back -= 1
+        }
+        if back >= first, body.instructions[back].word == 0xaa16_03e0 | UInt32(load.base),
+           keeps(back + 1..<site, 22) { return true }
+        // c: the base is the context from here on.
+        guard load.unsigned,
+              let move = after.first(where: { body.instructions[$0].word == 0xaa00_03f6 | UInt32(load.base) << 16 })
+        else { return false }
+        return keeps(load.position + 1..<move, load.base) && effect(move) != nil && keeps(move + 1..<site, 22)
+    }
+
     /// A pre-index or post-index form.
     private static func writesBase(_ word: UInt32) -> Bool {
         switch word >> 27 & 7 {
@@ -192,7 +332,7 @@ enum SCStack {
     }
 
     /// Whether the word may read the register. A word that is not understood reads it.
-    private static func reads(_ instruction: SDBody.Instruction, _ register: Int) -> Bool {
+    static func reads(_ instruction: SDBody.Instruction, _ register: Int) -> Bool {
         guard !instruction.isData, let effect = instruction.effect else { return true }
         let word = instruction.word
         let first = Int(word >> 5 & 31), second = Int(word >> 16 & 31), third = Int(word >> 10 & 31)

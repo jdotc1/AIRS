@@ -38,8 +38,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v5'
-FLOW_MODEL = 'swift-slot-flow-v5'
+MODEL = 'swift-slot-calls-v7'
+FLOW_MODEL = 'swift-slot-flow-v6'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
@@ -93,6 +93,28 @@ OWN_REGISTERS = dict(
                      'initializeWithTake', 'assignWithTake', 'getEnumTagSinglePayload',
                      'destructiveInjectEnumTag'), 2),
     storeEnumTagSinglePayload=3)
+
+
+BLOCK_COPY = '_Block_copy'
+# arm64e, before a word that leaves a function: AUTIBSP, EOR X16, X30, X30, LSL #1, TBZ X16, #62 over
+# the next word, BRK #0xC471.
+RETURN_CHECK = (0xD50323FF, 0xCA1E07D0, 0xB6F00050, 0xD4388E20)
+FRAME_MARK = 0xB24403BD  # ORR X29, X29, #0x1000000000000000: the word of an async function
+# §5.4: the C functions of a transparent call, which take nothing in x20. The list is closed:
+# swift_willThrow takes x20, and so does a retain or release that is named after that register.
+C_FUNCTIONS = frozenset("""swift_retain swift_release swift_retain_n swift_release_n swift_bridgeObjectRetain
+swift_bridgeObjectRelease swift_unknownObjectRetain swift_unknownObjectRelease swift_errorRetain
+swift_errorRelease swift_allocObject swift_deallocObject swift_deallocClassInstance swift_initStackObject
+swift_setDeallocating swift_slowAlloc swift_slowDealloc swift_allocBox swift_projectBox
+swift_isUniquelyReferenced_nonNull_native swift_beginAccess swift_endAccess swift_once swift_getObjectType
+swift_getWitnessTable swift_getAssociatedTypeWitness swift_getAssociatedConformanceWitness
+swift_checkMetadataState swift_getSingletonMetadata swift_getGenericMetadata swift_getForeignTypeMetadata
+swift_getTypeByMangledNameInContext swift_getTypeByMangledNameInContext2
+swift_getTypeByMangledNameInContextInMetadataState swift_getTypeByMangledNameInContextInMetadataState2
+swift_arrayInitWithCopy swift_arrayDestroy swift_dynamicCast objc_retain objc_release objc_opt_self memcpy
+memmove memset bzero __chkstk_darwin __stack_chk_fail""".split())
+# Where the terms that name a word keep it.
+NAMED_AT = {'load': 3, 'isa': 2, 'word': 1, 'returned': 1, 'either': 1}
 
 
 # §2 Instructions --------------------------------------------------------------
@@ -197,6 +219,63 @@ def read_registers(word, effect):
     return (n, m, a)
 
 
+def source_registers(word, effect):
+    """§5.4: the general registers that the architecture gives a word as source operands, 31 for SP and the
+    zero register alike. The registers of a call or a jump are none: such a word does not count as a read."""
+    d, n, a, m = word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31
+    group = word >> 25 & 15
+    if effect.kind == 'trap':  # UDF
+        return ()
+    if group in (8, 9):  # an immediate
+        family = word >> 23 & 7
+        if family in (0, 1):  # ADR, ADRP
+            return ()
+        if family == 5:  # MOVK keeps bits of Rd; MOVN and MOVZ read nothing
+            return (d,) if word >> 29 & 3 == 3 else ()
+        if family == 6:  # BFM keeps bits of Rd
+            return (n, d) if word >> 29 & 3 == 1 else (n,)
+        return (n, m) if family == 7 else (n,)  # EXTR
+    if group in (5, 13):  # registers
+        if word >> 28 & 1 == 0:
+            return (n, m)
+        if word >> 24 & 1:  # Ra of SMULH and UMULH is no operand
+            return (n, m) if word >> 21 & 3 == 2 else (n, m, a)
+        family = word >> 21 & 7
+        if family == 2 and word >> 11 & 1:  # CCMP and CCMN of an immediate
+            return (n,)
+        if family == 6 and word >> 30 & 1:  # one source; the PAC, AUT and XPAC words change Rd
+            return (n, d) if m == 1 else (n,)
+        return (n, m)
+    if group in (7, 15):  # a vector register, or from a general one: SCVTF, UCVTF, FMOV, DUP, INS
+        if word & 0x5F000000 == 0x1E000000:
+            if not word >> 21 & 1:
+                return (n,) if word >> 16 & 31 in (2, 3) else ()
+            return (n,) if word >> 10 & 63 == 0 and word >> 16 & 31 in (2, 3, 7, 15) else ()
+        lane = m & 15
+        if word & 0xBFE0FC00 == 0x0E000C00:
+            return (n,) if lane and (lane != 8 or word >> 30 & 1) else ()
+        return (n,) if word & 0xFFE0FC00 == 0x4E001C00 and lane else ()
+    if group in (10, 11):  # CBZ, CBNZ, TBZ, TBNZ and MSR
+        return (d,) if word & 0x7C000000 == 0x34000000 or word >> 20 == 0xD51 else ()
+    family, vector = word >> 27 & 7, word >> 26 & 1
+    if family == 3 and not word >> 24 & 1:  # a literal
+        return ()
+    given = () if vector or effect.kind != 'store' else effect.registers
+    if family == 7 and word >> 21 & 1 and not word >> 24 & 1:
+        if word >> 10 & 3 == 2:  # a register offset
+            return (n, m, *given)
+        return (n, m) if effect.kind == 'update' else (n,)  # an atomic memory operation
+    if family == 1 and vector:  # a structure, after which the base is changed by a register
+        return (n, m) if word >> 23 & 1 else (n,)
+    if effect.kind == 'update':
+        if word >> 23 & 1:  # CAS
+            return (n, m, d)
+        if word >> 21 & 1 and word >> 31 == 0:  # CASP
+            return (n, m, m + 1, d, d + 1)
+        return (n, d, a) if word >> 21 & 1 else (n, d)  # STXP and STXR; Rs is the status
+    return (n, *given)
+
+
 # §3 Terms ---------------------------------------------------------------------
 
 class Marked(tuple):
@@ -262,7 +341,7 @@ def common(mine, theirs):
             a = kept
         parts.append(a)
     mark = mark_of(mine)
-    if mark != mark_of(theirs):
+    if mark is not None and mark != mark_of(theirs):  # a mark that only `theirs` has changes nothing
         mark, changed = None, True
     return with_mark(parts, mark) if changed else mine
 
@@ -286,6 +365,52 @@ def words_of(term):
     for part in term:
         if isinstance(part, tuple) and part and isinstance(part[0], str):
             yield from words_of(part)
+
+
+def dependent(term, tags, p):
+    """§3: whether the term, or the modifier of a mark on it, is built on a term of `tags` at `p`."""
+    if term is None:
+        return False
+    if term[0] in tags and term[NAMED_AT[term[0]]] == p:
+        return True
+    mark = mark_of(term)
+    if mark is not None and dependent(mark[1], tags, p):
+        return True
+    return any(isinstance(part, tuple) and part and dependent(part, tags, p) for part in term)
+
+
+def unsettled(term):
+    """§5.3: whether the term is, or is built on, a `returned` or an `either`."""
+    if term is None:
+        return False
+    if term[0] in ('returned', 'either'):
+        return True
+    return any(isinstance(part, tuple) and part and unsettled(part) for part in term)
+
+
+def drop(state, tags, p):
+    for held in (state.regs, state.slots):
+        for key in [key for key, term in held.items() if dependent(term, tags, p)]:
+            del held[key]
+            if held is state.regs:
+                state.via.pop(key, None)
+
+
+def writes_flags(word):
+    """Whether a word of the general or floating point sets writes N, Z, C or V."""
+    return bool(
+        word & 0x1F800000 == 0x11000000 and word & 1 << 29  # ADDS, SUBS with an immediate
+        or word & 0x1F000000 == 0x0B000000 and word & 1 << 29  # with a register
+        or word & 0x7F800000 == 0x72000000  # ANDS with an immediate
+        or word & 0x7F000000 == 0x6A000000  # ANDS, BICS with a register
+        or word & 0x1FE00000 == 0x1A000000 and word & 1 << 29  # ADCS, SBCS
+        or word & 0x3FE00000 == 0x3A400000  # CCMN, CCMP
+        or word & 0xFF20FC07 == 0x1E202000  # FCMP
+        or word & 0xFF200C00 == 0x1E200400  # FCCMP
+        or word & 0xFFF00000 == 0xD5100000 or word & 0xFFF8F01F == 0xD500401F  # every MSR
+        or word & 0xFFFFFFE0 in (0xD53B2400, 0xD53B2420)  # MRS of RNDR and RNDRRS
+        or word & 0xFFFFFC00 == 0x1E7E0000  # FJCVTZS
+        or word & 0xFFFFFC1F in (0x3A00080D, 0x3A00480D) or word & 0xFFE07C10 == 0xBA000400)  # SETF, RMIF
 
 
 class State(D.State):
@@ -345,6 +470,7 @@ class Flow(D.Flow):
     def __init__(self, reader, base, words, starts, data):
         self.reader = reader
         self.sites: dict = {}  # address: registers before the branch
+        self.accessed: dict = {}  # address: (kind, stack(d), registers, width, vector) of a word on the frame
         self.calls: dict = {}  # address of a branch to a start: the registers that §5.2 passes
         self.reached: dict = {}  # address of a branch: what its registers came through
         self.stacked: dict = {}  # address of a block SUB: (number of the function, m)
@@ -352,6 +478,9 @@ class Flow(D.Flow):
         self.walked: dict = {}  # (function, address of a BL): the uses in the callee that it walks
         self.walk_at, self.walk_called = None, False
         self.chain: list = []  # the BLs of the walks that are open
+        self.exits: dict = {}  # address of a return: what x0 and x1 hold there
+        self.framed: set = set()  # loads of 8-byte registers whose base held a frame address
+        self.block_first = 0  # the first word of the instruction block that the flow reads
         self.limit = None
         self.base_memo: dict = {}
         self.left: dict = {}  # number of a function: whether it leaves x8 alone
@@ -406,6 +535,8 @@ class Flow(D.Flow):
         """One word, and what the values that it writes came through."""
         what, effect, writes, number = op
         regs, via = state.regs, state.via
+        if writes_flags(self.words[(place - self.base) // 4]):  # §3: a select of these flags is past
+            drop(state, ('either',), place)
         reloads: dict = {}
         if what == D.MOVE and writes and effect.rm in via:
             reloads[effect.rd] = via[effect.rm]
@@ -562,13 +693,50 @@ class Flow(D.Flow):
             for load, mask in ((first, second), (second, first)):
                 if mask == ('mask',) and load is not None and load[0] == 'load' and load[2] == 0:
                     self.put(state, d, bounded(('isa', load[1], load[3])))
+        elif self.words[(place - self.base) // 4] & 0xFFE00C00 == 0x9A800000:  # CSEL Xd, Xn, Xm, cond
+            word = self.words[(place - self.base) // 4]
+            d, n, m = word & 31, word >> 5 & 31, word >> 16 & 31
+            value = self.selected(take, n, m, word >> 12 & 15, (place - self.base) // 4)
+            forget()
+            if value is not None:
+                self.put(state, d, value)
         else:
             forget()
+
+    def selected(self, take, n, m, condition, index):
+        """§3, selects: the term of the CSEL at `index`, or None."""
+        lower = self.block_first
+        if self.walking:
+            lower = self.starts[bisect_right(self.starts, index) - 1]
+        flags = None
+        for i in range(index - 1, lower - 1, -1):
+            what, effect, _, _ = self.ops[i]
+            if what in (D.DATA, D.REFUSED, D.BL, D.BLR) or effect is None:
+                return None
+            if writes_flags(self.words[i]):
+                flags = i
+                break
+        if flags is None:
+            return None
+        arms = [('zero',) if r == 31 else take(r) for r in (n, m)]
+        for arm in arms:
+            if arm is None or mark_of(arm) is not None or arm[0] not in ('arg', 'a', 'zero', 'load', 's', 'returned', 'either'):
+                return None
+            if arm[0] == 'either' and any(inner[0] == 'either' for inner in arm[3:]):
+                return None
+        if arms[0] == arms[1]:
+            return common(*arms)
+        return ('either', self.base + 4 * flags, condition, *arms)
 
     def loaded(self, base, a, place):
         """§3, the load of one 8-byte general register at `base` + `a`."""
         reader = self.reader
         tag = base[0]
+        # §3, loads out of a result: what a function returned is an object like any other, so a load out of it
+        # gives a word; the block's load at 16 out of `_Block_copy` is the one that is followed.
+        if unsettled(base) and not (tag == 'returned' and base[2] == 0 and a == 16
+                                    and self.symbol_of(self.ops[(base[1] - self.base) // 4][3]) == BLOCK_COPY):
+            return None
         if tag in ('p', 'a'):
             v = base[1]
             symbol = reader.binding((v + a) & MASK)
@@ -589,7 +757,12 @@ class Flow(D.Flow):
     def memory(self, state, effect, writes, number, place, facts):
         regs, kind, rn, offset = state.regs, effect.kind, effect.rn, effect.offset
         eights = kind == 'load' and not effect.vector and effect.width == 8 and len(effect.registers) <= 2
+        if eights and len(effect.registers) == 2:
+            # §3, two-register loads: what an earlier run of this word read is another value.
+            drop(state, ('load', 'isa', 'word'), place)
         if eights:
+            if regs.get(rn) is not None and regs[rn][0] == 's':
+                self.framed.add(place)
             # §3, loaded words: an older result of this word is another value.
             if self.walking:
                 self.taken.add((self.home, place))
@@ -606,6 +779,8 @@ class Flow(D.Flow):
             return
         base = regs.get(rn)
         step = effect.step if number else None
+        if base is not None and base[0] == 's' and offset is not None and not self.walking:
+            self.accessed[place] = (kind, base[1] + offset, tuple(effect.registers), effect.width, effect.vector)
         if kind != 'load' and base == ('block',):  # a store at a block changes no slot
             for r in writes:
                 regs.pop(r, None)
@@ -628,7 +803,7 @@ class Flow(D.Flow):
                             results.append((r, state.slots.get(base[1] + offset + 8 * i)))
                         else:
                             results.append((r, self.loaded(base, offset + 8 * i, place)))
-                elif effect.width == 4 and offset == 0:
+                elif effect.width == 4 and offset == 0 and not unsettled(base):
                     # LDRSW and LDURSW give offset(t). The other loads that extend a sign
                     # (LDPSW, LDTRSW, LDAPURSW) give nothing.
                     named = (word & 0xFF800000 in (0xB9800000, 0xB8800000)
@@ -954,6 +1129,20 @@ class Flow(D.Flow):
                     regs.pop(r, None)
             if every:
                 state.slots.clear()
+        # §3, results of calls.
+        results = ()
+        if not self.walking and target is not None and self.ops[(place - self.base) // 4][0] == D.BL:
+            symbol = self.symbol_of(target)
+            if symbol == BLOCK_COPY:
+                results = (0,)
+            elif symbol is None and number is not None:
+                results = (0, 1)
+        if results:
+            drop(state, ('returned',), place)
+            for i in results:
+                if i or value is None:
+                    state.set(i, ('returned', place, i))
+                    state.via.pop(i, None)
         if value is not None:
             state.set(0, value)
             if value[0] == 'metadata' and target is not None:
@@ -969,7 +1158,7 @@ class Flow(D.Flow):
         self.strict_now = number in self.strict
         while True:
             self.home = first
-            for held in (self.sites, self.reached, self.calls, self.used):
+            for held in (self.sites, self.reached, self.calls, self.used, self.exits):
                 for place in range(first, end, 4):
                     held.pop(place, None)
             for held in (self.stacked, self.walked):
@@ -1023,6 +1212,7 @@ class Flow(D.Flow):
                 state, found = states[block].copy(), D.Facts()
                 facts[block] = found
                 limit = limits[block]
+                self.block_first = block
                 self.reader.m.work(limit - block + len(state.regs) + len(state.slots))
                 what = D.OTHER
                 self.limit = limit
@@ -1036,6 +1226,8 @@ class Flow(D.Flow):
                         place, target = base + 4 * index, op[3]
                         if what in (D.B, D.BL, D.COND) and target in self.function:
                             self.calls[place] = {r: state.regs[r] for r in PASSED_REGISTERS if r in state.regs}
+                        if what == D.RET:
+                            self.exits[place] = state.regs.get(0), state.regs.get(1)
                         if what == D.BL or what == D.BLR:
                             state.regs.pop(30, None)
                             held = state.regs.get(op[1].rn) if what == D.BLR else None
@@ -1122,6 +1314,9 @@ def join(a, b):
     if kinds == {'objects'}:
         found = merged(a[1], b[1])
         return NOTHING if len(found) > PASSED_LIMIT else ('objects', found)
+    if kinds == {'functions'}:
+        found = a[1] | b[1]
+        return NOTHING if len(found) > PASSED_LIMIT else ('functions', found)
     return NOTHING
 
 
@@ -1223,12 +1418,14 @@ class Reader:
         self.unsourced: list = []
         self.async_functions: set = set()
         mapped = self.s.map
+        early: dict = {}
         items = [mapped]
         while items:
             item = items.pop()
             if isinstance(item, dict):
                 if 'asyncRecord' in item and 'function' in item:
                     self.async_functions.add(int(item['function'], 16))
+                    early[int(item['asyncRecord'], 16)] = int(item['function'], 16)
                 items.extend(item.values())
             elif isinstance(item, list):
                 items.extend(item)
@@ -1250,6 +1447,22 @@ class Reader:
         # number of a function that is not closed inside: an address in it, or None for unread pointers
         self.open_functions: dict = {}
         self.tails: set = set()  # word indices of the tail calls
+        self.data = data
+        self.records = early  # address of an async function pointer record: its function
+        self.checks = None  # where the checks of the return address stand
+        self.records_of_data = False  # whether D's records have been read
+        self.async_marked: dict = {}
+        self.predecessors: dict = {}
+        self.context_memo: dict = {}
+        self.transparent_memo: dict = {}  # a value witness call: whether its row has a convention
+        self.users_memo: dict = {}
+        self.takes_memo: dict = {}
+        # §5.4: the starts at which x20 can hold an error.
+        self.async_parts = {int(e['function'], 16) for key in ('asyncContinuations', 'asyncReturns')
+                            for e in mapped.get(key, ()) if 'function' in e}
+        self.internal: dict = {}
+        self.not_internal: dict = {}
+        self.values: dict = {}
 
     def table_jumps(self, base):
         """§3: {index of a plain BR: (table, targets, anchor)} from the proven `jumpTable` records of D."""
@@ -1629,6 +1842,8 @@ class Reader:
         found: dict = {}
         self.witness_jumps = []  # (index, number): tail calls only if their own rows prove it
         self.passed_counts = True  # §3: in the check of a witness jump the origin `passed` is none
+        self.async_returns: set = set()
+        self.direct: dict = {}  # word index of a direct async call: the function of its record
         for index, number in sites:
             form, register, _ = branch_form(flow.words[index])
             if not form.startswith('br') or index in self.edges:
@@ -1636,6 +1851,15 @@ class Reader:
             regs = flow.sites.get(flow.base + 4 * index, {})
             v = None if register == 31 else regs.get(register)
             low, high = flow.base + 4 * flow.starts[number], flow.base + 4 * flow.ends[number]
+            if self.async_return(flow, index, number, v):
+                self.tails.add(index)
+                self.async_returns.add(index)
+                continue
+            found_record = self.direct_call(flow, index, number, v)
+            if found_record is not None:
+                self.tails.add(index)
+                self.direct[index] = found_record
+                continue
             leaves = v is not None and (v[0] == 'import' or v[0] == 'a' and not low <= v[1] < high)
             loaded = v is not None and (v[0] == 'load' or v[0] == 'code' and v[1][0] == 'load')
             if leaves or number not in self.open_functions and (loaded or self.pointer_jump(flow, index, number)):
@@ -1695,16 +1919,64 @@ class Reader:
                     return True
         return False
 
+    def return_checks(self, flow):
+        """§3: where the four words of a check of the return address stand that the rules pass over."""
+        found = self.checks
+        if found is None:
+            found = self.checks = set()
+            if self.arm64e:
+                cases = {target for _, targets, _ in self.edges.values() for target in targets}
+                self.m.work(len(flow.words))
+                for number, first in enumerate(flow.starts):
+                    for i in range(first, flow.ends[number] - 4):
+                        if flow.words[i] != RETURN_CHECK[0] or tuple(flow.words[i:i + 4]) != RETURN_CHECK \
+                                or any(j in flow.data for j in range(i, i + 4)):
+                            continue
+                        for j in range(i, i + 5):
+                            address = flow.base + 4 * j
+                            sources = set(self.branches_to.get(address, ()))
+                            if j == i + 4:
+                                sources.discard(flow.base + 4 * (i + 2))
+                            if sources or address in cases:
+                                break
+                        else:
+                            found.add(i)
+        return found
+
+    def block_of(self, flow, index, first):
+        """The first word of the block of the `BR` at `index`, as the rules that look backwards take it."""
+        checks, block = self.return_checks(flow), index
+        while block > first:
+            if block - 4 >= first and block - 4 in checks:
+                block -= 4
+            elif block not in self.leaders and flow.ops[block - 1][0] not in D.ENDS:
+                block -= 1
+            else:
+                break
+        return block
+
+    def written(self, flow, register, before, block):
+        """D's `last_write`, over the checks of the return address: a search for X16 ends at one."""
+        checks, index = self.return_checks(flow), before - 1
+        while index >= block:
+            if index - 3 in checks:
+                if register == 16:
+                    return None
+                index -= 4
+                continue
+            if flow.ops[index][0] in (D.BL, D.BLR, D.REFUSED, D.DATA) or register in flow.ops[index][2]:
+                return index
+            index -= 1
+        return None
+
     def pointer_jump(self, flow, index, number):
         """§3: whether the BR takes a pointer that was loaded as a whole."""
         first = flow.starts[number]
-        block = index
-        while block > first and block not in self.leaders and flow.ops[block - 1][0] not in D.ENDS:
-            block -= 1
+        block = self.block_of(flow, index, first)
         self.m.work(index - block + 1)
         register, before = branch_form(flow.words[index])[1], index
         while register != 31:
-            before = flow.last_write(register, before, block)
+            before = self.written(flow, register, before, block)
             if before is None:
                 return False
             what, effect, _, writeback = flow.ops[before]
@@ -1731,7 +2003,13 @@ class Reader:
 
         if not any(stores(i) for i in range(first, end)):
             return True
-        for i in range(index - 1, max(index - 17, first - 1), -1):
+        checks, i, counted = self.return_checks(flow), index, 0
+        while counted < 16 and i > first:
+            i -= 1
+            if i - 3 in checks:
+                i -= 3  # the four words count for none
+                continue
+            counted += 1
             what, effect, _, _ = flow.ops[i]
             word = flow.words[i]
             if what in D.ENDS or what in (D.BL, D.BLR) or branch_form(word) is not None:
@@ -1740,6 +2018,114 @@ class Reader:
                     and {29, 30} <= set(effect.registers):
                 return True
         return False
+
+    def is_async(self, flow, number):
+        if flow.base + 4 * flow.starts[number] in self.async_functions:
+            return True
+        found = self.async_marked.get(number)
+        if found is None:
+            first, end = flow.starts[number], flow.ends[number]
+            self.m.work(end - first)
+            found = self.async_marked[number] = any(
+                flow.words[i] == FRAME_MARK and i not in flow.data for i in range(first, end))
+        return found
+
+    def async_return(self, flow, index, number, v):
+        """§3, async returns."""
+        form, register, modifier = branch_form(flow.words[index])
+        if v is not None and v[0] in ('import', 'a') or register == 31:
+            return False
+        if not self.is_async(flow, number) or not self.frame_released(flow, index, number):
+            return False
+        first = flow.starts[number]
+        block = self.block_of(flow, index, first)
+        self.m.work(index - block + 1)
+        target, before = register, index
+        while True:
+            before = self.written(flow, target, before, block)
+            if before is None:
+                return False
+            what, _, _, _ = flow.ops[before]
+            word = flow.words[before]
+            if what == D.MOVE and word & 0xFFE0FFE0 == 0xAA0003E0 and word >> 16 & 31 != 31:
+                target = word >> 16 & 31
+            elif what != PAC:
+                break
+        pre = word & 0xFFFFFC00 == 0xF8408C00
+        context, load = word >> 5 & 31, before
+        first_word, second_word = word & 31, word >> 10 & 31
+        if pre or word & 0xFFFFFC00 == 0xF9400400:
+            if first_word != target:
+                return False
+        else:
+            # One half of a pair: LDP Xt, Xo, [Xb, #8] or LDP Xo, Xt, [Xb].
+            halves = {0xA9408000: (first_word, second_word), 0xA9400000: (second_word, first_word)}
+            taken, other = halves.get(word & 0xFFFF8000, (None, None))
+            if taken != target or other in (taken, context):
+                return False
+        if context in (29, 31):
+            return False
+
+        def writes(i, r):
+            what, effect, written, _ = flow.ops[i]
+            return r in written and not (effect.vector and effect.rn != r)
+
+        def clean(start):
+            """No call and nothing unknown from `start` to the branch."""
+            return all(flow.ops[i][0] not in (D.BL, D.BLR, D.DATA, D.REFUSED) and flow.ops[i][1] is not None
+                       for i in range(start, index))
+
+        def kept(start):
+            return not any(writes(i, 22) for i in range(start, index))
+
+        found = False
+        if context == 22:
+            found = not pre and clean(load) and kept(load + 1)
+        else:
+            move = self.written(flow, context, load, block)
+            if move is not None and flow.words[move] == 0xAA1603E0 | context:
+                found = clean(move) and kept(move)
+            if not found and not pre:
+                for move in range(load + 1, index):
+                    if flow.words[move] == 0xAA0003F6 | context << 16:
+                        found = (clean(load) and kept(move + 1)
+                                 and not any(writes(i, context) for i in range(load + 1, move)))
+                        break
+        if not found:
+            return False
+        if not self.arm64e:
+            return form == 'br'
+        if form != 'braa' or modifier == 31:
+            return False
+        at = self.written(flow, modifier, index, block)
+        return at is not None and flow.words[at] == 0xF2E00000 | 0xD707 << 5 | modifier
+
+    def direct_call(self, flow, index, number, v):
+        """§3, direct async calls: the function of the record, or None."""
+        form = branch_form(flow.words[index])[0]
+        if form != 'br' or v is None or v[0] != 'code' or v[1][0] != 'a':
+            return None
+        function = self.async_record(v[1][1])
+        if function is None or function not in flow.function or flow.symbol_of(function) is not None:
+            return None
+        return function if self.frame_released(flow, index, number) else None
+
+    def async_record(self, address):
+        """The function of the async function pointer record that F or D proves at `address`."""
+        found = self.records.get(address)
+        if found is None and not self.records_of_data:
+            self.records_of_data = True
+            try:
+                document = D.read_static_data(self.data)
+            except D.Refusal:
+                return None
+            for record in document.get('records', ()):
+                if record.get('kind') != 'asyncFunctionPointer':
+                    continue
+                at = int(record['address'], 16)
+                self.records.setdefault(at, self.image.direct(at))  # its first word leads to the function
+            found = self.records.get(address)
+        return found
 
     # §5.2 What the callers pass --------------------------------------------------
 
@@ -1783,85 +2169,214 @@ class Reader:
                             found.add(target)
         return found
 
-    def passes(self, flow):
-        """§5.2: {(start of an internal function, register): what is passed}."""
+    def passes(self, flow, sites):
+        """§5.2 and §5.4: {(start of an internal function, register): what is passed}, solved together
+        with what functions return."""
         entries, thread = self.entry_points()
-        if self.exports is None or self.unread or thread:
-            return {}
         starts = [flow.base + 4 * start for start in flow.starts]
         internal: dict = {}  # f: [(address of the call, number of its function)]
+        failed: dict = {}  # f: the number of the lowest condition that fails
+        candidates: dict = {}
         for number, f in enumerate(starts):
-            sources = self.branches_to.get(f)
-            if (not sources or f in self.declared or f in self.pointed or f in self.given
-                    or self.exports.get(f) or f in entries):
+            if f in self.declared or f in self.pointed or f in self.given:
+                failed[f] = 1
+            elif self.exports is None or thread or self.exports.get(f) or f in entries:
+                failed[f] = 2
+            else:
+                candidates[f] = number
+        led = self.word_led(candidates)
+        for f in candidates:
+            if f in led:
+                failed[f] = 3
+                continue
+            if self.unread:
+                failed[f] = 4
                 continue
             calls = []
-            for source in sources:
+            for source in self.branches_to.get(f, ()):
                 self.m.work(1)
                 index = (source - flow.base) // 4
                 caller = bisect_right(flow.starts, index) - 1
                 if (caller < 0 or not 0 <= index < len(flow.words) or caller in self.other
                         or source not in flow.calls):
+                    calls = []
                     break
                 calls.append((source, caller))
-            else:
+            if calls:
                 internal[f] = calls
-        for f in self.word_led(internal):
-            del internal[f]
+            else:
+                failed[f] = 5
+        self.internal, self.not_internal = internal, failed
 
-        values: dict = {}
+        # A node is ('p', f, register) or ('r', number of a function, i). Its inputs are values,
+        # and (node, strict): strict takes a set of functions only.
+        inputs: dict = {}
+        wanted = [('p', f, register) for f in internal for register in PASSED_REGISTERS]
+        for index, number in sites:
+            form, register, _ = branch_form(flow.words[index])
+            term = flow.sites.get(flow.base + 4 * index, {}).get(register)
+            if term is None or term[0] not in ('returned', 'either'):
+                continue
+            for leaf in self.leaves(tuple(term)):  # as the site asks: a mark of the whole term is left out
+                if leaf[0] == 'returned':
+                    wanted += [node for _, node in self.function_set(flow, leaf, starts[number]) if node]
+        while wanted:
+            node = wanted.pop()
+            if node in inputs:
+                continue
+            if node[0] == 'p':
+                _, f, register = node
+                found = []
+                for source, caller in internal[f]:
+                    self.m.work(1)
+                    found += self.passed_term(flow, flow.calls[source].get(register), starts[caller])
+            else:
+                found = self.results(flow, node[1], node[2])
+            inputs[node] = found
+            wanted += [held for _, held in found if held]
+
+        values: dict = dict.fromkeys(inputs)
         dependents: dict = {}
-        for f, calls in internal.items():
-            for register in PASSED_REGISTERS:
-                self.m.work(len(calls))
-                value = None
-                for source, caller in calls:
-                    term = flow.calls[source].get(register)
-                    given = self.passed_term(term, starts[caller], internal)
-                    if given[0] == 'from':
-                        dependents.setdefault(given[1], []).append((f, register))
-                    else:
-                        value = join(value, given)
-                values[f, register] = value
-        pending = [node for node, value in values.items() if value is not None]
+        for node, found in inputs.items():
+            for value, held in found:
+                if held:
+                    dependents.setdefault(held, []).append(node)
+        pending = list(inputs)
         while pending:
             node = pending.pop()
-            for user in dependents.get(node, ()):
-                self.m.work(1)
-                value = join(values[user], values[node])
-                if value != values[user]:
-                    values[user] = value
-                    pending.append(user)
-        return {node: value for node, value in values.items() if value is not None and value != NOTHING}
+            value = self.contribution(inputs[node], values)
+            self.m.work(1 + len(inputs[node]))
+            value = join(values[node], value)
+            if value != values[node]:
+                values[node] = value
+                pending += dependents.get(node, ())
+        # §5.4: what has no answer at the end is nothing known, also as one arm of an `either`.
+        # A cycle of passed tables that nothing feeds adds nothing, as before; only a set of functions is asked so.
+        unanswered = {held for found in inputs.values() for strict, held in found
+                      if held and strict is True and values[held] is None}
+        for node in unanswered:
+            values[node] = NOTHING
+        pending = [held for node in unanswered for held in dependents.get(node, ())]
+        while pending:
+            node = pending.pop()
+            value = join(values[node], self.contribution(inputs[node], values))
+            self.m.work(1 + len(inputs[node]))
+            if value != values[node]:
+                values[node] = value
+                pending += dependents.get(node, ())
+        self.values = values
+        return {node[1:]: value for node, value in values.items()
+                if node[0] == 'p' and value is not None and value != NOTHING}
 
-    def passed_term(self, term, function, internal):
-        """§5.2: what one call gives for a register that holds `term`; ('from', node) hands on."""
+    @staticmethod
+    def contribution(inputs, values, final=False):
+        found = None
+        for value, node in inputs:
+            if node:
+                strict, value = value, values[node]
+                if strict and (value[0] != 'functions' if value is not None else final):
+                    value = NOTHING
+            if value is not None:
+                found = join(found, value)
+        return found
+
+    @staticmethod
+    def leaves(term):
+        if term[0] != 'either':
+            return [term]
+        return [leaf for arm in term[3:] for leaf in Reader.leaves(arm)]
+
+    def is_function(self, flow, address):
+        """Whether the address is the start of a function of F that is no stub and no data word."""
+        number = flow.function.get(address)
+        return number is not None and flow.starts[number] not in flow.data and flow.symbol_of(address) is None
+
+    def function_set(self, flow, term, function):
+        """§5.4, `Set(t)`, as inputs of a node."""
+        nothing = [(NOTHING, None)]
         if term is None or marked_within(term) or any(True for _ in words_of(term)):
-            return NOTHING
+            return nothing
+        tag = term[0]
+        if tag == 'a' and self.is_function(flow, term[1]):
+            return [(('functions', frozenset({term[1]})), None)]
+        if tag == 'either':
+            return [found for arm in term[3:] for found in self.function_set(flow, arm, function)]
+        if tag == 'arg' and term[1] in PASSED_REGISTERS and function in self.internal:
+            return [(True, ('p', function, term[1]))]
+        if tag == 'returned':
+            index = (term[1] - flow.base) // 4
+            target = flow.ops[index][3]
+            if flow.symbol_of(target) is None and target in flow.function:
+                return [(True, ('r', flow.function[target], term[2]))]
+        return nothing
+
+    def results(self, flow, number, i):
+        """§5.4, `results(h, i)`, as inputs of a node."""
+        nothing = [(NOTHING, None)]
+        first, end = flow.starts[number], flow.ends[number]
+        if number in self.other or first == end:
+            return nothing
+        self.m.work(end - first)
+        found: list = []
+        for index in range(first, end):
+            if index in flow.data:
+                continue
+            what = flow.ops[index][0]
+            place = flow.base + 4 * index
+            form = branch_form(flow.words[index])
+            if form is not None and form[0].startswith('br'):
+                return nothing
+            if what == D.RET:
+                held = flow.exits.get(place)
+                found += self.function_set(flow, held[i] if held else None, flow.base + 4 * first)
+            elif what in (D.B, D.COND):
+                target = flow.ops[index][3]
+                goal = (target - flow.base) // 4
+                if first <= goal < end:
+                    continue
+                other = flow.function.get(target)
+                if other is None or flow.symbol_of(target) is not None:
+                    return nothing
+                found.append((True, ('r', other, i)))
+        if end - 1 in flow.data or flow.ops[end - 1][0] not in (D.RET, D.B, D.TRAP):
+            return nothing
+        return found
+
+    def passed_term(self, flow, term, function):
+        """§5.2: what one call gives for a register that holds `term`, as inputs of a node."""
+        nothing = [(NOTHING, None)]
+        if term is None or marked_within(term) or any(True for _ in words_of(term)):
+            return nothing
+
+        def value(found):
+            return [(found, None)]
+
         tag = term[0]
         if tag == 'a' and term[1] in self.witness_tables:
-            return 'tables', frozenset({term[1]})
+            return value(('tables', frozenset({term[1]})))
+        if tag == 'a' and self.is_function(flow, term[1]) or tag in ('either', 'returned'):
+            return self.function_set(flow, term, function)
         if tag == 'witness':
-            return 'witness',
+            return value(('witness',))
         if tag == 'metadata':
-            return a_type(term[1])
+            return value(a_type(term[1]))
         if tag == 'object' and term[1] is not None and term[1][0] == 'type':
-            return 'objects', frozenset({(term[1][1], True)})
+            return value(('objects', frozenset({(term[1][1], True)})))
         if tag == 'load':
             held = self.generic_argument(term, function)
             if held:
-                return ('witness',) if held == 'witness' else a_type(None)
+                return value(('witness',) if held == 'witness' else a_type(None))
         if tag == 'arg':
             register = term[1]
             receiver = self.receivers.get(function)
             if register == 20 and receiver:
-                return 'objects' if receiver[1] else 'types', frozenset({(receiver[0], False)})
+                return value(('objects' if receiver[1] else 'types', frozenset({(receiver[0], False)})))
             own, identity = self.own_metadata(term, function)
             if own:
-                return a_type(identity)
-            if function in internal and register in PASSED_REGISTERS:
-                return 'from', (function, register)
-        return NOTHING
+                return value(a_type(identity))
+            if function in self.internal and register in PASSED_REGISTERS:
+                return [(False, ('p', function, register))]
+        return nothing
 
     def passed_in(self, term, function):
         """What is passed in r when `term` is `arg(r)` without a mark, else NOTHING."""
@@ -2648,6 +3163,391 @@ class Reader:
 
     # §8 Document ----------------------------------------------------------------
 
+    # §5.4 Function values --------------------------------------------------------
+
+    def two_register_load(self, flow, place):
+        what, effect, _, _ = flow.ops[(place - flow.base) // 4]
+        return (what == D.MEMORY and effect.kind == 'load' and not effect.vector and effect.width == 8
+                and len(effect.registers) == 2)
+
+    def sibling_line(self, flow, v, x):
+        """§5.4: the `pair` by which two terms other than `either`s are siblings, or None."""
+        tag = v[0]
+        if tag != x[0]:
+            return None
+        if tag == 'arg':
+            return 'arguments' if 0 <= v[1] <= 6 and x[1] == v[1] + 1 else None
+        if tag == 'stackArg':
+            return 'stackArguments' if x[1] == v[1] + 8 else None
+        if tag == 'load':
+            same = x[1] == v[1] and x[2] == v[2] + 8 and x[3] == v[3]
+            return 'loaded' if same and self.two_register_load(flow, v[3]) else None
+        if tag == 'word':
+            p = v[1]
+            if x[1] != p or v[2] != 0 or x[2] != 1 or p in flow.framed or not self.two_register_load(flow, p):
+                return None
+            return 'loaded' if flow.words[(p - flow.base) // 4] >> 5 & 31 not in (29, 31) else None
+        if tag == 'returned':
+            return 'returned' if x[1] == v[1] and v[2] == 0 and x[2] == 1 else None
+        return None
+
+    def siblings(self, flow, v, x):
+        """(True, `pair` or None) when the two terms are siblings, else None."""
+        def marks(one, two):
+            found = mark_of(one)
+            return (found is None or found[0] == 'IA') and mark_of(two) is None
+
+        if v is None or x is None or not marks(v, x):
+            return None
+        if v[0] != 'either':
+            found = self.sibling_line(flow, v, x)
+            return None if found is None else (True, found)
+        if x[0] != 'either' or v[1:3] != x[1:3]:
+            return None
+        pair = None
+        for one, two in zip(v[3:], x[3:]):
+            if not marks(one, two):
+                return None
+            line = None if one[0] == 'either' else self.sibling_line(flow, one, two)
+            if line is None and not (one[0] == 'a' and two[0] in ('zero', 's', 'returned')):
+                return None
+            pair = pair or line
+        return True, pair
+
+    def x20_set(self, flow, index, number, v, x):
+        """§5.4: whether x20 is set for this call."""
+        after, _ = self.graph(number)
+        first, end = flow.starts[number], flow.ends[number]
+        before = self.predecessors.get(number)
+        if before is None:
+            before = self.predecessors[number] = {}
+            for i, following in after.items():
+                for j in following:
+                    if j is not None:
+                        before.setdefault(j, []).append(i)
+
+        def writes(i):
+            what, effect, written, _ = flow.ops[i]
+            return effect is not None and 20 in written and not (effect.vector and effect.rn != 20)
+
+        if index == first or index not in before:
+            return False
+        sources, seen, pending = [], set(), list(before[index])
+        while pending:
+            i = pending.pop()
+            if i in seen:
+                continue
+            seen.add(i)
+            self.m.work(1)
+            if writes(i):
+                sources.append(i)
+            elif i == first or i not in before:
+                return False
+            else:
+                pending += before[i]
+        if not sources:
+            return False
+
+        for source in sources:
+            found = self.users(flow, number, source)
+            if found is None:
+                return False
+            for key, users in found.items():
+                if key != (v, x) and not all(self.transparent(flow, i) for i in users):
+                    return False
+        return True
+
+    def users(self, flow, number, source):
+        """§5.4: the users of the write of x20 at `source`, found once per write: by the target and the context of
+        the pair call that a user is, under None those that are none. None when a way reaches a data word."""
+        if source in self.users_memo:
+            return self.users_memo[source]
+        after, _ = self.graph(number)
+        first, end = flow.starts[number], flow.ends[number]
+
+        def key(i):
+            form = branch_form(flow.words[i])
+            if form is None or not (form[0].startswith('blr') or i in self.tails):
+                return None
+            if form[1] in (20, 31) or form[2] == 20:
+                return None
+            regs = flow.sites.get(flow.base + 4 * i, {})
+            target, held = regs.get(form[1]), regs.get(20)
+            if mark_of(held) is not None or mark_of(target) is not None and mark_of(target)[0] != 'IA':
+                return None
+            return target, held
+
+        def user(i):
+            what, effect, _, _ = flow.ops[i]
+            if effect is None or what == D.REFUSED or 20 in source_registers(flow.words[i], effect):
+                return True
+            if what in (D.BL, D.BLR, D.RET):
+                return True
+            if what == D.BR:
+                return i not in self.jumps and i not in self.open_switches
+            if what in (D.B, D.COND):
+                return not first < (flow.ops[i][3] - flow.base) // 4 < end
+            return False
+
+        found: dict | None = {}
+        seen, pending = set(), list(after[source])
+        while pending:
+            i = pending.pop()
+            if i is None:
+                continue  # an end: the word that ends there was looked at
+            if i in seen:
+                continue
+            seen.add(i)
+            self.m.work(1)
+            what, effect, written, _ = flow.ops[i]
+            if what == D.DATA:
+                found = None
+                break
+            if user(i):
+                found.setdefault(key(i), []).append(i)
+            if effect is not None and 20 in written and not (effect.vector and effect.rn != 20):
+                continue
+            pending += after[i]  # a path ends at the last word of the function
+        self.users_memo[source] = found
+        return found
+
+    def transparent(self, flow, index, needed=None):
+        """§5.4: whether the call at `index` is a transparent call. With `needed`, a call of a function of F is
+        one as far as that function takes no context, and its number is put there."""
+        what = flow.ops[index][0]
+        if what == D.BL:
+            return self.takes_nothing(flow, flow.ops[index][3], needed)
+        if what != D.BLR:
+            return False
+        register = branch_form(flow.words[index])[1]
+        term = flow.sites.get(flow.base + 4 * index, {}).get(register)
+        if term is not None and term[0] == 'import':
+            return term[1] in C_FUNCTIONS
+        if not witness_form(term):
+            return False
+        found = self.transparent_memo.get(index)
+        if found is None:
+            number = bisect_right(flow.starts, index) - 1
+            found = self.transparent_memo[index] = 'convention' in self.row(flow, index, number, self.other)
+        return found
+
+    def takes_nothing(self, flow, target, needed=None):
+        """A call or jump to `target` that takes nothing in x20 by form 1 or 2."""
+        symbol = flow.symbol_of(target)
+        if symbol is not None:
+            return symbol in C_FUNCTIONS or symbol.startswith('$s') and symbol.endswith('Ma')
+        number = flow.function.get(target)
+        if number is None:
+            return False
+        if needed is None:
+            return self.no_context(flow, number)
+        needed.add(number)
+        return True
+
+    def no_context(self, flow, number):
+        """§5.4: whether a function takes no context. Those that lead to one another are solved together."""
+        known = self.context_memo
+        if number not in known:
+            found, pending = {}, [number]
+            while pending:
+                h = pending.pop()
+                if h not in known and h not in found:
+                    found[h] = self.context_reads(flow, h)
+                    pending += found[h] or ()
+            reads = {h for h, needed in found.items() if needed is None}
+            callers: dict = {}
+            for h, needed in found.items():
+                for other in needed or ():
+                    callers.setdefault(other, []).append(h)
+            pending = list(reads) + [h for h in callers if known.get(h) is False]
+            while pending:
+                for h in callers.get(pending.pop(), ()):
+                    if h not in reads:
+                        reads.add(h)
+                        pending.append(h)
+            for h in found:
+                known[h] = h not in reads
+        return known[number]
+
+    def context_reads(self, flow, number):
+        """None when a way from the start of the function reaches a context read; else the functions of F
+        that must take no context for that."""
+        first, end = flow.starts[number], flow.ends[number]
+        after, _ = self.graph(number)
+        self.m.work(end - first)
+        needed, seen, pending = set(), set(), [first] if first < end else []
+        while pending:
+            i = pending.pop()
+            if i in seen:
+                continue
+            seen.add(i)
+            self.m.work(1)
+            what, effect, written, _ = flow.ops[i]
+            if i in flow.data or what in (D.DATA, D.REFUSED) or effect is None or i in self.open_switches:
+                return None
+            if what in (D.RET, D.TRAP):
+                continue
+            if what in (D.BL, D.BLR):
+                if not self.transparent(flow, i, needed):
+                    return None
+            elif what == D.BR:
+                if i not in self.jumps:
+                    return None
+            elif what in (D.B, D.COND):
+                target = flow.ops[i][3]
+                if what == D.COND and 20 in source_registers(flow.words[i], effect):
+                    return None  # CBZ, CBNZ, TBZ and TBNZ of x20 read it
+                if not first <= (target - flow.base) // 4 < end and not self.takes_nothing(flow, target, needed):
+                    return None
+            elif 20 in source_registers(flow.words[i], effect):
+                return None
+            elif effect.kind in ('load', 'update') and not effect.vector and 20 in written \
+                    and flow.words[i] >> 5 & 31 in (29, 31):
+                return None  # a frame can give back what x20 held at the start
+            if i == end - 1 and what not in (D.B, D.BL, D.BR, D.RET, D.TRAP):
+                return None  # a way runs past the last word; a call there does not return
+            pending += [j for j in after[i] if j is not None]
+        return needed
+
+    def takes_context(self, flow, number):
+        """§5.4: whether a way from the start of the function reaches a context use."""
+        found = self.takes_memo.get(number)
+        if found is None:
+            found = self.takes_memo[number] = self.context_use(flow, number)
+        return found
+
+    def context_use(self, flow, number):
+        if flow.base + 4 * flow.starts[number] in self.async_parts:
+            return False
+        seen, entered, pending = set(), {number}, [(flow.starts[number], number)]
+        while pending:
+            i, h = pending.pop()
+            if i in seen or i >= flow.ends[h]:
+                continue
+            seen.add(i)
+            self.m.work(1)
+            what, effect, written, _ = flow.ops[i]
+            if i in flow.data or what in (D.DATA, D.REFUSED) or effect is None:
+                continue
+            word = flow.words[i]
+            # In a store to the frame the stored registers do not count: read as a load, it has none.
+            framed = effect.kind == 'store' and word >> 5 & 31 in (29, 31)
+            if 20 in source_registers(word, effect._replace(kind='load') if framed else effect):
+                return True
+            if 20 in written:
+                continue
+            if what in (D.BL, D.BLR):
+                # A way ends at a call of another function, and at one that does not return.
+                name = self.c_function(flow, i)
+                if name is None or name == '__stack_chk_fail':
+                    continue
+            if what == D.B:
+                target = flow.ops[i][3]
+                other = flow.function.get(target)
+                if other is not None and other != h:
+                    if target not in self.async_parts and other not in entered:
+                        entered.add(other)
+                        pending.append((flow.starts[other], other))
+                    continue
+            pending += [(j, h) for j in self.graph(h)[0][i] if j is not None]
+        return False
+
+    def c_function(self, flow, index):
+        """§5.4: the C function of a transparent call of form 1 at `index`, else None."""
+        if flow.ops[index][0] == D.BL:
+            name = flow.symbol_of(flow.ops[index][3])
+        else:
+            term = flow.sites.get(flow.base + 4 * index, {}).get(branch_form(flow.words[index])[1])
+            name = term[1] if term is not None and term[0] == 'import' else None
+        return name if name in C_FUNCTIONS else None
+
+    @staticmethod
+    def context_from(flow, x):
+        """§5.4: where the function had the word in x20 from, or None."""
+        if x is None:
+            return None
+        if x[0] == 'word':  # a word that is reloaded from the frame is no loaded one
+            base = flow.ops[(x[1] - flow.base) // 4][1].rn
+            return None if base in (29, 31) or x[1] in flow.framed else 'loaded'
+        if x[0] == 'arg':
+            return 'ownContext' if x[1] == 20 else 'argument' if 0 <= x[1] <= 7 else None
+        return {'stackArg': 'argument', 'load': 'loaded', 'object': 'new'}.get(x[0])
+
+    def block_value(self, flow, v, regs):
+        """§5.4, `block`."""
+        if v is None or v[0] != 'load' or v[2] != 16 or v[1][0] != 'returned' or v[1][2] != 0:
+            return False
+        target = flow.ops[(v[1][1] - flow.base) // 4][3]
+        return flow.symbol_of(target) == BLOCK_COPY and regs.get(0) == v[1]
+
+    def closed_set(self, flow, v, function):
+        """§5.4, the site: the keys `targets`, `closed`, `openReason`, `openDetail` and `basis`."""
+        term = tuple(v)  # the IA mark of the site is left out
+        value = self.contribution(self.function_set(flow, term, function), self.values, final=True)
+        leaves = self.leaves(term)
+        if value is not None and value[0] == 'functions':
+            found = {'targets': [hexadecimal(a) for a in sorted(value[1])], 'closed': True}
+            found['basis'] = 'arguments' if any(leaf[0] == 'arg' for leaf in leaves) else 'returned'
+            return found
+        found = {'targets': [], 'closed': False, 'openReason': 'candidateUnknown'}
+        for leaf in leaves:
+            own = self.contribution(self.function_set(flow, leaf, function), self.values)
+            if own is not None and own[0] == 'functions' or leaf[0] not in ('arg', 'returned'):
+                if own is not None and own[0] == 'functions':
+                    continue
+                break
+            if marked_within(leaf):
+                break
+            if leaf[0] == 'returned':
+                found.update(openReason='resultUnknown', openDetail=hexadecimal(leaf[1]))
+            elif function not in self.internal:
+                found.update(openReason='notInternal', openDetail=self.not_internal[function])
+            else:
+                found['openReason'] = 'callerUnknown'
+                wrong = []
+                for source, caller in self.internal[function]:
+                    given = self.contribution(self.passed_term(
+                        flow, flow.calls[source].get(leaf[1]), flow.base + 4 * flow.starts[caller]), self.values)
+                    if given is None or given[0] != 'functions':  # no answer at the end is nothing known
+                        wrong.append(source)
+                if wrong and leaf[1] in PASSED_REGISTERS:
+                    found['openDetail'] = hexadecimal(min(wrong))
+            break
+        return found
+
+    def function_row(self, flow, index, number, regs, raw, form):
+        """§5.4: the keys of a `function` row at the site, or None."""
+        function = flow.base + 4 * flow.starts[number]
+        if raw is None:
+            return None
+        found = None
+        if self.block_value(flow, raw, regs):
+            found = {'call': 'block', 'context': 'x0'}
+        elif not witness_form(raw):
+            x = regs.get(20)
+            pair = self.siblings(flow, raw, x)
+            if pair and (form.startswith('blr') or index in self.tails) \
+                    and self.x20_set(flow, index, number, raw, x):
+                found = {'call': 'swift', 'context': 'x20', 'pair': pair[1]}
+        mark = mark_of(raw)
+        if raw[0] in ('arg', 'returned', 'either') and (mark is None or mark[0] == 'IA'):
+            held = self.closed_set(flow, raw, function)
+            if found is not None:
+                found.update(held)
+            elif held['closed']:
+                found = {'call': 'unstated', **held}
+                numbers = [flow.function[int(a, 16)] for a in held['targets']]
+                if all(self.no_context(flow, h) for h in numbers):
+                    found['context'] = 'none'
+                elif form not in ('blraaz', 'blrabz', 'braaz', 'brabz') \
+                        and any(self.takes_context(flow, h) for h in numbers):
+                    found.update(call='swift', context='x20', contextBy='targets')
+                    x = regs.get(20)
+                    source = None if self.siblings(flow, raw, x) else self.context_from(flow, x)
+                    if source:
+                        found['contextFrom'] = source
+        return found
+
     def loads(self, term):
         """The loads of a term, the innermost first, as (address, offset)."""
         if term is None:
@@ -2679,6 +3579,7 @@ class Reader:
             row['tailCall'] = True
         regs = flow.sites.get(place, {})
         v = None if target_register == 31 else regs.get(target_register)
+        raw = v
         if v is not None:  # §3: a `word`, or a table that is one, is nothing known to a call
             given = v[1] if v[0] == 'code' else v
             if given[0] == 'word' or given[0] == 'load' and given[1][0] == 'word':
@@ -2686,13 +3587,21 @@ class Reader:
         coded = v is not None and v[0] == 'code'
         given = v[1] if coded else v
         t = given[1] if given is not None and given[0] == 'load' else None
+        # §3, elsewhere: a `v` or a `t` that is a result or a select is as one with nothing known.
+        if any(term is not None and term[0] in ('returned', 'either') for term in (given, t)):
+            v, given, t, coded = None, None, None, False
 
         held = None if modifier is None else regs.get(modifier)
         k = held[2] if held is not None and held[0] == 'blend' else None
         row['discriminator'] = k
 
         proven, basis = None, None
-        if switch:
+        jumped = index in self.async_returns or index in self.direct
+        if index in self.async_returns:
+            row.update(state='notSlot', reason='asyncReturn')
+        elif index in self.direct:
+            row.update(state='notSlot', reason='constantTarget', target=hexadecimal(self.direct[index]))
+        elif switch:
             row.update(state='unknown', reason='tableExtent')
         elif v is None:
             row.update(state='unknown', reason='untracked')
@@ -2734,11 +3643,21 @@ class Reader:
                     if reason:
                         row['openReason'] = reason
 
-        if not switch and row.get('table') in (None, 'valueWitness'):
+        if not switch and not jumped and proven is None and (
+                row['state'] == 'indicated'
+                or row.get('reason') in ('untracked', 'noTable', 'untypedTable', 'receiverNotProven')):
+            found = self.function_row(flow, index, number, regs, raw, form)
+            if found:
+                for key in ('reason', 'table', 'basis', 'offset'):
+                    row.pop(key, None)
+                row.update(state='function', **found)
+
+        if not switch and not jumped and row['state'] != 'function' \
+                and row.get('table') in (None, 'valueWitness'):
             refused = row['state'] == 'unknown' and row.get('reason') in (
                 'otherEntry', 'tableExtent', 'noTable', 'noSlot', 'recordDisagrees', 'discriminatorDisagrees')
             found = None if refused else self.convention(
-                v, regs, flow.reached.get(place, {}), form, target_register, k, function, place)
+                None if unsettled(v) else v, regs, flow.reached.get(place, {}), form, target_register, k, function, place)
             if found:
                 convention, why = found
                 if convention is None:
@@ -2750,6 +3669,10 @@ class Reader:
                             row.pop(key, None)
                         row.update(state='convention', table='valueWitness', offset=v[2])
 
+        if row['state'] == 'function' and v is None and raw[0] == 'load' and raw[1][0] == 'returned':
+            v = given = raw  # §3: the rule of §5.4 explains it, so its load is listed
+        if v is None and index in self.async_returns:
+            v = given = raw  # §3: an async return lists its loads also when the context is a `word`
         chain = self.loads(v)
         if chain:
             last = len(chain) - 1 if given is not None and given[0] in ('load', 'isa') else None
@@ -2763,7 +3686,7 @@ class Reader:
                 listed.append({'address': hexadecimal(at), 'kind': kind, 'offset': offset})
             row['loads'] = listed
 
-        row['record'] = self.rule_record(v, form)
+        row['record'] = 'async' if index in self.direct else self.rule_record(v, form)
         row['self'] = self.rule_self(proven, basis, t, regs.get(20))
         row['errorCleared'] = self.rule_error_cleared(regs.get(21))
         row['errorTested'] = self.rule_error_tested(flow, index, number, form)
@@ -2876,7 +3799,7 @@ class Reader:
             raise Refusal('documentLimit')
         self.other = self.other_entries(flow, sites)
         self.passed = {}  # empty while the terms of the calls are read
-        self.passed = self.passes(flow)
+        self.passed = self.passes(flow, sites)
         self.evidence(flow)
         # §3: a witness call that an address passed by has a row with a convention, or the function's
         # flow is done once more, in which every call reads x8.
@@ -2894,7 +3817,7 @@ class Reader:
                     self.tails.discard(index)
                     self.other.setdefault(number, []).append(('br', index, 'load'))
                 self.passed = {}
-                self.passed = self.passes(flow)
+                self.passed = self.passes(flow, sites)
                 self.evidence(flow)
                 continue
             again = [number for number, places in sorted(flow.spared_by.items())
@@ -2907,7 +3830,7 @@ class Reader:
                 flow.strict.add(number)
                 flow.run(number)
             self.passed = {}
-            self.passed = self.passes(flow)
+            self.passed = self.passes(flow, sites)
             self.evidence(flow)
         self.second_runs = [base + 4 * flow.starts[number] for number in sorted(flow.strict)]
         calls, items = [], 0
@@ -2915,7 +3838,7 @@ class Reader:
         for index, number in sites:
             row = self.row(flow, index, number, self.other)
             # No pointer was read: the call was not looked at with the tables of the image.
-            if unread and row['state'] not in ('proven', 'indicated', 'jumpTable', 'convention'):
+            if unread and row['state'] not in ('proven', 'indicated', 'jumpTable', 'convention', 'function'):
                 row['reason'] = 'pointersNotRead'
             items += 1 + sum(len(row.get(key, ())) for key in ('loads', 'targets', 'bases'))
             if items > M.ITEM_LIMIT:
@@ -2925,12 +3848,18 @@ class Reader:
         low = base + 4 * flow.starts[0] if flow.starts else 0
         high = base + 4 * len(words) if flow.starts else 0
         counts = {'sites': len(calls), 'outsideFunctions': self.outside_functions(low, high),
-                  'state': {}, 'reason': {}, 'table': {}, 'closed': 0, 'open': 0}
+                  'state': {}, 'reason': {}, 'table': {}, 'closed': 0, 'open': 0,
+                  'function': {}, 'functionClosed': 0, 'functionOpen': 0}
         for call in calls:
             for key in ('state', 'reason', 'table'):
                 if key in call and (key != 'table' or call['state'] == 'proven'):
                     counts[key][call[key]] = counts[key].get(call[key], 0) + 1
-            if 'closed' in call:
+            if call['state'] == 'function':
+                named = 'swiftContext' if 'contextBy' in call else call['call']
+                counts['function'][named] = counts['function'].get(named, 0) + 1
+                if 'closed' in call:
+                    counts['functionClosed' if call['closed'] else 'functionOpen'] += 1
+            elif 'closed' in call and call['state'] == 'proven':
                 counts['closed' if call['closed'] else 'open'] += 1
         slots = self.slot_document
         document = {'kind': KIND, 'schemaVersion': 1, 'model': MODEL, 'flowModel': FLOW_MODEL,

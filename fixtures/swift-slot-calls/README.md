@@ -203,22 +203,22 @@ the form of a value witness call; they are scored by themselves, never as proven
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
 | onone | protocolWitness | 20 | 0 | 23 | 0 | 19 | 0 | 0 |
-| onone | valueWitness | 66 | 0 | 100 | 0 | 2 | 0 | 0 |
+| onone | valueWitness | 70 | 0 | 100 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
-| onone | indicated | 67 | 0 | 0 | 0 | 0 | 0 | 4 |
+| onone | indicated | 68 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 13 | 0 | 28 | 0 | 12 | 0 | 0 |
 | o | protocolWitness | 20 | 0 | 25 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 230 | 0 | 281 | 0 | 0 | 0 | 0 |
+| o | valueWitness | 233 | 0 | 296 | 0 | 0 | 0 | 0 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| o | indicated | 70 | 0 | 0 | 0 | 0 | 0 | 0 |
+| o | indicated | 71 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 15 | 0 | 5 | 0 | 0 |
-| osize | valueWitness | 52 | 0 | 96 | 0 | 0 | 0 | 0 |
-| osize | jumpTable | 1 | 0 | 25 | 0 | 0 | 0 | 0 |
-| osize | indicated | 51 | 0 | 0 | 0 | 0 | 0 | 5 |
-| arm64e | class | 32 | 0 | 8 | 0 | 12 | 0 | 3 |
+| osize | valueWitness | 54 | 0 | 98 | 0 | 0 | 0 | 0 |
+| osize | jumpTable | 1 | 0 | 26 | 0 | 0 | 0 | 0 |
+| osize | indicated | 52 | 0 | 0 | 0 | 0 | 0 | 5 |
+| arm64e | class | 33 | 0 | 7 | 0 | 12 | 0 | 3 |
 | arm64e | protocolWitness | 20 | 0 | 26 | 0 | 19 | 0 | 0 |
-| arm64e | valueWitness | 515 | 0 | 14 | 0 | 0 | 0 | 0 |
+| arm64e | valueWitness | 534 | 0 | 14 | 0 | 0 | 0 | 0 |
 | arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 39 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 35 | 0 | 0 | 0 | 0 |
@@ -226,19 +226,20 @@ the form of a value witness call; they are scored by themselves, never as proven
 | library | indicated | 53 | 0 | 0 | 0 | 0 | 0 | 0 |
 | macos11 | class | 18 | 0 | 51 | 0 | 17 | 0 | 0 |
 | macos11 | protocolWitness | 38 | 0 | 29 | 0 | 37 | 0 | 0 |
-| macos11 | valueWitness | 238 | 0 | 276 | 0 | 0 | 0 | 0 |
+| macos11 | valueWitness | 240 | 0 | 277 | 0 | 0 | 0 | 1 |
 | macos11 | jumpTable | 4 | 0 | 1 | 0 | 0 | 0 | 0 |
-| macos11 | indicated | 74 | 0 | 0 | 0 | 0 | 0 | 27 |
+| macos11 | indicated | 74 | 0 | 0 | 0 | 0 | 0 | 30 |
 | opcodes | class | 9 | 0 | 24 | 0 | 9 | 0 | 0 |
 | opcodes | protocolWitness | 20 | 0 | 19 | 0 | 19 | 0 | 0 |
 | opcodes | valueWitness | 28 | 0 | 158 | 0 | 0 | 0 | 0 |
 | opcodes | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | opcodes | indicated | 16 | 0 | 0 | 0 | 0 | 0 | 0 |
+| nowmo | valueWitness | 3 | 0 | 1 | 0 | 0 | 0 | 0 |
 
 ## Hand-made cases
 
     python3 -B cases.py
-    python3 -B cases.py --digests
+    python3 -B expected.py --only cases
 
 `cases.py` writes the synthetic images `synthetic-calls` and
 `synthetic-calls-arm64e`, with `cases_v2.py` also `synthetic-flow`,
@@ -247,7 +248,124 @@ the form of a value witness call; they are scored by themselves, never as proven
 indicated calls and addresses of the frame that move, with `cases_v5.py` also
 `synthetic-uses`, for loaded words, the uses that prove metadata on every path,
 uses in a callee that is walked through, the mangled name helper and witness
-jumps, and `cases.json`. Each of the 367 cases changes bytes of one of them and states the
-rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each image and case, and for 1296 copies of the images with a few bytes
-changed. A second reader must give the same.
+jumps, with `cases_v6.py` also `synthetic-functions` and `synthetic-functions-arm64e`, for calls of function
+values, async returns and direct async calls, the check of the return address, values of an earlier run and
+landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contexts-arm64e`, for closed sets that
+state their context by what their targets read, and `cases.json`. Each of the <!--cases-->588<!--/--> cases changes bytes of one of
+them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
+for each of the <!--images-->69<!--/--> images and each case, and for <!--copies-->1656<!--/--> copies of the images with a few bytes
+changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.
+
+## Closures images
+
+`sources/Closures.swift`, images `closures-{o,osize,onone,arm64e,o-macos11,o-nowmo}`; `o-nowmo` is `-O` without
+whole-module optimization. Beside the slot calls, their truth states for each indirect branch one of:
+
+- `function`: a call of a function value. `call` is `swift` (context in `x20`), `block` (context in `x0`) or
+  `unstated` (a C or thin pointer); `async` says whether it passes an async context. `set` is `closed`, `open` or
+  `unsettled`, `targets` the functions that the walk found and `why` the reason when the set is not closed.
+  `open`: something outside the walked code can put a function there, such as a caller of an exported function
+  or a value from memory. `unsettled`: the walk over the IR cannot say, so a closed row there counts as untied.
+- `asyncReturn`, and `asyncDirect` with `target`: the jumps of async functions.
+
+The walk goes over the IR through direct calls, parameters, `phi`, `select`, aggregates, returned values and
+stack slots that do not escape. `nil` adds no function. A closed set can hold more than 64 functions, which the
+reader does not state (`crowd` has 65). `truth.py` has `score_functions` for the rows of these branches (§9.3),
+which changes no number of the score of the slot calls. It takes a `constantTarget` row at a call of a function
+value (a closure that the reader knows as one address) as right only when the truth's set is closed and is exactly
+that one function, and counts such rows again as `constant`, so that they never look like rows of the state
+`function`. Where the truth's set is open or unsettled and holds the target, the row is `untied`, never right. One
+site is such a row: `makerCallers` in `closures-o-nowmo` (`0x3cb0`). The callee returns its own argument, so the
+machine code settles the target, while the walk over the IR finds no caller of the callee and leaves the set open. A branch whose source line gives IR calls that differ,
+in kind or in set, is a gap, as is one of a body that serves functions with different calls.
+
+The rows of the closures, passing and restored images score so. *Right* is in five columns that add up: function rows that
+are closed and are no context rows, context rows, function rows that are open, the jumps of async functions, and
+`constant`. *Unknown* and *untied* are never counted as right.
+
+| Image | Function, closed: right | Context rows: right | Function, open: right | Jumps: right | Constant | Wider | Wrong | Untied | Unknown | Not found |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| closures-arm64e | 14 | 6 | 23 | 13 | 1 | 0 | 0 | 0 | 33 | 0 |
+| closures-o | 14 | 5 | 22 | 13 | 1 | 0 | 0 | 0 | 32 | 0 |
+| closures-o-macos11 | 13 | 6 | 23 | 13 | 1 | 0 | 0 | 0 | 31 | 0 |
+| closures-o-nowmo | 15 | 4 | 24 | 13 | 0 | 0 | 0 | 1 | 33 | 0 |
+| closures-onone | 4 | 2 | 8 | 11 | 0 | 0 | 0 | 0 | 85 | 0 |
+| closures-osize | 3 | 0 | 6 | 4 | 0 | 0 | 0 | 0 | 34 | 0 |
+| passing-arm64e | 8 | 13 | 7 | 11 | 0 | 0 | 0 | 0 | 12 | 0 |
+| passing-o | 8 | 13 | 7 | 13 | 0 | 0 | 0 | 0 | 10 | 0 |
+| passing-osize | 3 | 6 | 2 | 4 | 0 | 0 | 0 | 0 | 11 | 0 |
+| restored-arm64e | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
+| restored-o | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
+
+A context row (contract, §5.4) is always closed: it states `context` `x20` because a function in `targets` reads
+it, and has `contextBy` and no `pair`. Its `contextFrom` is held against that of the truth, where `argument`
+stands for `receiver` and `ownContext` for `own context`; only the passing and restored images state it. A row that names
+another source is wrong, and one that leaves it out is not. The context rows by themselves, where *untied* are
+those at a branch that the truth has in `gaps`; these are not in the table above:
+
+| Image | Right | Wider | Wrong | Untied |
+| --- | ---: | ---: | ---: | ---: |
+| closures-arm64e | 6 | 0 | 0 | 0 |
+| closures-o | 5 | 0 | 0 | 0 |
+| closures-o-macos11 | 6 | 0 | 0 | 0 |
+| closures-o-nowmo | 4 | 0 | 0 | 0 |
+| closures-onone | 2 | 0 | 0 | 0 |
+| passing-arm64e | 13 | 0 | 0 | 0 |
+| passing-o | 13 | 0 | 0 | 0 |
+| passing-osize | 6 | 0 | 0 | 2 |
+
+Identical functions are folded (`thinThen` into `after`, `thinValue` with `cValue`), and the compiler removes the
+pair of functions that only call each other. The cases that need hand-made words are not in these images.
+
+
+The stack probe of arm64e, a call through a signed import pointer, is stated as `stackProbe` in these images.
+
+## Passing images
+
+`sources/Passing.swift`, images `passing-{o,osize,arm64e}`: function values that are received and then called.
+Their truth is that of a closures image with two differences. `call` is `thin` for a Swift function that takes
+no context and stays `unstated` for a C pointer; a row that says `unstated` is right for both. `contextFrom`
+says where the context comes from: `neighbour` (the word beside the function), `receiver`, `own context`,
+`loaded`, `new`, `none`, or `unsettled` when the IR calls of one branch differ. For these images the walk does
+not count the debuggers' lists of async functions, or the self reference of an async record, as a way to reach a
+function.
+
+Internal functions have every caller inside the image, so their sets can be closed; the exported twin of each is
+open. No pass is turned off: every closure comes from a function that makes it, and two different closures
+arrive at each function.
+
+Function sites per build (`-O`, `-O` arm64e, `-Osize`):
+
+| Shape | `-O` | arm64e | `-Osize` |
+| --- | ---: | ---: | ---: |
+| loops over a closure argument, pair in registers, catching, appending, handed on | 10 | 10 | 10 |
+| loops with the target kept in the frame | 4 | 4 | 0 |
+| target without context (`thin`) | 3 | 3 | 3 |
+| context `receiver` | 3 | 3 | 0 |
+| context `own context` | 3 | 3 | 0 |
+| context `loaded` | 3 | 3 | 3 |
+| context `new` | 2 | 2 | 0 |
+| async argument called last | 4 | 4 | 0 |
+| generic map and filter | 4 | 4 | 4 |
+| thunks, context out of a box | 2 | 2 | 2 |
+
+What the compiler did not produce:
+
+- A parameter of type `@convention(thin)` for which a function can be passed: the compiler reports "nontrivial
+  thin function reference". The `thin` sites are in a function that it merged from two that differ only in the
+  helper they call; the context register then holds the object. All `thin` sets are closed.
+- A merged pair of free functions that differ in their helper (`walkHalved`, `walkSquared`): it kept both.
+- Contexts of the kinds `receiver`, `own context`, `loaded` and `new` come from merged functions too. Their sets
+  are closed, also where the object comes from an exported function.
+- In the loops with many live values the target lies in a frame slot and is loaded in each round; in the
+  non-throwing ones the context can stay in `x20`.
+- At `-Osize` the outliner takes the branches of the loops with many live values and of the async calls into
+  functions of its own, and three merged functions have branches that cannot be tied. These are gaps.
+
+## Restored images
+
+`sources/Restored.swift`, images `restored-{o,arm64e}`, truth as for the passing images. Two closures save the
+context register, call a method of an object that they captured, and give the register back; the call of them
+follows. `Journal.post` puts another object in the register for a call, gives the register back and jumps to a
+method that reads it. A function calls a method of a class and then a C function pointer twice, with that object still in the
+register: those two calls are `unstated`.
