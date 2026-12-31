@@ -1,0 +1,366 @@
+import Foundation
+
+/// Reads the static data of a Swift image that code and pointers reach by address.
+public struct SwiftStaticDataReader: Sendable {
+    public init() {}
+
+    /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
+    public func read(_ image: [UInt8]) throws -> SwiftStaticData {
+        var reading = SMReading(try SMImage(image))
+        let metadata = try reading.document()
+        let info = metadata.image
+        let code = try SDCode.read(&reading.resolver)
+        var building = try SDBuilding(resolver: reading.resolver, info: info)
+        return try building.document(code, placed: SDMetadata.placed(metadata))
+    }
+}
+
+private struct SDBuilding {
+    var resolver: SMResolver
+    var result: SwiftStaticData
+    let places: SDPlaces
+    var shapes: SDShapes
+    /// Every reached address with the ways it is reached; `offset` is filled in when the rows are written.
+    private var reached: [UInt64: Set<SwiftStaticData.Use>] = [:]
+    private var pending: [UInt64] = []
+    private var candidates: [SDCandidate] = []
+    /// The records and the words of metadata sections that refer to each name and metadata source.
+    private var names: [UInt64: Set<UInt64>] = [:]
+    private var sources: [UInt64: Set<UInt64>] = [:]
+    /// The symbolic references of each type name.
+    private var symbolics: [UInt64: (name: SwiftMetadataTypeRef, rows: [SwiftStaticData.Reference])] = [:]
+    /// The records that refer to each once token, argument witnesses and generic environment.
+    private var referrers: [UInt64: Set<UInt64>] = [:]
+    /// What a pattern referred to and was tried, by role: each address once.
+    private var tried: [String: Set<UInt64>] = [:]
+    /// The starts of the capture descriptors, and the calls that allocate with each address.
+    private var descriptors = Set<UInt64>()
+    private var allocated: [UInt64: Set<UInt64>] = [:]
+    private var boxes = Set<UInt64>()
+    private var walkStart: UInt64 = 0
+
+    init(resolver: SMResolver, info: SwiftMetadataImageInfo) throws {
+        self.resolver = resolver
+        result = SwiftStaticData(image: info)
+        places = try SDPlaces(resolver.image, &self.resolver.work)
+        shapes = SDShapes(image: resolver.image, places: places)
+    }
+
+    var image: SMImage { resolver.image }
+
+    private mutating func reach(_ address: UInt64, _ by: SDUse, from: UInt64, register: UInt8? = nil) throws {
+        let use = SwiftStaticData.Use(by: by.rawValue, from: from, register: register.map(Int.init), offset: 0)
+        if reached[address] == nil {
+            reached[address] = []
+            pending.append(address)
+            try resolver.work.add(values: 1)
+        }
+        // Only work is charged here: not every reached address is written, and the limits are the document's.
+        if reached[address]!.insert(use).inserted { try resolver.work.add(values: 1) }
+    }
+
+    mutating func document(_ code: SDCode, placed: [SwiftStaticData.Start]) throws -> SwiftStaticData {
+        result.code = .init(functions: code.functions, words: code.words, refused: code.refused, data: code.data,
+                            lookupFunctions: code.lookupFunctions, declined: code.declined)
+        for use in code.uses { try reach(use.address, use.by, from: use.from, register: use.register) }
+        for slot in try resolver.pointers.chained(&resolver.work) {
+            do {
+                if case .local(let target) = try resolver.resolve(slot) { try reach(target, .pointer, from: slot) }
+            } catch is SMDeclined {}
+        }
+        try walk()
+        for word in try SDMetadata.nameWords(image, &resolver.work) {
+            guard let target = shapes.direct(word), try shapes.nameLength(target, &resolver) != nil else { continue }
+            try reach(target, .metadata, from: word)
+            try refer(toName: target, from: word)
+        }
+        descriptors = Set(candidates.filter { $0.kind == "captureDescriptor" }.map(\.address))
+        for use in code.uses where use.by == .allocated { allocated[use.address, default: []].insert(use.from) }
+        while let address = pending.popLast() {
+            if let candidate = try shapes.pair(at: address, &resolver) { try recognize(candidate) }
+            guard places.holding(address) != nil else { continue }
+            if let candidate = try shapes.keyPathPattern(at: address, &resolver) { try recognize(candidate) }
+            // A box is reached by its start and by its address point.
+            for start in [address, address &- 16] where start <= address && boxes.insert(start).inserted {
+                if let candidate = try shapes.box(at: start, descriptors: descriptors,
+                                                  allocated: allocated[start &+ 16] != nil, &resolver) {
+                    try recognize(candidate)
+                }
+            }
+        }
+        try cells(code.lookups)
+        try rows(code.lookups)
+        // Both lists are ordered by address.
+        var next = 0
+        for index in result.unclaimed.indices {
+            while next < placed.count, placed[next].address < result.unclaimed[index].address { next += 1 }
+            let first = next
+            while next < placed.count, placed[next].address < result.unclaimed[index].end { next += 1 }
+            result.unclaimed[index].metadata = Array(placed[first..<next])
+        }
+
+        var items = 0, strings = 0
+        result.json.measure(items: &items, strings: &strings)
+        try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
+        return result
+    }
+
+    /// The capture descriptors, walked from the start of their section (§5.2).
+    private mutating func walk() throws {
+        guard let section = places.captures else { return }
+        walkStart = section.address
+        let size = section.end - section.address
+        guard section.address % 4 == 0, size <= UInt64(Int.max), image.isMapped(section.address, Int(size)) else {
+            result.captures.stopped = section.address
+            return
+        }
+        var at = section.address
+        while at < section.end {
+            try resolver.work.add(values: 1)
+            let left = section.end - at
+            var length: UInt64 = 12
+            var counts: [Int] = []
+            if left >= 12 {
+                counts = try (0..<3).map { Int(try image.word(at + 4 * UInt64($0))) }
+                length += 4 * UInt64(counts[0]) + 8 * UInt64(counts[1])
+            }
+            guard length <= left else {
+                result.captures.stopped = at
+                return
+            }
+            result.captures.records += 1
+            try reach(at, .section, from: section.address)
+            try resolver.work.add(counts[0] + 2 * counts[1])
+            if let found = try shapes.descriptor(at: at, captures: counts[0], sources: counts[1], size: length,
+                                                 &resolver) {
+                try recognize(found)
+            }
+            at += length
+        }
+    }
+
+    /// Keeps a record and reaches what it refers to. Names and sources are records because it refers to them.
+    private mutating func recognize(_ candidate: SDCandidate) throws {
+        candidates.append(candidate)
+        try resolver.work.add(values: 1)
+        for link in candidate.links {
+            guard let target = link.target else { continue }
+            try reach(target, .record, from: candidate.address)
+            switch link.role {
+            case "name", "captureType", "sourceType", "rootType", "valueType", "componentType", "externalArgument",
+                 "requirementSubject", "requirementType":
+                try refer(toName: target, from: candidate.address)
+            case "metadataSource":
+                if sources[target] == nil, let length = try shapes.sourceLength(target, &resolver) {
+                    candidates.append(.init(address: target, end: target + UInt64(length) + 1,
+                                            kind: "metadataSource"))
+                }
+                sources[target, default: []].insert(candidate.address)
+            case "onceToken", "argumentWitnesses", "genericEnvironment":
+                referrers[target, default: []].insert(candidate.address)
+                guard tried[link.role, default: []].insert(target).inserted else { continue }
+                let found = switch link.role {
+                case "onceToken": shapes.onceToken(at: target)
+                case "argumentWitnesses": try shapes.argumentWitnesses(at: target, &resolver)
+                default: try shapes.genericEnvironment(at: target, &resolver)
+                }
+                if let found { try recognize(found) }
+            default: break
+            }
+        }
+    }
+
+    private mutating func refer(toName address: UInt64, from source: UInt64) throws {
+        if names[address] == nil { try typeName(address) }
+        names[address, default: []].insert(source)
+    }
+
+    private mutating func typeName(_ address: UInt64) throws {
+        guard let length = try shapes.nameLength(address, &resolver) else { return }
+        candidates.append(.init(address: address, end: address + UInt64(length) + 1, kind: "typeName"))
+        let name = try resolver.typeRef(address)
+        let scanned: SMResolver.SMScan
+        do { scanned = try resolver.scan(address) } catch is SMDeclined { return }
+        var rows: [SwiftStaticData.Reference] = []
+        for (reference, found) in zip(scanned.references, name.references) {
+            var row = SwiftStaticData.Reference(record: address, offset: reference.address - address, role: "symbolic")
+            row.control = Int(reference.control)
+            row.address = found.address
+            row.symbol = found.symbol
+            row.declined = found.declined
+            row.targetKind = found.kind.map(Self.targetKind)
+            if found.form == "indirect" {
+                row.indirect = true
+                let word = Int32(bitPattern: try image.word(reference.address))
+                row.slot = try? SMImage.add(reference.address, Int(word))
+            }
+            if let target = row.address { try reach(target, .record, from: address) }
+            rows.append(row)
+        }
+        symbolics[address] = (name, rows)
+    }
+
+    private static func targetKind(_ kind: String) -> String {
+        switch kind {
+        case "class", "struct", "enum", "nominal": "typeDescriptor"
+        case "protocol": "protocolDescriptor"
+        case "opaqueType": "opaqueTypeDescriptor"
+        case "accessor": "code"
+        default: "data"
+        }
+    }
+
+    /// The cells that lookups name: eight zero bytes that every lookup uses for one recognized reference.
+    private mutating func cells(_ lookups: Set<SDCode.Lookup>) throws {
+        let references = Set(candidates.filter { $0.kind == "typeNameReference" }.map(\.address))
+        for (cell, found) in Dictionary(grouping: lookups, by: \.cell) {
+            let used = Set(found.map(\.reference))
+            guard used.count == 1, references.contains(used.first!), shapes.isZeroCell(cell) else { continue }
+            candidates.append(.init(address: cell, end: cell + 8, kind: "typeNameCell"))
+        }
+    }
+
+    private mutating func rows(_ lookups: Set<SDCode.Lookup>) throws {
+        candidates.sort { ($0.address, $0.kind) < ($1.address, $1.kind) }
+        let dropped = SDOverlap.overlapping(candidates)
+        var proven = zip(candidates, dropped).filter { !$0.1 }.map(\.0)
+        let overlapped = Set(zip(candidates, dropped).filter { $0.1 }.map(\.0.address))
+        let byCell = Dictionary(grouping: lookups, by: \.cell)
+        // A cell needs its reference to be proven, so one whose reference was dropped is not.
+        let references = Set(proven.filter { $0.kind == "typeNameReference" }.map(\.address))
+        proven.removeAll { $0.kind == "typeNameCell" && !references.contains(byCell[$0.address]!.first!.reference) }
+
+        // Each reached address goes to the record that covers it, or to a row of its own.
+        var uses = [[SwiftStaticData.Use]](repeating: [], count: proven.count)
+        var unknown: [UInt64] = []
+        for (address, found) in reached {
+            var low = 0, high = proven.count
+            while low < high {
+                let middle = (low + high) / 2
+                if proven[middle].address <= address { low = middle + 1 } else { high = middle }
+            }
+            if low > 0, address < proven[low - 1].end {
+                let offset = address - proven[low - 1].address
+                uses[low - 1] += found.map { var use = $0; use.offset = offset; return use }
+            } else if places.holding(address) != nil {
+                unknown.append(address)
+            } else if let code = places.code, address >= code.address, address < code.end {
+                result.elsewhere.code += 1
+            } else {
+                result.elsewhere.other += 1
+            }
+        }
+
+        for (index, candidate) in proven.enumerated() {
+            let place = places.holding(candidate.address)!
+            var row = SwiftStaticData.Record(address: candidate.address, state: "proven", end: candidate.end,
+                                             kind: candidate.kind, section: place.name, writable: place.writable)
+            row.uses = uses[index].sorted(by: SwiftStaticData.Use.precedes)
+            switch candidate.kind {
+            case "typeNameReference", "selfNamedTypeCell":
+                row.provenBy = candidate.links.compactMap(\.target)
+            case "typeNameCell":
+                let found = byCell[candidate.address]!
+                row.lookup = found[0].reference
+                row.provenBy = Set(found.map(\.site) + [found[0].reference]).sorted()
+            case "captureDescriptor":
+                row.provenBy = [walkStart]
+                row.captures = Int(try image.word(candidate.address))
+                row.sources = Int(try image.word(candidate.address + 4))
+                row.bindings = Int(try image.word(candidate.address + 8))
+                result.captures.proven += 1
+            case "typeName":
+                row.provenBy = names[candidate.address]!.sorted()
+                row.name = symbolics[candidate.address]?.name
+                result.references += symbolics[candidate.address]?.rows ?? []
+            case "keyPathPattern":
+                row.provenBy = Set(candidate.links.filter { $0.role == "rootType" || $0.role == "valueType" }
+                    .compactMap(\.target)).sorted()
+                row.components = candidate.components
+            case "keyPathOnceToken", "keyPathArgumentWitnesses", "genericEnvironment":
+                row.provenBy = referrers[candidate.address]!.sorted()
+                row.parameters = candidate.parameters
+                row.requirements = candidate.requirements
+            case "boxMetadata":
+                let point = candidate.address + 16
+                let descriptor = candidate.links.first { $0.role == "captureDescriptor" }?.target
+                row.provenBy = descriptor.map { [$0] } ?? (allocated[point] ?? []).sorted()
+                row.addressPoint = point
+                row.firstCapture = Int(try image.word(candidate.address + 24))
+            default:
+                row.provenBy = sources[candidate.address]!.sorted()
+                let start = try image.offset(candidate.address, Int(candidate.end - candidate.address))
+                row.text = String(decoding: image.bytes[start..<(start + Int(candidate.end - candidate.address) - 1)],
+                                  as: UTF8.self)
+            }
+            for link in candidate.links {
+                var reference = SwiftStaticData.Reference(record: candidate.address, offset: link.offset,
+                                                          role: link.role)
+                reference.width = link.width
+                reference.form = link.form
+                reference.indirect = link.indirect
+                reference.tag = link.tag
+                reference.slot = link.slot
+                reference.address = link.target
+                reference.symbol = link.symbol
+                if candidate.kind == "keyPathArgumentWitnesses" {
+                    reference.targetKind = "code"
+                } else if let target = link.target {
+                    reference.targetKind = switch link.role {
+                    case "propertyDescriptor": link.role
+                    case "requirementProtocol": "protocolDescriptor"
+                    default: shapes.isCode(target) ? "code" : "data"
+                    }
+                }
+                result.references.append(reference)
+            }
+            result.counts.proven[candidate.kind, default: 0] += 1
+            result.records.append(row)
+        }
+
+        for address in unknown {
+            let place = places.holding(address)!
+            var row = SwiftStaticData.Record(address: address, state: "unknown", section: place.name,
+                                             writable: place.writable)
+            row.uses = reached[address]!.sorted(by: SwiftStaticData.Use.precedes)
+            row.reason = reason(address, overlapped: overlapped.contains(address), lookups: byCell[address] ?? [],
+                                references: references)
+            result.counts.unknown[row.reason!, default: 0] += 1
+            result.records.append(row)
+        }
+        result.records.sort { $0.address < $1.address }
+        result.references.sort { ($0.record, $0.offset) < ($1.record, $1.offset) }
+
+        for place in places.all.sorted(by: { $0.address < $1.address }) {
+            var at = place.address
+            func gap(to end: UInt64) {
+                guard end > at else { return }
+                result.unclaimed.append(.init(address: at, end: end, section: place.name, writable: place.writable))
+                result.counts.unclaimedBytes += end - at
+            }
+            var low = 0, high = proven.count
+            while low < high {
+                let middle = (low + high) / 2
+                if proven[middle].address < place.address { low = middle + 1 } else { high = middle }
+            }
+            while low < proven.count, proven[low].address < place.end {
+                gap(to: proven[low].address)
+                at = proven[low].end
+                low += 1
+            }
+            gap(to: place.end)
+        }
+        result.counts.references = result.references.count
+        result.counts.unclaimed = result.unclaimed.count
+    }
+
+    /// Why a reached address has no record: the first reason of §6.1 that applies.
+    private func reason(_ address: UInt64, overlapped: Bool, lookups: [SDCode.Lookup],
+                        references: Set<UInt64>) -> String {
+        if overlapped { return "overlap" }
+        guard let first = lookups.first else { return "notRecognized" }
+        if !shapes.isZeroCell(address) { return "cellNotZero" }
+        if lookups.contains(where: { $0.reference != first.reference }) { return "lookupsDisagree" }
+        return references.contains(first.reference) ? "notRecognized" : "lookupReference"
+    }
+}

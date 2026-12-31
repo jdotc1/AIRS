@@ -36,6 +36,22 @@ sentence on standard error counts the declined records, functions and parts.
 airs-entitlements swift-functions --input Example.app --arch arm64e --output example-swift-functions.json
 ```
 
+## Swift static data
+
+`swift-static-data` reads the records of one ARM64 slice that code and pointers reach by
+address: type name references, cells and strings, and capture descriptors. It prints one
+canonical `airs.swift-static-data` JSON document
+([reader contract](swift/SWIFT_STATIC_DATA_CONTRACT.md)), or with `--lines` the same content
+as one JSON object on each line. Otherwise it takes the arguments of `swift-metadata`, reads
+the input the same way and refuses the same destinations. A proven record says where it ends
+and what it refers to; a reached address without a proven record is `unknown`, with a reason,
+and an unclaimed range says only that no proven record covers it. Exit status 2 means that the
+code was not read or the capture walk stopped early; unknown records do not count.
+
+```sh
+airs-entitlements swift-static-data --input Example.app --arch arm64e --lines --output example-swift-static-data.jsonl
+```
+
 ## Swift comparison
 
 `swift-compare` compares what two builds record about their Swift types, protocols,

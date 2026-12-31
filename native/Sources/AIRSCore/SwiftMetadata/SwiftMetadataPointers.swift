@@ -87,6 +87,32 @@ struct SMPointers {
         return try decode(image.quad(slot), format: format, header: header, &work)
     }
 
+    /// Every address that a chain of the image reaches, by segment and page. `resolve` judges each one.
+    mutating func chained(_ work: inout SMWork) throws -> [UInt64] {
+        guard let header, let table else { return [] }
+        var slots: [UInt64] = []
+        for (index, entry) in table.enumerated() where entry != 0 && index < image.segments.count {
+            let segment = image.segments[index]
+            let record = header.starts + entry
+            guard record <= header.size - 22 else { continue }
+            let base = header.data + record
+            let pageCount = Int(image.u16(file: base + 20)), format = Int(image.u16(file: base + 6))
+            guard pageCount * 2 <= header.size - record - 22, [2, 6, 12].contains(format) else { continue }
+            for page in 0..<pageCount where UInt64(page) * 0x4000 < segment.mappedSize {
+                try work.add(1)
+                let start = Int(image.u16(file: base + 22 + page * 2))
+                guard start & 0x8000 == 0 else { continue }
+                for (word, bits) in chain(segment, page: page, start: start, format: format).enumerated() where bits != 0 {
+                    for bit in 0..<64 where bits >> UInt64(bit) & 1 != 0 {
+                        try work.add(values: 1)
+                        slots.append(segment.address + UInt64(page) * 0x4000 + UInt64(word * 64 + bit))
+                    }
+                }
+            }
+        }
+        return slots
+    }
+
     private func chain(_ segment: SMSegment, page: Int, start: Int, format: Int) -> [UInt64] {
         var reached = [UInt64](repeating: 0, count: 0x4000 / 64)
         var position = start
