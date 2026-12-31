@@ -15,13 +15,15 @@ extension SDShapes {
         links.append(found)
 
         guard let type = direct(address + 4) else { return nil }
+        // A conformance of a protocol belongs to an extension.
+        let described = flags & 1 << 18 != 0 ? "contextDescriptor" : "typeDescriptor"
         switch kind {
         case 0:
             guard inSegment(type) else { return nil }
-            links.append(.init(offset: 4, role: "conformingType", target: type, targetKind: "typeDescriptor"))
+            links.append(.init(offset: 4, role: "conformingType", target: type, targetKind: described))
         case 1:
             guard var link = try indirectLink(4, "conformingType", slot: type, &resolver) else { return nil }
-            link.targetKind = "typeDescriptor"
+            link.targetKind = described
             links.append(link)
         default:
             do { guard !(try resolver.string(type)).isEmpty else { return nil } } catch is SMDeclined { return nil }

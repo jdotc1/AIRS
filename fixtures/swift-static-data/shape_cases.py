@@ -653,6 +653,21 @@ def without_row(record, role):
 
 conformance_case("image-as-built", "all")
 
+
+
+def of_a_protocol(record):
+    def change(model):
+        entry = model["proven"][record]
+        entry["more"]["traits"] = sorted([*entry["more"].get("traits", ()), "conformanceOfProtocol"])
+        for reference in entry["references"]:
+            if reference[1]["role"] == "conformingType":
+                reference[1]["targetKind"] = "contextDescriptor"
+    return change
+
+
+for record in ("static", "indirect"):
+    conformance_case(f"of-a-protocol-{record}", "6.2 with conformanceOfProtocol the type is an extension",
+                     [cw(f"{record}.flags", 0, FLAGS[record] | 0x40000)], of_a_protocol(record))
 fails("protocol-null", "5.9 protocol not null", "static", [cw("static", 0, 0)])
 fails("type-null", "5.9 conforming type not null", "static", [cw("static", 4, 0)])
 fails("table-null-without-generic-table", "5.9 null only with genericWitnessTable", "static",

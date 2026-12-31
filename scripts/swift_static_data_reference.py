@@ -1549,11 +1549,12 @@ class Reader:
             return None
         at += 4
         form = flags >> 3 & 7
+        # A conformance of a protocol belongs to an extension.
+        described = 'contextDescriptor' if flags & 0x40000 else 'typeDescriptor'
         if form == 1:
             slot = image.direct(at)
             found = self.resolved(slot) if slot is not None and 0 <= slot <= MASK else None
-            if not add('conformingType', found and dict(found, indirect=True, slot=hexadecimal(slot)),
-                       'typeDescriptor'):
+            if not add('conformingType', found and dict(found, indirect=True, slot=hexadecimal(slot)), described):
                 return None
         elif form in (0, 2):
             if form:
@@ -1562,7 +1563,7 @@ class Reader:
                         return None
                 except Declined:
                     return None
-            if not add('conformingType', direct(), None if form else 'typeDescriptor'):
+            if not add('conformingType', direct(), None if form else described):
                 return None
         else:
             return None
