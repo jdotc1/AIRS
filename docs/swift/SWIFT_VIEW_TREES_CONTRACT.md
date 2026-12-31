@@ -152,14 +152,14 @@ roots gives its rows under each, with `sharedFunction` in `evidence`.
 
 ### 8.2 Initializers
 
-A call is one of these imported symbols. The registers hold the function and its context.
-
-| Initializer | Row | Function, context |
-| --- | --- | --- |
-| `Button(_: LocalizedStringKey, action:)` of `Button<Text>` | `action` | `x4`, `x5` |
-| `Button(action:label:)` | `action` | `x0`, `x1` |
-| `WindowGroup(id:title:lazyContent:)` | `closure` | `x6`, `x7` |
-| `Window(_: LocalizedStringKey, id:content:)` | `closure` | `x6`, `x7` |
+A call is an imported symbol of `swift_view_trees_initializers.json`, which gives for each its row
+kind, the register of the function and the register of its context. The file is written by
+`scripts/gen-swift-view-trees-initializers.py` from one SDK, whose version it names: one call of every
+initializer of `Button`, `WindowGroup`, `Window`, `Settings`, `MenuBarExtra` and `DocumentGroup` in
+SwiftUI's interface is compiled, and an initializer is listed only when the library shows the sample's
+own closure and its context in those registers. `WindowGroup`'s internal `lazyContent` initializer is
+listed from the fixture images and their truth. An initializer that is not listed, or whose closure
+is not in the registers that the flow follows, is not read.
 
 Another initializer of `Button` gives an `action` row with `captures` `"unknown"` and no function. A
 scene initializer that is not listed, or that is a local copy without a symbol, gives no row. The type

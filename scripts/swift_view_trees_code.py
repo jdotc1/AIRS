@@ -5,18 +5,22 @@ docs/swift/SWIFT_VIEW_TREES_CONTRACT.md §8. Inspected bytes are data: nothing i
 from __future__ import annotations
 
 import bisect
+import json
+from pathlib import Path
 import re
 import struct
 
 import swift_static_data_reference as D
 
 # §8.2 The initializers that are read: symbol → (kind, register of the function, of its context).
-INITIALIZERS = {
-    '$s7SwiftUI6ButtonVA2A4TextVRszrlE_6actionACyAEGAA18LocalizedStringKeyV_yyctcfC': ('action', 4, 5),
-    '$s7SwiftUI6ButtonV6action5labelACyxGyyc_xyXEtcfC': ('action', 0, 1),
-    '$s7SwiftUI11WindowGroupV2id5title11lazyContentACyxGSSSg_AA4TextVSgxyctcfC': ('closure', 6, 7),
-    '$s7SwiftUI6WindowV_2id7contentACyxGAA18LocalizedStringKeyV_SSxyXEtcfC': ('closure', 6, 7),
-}
+# The table is written by scripts/gen-swift-view-trees-initializers.py.
+TABLE = Path(__file__).resolve().parents[1] / 'docs/swift/swift_view_trees_initializers.json'
+
+
+def initializers() -> dict:
+    return json.loads(TABLE.read_text())['initializers'] if TABLE.exists() else {}
+
+
 OTHER_BUTTON = re.compile(r'\$s7SwiftUI6ButtonV.*fC')
 ALLOCATION = 'swift_allocObject'
 CAPTURE_LIMIT = 64
@@ -171,10 +175,10 @@ def rows_from_code(data: bytes, walk, types) -> None:
     code = Code(data)
     if code.flow is None:
         return
-    found, taken = [], set()
+    found, taken, table = [], set(), initializers()
     for place, (symbol, regs) in sorted(code.calls.items()):
         name = symbol_name(symbol)
-        entry = INITIALIZERS.get(name)
+        entry = table.get(name)
         if entry is None:
             if OTHER_BUTTON.fullmatch(name):
                 found.append((place, name, 'action', None))
