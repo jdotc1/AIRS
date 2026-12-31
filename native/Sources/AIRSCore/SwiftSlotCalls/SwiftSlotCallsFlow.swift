@@ -1007,6 +1007,11 @@ struct SCFlow {
                                  _ resolver: inout SMResolver) throws -> SCValue {
         var term = source.term
         if case .page(let value) = terms[term] { term = terms.number(.address(value)) }
+        // §3, loads out of a result: as if nothing were known of the base, but for the function of a block.
+        let block = if case .returned(let place, 0) = terms[term] { offset == 16 && blockCopies.contains(place) }
+            else { false }
+        if !block && terms.contains(term, { if case .returned = $0 { true } else if case .either = $0 { true }
+                                            else { false } }) { return SCValue() }
         switch terms[term] {
         case .unknown, .block, .constant, .aligned:
             return SCValue()
