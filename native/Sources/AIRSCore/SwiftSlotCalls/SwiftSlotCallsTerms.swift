@@ -1,4 +1,4 @@
-/// The terms of `swift-slot-flow-v3` (contract §3), each known by its number so that a state holds numbers.
+/// The terms of `swift-slot-flow-v4` (contract §3), each known by its number so that a state holds numbers.
 /// Number 0 is nothing known.
 
 /// The type of a `metadata` or `object` term.
@@ -16,6 +16,8 @@ enum SCTerm: Hashable {
     case address(UInt64)
     case stack(Int64)
     case arg(Int)
+    /// What the eight bytes at `d` above the stack pointer held at the entry: an argument on the stack.
+    case stackArg(Int64)
     case load(base: Int32, offset: Int64, at: UInt64)
     case plus(Int32, Int64)
     case blend(Int32, UInt64)
@@ -29,12 +31,26 @@ enum SCTerm: Hashable {
     case metadata(SCType)
     case object(SCType)
     case witness
+    /// A stack block whose size is known only at run time.
+    case block
+    /// Two terms that the table of §3 does not list and that are nothing known to every rule but those that
+    /// name them: a constant, and the word at 64 of a table rounded up to a multiple of 16.
+    case constant(UInt64)
+    case aligned(Int32)
+
+    /// Whether no other term can be built on this one.
+    var isLeafOnly: Bool {
+        switch self {
+        case .block, .constant, .aligned: true
+        default: false
+        }
+    }
 
     var child: Int32? {
         switch self {
         case .load(let base, _, _): base
         case .plus(let term, _), .blend(let term, _), .isa(let term, _): term
-        case .half(let term), .offset(let term), .code(let term): term
+        case .half(let term), .offset(let term), .code(let term), .aligned(let term): term
         default: nil
         }
     }
@@ -45,11 +61,21 @@ struct SCTerms {
     private var depths: [Int] = [0]
     private var positions: [SCTerm: Int32] = [:]
 
+    /// The arguments on the stack, d = 0, 8, … 504; their numbers follow each other from 1.
+    static let stackArguments = 64
+
+    init() {
+        for index in 0..<Self.stackArguments { _ = number(.stackArg(Int64(index * 8))) }
+    }
+
+    static func stackArgument(_ index: Int) -> Int32 { Int32(index + 1) }
+
     subscript(number: Int32) -> SCTerm { values[Int(number)] }
 
     /// A term of more than 8 steps is nothing known, and so is one that holds nothing known.
     mutating func number(_ term: SCTerm) -> Int32 {
         if term == .unknown || term.child == 0 { return 0 }
+        if let child = term.child, values[Int(child)].isLeafOnly { return 0 }
         if let known = positions[term] { return known }
         let depth = 1 + (term.child.map { depths[Int($0)] } ?? 0)
         if depth > 8 { return 0 }

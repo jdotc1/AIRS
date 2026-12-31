@@ -11,7 +11,9 @@ public struct SwiftSlotCallsReader: Sendable {
         var tables = SSBuilding(resolver: parts.resolver, metadata: parts.metadata, functions: parts.functions)
         let slots = try tables.document()
         // D's document with D's own instruction table decides which jumps go through a table (§3).
-        let data = try SwiftStaticDataReader().readWithBranches(image, functions: parts.functions)
+        // D reads F by itself, with its own pointers, which differ from those here where there are opcodes.
+        let data = try SwiftStaticDataReader().readWithBranches(
+            image, functions: parts.resolver.image.fixups.isEmpty ? nil : parts.functions)
         var building = SCBuilding(resolver: tables.resolver, metadata: parts.metadata, functions: parts.functions,
                                   slots: slots)
         try building.findTableJumps(data.document)
@@ -193,21 +195,9 @@ struct SCBuilding {
         }
         exports = try SCImage.exports(image, &resolver.work)
         hierarchyKnown = isHierarchyKnown()
-        // In an image without chained fixups a function is entered by the pointers that D reads: its opcodes.
-        if image.fixups.isEmpty {
-            var opcodes = SMPointers(image, version: 2)
-            entriesReadable = opcodes.declined == nil
-            for slot in try opcodes.slots(&resolver.work) {
-                try resolver.work.add(values: 1)
-                do {
-                    if case .local(let target) = try opcodes.resolve(slot, &resolver.work) {
-                        pointers.append((slot, target))
-                    }
-                } catch is SMDeclined {}
-            }
-        } else {
-            entriesReadable = try SCImage.chainsReadable(image, resolver.pointers, &resolver.work)
-        }
+        // The slots above are those that D reads: in an image without chained fixups those of its opcodes.
+        entriesReadable = image.fixups.isEmpty ? resolver.pointers.declined == nil
+            : try SCImage.chainsReadable(image, resolver.pointers, &resolver.work)
 
         var reader = try SDCodeReader(&resolver)
         reader.symbols = symbols
@@ -238,16 +228,19 @@ struct SCBuilding {
                           classes: Set(metadata.types.filter { $0.kind == "class" }.map(\.address)),
                           witnesses: witnessRanges, tableJumps: tableJumps,
                           possible: possible.mapValues { (key: $0.key, targets: $0.cases.sorted()) },
-                          watched: Set(callers.keys))
+                          watched: Set(callers.keys), asynchronous: asynchronousFunctions(),
+                          generics: genericAccessors(accessors))
 
         var entered = try otherEntries(program, end: end, data: data)
         var sites: [[SCSite]] = []
+        var uses: [SCUses] = []
         var tailCalls = Set<UInt64>()
         var calls: [(index: Int, call: SCCall)] = []
         for index in program.starts.indices {
             try Task.checkCancellation()
             let found = try flow.function(index, &resolver)
             sites.append(found)
+            uses.append(SCUses(used: Set(flow.used).sorted(), sized: Set(flow.sized).sorted()))
             calls += flow.calls.map { (index, $0) }
             let start = program.starts[index]
             let next = index + 1 < program.starts.count ? program.starts[index + 1] : end
@@ -295,7 +288,8 @@ struct SCBuilding {
                     call.targets = jump.text
                     result.calls.append(call)
                 } else {
-                    var call = try row(site, start, open: flow.openSwitches.contains(site.address), &flow)
+                    var call = try row(site, start, open: flow.openSwitches.contains(site.address),
+                                       uses[index], &flow)
                     call.tailCall = tailCalls.contains(site.address)
                     result.calls.append(call)
                 }
@@ -314,10 +308,45 @@ struct SCBuilding {
         return result
     }
 
+    /// The functions that F gives an `asyncRecord` or lists as async parts.
+    private func asynchronousFunctions() -> Set<UInt64> {
+        var result = Set(functions.writtenFunctions.compactMap { $0.asyncRecord == nil ? nil : $0.function })
+        for list in [functions.asyncEntries, functions.asyncReturns, functions.asyncContinuations] {
+            result.formUnion(list.compactMap(\.function.function))
+        }
+        return result
+    }
+
+    /// The number of types that each metadata accessor of this image takes in x1 and behind it: none when it
+    /// takes more than three generic arguments, which then are behind a pointer.
+    private func genericAccessors(_ accessors: [UInt64: SCType?]) -> [UInt64: Int] {
+        var result: [UInt64: Int] = [:]
+        for type in metadata.types {
+            guard let accessor = type.accessor, accessors[accessor] != nil, let context = type.generic,
+                  !type.declined.contains(where: { $0.hasPrefix("generic:") }),
+                  context.parameters.allSatisfy({ $0.kind == "type" }),
+                  context.requirements.allSatisfy({
+                      $0.declined == "objcProtocolReference" || $0.declined == nil && $0.protocol?.declined == nil
+                  })
+            else { continue }
+            let parameters = context.parameters.count { $0.key }
+            let witnesses = context.requirements.count {
+                $0.kind == "conformance" && $0.key && $0.declined != "objcProtocolReference"
+            }
+            if parameters + witnesses <= 3 { result[accessor] = parameters }
+        }
+        return result
+    }
+
     private mutating func index() throws {
         for type in slots.types { types[type.address] = type }
         for type in metadata.types {
-            if type.traits.contains("generic") { generic.insert(type.address) }
+            // Of a type that comes from C the runtime keeps one metadata record for all images that carry one,
+            // so its tables need not be the ones in use either.
+            if type.traits.contains("generic")
+                || type.kind != "class" && type.traits.contains("foreignInitialization") {
+                generic.insert(type.address)
+            }
             if let accessor = type.accessor { accessorOfType[type.address] = accessor }
             guard type.kind == "struct" || type.kind == "enum", let context = type.generic,
                   !type.declined.contains(where: { $0.hasPrefix("generic:") }),
@@ -658,7 +687,9 @@ struct SCBuilding {
         var found = Set<UInt64>()
         if candidates.isEmpty { return found }
         let typeref = Array("__swift5_typeref".utf8)
-        for section in image.sections {
+        // What the unwinder is told about the functions leads to none of them.
+        let text = Array("__TEXT".utf8), unwinder = [Array("__unwind_info".utf8), Array("__eh_frame".utf8)]
+        for section in image.sections where !(section.segmentName == text && unwinder.contains(section.name)) {
             let everywhere = section.name == typeref
             // Stubs hold code, too. `__swift5_typeref` is read whatever its flags say.
             if !everywhere && section.flags & 0x8000_0400 != 0 { continue }
@@ -717,6 +748,13 @@ struct SCBuilding {
     private mutating func finish() {
         result.calls.sort { $0.address < $1.address }
         result.counts.sites = result.calls.count
+        // §8: in an image whose pointers were not read, no call was looked at with its tables.
+        if result.image.pointers.declined != nil {
+            for index in result.calls.indices
+            where !["proven", "convention", "indicated", "jumpTable"].contains(result.calls[index].state) {
+                result.calls[index].reason = "pointersNotRead"
+            }
+        }
         for call in result.calls {
             result.counts.state[call.state, default: 0] += 1
             if let reason = call.reason { result.counts.reason[reason, default: 0] += 1 }

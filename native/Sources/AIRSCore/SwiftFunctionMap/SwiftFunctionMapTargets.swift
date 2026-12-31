@@ -162,15 +162,16 @@ struct SMTargets {
         }
     }
 
-    /// A slot that is all zero is empty, whatever the fixups say of it.
-    static func isEmptySlot(_ slot: UInt64, _ image: SMImage) -> Bool {
-        slot % 4 == 0 && image.isMapped(slot, 8) && (try? image.quad(slot)) == 0
+    /// A slot that is all zero is empty, whatever chained fixups say of it. With opcodes, which only
+    /// version 2 of the pointers reads, a slot that they state a fixup at or near is not (F §3).
+    static func isEmptySlot(_ slot: UInt64, _ image: SMImage, _ pointers: SMPointers) -> Bool {
+        slot % 4 == 0 && image.isMapped(slot, 8) && (try? image.quad(slot)) == 0 && !pointers.statesFixup(near: slot)
     }
 
     mutating func slot(_ slot: UInt64, _ declaration: SMDeclaration,
                        _ resolver: inout SMResolver) throws -> SwiftFunctionMap.Function {
         if case .declined(let reason) = declaration { return .init(declined: reason) }
-        if Self.isEmptySlot(slot, resolver.image) { return .init() }
+        if Self.isEmptySlot(slot, resolver.image, resolver.pointers) { return .init() }
         if case .calleeAllocated = declaration { return .init(declined: "calleeAllocated") }
         do {
             switch try resolver.resolve(slot) {

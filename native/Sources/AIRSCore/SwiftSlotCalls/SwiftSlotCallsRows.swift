@@ -206,10 +206,10 @@ extension SCBuilding {
         }
         // The register of the role of §5.1 at this offset.
         let register = offset == 0x38 ? 3 : offset == 0x08 || offset == 0x58 || offset == 0x60 ? 1 : 2
-        return site.last[register - 1] == metadata
+        return site.last.count == 3 && site.last[register - 1].term == metadata
     }
 
-    mutating func row(_ site: SCSite, _ start: UInt64, open: Bool, _ flow: inout SCFlow) throws
+    mutating func row(_ site: SCSite, _ start: UInt64, open: Bool, _ uses: SCUses, _ flow: inout SCFlow) throws
         -> SwiftSlotCalls.Call {
         var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
         call.errorCleared = flow.terms[site.x21] == .zero
@@ -235,7 +235,7 @@ extension SCBuilding {
         case .code(let term):
             isCode = true
             if case .load = flow.terms[term] { gave = term; steps = 2 } else { call.reason = "noTable" }
-        case .unknown: call.reason = "untracked"
+        case .unknown, .constant, .aligned: call.reason = "untracked"
         case .isa: call.reason = "noTable"
         default: call.reason = "noTable"
         }
@@ -308,6 +308,16 @@ extension SCBuilding {
             current = term.child ?? 0
         }
         call.loads = loads.reversed()
+
+        // §5.3, whatever proves the row.
+        if gave == v, gave != 0 { try convention(&call, site, start, uses, &flow) }
+        if call.convention != nil && proven == nil {
+            call.state = "convention"
+            call.reason = nil
+            call.table = "valueWitness"
+            call.offset = offset
+            return call
+        }
 
         if formOnly {
             call.state = "indicated"
