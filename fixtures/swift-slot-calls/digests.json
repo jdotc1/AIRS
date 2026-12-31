@@ -669,6 +669,8 @@
 "v8-saved-bytes-written-again":"99a91d1d558d78e6ca1ac0501acf754bdc400d2fed1afac9bd3f93c874679a43",
 "v8-address-of-the-frame-passed":"b94992132ffc2ecfd7041237af8eb0fc36fd837854d5992bd7cadc3cb1b77eeb",
 "v8-fragment-stores-into-the-frame":"446695680af3c60959d806a21688f3e935c376865970d57225fae4d7b3f1f392",
+"v8-fragment-stores-through-a-copy-of-x29":"97438f97627f574f96d5bc7dc504d1356eef6ad35368351dcaac3e0b15c5be6d",
+"v8-fragment-adds-to-x29":"87dff6c4150e7c53bd161324544272eb7040a6f9a79a7541a14ddb6188ae232a",
 "v8-fragment-writes-after-the-reload":"d0dfba6eab90256c665fcdd4959915b08849c081a208569da1dfcca66ceb3615",
 "v8-call-before-the-save":"33c23f0d22177f13c7dae6068fa002d67a7184451b66918d4a835acbf1925f73",
 "v8-called-function-returns-with-sp-moved":"77c4e136b589fa42bd9d786db6c94c59eb3e7c6cf819a4cd6e95bcd35cf26b25",
