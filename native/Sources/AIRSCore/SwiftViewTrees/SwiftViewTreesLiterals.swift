@@ -22,6 +22,9 @@ struct SwiftViewTreeLiterals {
         var keyCall: UInt64?
     }
 
+    /// The most instructions that may form one word.
+    private static let wordLimit = 64
+
     private enum Value: Equatable {
         case unknown
         case number(UInt64, Set<UInt64>)
@@ -219,7 +222,10 @@ struct SwiftViewTreeLiterals {
         let mask: UInt64 = wide ? .max : 0xffff_ffff
         func read(_ register: Int) -> Value { register == 31 ? .number(0, []) : state.registers[register] }
         func write(_ value: Value) { if rd != 31 { state.registers[rd] = value } }
-        func constant(_ value: UInt64, _ from: Set<UInt64>) -> Value { .number(value & mask, from.union([address])) }
+        func constant(_ value: UInt64, _ from: Set<UInt64>) -> Value {
+            let words = from.union([address])
+            return words.count > Self.wordLimit ? .unknown : .number(value & mask, words)
+        }
 
         if let effect = instruction.effect,
            effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch {

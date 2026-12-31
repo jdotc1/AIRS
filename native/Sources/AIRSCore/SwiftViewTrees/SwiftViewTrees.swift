@@ -52,7 +52,8 @@ public struct SwiftViewTrees: Sendable {
 
     /// A body that is declined as a whole (§7).
     public struct Declined: Sendable {
-        public var record: UInt64
+        /// nil when what is declined is no body: the entry point edges, or the rows from code.
+        public var record: UInt64?
         public var descriptor: UInt64?
         public var reason: String
     }

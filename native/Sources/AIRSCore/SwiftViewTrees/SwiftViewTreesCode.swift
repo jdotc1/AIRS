@@ -34,6 +34,14 @@ struct SwiftViewTreeCode {
         "$s7SwiftUI6WindowV_2id7contentACyxGAA18LocalizedStringKeyV_SSxyXEtcfC": 4,
     ]
 
+    /// The rows from code would take the document over its limit.
+    private struct TooManyRows: Error {}
+
+    private static func add(_ row: SwiftViewTrees.Row, _ result: inout SwiftViewTrees, _ rowLimit: Int) throws {
+        guard result.rows.count < rowLimit else { throw TooManyRows() }
+        result.rows.append(row)
+    }
+
     /// One call of an initializer, with what it states.
     private struct Stated {
         let site, caller: UInt64
@@ -44,7 +52,18 @@ struct SwiftViewTreeCode {
     private let program: SDProgram
     private let image: SMImage
 
-    static func append(to result: inout SwiftViewTrees, _ resolver: inout SMResolver) throws {
+    /// All the rows of §8, or none of them and one declined entry.
+    static func append(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, rowLimit: Int) throws {
+        let mark = result.rows.count
+        do {
+            try rows(to: &result, &resolver, rowLimit)
+        } catch is TooManyRows {
+            result.rows.removeSubrange(mark...)
+            result.declined.append(.init(record: nil, descriptor: nil, reason: "code:rowLimit"))
+        }
+    }
+
+    private static func rows(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, _ rowLimit: Int) throws {
         let roots = result.rows.indices.filter { result.rows[$0].parent == nil && result.rows[$0].address != nil }
         if roots.isEmpty { return }
         var reader = try SDCodeReader(&resolver)
@@ -127,7 +146,7 @@ struct SwiftViewTreeCode {
                 row.evidence = ["call:0x" + String(entry.site, radix: 16), "symbol:" + entry.symbol,
                                 "function:0x" + String(entry.caller, radix: 16)]
                 if times[entry.caller, default: 0] > 1 { row.evidence.append("sharedFunction") }
-                result.rows.append(row)
+                try add(row, &result, rowLimit)
                 let id = result.rows.count - 1
                 // Which node or scene it belongs to is not stated.
                 var edge = SwiftViewTrees.Row(kind: "unknown")
@@ -135,11 +154,11 @@ struct SwiftViewTreeCode {
                 edge.role = entry.kind == "action" ? "node" : "scene"
                 edge.order = 0
                 edge.reason = "notProven"
-                result.rows.append(edge)
+                try add(edge, &result, rowLimit)
                 guard let known = initializers[entry.symbol] else {
                     edge.role = "closure"
                     edge.reason = "unlistedInitializer"
-                    result.rows.append(edge)
+                    try add(edge, &result, rowLimit)
                     continue
                 }
                 let found = try calls(entry.caller, &resolver.work)
@@ -151,7 +170,7 @@ struct SwiftViewTreeCode {
                     title.parent = id
                     title.role = "title"
                     title.order = 0
-                    result.rows.append(title)
+                    try add(title, &result, rowLimit)
                     tied[position].insert(site)
                 }
                 if let register = known.identifier, let literal = call.strings[register] {
@@ -160,7 +179,7 @@ struct SwiftViewTreeCode {
                     row.parent = id
                     row.role = "id"
                     row.order = 0
-                    result.rows.append(row)
+                    try add(row, &result, rowLimit)
                     // The id is not listed under the root a second time.
                     tied[position].insert(entry.site)
                 }
@@ -180,14 +199,13 @@ struct SwiftViewTreeCode {
                     row.role = "literal"
                     row.order = order
                     order += 1
-                    guard result.rows.count < SwiftViewTreesReader.rowLimit else { return }
-                    result.rows.append(row)
+                    try add(row, &result, rowLimit)
                     var edge = SwiftViewTrees.Row(kind: "unknown")
                     edge.parent = result.rows.count - 1
                     edge.role = "node"
                     edge.order = 0
                     edge.reason = "notProven"
-                    result.rows.append(edge)
+                    try add(edge, &result, rowLimit)
                 }
             }
         }

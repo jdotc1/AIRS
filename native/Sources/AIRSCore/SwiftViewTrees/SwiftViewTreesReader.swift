@@ -4,15 +4,17 @@ import Foundation
 public struct SwiftViewTreesReader: Sendable {
     /// §7: the most rows of one document.
     static let rowLimit = 1_000_000
+    /// The most rows of the document that is read; smaller in tests.
+    var rowLimit = SwiftViewTreesReader.rowLimit
     public init() {}
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
     public func read(_ image: [UInt8]) throws -> SwiftViewTrees {
         var read = try SwiftFunctionMapReader().readResolving(image)
-        var walk = SwiftViewTreeWalk(read.metadata, read.functions)
+        var walk = SwiftViewTreeWalk(read.metadata, read.functions, rowLimit: rowLimit)
         try walk.readBodies()
         var result = walk.result
-        try SwiftViewTreeCode.append(to: &result, &read.resolver)
+        try SwiftViewTreeCode.append(to: &result, &read.resolver, rowLimit: rowLimit)
         return result
     }
 }
@@ -34,7 +36,11 @@ private struct SwiftViewTreeRoot {
 }
 
 private struct SwiftViewTreeWalk {
-    private static let rowLimit = SwiftViewTreesReader.rowLimit
+    /// The most leaves of one choice, or parts of one modifier: the text limit keeps every type far below it.
+    private static let partLimit = SwiftViewTreesReader.rowLimit
+    private let rowLimit: Int
+    /// The elements of the body's type that were kept whole because they are too deep.
+    private var tooDeep: Set<String> = []
     private static let textLimit = 65_536
     private static let depthLimit = 64
     private static let modules = ["SwiftUI.", "SwiftUICore."]
@@ -63,7 +69,8 @@ private struct SwiftViewTreeWalk {
     private var evidence = ""
     var result: SwiftViewTrees
 
-    init(_ metadata: SwiftMetadataDocument, _ functions: SwiftFunctionMap) {
+    init(_ metadata: SwiftMetadataDocument, _ functions: SwiftFunctionMap, rowLimit: Int) {
+        self.rowLimit = rowLimit
         self.metadata = metadata
         self.functions = functions
         result = SwiftViewTrees(image: metadata.image)
@@ -108,8 +115,6 @@ private struct SwiftViewTreeWalk {
                 withBody.insert(descriptor)
             }
         }
-        let apps = Set(roots.filter(\.isApp).compactMap(\.descriptor)).count
-        var entries: [Int] = []
         for root in roots {
             try Task.checkCancellation()
             guard let descriptor = root.descriptor, let body = root.body, let name = names[descriptor] else {
@@ -130,11 +135,12 @@ private struct SwiftViewTreeWalk {
                     row.evidence.append("witness:0x" + String(address, radix: 16))
                 }
                 let id = try append(row)
-                if root.isApp, apps > 1 { entries.append(id) }
                 if let edge = root.edge {
                     try unknown(id, "content", edge)
                 } else {
-                    try walk(SwiftTypeText(body), id, "body", 0)
+                    let parsed = SwiftTypeText.parsed(body)
+                    tooDeep = parsed.tooDeep
+                    try walk(parsed.type, id, "body", 0)
                 }
             } catch let refusal as SwiftViewTreeRefusal {
                 for id in before..<result.rows.count { orders[id] = nil }
@@ -143,8 +149,14 @@ private struct SwiftViewTreeWalk {
             }
         }
         // §3: after all the rows of the trees, each of several apps gets its edge.
-        for id in entries where result.rows.count < Self.rowLimit {
-            try unknown(id, "entryPoint", "severalApps")
+        // Only the apps that have their rows count: a declined one is no root here.
+        var entries = result.rows.indices.filter { result.rows[$0].parent == nil && result.rows[$0].kind == "app" }
+        if Set(entries.compactMap { result.rows[$0].descriptor }).count < 2 { entries = [] }
+        // All of these edges or none.
+        if entries.count > rowLimit - result.rows.count {
+            result.declined.append(.init(record: nil, descriptor: nil, reason: "entryPoint:rowLimit"))
+        } else {
+            for id in entries { try unknown(id, "entryPoint", "severalApps") }
         }
     }
 
@@ -167,7 +179,7 @@ private struct SwiftViewTreeWalk {
     // MARK: Rows
 
     private mutating func append(_ row: SwiftViewTrees.Row) throws -> Int {
-        guard result.rows.count < Self.rowLimit else { throw SwiftViewTreeRefusal(reason: "rowLimit") }
+        guard result.rows.count < rowLimit else { throw SwiftViewTreeRefusal(reason: "rowLimit") }
         result.rows.append(row)
         return result.rows.count - 1
     }
@@ -241,7 +253,7 @@ private struct SwiftViewTreeWalk {
                 out.append(.type(node))
                 continue
             }
-            guard next.depth < depthLimit, out.count + pending.count < rowLimit else {
+            guard next.depth < depthLimit, out.count + pending.count < partLimit else {
                 throw SwiftViewTreeRefusal(reason: "typeDepth")
             }
             pending.append((node.arguments[1], next.depth + 1))
@@ -286,6 +298,8 @@ private struct SwiftViewTreeWalk {
             }
             guard depth + applied.count < Self.depthLimit else { throw SwiftViewTreeRefusal(reason: "typeDepth") }
         }
+        // A type that is too deep to be read is no other type.
+        if case .other(let text) = node, tooDeep.contains(text) { throw SwiftViewTreeRefusal(reason: "typeDepth") }
         let inner = depth + applied.count + 1
         let id: Int
         if let elements = Self.elements(node) {
@@ -302,7 +316,7 @@ private struct SwiftViewTreeWalk {
             var mayBeEmpty = false
             var pending: [(type: SwiftTypeText, depth: Int)] = [(node, inner)]
             while let next = pending.popLast() {
-                guard next.depth <= Self.depthLimit, leaves.count < Self.rowLimit else {
+                guard next.depth <= Self.depthLimit, leaves.count < Self.partLimit else {
                     throw SwiftViewTreeRefusal(reason: "typeDepth")
                 }
                 let level = Self.plain(next.type)
