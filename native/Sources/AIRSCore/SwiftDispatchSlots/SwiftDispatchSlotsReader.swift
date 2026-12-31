@@ -124,7 +124,7 @@ struct SSBuilding {
 
     /// §2: every pointer slot of every chain is tried.
     private mutating func findMetadata() throws {
-        for slot in try resolver.pointers.chained(&resolver.work) {
+        for slot in try resolver.pointers.slots(&resolver.work) {
             try resolver.work.add(values: 1)
             guard case .local(let descriptor)? = try target(of: slot, &resolver),
                   let index = typeIndex[descriptor] else { continue }
