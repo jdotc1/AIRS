@@ -25,7 +25,8 @@ STACK_ARGUMENTS = 8
 RECEIVED = (0, 1, 2, 3, 4, 5, 6, 7, 8, 20)
 REASONS = ('functionNotRead', 'flowLimit', 'resultNotFollowed', 'usedByCall', 'writtenOver',
            'severalElements', 'unlikeOnPaths', 'notATupleElement')
-# Runtime functions of a fixed C signature, with the number of registers they take.
+# Callees on a list: runtime functions of a fixed C signature and one initializer of SwiftUI, with the number
+# of registers they take.
 RUNTIME = {
     'swift_getTupleTypeMetadata': 6, 'swift_getTupleTypeMetadata2': 5, 'swift_getTupleTypeMetadata3': 6,
     'swift_getOpaqueTypeMetadata2': 4, 'swift_getOpaqueTypeConformance2': 3, 'swift_getWitnessTable': 3,
@@ -36,6 +37,8 @@ RUNTIME = {
     'swift_setDeallocating': 1, 'swift_initStackObject': 2, 'swift_allocBox': 1, 'swift_projectBox': 1,
     'swift_beginAccess': 4, 'swift_endAccess': 1, 'swift_once': 3, 'swift_slowAlloc': 2,
     'swift_slowDealloc': 3, 'memcpy': 3, 'memmove': 3, 'memset': 3, 'bzero': 2,
+    # `LocalizedStringKey(stringLiteral:)`: its `String` in x0 and x1, its result in x0 to x3.
+    '$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC': 2,
 }
 RETAINS = ('swift_retain', 'objc_retain', 'swift_unknownObjectRetain', 'swift_bridgeObjectRetain')
 RELEASES = ('swift_release', 'objc_release', 'swift_unknownObjectRelease', 'swift_bridgeObjectRelease')

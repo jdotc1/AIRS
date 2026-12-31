@@ -567,6 +567,10 @@ Lists give every address a callee can read or write. They are: the concrete-type
 the accessors above; the value witnesses at 0x30 (`x0` to `x2`) and 0x38 (`x0` to `x3`); and these
 runtime functions, each with the number of registers from `x0` that it takes:
 `swift_getTupleTypeMetadata` 6, `swift_getTupleTypeMetadata2` 5, `swift_getTupleTypeMetadata3` 6, `swift_getOpaqueTypeMetadata2` 4, `swift_getOpaqueTypeConformance2` 3, `swift_getWitnessTable` 3, `swift_getForeignTypeMetadata` 2, `swift_getSingletonMetadata` 2, `swift_getAssociatedTypeWitness` 5, `swift_getTypeByMangledNameInContext2` 4, `swift_getTypeByMangledNameInContextInMetadataState2` 5, `swift_getKeyPath` 2, `swift_getObjectType` 1, `swift_getEnumCaseMultiPayload` 2, `swift_storeEnumTagMultiPayload` 3, `swift_allocObject` 3, `swift_deallocObject` 3, `swift_setDeallocating` 1, `swift_initStackObject` 2, `swift_allocBox` 1, `swift_projectBox` 1, `swift_beginAccess` 4, `swift_endAccess` 1, `swift_once` 3, `swift_slowAlloc` 2, `swift_slowDealloc` 3, `memcpy` 3, `memmove` 3, `memset` 3, `bzero` 2.
+One function of SwiftUI is on the list beside them, with 2 (`x0`, `x1`):
+`$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC`, `LocalizedStringKey(stringLiteral:)`. Its
+`String` is in `x0` and `x1`, its metatype is thin and its result is in `x0` to `x3` (8.6), so `x8`,
+`x20` and the stack cells hold what is left over. No other function of SwiftUI is on the list.
 Nothing is derived from a mangled type, and `swift_retain_x19`, `objc_msgSend` and other entry points
 with their own convention are on no list. **When a listed callee receives a tuple base of M and M's
 metadata, the tuple is consumed first.**

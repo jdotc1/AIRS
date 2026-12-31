@@ -12,9 +12,10 @@ import swift_view_trees_slots as S
 
 FIXTURES = ROOT / 'fixtures' / 'swift-view-trees'
 BASE = 0x1000
-BUTTON, TUPLE, OWN, MODIFIER = 0x9000, 0x9100, 0x9200, 0x9300
+BUTTON, TUPLE, OWN, MODIFIER, KEY = 0x9000, 0x9100, 0x9200, 0x9300, 0x9400
 NAMES = {BUTTON: '$s7SwiftUI6ButtonVfC', TUPLE: 'swift_getTupleTypeMetadata2',
-         MODIFIER: '$s7SwiftUI4ViewPAAE5modelyQrF'}
+         MODIFIER: '$s7SwiftUI4ViewPAAE5modelyQrF',
+         KEY: '$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC'}
 
 
 class Words(S.Image):
@@ -151,6 +152,29 @@ class HandWritten(unittest.TestCase):
         found = flow(body)
         self.assertEqual(element(found[0]), 1)
         self.assertNotIn('slot', found[1])
+
+
+def key(x0=31, x1=31):
+    """`LocalizedStringKey(stringLiteral:)` while x8 still points to the result region."""
+    return [mov(0, x0), mov(1, x1), mov(8, 19), bl(KEY)]
+
+
+class LocalizedStringKey(unittest.TestCase):
+    """It reads x0 and x1 and returns in registers."""
+
+    def test_what_x8_still_points_to_is_kept(self):
+        found = flow(PAIR + SECOND + built(19) + key() + built(21))
+        self.assertEqual([element(o) for o in found], [0, 1])
+
+    def test_a_result_is_kept(self):
+        found = flow([mov(19, 8), bl(BUTTON)] + key())
+        self.assertIn('result', found[0])
+
+    def test_what_x0_or_x1_points_to_is_lost(self):
+        for argument in ({'x0': 19}, {'x1': 19}):
+            with self.subTest(argument):
+                found = flow(PAIR + SECOND + built(19) + key(**argument) + built(21))
+                self.assertEqual([element(o) for o in found], ['usedByCall', 1])
 
 
 class Fixtures(unittest.TestCase):
