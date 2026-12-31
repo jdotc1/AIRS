@@ -213,9 +213,9 @@ the form of a value witness call; they are scored by themselves, never as proven
 | o | indicated | 78 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 16 | 0 | 5 | 0 | 0 |
-| osize | valueWitness | 60 | 0 | 113 | 0 | 0 | 0 | 2 |
+| osize | valueWitness | 62 | 0 | 113 | 0 | 0 | 0 | 2 |
 | osize | jumpTable | 1 | 0 | 29 | 0 | 0 | 0 | 0 |
-| osize | indicated | 61 | 0 | 0 | 0 | 0 | 0 | 6 |
+| osize | indicated | 59 | 0 | 0 | 0 | 0 | 0 | 6 |
 | arm64e | class | 33 | 0 | 7 | 0 | 12 | 0 | 3 |
 | arm64e | protocolWitness | 20 | 0 | 30 | 0 | 19 | 0 | 0 |
 | arm64e | valueWitness | 623 | 0 | 15 | 0 | 0 | 0 | 0 |
@@ -286,7 +286,7 @@ state their context by what their targets read, with `cases_v8.py` also `synthet
 `synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
 the context of a box destroyer, with `cases_v12.py` also `synthetic-records`, for words of proven records and for
-`refusal`, and `cases.json`. Each of the <!--cases-->754<!--/--> cases changes bytes of one of
+`refusal`, and `cases.json`. Each of the <!--cases-->758<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `case_refusals.json`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document
