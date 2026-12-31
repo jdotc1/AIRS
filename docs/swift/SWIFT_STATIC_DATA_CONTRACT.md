@@ -61,7 +61,7 @@ it. The **names** are the first section `__swift5_typeref` of `__TEXT` and the *
 
 The **strings** are the first section `__cstring` of `__TEXT`, when its type (the low byte of its flags) is 2, zero-terminated strings, and
 the whole of it is mapped. They are no data place: an address in them is tried only as a `stringLiteral` (§5.15), and only when it has one of
-the uses named there. Any other reached address in them is `elsewhere.other` as before, and no range of them is unclaimed.
+the uses named there. Any other reached address in them, inside a proven literal or not, counts in `elsewhere.other`, and no range of them is unclaimed.
 
 Eight bytes are **zero** when they are mapped (M §2) and all zero, or lie in one section, inside one
 segment's memory range and wholly past its file-backed part. They are not zero when the image states a
@@ -125,6 +125,7 @@ A register or a stack slot holds nothing known, or one of these. `r` is one of `
 | `type(r)` | the result of looking up `name(r)`, `length(r)`, with or without bit 0 set |
 | `constant(n)` | the number `n` |
 | `large(v)` | `address(v)` with bit 63 set |
+| `either(V)` | one of the addresses of the set `V`, which has at least 2 and at most 8 |
 | `bound(s, a)` | what the pointer slot `s` resolves to, a symbol, plus `a` |
 | `result(f, a)` | what a call of the address `f` left in `x0`; `a` holds the addresses that `x0`–`x7` held before it, each with its register |
 
@@ -157,7 +158,8 @@ base register that the same instruction loads and changes.
 | load of one 8-byte general register at `page` or `address` plus a constant offset, when that is a pointer slot `s` that resolves to a symbol (M §4) | `bound(s, 0)` |
 | `LDR` of a `W` register with an unsigned, pre- or post-indexed offset, `page` or `address` base | `size` of the address loaded from: the base itself when post-indexed |
 | `LDP` of `W` registers, the same bases and forms | `size` of the address loaded from, and of that plus 4 for the second register |
-| 64-bit `ORR` of the immediate `0x8000000000000000` | `large(v)` of `address(v)` |
+| 64-bit `ORR` of the immediate `0x8000000000000000`, `Xd` not register 31 | `large(v)` of `address(v)` |
+| 64-bit `CSEL Xd, Xn, Xm` | when each of `Xn` and `Xm` holds `address` or `either`: `either` of all their addresses, `address(v)` when that is only `v`, and nothing for more than 8 |
 | `PACDA Xd, Xn` with `address(v)` in `Xd` | `signed(v)` |
 | base register changed by a constant, 0 included | of `page` or `address`: `address` of the sum; of `stack`: `stack` of the sum; otherwise, and for a change by a register, unknown |
 
@@ -235,7 +237,8 @@ the flow went through a short function to reach it (§4.3).
 - **use**: an address `v` is used
   - `formed`, when an `ADR` gives it or an `ADD`/`SUB` of an immediate gives it from a `page`; the
     register is the one that receives it;
-  - `moved`, when an `ADD`/`SUB` of an immediate gives it from an `address`; the same register;
+  - `moved`, when an `ADD`/`SUB` of an immediate gives it from an `address`; the same register. A `SUB` of the unshifted immediate 32 from `address(a)` with `a` in the
+    strings (§2) is no use: it is the first step of an object word (§5.15);
   - `accessed`, when a load, a store or an update has a base of `page` or `address` and a constant
     offset and `v` is their sum; the register is the base. An `LDR` of a literal accesses `v` without a
     register; `LDRSW` and `PRFM` of a literal are no use.
@@ -275,9 +278,11 @@ the flow went through a short function to reach it (§4.3).
   while its register holds it, is a use of `v` as `allocated` with that register.
 - **string literal**: Swift keeps a string of more than 15 bytes as two words, the count word and the object word. The object word of a literal is the address of its
   first byte less 32, with bit 63 set. `a` is used
-  - as `largeString`, when an `ORR` gives `large(v)` with `v` + 32 = `a`; the register is the one that receives it;
+  - as `largeString`, when an `ORR` gives `large(v)` with `v` + 32 = `a`, or when the same `ORR` has `either(V)` as its operand, with a `v` in `V` for which `v` + 32 = `a`; the register is the one that receives
+    the result, which is unknown in the second case. No other rule looks at `either`, and a meet keeps it only when both sets are equal;
   - as `literalCall`, by a call of a stub that leads to `$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC` while `x0` holds
     `address(a)`, with the register `x0`. The call states the count when `x1` holds `constant(n)`, and whether the text is ASCII when `x2` holds `constant(0)` or `constant(1)`.
+    Every walk that reaches the call states for itself.
 - **async function pointer**: `v` is used as `asyncFunction`
   - by a call of a stub that leads to `swift_task_create` or `swift_asyncLet_begin` while `x3` holds `address(v)`
     or `signed(v)`, with the register `x3`;
@@ -324,7 +329,7 @@ It then has `n` + 1 entries after a `B.HI` and `n` after a `B.HS`, if its end is
 
 ## 5. Records
 
-A record is tried only at an address in a data place that is reached: used by code (§4.5), the target
+A record, except a `stringLiteral` (§5.15), is tried only at an address in a data place that is reached: used by code (§4.5), the target
 of a pointer slot of the image (M §4.2; every slot of every chain and every fixup of the opcodes is tried), given by the
 walk of §5.2, named by a metadata section (§5.3), given by F as an `asyncRecord` (§5.13), or named by a reference of a recognized record. A
 `boxMetadata` is tried at 16 bytes before each such address, too. That alone does not make its start a
@@ -332,7 +337,7 @@ reached address: nothing else is tried there, and it has no unknown row.
 Records are recognized until no more addresses are reached.
 
 "A name" is a mangled name that starts in the names and scans without failure (M §5) to at least one
-byte, with its zero byte in the names. Every record lies inside one data place and, unless a rule says
+byte, with its zero byte in the names. Every record lies inside one data place, a `stringLiteral` inside the strings, and, unless a rule says
 otherwise, is mapped. "A tagged name" is a direct reference whose value, taken as a signed word, has bit
 0 set and which leads to a name once that bit is cleared. "A code reference" is a direct reference to a
 code address.
@@ -768,24 +773,25 @@ two kinds fit one address, none of them is proven. What their references reached
 
 ### 5.15 String literals
 
-A **literal slot** is a pointer slot `s` of the image (M §4) at a multiple of 8 in a data place outside `__TEXT`, with 8 mapped bytes before it that hold no part of a slot, for which
-all of this holds:
+A **literal slot** is a pointer slot `s` at a multiple of 8 in a data place outside `__TEXT` that M §4.1 or §4.2 declines as `taggedPointer`, so that it is a rebase without
+authentication, for which all of this holds:
 
-- the slot is a rebase without authentication, and the pointer that the loader leaves in it has the high byte `0x80`: with chained fixups the field for the high byte says so, with opcodes the word itself;
-- its other 56 bits, plus 32, are an address `a` in the strings;
-- the word at `s` − 8 is a count word: its bits 48–63 are `0xD000`, ASCII, or `0x1000`, not ASCII, and its low 48 bits are the count `n`.
+- its high byte is `0x80`: with chained fixups the bits 36–43 of the slot in the formats 2 and 6, and 43–50 in the format 12; with opcodes the bits 56–63 of the word;
+- its target plus 32 is an address `a` in the strings. The target is that of the rebase (M §4.1), and with opcodes the bits 0–55 of the word;
+- the eight bytes at `s` − 8 are mapped and lie in the data place of `s`, and no slot holds any of them;
+- they are a count word: the bits 48–63 are `0xD000`, ASCII, or `0x1000`, not ASCII, and the low 48 bits are the count `n`.
 
-It is a use of `a` as `literalSlot`, from `s`. It states the count and whether the text is ASCII.
+It is a use of `a` as `literalSlot`, from `s`. It states the count and whether the text is ASCII. It is no use as `pointer` and reaches no other address.
 
 A `stringLiteral` is tried at each address in the strings that is used as `largeString`, `literalCall` or `literalSlot`. Its bytes go from there to the first zero byte, which
 is part of the record and lies in the strings. All of this holds:
 
-- the text has more than 15 bytes when it is used as `largeString` or `literalSlot`, and at least 1 otherwise;
+- the text has more than 15 bytes if any of its uses is `largeString` or `literalSlot`, else at least 1;
 - the text is well-formed UTF-8;
-- the byte before the start is the zero byte of another string, or the start is that of the strings;
+- the start is that of the strings, or the byte before the start is zero, whatever put it there;
 - each use that states a count states the length of the text, and each that says whether it is ASCII is right.
 
-The count word that code puts together beside an object word is not looked at. Text that holds a zero byte never stands in the strings.
+A `stringLiteral`, proven or unknown, lists only the uses of its own start, all of them. The count word that code puts together beside an object word is not looked at. Text that holds a zero byte never stands in the strings.
 
 ## 6. Rows
 
