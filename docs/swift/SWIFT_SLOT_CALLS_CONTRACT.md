@@ -184,10 +184,10 @@ Any other `SUB` with a register from an address in the frame gives nothing known
 **Addresses that move.** Code can go back in an array from an address that it made in the middle or at the end, so an address in the frame says nothing about the slots below it once it moves by an amount that the flow does not know. `low` is then *below every slot*,
 so that a call, and a store that cannot be placed, forget all of them. This happens at each of these:
 
-- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit logical word with an immediate, writes a general register other than 31 and has a source that holds a `stack(d)`. `MOV` of a register is none, nor is `ADD` or `SUB` of an immediate, nor a block word, nor the word that rewrites a base of *Frame addresses that only serve as a base*;
+- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit word that computes with an immediate (bits 26 to 28 are 4), writes a general register or `SP` and has a source that holds a `stack(d)`. `MOV` of a register, `ADR`, `ADRP` and the moves of an immediate are none, nor is `ADD` or `SUB` of an immediate that sets no flags, nor a block word, nor the word that rewrites a base of *Frame addresses that only serve as a base*; `ADDS` and `SUBS` are;
 - a store whose offset is a register and whose base holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
 - a load or store changes a base that holds a `stack(d)` by a register;
-- where paths meet, a register other than `x29` and `SP`, or a slot, holds two different `stack(d)` on them.
+- where paths meet, a register other than `x29` and `SP`, or a slot, holds a `stack(d)` on one and not the same on the other.
 
 A callee of the table below is never taken by the first case of D §4.3. That case passes the state through a
 short function, and `x0` is then what the flow left there; a site inside such a function takes its row from the
@@ -383,7 +383,7 @@ A row has the key `convention` when all of this holds at the site, in the state 
 
 For the last two, terms are the same when they are the same value: the same argument, in a register or on the stack, or loads with the same offsets from the same value out of metadata or a witness table, whose words do not change.
 
-(c) **The type is passed.** The register in which the witness of the role at `o` takes the metadata (S §5, as for §5.1) holds `m`, the same term. `register` is its number.
+(c) **The type is passed.** The register in which the witness of the role at `o` takes the metadata (S §5, as for §5.1) holds `m`, the same term. `register` is its number. Two calls of the accessor of a generic type give one term and can give two types. So when `m` is `metadata`, or a load from it, the pointer of the call and that register must both have come from the same one source: one call that gave it, by its place, or one address. With another source on any path, or two, it is `typeNotPassed`.
 (d) **Kept values.** `kept` lists what of the pointer, the table and `m` went through the frame on the way to the site: `value` (`target`, `table`, `type`), `slot` (`d`), `stores` (the addresses of the stores that a path from which the reload can have it ends with) and `load`. `type` stands for `m` both in the register that the witness takes and on the way to the load of the table, and `table` for `t` on the way to the load of the pointer. The list is in the order of the numbers `load`, then `slot`, then of the names as listed here; an entry stands once, and `stores` ascend. The flow gives a slot a term only while nothing can have written it: a store that it cannot place, a call after an address at or below the slot was made (`low`), and a word that the table of effects refuses end it.
 
 `convention` holds `role`, `origin`, `stackSize` true whenever the last line of the table holds, whatever the `origin` is, `register`, `metadataFrom` and `kept`; `loads` of the row lists the loads as before. `metadataFrom` is the one source of `m`, which is the same on every path since the flow has one
@@ -524,5 +524,5 @@ Limits are those of M §3.1, an item being an element of any list.
 - An own metadata rests on the ABI of the value witness table and the checks of §5.1, not on a proof of every caller.
 - A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
 - An open set says nothing about how large the true set is.
-- That a pointer which is an address of the frame on one path and something else on another does not go back below the lowest address made in the frame is what compilers write; it is not shown. Nor is that a callee stays above an address in the middle of an array that it is given.
+- That a callee stays above an address in the middle of an array that it is given is what compilers write; it is not shown.
 - That the amount of a stack block is no negative number, and that code stays inside its block, is what compilers write; it is not shown.
