@@ -1204,8 +1204,10 @@ class Flow(D.Flow):
                 plain = (effect.kind == 'store' and not effect.vector and effect.width == 8
                          and word & 0x3F000000 != 0x08000000)  # no store exclusive
                 stores.append((i, sp + effect.offset, effect.size, effect.registers if plain else ()))
-                if plain and 29 in effect.registers:
-                    saves.add(sp + effect.offset)  # the pair x29, x30
+                if plain and 29 in effect.registers:  # the pair x29, x30
+                    if 29 in last:
+                        return ()  # it can be an address in this frame, for the function behind a BL to load
+                    saves.add(sp + effect.offset)
             if effect.kind in ('load', 'update') and effect.rn == 31:
                 taken.append((None if effect.offset is None else sp + effect.offset, effect))
             if effect.kind == 'load' and effect.rn == 31 and not effect.vector and effect.width == 8 \
