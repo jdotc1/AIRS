@@ -60,6 +60,20 @@ def build(G):
     probe("v11-one-of-two-br-words", "the one that fails gives the function another entry",
           [cbz(2, "second"), BR1, At("second", add(3, 3, 4)), ("br", 3)], rows=(TAIL, TAIL))
 
+    # ------------------------------------------------------------------ a base that can hold a frame address
+
+    indexed = lambda t, n: 0xF8627800 | n << 5 | t  # LDR Xt, [Xn, X2, LSL #3]
+    probe("v11-indexed-load-from-an-address-in-the-frame", "a table of computed labels on the stack",
+          [enter, addi(11, SP, 8), indexed(3, 11), leave, ("br", 3)])
+    probe("v11-load-through-a-sum-with-an-address-in-the-frame", "the base is such an address plus an index",
+          [enter, addi(9, SP, 0), add(9, 9, 2), ldr(3, 9, 0), leave, ("br", 3)])
+    probe("v11-load-through-a-frame-address-that-was-stored", "the base was spilled and reloaded",
+          [enter, addi(9, SP, 8), str_(9, SP, 0), ldr(10, SP, 0), indexed(3, 10), leave, ("br", 3)])
+    probe("v11-loaded-target-with-the-frame-standing", "a pointer jump needs the stack pointer back",
+          [enter, ldr(3, 0, 8), ("br", 3)])
+    probe("v11-indexed-load-from-an-argument", "no address of the frame", [indexed(3, 0), ("br", 3)], True,
+          rows=(LOADED,))
+
     # ------------------------------------------------------------------ (3) it does not leave as a tail call does
 
     probe("v11-stack-pointer-not-restored", "the frame still stands", [enter, BR1])

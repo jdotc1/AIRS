@@ -102,7 +102,8 @@ Each possible entry is one unit of work (M §3.1).
 **Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in six cases:
 
 - its term is `import`, or `address(a)` with `a` outside the function;
-- its term is `load` or `code` of a `load`, or it is a *pointer jump*, and its function is *closed inside*;
+- its term is `load` or `code` of a `load`, or it is a *pointer jump*, its function is *closed inside*, the stack pointer
+  holds at the `BR` what it held at the start, and the base of that load holds no frame address (below);
 - it is a **witness jump** (below);
 - it is an **async return** (below);
 - it is a **direct async call** (below);
@@ -111,7 +112,7 @@ Each possible entry is one unit of work (M §3.1).
 A pointer jump takes a pointer that was loaded as a whole. It is looked for backwards from the `BR` in its block, with the last write of D §4.6,
 beginning with the target register: a 64-bit register move leads on to its source; a `PAC`, `AUT` or `XPAC` word leads on to the last write of
 the same register before it; a load of 8-byte general registers, one or two, in any form with a base register that is
-neither `x29` nor the stack pointer, ends the search and makes it a pointer jump, unless the register is the base that a pre- or
+neither `x29` nor the stack pointer and holds no frame address, ends the search and makes it a pointer jump, unless the register is the base that a pre- or
 post-indexed form writes back. Everything else, and the start of the block, ends it without one.
 
 **The check of the return address.** In an arm64e image the compiler puts the four words `D50323FF CA1E07D0 B6F00050 D4388E20` (`AUTIBSP`, `EOR X16, X30, X30, LSL #1`, `TBZ X16, #62` over the next word, `BRK #0xC471`) before the word that leaves a function. Every rule of this contract that looks backwards from a `BR` form in its block, or that
@@ -157,13 +158,20 @@ Row (before the lines of §4): `state` `notSlot`, `reason` `constantTarget`, `ta
 that of any tail call, and the jump gives its function no other entry.
 
 (1) The target was taken whole. Either
-- its term is `arg(r)`, `stackArg(d)`, `returned(p, i)` or `load(...)`; or `word(p, i)` of a load whose base is neither
-  `x29` nor `SP`; or `code(t)` with `t` one of these (the record that a caller or a load gives, as `code(load)`); or
+- its term is `arg(r)`, `stackArg(d)`, `returned(p, i)`, or `load(...)` whose base holds no frame address; or `word(p, i)` of a load whose base holds no
+  frame address; or `code(t)` with `t` one of these (the record that a caller or a load gives, as `code(load)`); or
 - nothing is known of it, and on every path back from the `BR` over direct branches, fall-through and the cases of table
-  jumps and open switches the register is last set by an 8-byte load of a general register whose base is neither `x29` nor
-  `SP`, without writeback into it; by a `BL` or `BLR`, for `x0` and `x1`; or by nothing, for `x0`-`x8`, `x20` and `x22`
+  jumps and open switches the register is last set by an 8-byte load of a general register whose base holds no frame
+  address, without writeback into it; by a `BL` or `BLR`, for `x0` and `x1`; or by nothing, for `x0`-`x8`, `x20` and `x22`
   at the start of the function. 64-bit register moves and `PAC`, `AUT` and `XPAC` words are followed. Any other writer
   fails it, a refused or data word too, and so does a path that ends in a word that nothing leads to.
+
+**A base that holds a frame address.** `SP` does, and `x29` does at the start. Over the direct branches, fall-through,
+table jumps and open switches of the function, from its start and from every word that nothing leads to, a register can
+hold one after a word that writes it when the word is an `ADD` or `SUB` (immediate or extended register) of `SP`; or is
+no load, store or call and has such a register, not 31, in one of the fields at bits 5, 10 and 16; or is a load of the frame
+word, named by its base (`SP` or `x29`) and offset, that some path last stored such a register to. Any other write ends it, and so does a `BL` or `BLR` for
+`x0`-`x17` and `x30`. Writeback keeps it. A base can be any register, so this is asked of the base, not of its number.
 
 A word of the frame whose slot the flow does not know can be a sum that was spilled, so (1) takes none.
 
@@ -197,7 +205,8 @@ statement of an address counts. An `ADR` of itself is what clang and swiftc writ
 Nor is a function closed inside when a word of its own gives its start as a value: an `ADR`, an `ADRP` with an `ADD`, or a
 use of D §4.5 of the start or of a pointer slot that resolves to it, a word that is left out as above excepted. A `B` or
 `BL` gives no value, and another function's words do not count here: every function pointer states a start. What is not seen is an
-address that another function computes inside this one, or one that is kept with a constant added.
+address that another function computes inside this one, one that is kept with a constant added, or one that the function
+makes by adding to its own start an offset that came from outside (`s->code + off`).
 No function is closed inside, and none has a receiver (§5) or is a value witness (§5.1), when the `pointers` of the image in D's document (D §7) have `declined`, or any fixup chain of it has a format or a start that M §4.1 declines.
 Every rule reads pointers, and F, as S does: M and F with version 2 (M §4.2), so in an image without chained fixups those of its opcodes. Every declaration, method, override and async
 record of F in this contract is that of F read so, not that of F's own document or of the F that D reads (D §5.13). A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.

@@ -559,6 +559,7 @@ class Flow(D.Flow):
                     d = base[1] + offset + 8 * i
                     if effect.kind == 'load' and d in state.slots:
                         held = via.get(('slot', d), frozenset())
+                        self.reader.m.work(len(held))  # a value can be reloaded often: the members are charged
                         stores = frozenset(x[1] for x in held if x[0] == 'store')
                         reloads[r] = (held - {x for x in held if x[0] == 'store'}
                                       | {('reload', d, place, stores, state.slots[d])})
@@ -1469,8 +1470,10 @@ class Flow(D.Flow):
                     held = states.get(successor)
                     if held is None:
                         states[successor] = state.copy()
-                    elif not held.meet(state):
-                        continue
+                    else:
+                        self.reader.m.work(sum(map(len, state.via.values())))
+                        if not held.meet(state):
+                            continue
                     if successor not in queued:
                         queued.add(successor)
                         heapq.heappush(pending, successor)
@@ -1651,6 +1654,7 @@ class Reader:
         self.passed_counts = True
         self.case_names: dict = {}  # table: its targets as the rows state them
         # number of a function that is not closed inside: an address in it, or None for unread pointers
+        self.based: dict = {}
         self.open_functions: dict = {}
         self.words_inside = None
         self.anchors_formed = None
@@ -2346,7 +2350,7 @@ class Reader:
                 continue
             leaves = v is not None and (v[0] == 'import' or v[0] == 'a' and not low <= v[1] < high)
             loaded = v is not None and (v[0] == 'load' or v[0] == 'code' and v[1][0] == 'load')
-            if leaves or number not in self.open_functions and (loaded or self.pointer_jump(flow, index, number)):
+            if leaves or number not in self.open_functions and self.loaded_jump(flow, index, number, v, loaded):
                 self.tails.add(index)
             elif (v is not None and v[0] == 'load' and witness_form(v)
                     and self.frame_released(flow, index, number)):
@@ -2371,6 +2375,75 @@ class Reader:
             found.setdefault(number, []).append(('handler', None, None))
         return found
 
+    def loaded_jump(self, flow, index, number, v, loaded):
+        """§3: whether the BR takes a loaded pointer: the term is a load or the jump is a pointer jump,
+        the stack pointer holds what it held at the start, and no load of the two has a frame address
+        as its base."""
+        if not (loaded or self.pointer_jump(flow, index, number)):
+            return False
+        if flow.sites.get(flow.base + 4 * index, {}).get(31) != ('s', 0):
+            return False
+        if loaded:
+            taken = v[1] if v[0] == 'code' else v
+            return (taken[3] - flow.base) // 4 not in self.frame_based(flow, number)
+        return True
+
+    def frame_based(self, flow, number):
+        """§3: the loads of the function whose base can hold a frame address. A register can when a
+        path writes it from SP, or writes it by a word that is no load and no call and names such a
+        register, or loads it from a frame word that such a register was stored to."""
+        found = self.based.get(number)
+        if found is not None:
+            return found
+        first, end = flow.starts[number], flow.ends[number]
+        after: dict = {}
+        preds = self.ways_into(flow, number)
+        for i, several in preds.items():
+            for before in several:
+                after.setdefault(before, []).append(i)
+        # A state is (the registers that can hold one, as bits, and the frame words as (base, offset)).
+        # x29 holds the frame of the caller at the start.
+        states = {i: (1 << 29, frozenset()) for i in range(first, end) if i == first or not preds.get(i)}
+        pending, found = list(states), set()
+        while pending:
+            i = pending.pop()
+            held, slots = states[i]
+            self.m.work(1 + len(slots))
+            what, effect, written, writeback = flow.ops[i]
+            word = flow.words[i]
+            if what in (D.BL, D.BLR):
+                held &= ~(0x3FFFF | 1 << 30)
+            elif what == D.MEMORY:
+                base = effect.rn is not None and bool((held | 1 << 31) >> effect.rn & 1)
+                if base and effect.kind == 'load':
+                    found.add(i)
+                placed = effect.rn in (29, 31) and effect.offset is not None and not effect.vector
+                for n, r in enumerate(effect.registers):
+                    key = (effect.rn, effect.offset + effect.width * n) if placed else None
+                    if effect.kind != 'load':
+                        if placed:
+                            slots = slots | {key} if r != 31 and held >> r & 1 else slots - {key}
+                    elif not (writeback and r == effect.rn):
+                        held = held | 1 << r if key in slots else held & ~(1 << r)
+                for r in written:
+                    if r not in effect.registers and not (writeback and r == effect.rn):
+                        held &= ~(1 << r)
+            elif what not in (D.DATA, D.REFUSED):
+                from_sp = (word & 0x1F000000 == 0x11000000 or word & 0x1FE00000 == 0x0B200000) \
+                    and word >> 5 & 31 == 31
+                named = from_sp or any(word >> at & 31 != 31 and held >> (word >> at & 31) & 1
+                                       for at in (5, 10, 16))
+                for r in written:
+                    held = held | 1 << r if named else held & ~(1 << r)
+            for j in after.get(i, ()):
+                before = states.get(j)
+                joined = (held, slots) if before is None else (before[0] | held, before[1] | slots)
+                if joined != before:
+                    states[j] = joined
+                    pending.append(j)
+        self.based[number] = found
+        return found
+
     def whole_jump(self, flow, index, number, v):
         """§3, jumps with a whole target: (1) the target was taken whole, (2) no address inside the
         function can be such a value, and (3) the function leaves as a tail call does."""
@@ -2386,9 +2459,11 @@ class Reader:
             taken = v[1] if v[0] == 'code' else v
             if taken[0] == 'word':
                 # A word of the frame can be a sum that was spilled.
-                if flow.ops[(taken[1] - flow.base) // 4][1].rn in (29, 31):
+                if (taken[1] - flow.base) // 4 in self.frame_based(flow, number):
                     return False
             elif taken[0] not in ('arg', 'stackArg', 'returned', 'load'):
+                return False
+            elif taken[0] == 'load' and (taken[3] - flow.base) // 4 in self.frame_based(flow, number):
                 return False
         return self.restored(flow, index, number, preds)
 
@@ -2462,7 +2537,7 @@ class Reader:
                     stack.append((i, (word >> 16) & 31))
                 elif not (what == D.MEMORY and effect.kind == 'load' and not effect.vector
                           and effect.width == 8 and register in effect.registers
-                          and effect.rn not in (None, 29, 31)
+                          and effect.rn is not None and i not in self.frame_based(flow, number)
                           and not (writeback and register == effect.rn)):
                     return False
         return True
@@ -2597,7 +2672,7 @@ class Reader:
             if what == D.MOVE and word & 0xFFE0FFE0 == 0xAA0003E0:
                 register = (word >> 16) & 31
             elif what != PAC:
-                return (what == D.MEMORY and effect.kind == 'load' and not effect.vector
+                return (before not in self.frame_based(flow, number) and what == D.MEMORY and effect.kind == 'load' and not effect.vector
                         and effect.width == 8 and len(effect.registers) <= 2 and register in effect.registers
                         and effect.rn is not None and effect.rn not in (29, 31)
                         and not (writeback and register == effect.rn))
@@ -3252,6 +3327,12 @@ class Reader:
     def stable(self, term, came, function, place):
         """§5.3: whether the loads of `term` are out of metadata at this site, where they give one value
         however often they run."""
+        key = 'stable', id(term), came, function, place
+        if key not in self.answers:  # asked once per use at every level of loads
+            self.answers[key] = term, self.stable_once(term, came, function, place)
+        return self.answers[key][1]
+
+    def stable_once(self, term, came, function, place):
         if term[0] in ('arg', 'stackArg', 'metadata', 'word'):  # a word: its caller asks whether it is once
             return True
         if self.imported_metadata(term) or self.captured(term, function) or self.self_argument(term, function):
@@ -3409,6 +3490,12 @@ class Reader:
 
     def origin(self, m, came, function, place, signed):
         """§5.3 (b): (the origin or None, whether the function sizes a block by `m`)."""
+        key = 'origin', id(m), came, function, place, signed
+        if key not in self.answers:
+            self.answers[key] = m, self.origin_once(m, came, function, place, signed)
+        return self.answers[key][1]
+
+    def origin_once(self, m, came, function, place, signed):
         covered = used = sized = False
         once = self.same_value(m, came, function, place)
         if once:
@@ -3463,6 +3550,7 @@ class Reader:
         if mark != expected:
             return None, 'typeNotProven'
         came_type = came.get(register, frozenset())
+        self.answers = {}  # of one call: what is passed in counts differs between the phases
         origin, sized = self.origin(m, calls_of(came_type), function, place, signed)
         if origin is None:
             return None, 'typeNotProven'
