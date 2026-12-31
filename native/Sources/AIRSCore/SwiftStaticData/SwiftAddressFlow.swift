@@ -132,6 +132,8 @@ struct SDProgram {
     /// The stubs that lead to the initializer of a `String` from a literal, and where the strings are (§2).
     var literalUses = false
     var literalStubs = Set<UInt64>()
+    /// The pointer slot of the selector of each selector stub, by the start of the stub (§5.16).
+    var selectorStubs: [UInt64: UInt64] = [:]
     var strings: Range<UInt64> = 0..<0
 
     func function(at address: UInt64) -> Int? {
@@ -891,6 +893,7 @@ struct SDAddressFlow {
                 address: text, count: count.tag == .constant ? count.bits : nil,
                 ascii: ascii.tag == .constant && ascii.bits <= 1 ? ascii.bits == 1 : nil))
         }
+        if records, let target, let selector = program.selectorStubs[target] { use(selector, .selectorStub, site, 1) }
         if records, let target, program.allocators.contains(target) {
             let metadata = state.registers[0]
             if metadata.tag == .entry { allocationRoles[current, default: 0] |= 1 << UInt8(metadata.bits) }

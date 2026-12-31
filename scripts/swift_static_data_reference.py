@@ -10,7 +10,7 @@ Inspected bytes are data: nothing is loaded or executed.
 from __future__ import annotations
 
 import argparse
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left, bisect_right, insort
 import heapq
 import importlib.util
 from pathlib import Path
@@ -37,7 +37,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v6'
+MODEL = 'swift-static-data-v7'
 FLOW_MODEL = 'swift-address-flow-v5'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
@@ -73,6 +73,12 @@ LARGE_HIGH, COUNT_FORMS = 0x80, {0xD000: True, 0x1000: False}
 EITHER_LIMIT = 8  # §4.1: the addresses of `either`
 # §4.5: `SUB Xd, Xn, #32`, the first step of an object word.
 SUB_32 = 0xD1008000
+# §2 and §5.16: the reference places and the lists of classes and protocols.
+REFERENCE_SECTIONS = (b'__objc_selrefs', b'__objc_classrefs', b'__objc_superrefs', b'__objc_protorefs', b'__got')
+LIST_SECTIONS = {b'__objc_classlist': 'class', b'__objc_nlclslist': 'class', b'__objc_protolist': 'protocol'}
+CLASS_SYMBOL, METACLASS_SYMBOL = 'OBJC_CLASS_$_', 'OBJC_METACLASS_$_'
+# §5.16: the words of a selector stub that do not vary.
+BR_X16, BRAA_X16_X17, BRK_1, LDR_X16_X17 = 0xD61F0200, 0xD71F0A11, 0xD4200020, 0xF9400230
 LARGE_USES = ('largeString', 'literalSlot')
 LITERAL_USES = (*LARGE_USES, 'literalCall')
 # §4.6: the loads with a register offset that read a table, by their fixed bits:
@@ -262,12 +268,12 @@ class Facts:
     table branches (table, branch, entries or None, clamped, width, signed, shift,
     anchor) and uses as string literals (address, by, from, register, count or
     None, ASCII or None)."""
-    __slots__ = ('uses', 'roles', 'calls', 'initializations', 'layouts', 'imported', 'tables', 'literals')
+    __slots__ = ('uses', 'roles', 'calls', 'initializations', 'layouts', 'imported', 'tables', 'literals', 'stubbed')
 
     def __init__(self):
         self.uses, self.roles, self.calls = [], [], []
         self.initializations, self.layouts, self.imported = [], [], []
-        self.tables, self.literals = [], []
+        self.tables, self.literals, self.stubbed = [], [], []
 
 
 class Flow:
@@ -285,6 +291,8 @@ class Flow:
         # function)}}.
         self.tables = {}
         self.literals: set = set()  # as Facts holds them
+        self.stubbed: set = set()  # (selector slot, call) of §5.16
+        self.selector_stub = lambda target: None  # the slot that the selector stub at a target loads
         self.strings = None  # (start, end, ...) of the strings, when the reader has them
         self.starts = [(start - base) // 4 for start in starts]
         self.ends = self.starts[1:] + [len(words)]
@@ -512,6 +520,9 @@ class Flow:
     def call(self, state: State, target, place: int, facts: Facts, depth=0):
         regs = state.regs
         if target is not None:
+            slot = self.selector_stub(target)
+            if slot is not None:
+                facts.stubbed.append((slot, place))
             held = tuple(regs.get(r) for r in range(8))
             if any(v is not None and v[0] in 'ea' for v in held):
                 facts.calls.append((place, target, held))
@@ -819,6 +830,7 @@ class Flow:
                     self.layouts.setdefault(value, set()).add(place)
                 self.imported.update(found.imported)
                 self.literals.update(found.literals)
+                self.stubbed.update(found.stubbed)
                 for table, *branch in found.tables:
                     self.tables.setdefault(table, set()).add((*branch, number))
                 if found.roles:
@@ -922,6 +934,8 @@ class Reader:
         self.branched = None  # where a direct branch or call of the code leads, ascending
         self.stated: dict = {}  # address used as a literal: (count or None, ASCII or None) of each use
         self.tried_literals: set = set()  # where a stringLiteral is tried
+        self.listings = None  # §5.16, once asked for
+        self.method_bytes = None
 
     # §2 Places, and what §3 needs of the load commands.
     def commands(self):
@@ -933,6 +947,10 @@ class Reader:
         self.stubs: list[tuple[int, int, int]] = []
         self.code = self.names = self.captures = None
         self.strings = None  # (start, end, writable) of the strings
+        self.method_names = None  # (start, end) of the selectors
+        self.selector_stubs = None  # (start, end) of __objc_stubs
+        self.reference_sections: list[Place] = []  # in load-command order, before §2 drops any
+        self.lists: list[tuple[str, int, int]] = []  # (class or protocol, start, end) of each list
         position, segments = 32, iter(image.segments)
         for _ in range(struct.unpack_from('<I', data, 16)[0]):
             command, size = struct.unpack_from('<2I', data, position)
@@ -941,6 +959,21 @@ class Reader:
             elif command in (LC_FUNCTION_STARTS, LC_DATA_IN_CODE):
                 self.linkedit.setdefault(command, (position, size))
             position += size
+        self.reference_places()
+
+    def reference_places(self):
+        """§2: the reference places, after the data places."""
+        self.references_at: list[Place] = []  # ascending
+        for found in self.reference_sections:
+            if (not any(place.address < found.end and found.address < place.end
+                        for place in (*self.ordered, *self.references_at))):
+                insort(self.references_at, found, key=lambda place: place.address)
+
+    def reference_place(self, address: int, size: int = 1):
+        index = bisect_right(self.references_at, address, key=lambda place: place.address) - 1
+        if index >= 0 and address + size <= self.references_at[index].end:
+            return self.references_at[index]
+        return None
 
     def segment(self, segment, position, size):
         data = self.image.data
@@ -963,6 +996,19 @@ class Reader:
                 self.seen_strings = True
                 if flags & 0xFF == CSTRING_LITERALS and length and self.image.mapped(address, length):
                     self.strings = (address, address + length, writable)
+            if text and name == b'__objc_methname' and not hasattr(self, 'seen_method_names'):
+                self.seen_method_names = True
+                if flags & 0xFF == CSTRING_LITERALS and length and self.image.mapped(address, length):
+                    self.method_names = (address, address + length)
+            if text and name == b'__objc_stubs' and not hasattr(self, 'seen_selector_stubs'):
+                self.seen_selector_stubs = True
+                if length and self.image.mapped(address, length):
+                    self.selector_stubs = (address, address + length)
+            if not text and length and inside and address + length <= MASK:
+                if name in REFERENCE_SECTIONS:
+                    self.reference_sections.append(Place(segment.name, name, address, length, writable))
+                if name in LIST_SECTIONS:
+                    self.lists.append((LIST_SECTIONS[name], address, address + length))
             place = None
             if (name in (TEXT_PLACES if text else OTHER_PLACES) and length and inside
                     and address + length <= MASK):
@@ -1177,6 +1223,149 @@ class Reader:
             record, _ = self.candidate(address, 'stringLiteral', start + stop + 1, size=size,
                                        **({'ascii': True} if ascii else {}))
             record['provenBy'].update(source for _, source in uses)
+
+    # §5.16
+    def authenticated(self, slot: int) -> bool:
+        """Whether a pointer slot that M resolves is one with authentication."""
+        if self.fixups.table is None:  # opcodes state none
+            return False
+        number = self.image.segments.index(self.image.segment_of(slot, 8))
+        form = struct.unpack_from('<H', self.fixups.blob, self.fixups.table[number] + 6)[0]
+        return form == 12 and bool(int.from_bytes(self.image.read(slot, 8), 'little') >> 63)
+
+    def selector_stub(self, target: int):
+        """The address that the `LDR X1` of the selector stub at `target` loads from, or None."""
+        if not self.selector_stubs or not self.selector_stubs[0] <= target < self.selector_stubs[1]:
+            return None
+        start, end = self.selector_stubs
+        for size in (32, 12):
+            if (target - start) % size or target + size > end:
+                continue
+            words = struct.unpack('<%dI' % (size // 4), self.image.read(target, size))
+
+            def adrp(index, register):
+                if words[index] & 0x9F00001F != 0x90000000 | register:
+                    return None
+                return A.decode_effect(words[index], target + 4 * index).value
+
+            def ldr(index, page, register, base):
+                if page is None or words[index] & 0xFFC003FF != 0xF9400000 | base << 5 | register:
+                    return None
+                return (page + 8 * (words[index] >> 10 & 0xFFF)) & MASK
+
+            selector = ldr(1, adrp(0, 1), 1, 1)
+            if selector is None:
+                continue
+            if size == 12:
+                if words[2] & 0xFC000000 == 0x14000000:
+                    distance = words[2] & 0x3FFFFFF
+                    branch = (target + 8 + 4 * (distance - (distance >> 25 << 26))) & MASK
+                    if self.stub_symbol(branch) == 'objc_msgSend':
+                        return selector
+                continue
+            slot = None
+            if words[4] == BR_X16 and words[5:] == (BRK_1,) * 3:
+                slot = ldr(3, adrp(2, 16), 16, 16)
+            elif words[4:] == (LDR_X16_X17, BRAA_X16_X17, BRK_1, BRK_1):
+                page = adrp(2, 17)
+                if page is not None and words[3] & 0xFFC003FF == 0x91000000 | 17 << 5 | 17:
+                    slot = (page + (words[3] >> 10 & 0xFFF)) & MASK
+            if slot is not None and self.bound_symbol(slot) == 'objc_msgSend':
+                return selector
+        return None
+
+    def listed(self, kind: str) -> dict:
+        """The classes or protocols that a list names: address, then the lowest slot of a list that does."""
+        if self.listings is None:
+            self.listings = {'class': {}, 'protocol': {}}
+            slots = self.every_slot()
+            for listed, start, end in self.lists:
+                for slot in slots[bisect_left(slots, start):bisect_right(slots, end - 8)]:
+                    if (slot - start) % 8:
+                        continue
+                    try:
+                        form, target = self.fixups.resolve(slot)
+                    except Declined:
+                        continue
+                    if form == 'local':
+                        held = self.listings[listed]
+                        held[target] = min(slot, held.get(target, slot))
+            metaclasses = self.listings['metaclass'] = {}
+            for address, slot in self.listings['class'].items():
+                try:
+                    form, target = self.fixups.resolve(address)
+                except Declined:
+                    continue
+                if form == 'local':
+                    metaclasses[target] = min(slot, metaclasses.get(target, slot))
+        return self.listings[kind]
+
+    def selector(self, address: int):
+        """(the text, the address after its zero byte) of the selector at an address, or None."""
+        if not self.method_names or not self.method_names[0] <= address < self.method_names[1]:
+            return None
+        start, end = self.method_names
+        if self.method_bytes is None:
+            self.method_bytes = self.image.read(start, end - start)
+        held, at = self.method_bytes, address - start
+        stop = held.find(0, at)
+        if (at and held[at - 1]) or stop <= at:
+            return None
+        try:
+            return held[at:stop].decode('utf-8'), start + stop + 1
+        except UnicodeDecodeError:
+            return None
+
+    def objc_reference(self, address: int, place):
+        """§5.16: the record of the one pointer slot at a reached address in a reference place."""
+        if address % 8 or address + 8 > place.end:
+            return
+        slots = self.every_slot()
+        index = bisect_right(slots, address - 8)
+        if index >= len(slots) or slots[index] != address or index + 1 < len(slots) and slots[index + 1] < address + 8:
+            return
+        try:
+            form, target = self.fixups.resolve(address)
+        except Declined:
+            return
+        if self.authenticated(address):
+            return
+        listed_by, more = None, {}
+        if place.name == b'__objc_selrefs':
+            found = self.selector(target) if form == 'local' else None
+            if found is None:
+                return
+            kind, role, more = 'selectorReference', 'selector', {'selector': found[0]}
+        elif place.name == b'__objc_protorefs':
+            listed_by = self.listed('protocol').get(target) if form == 'local' else None
+            if listed_by is None:
+                return
+            kind, role = 'protocolReference', 'protocol'
+        else:
+            if form == 'local':
+                if place.name == b'__got':
+                    return
+                meta = self.listed('metaclass').get(target)
+                if place.name == b'__objc_superrefs' and meta is not None:
+                    listed_by, role = meta, 'metaclass'
+                else:
+                    listed_by, role = self.listed('class').get(target), 'class'
+                    if listed_by is None:
+                        return
+            else:
+                prefixes = (CLASS_SYMBOL, METACLASS_SYMBOL) if place.name == b'__objc_superrefs' else (CLASS_SYMBOL,)
+                if not any(target.startswith(prefix) and len(target) > len(prefix) for prefix in prefixes):
+                    return
+                role = 'metaclass' if target.startswith(METACLASS_SYMBOL) else 'class'
+            kind = 'classReference'
+        record, new = self.candidate(address, kind, address + 8, **more)
+        if not new:
+            return
+        if listed_by is not None:
+            record['provenBy'].add(listed_by)
+        found = {'symbol': target} if form != 'local' else {'address': hexadecimal(target), 'targetKind': 'data'}
+        record['references'].append(self.pointer_row(address, 0, role, found))
+        self.follow(record)
 
     def bound_symbol(self, slot: int):
         """§4.1: the symbol that the pointer slot at an address resolves to, or None."""
@@ -2236,7 +2425,8 @@ class Reader:
             if self.code and self.code[0] <= address < self.code[0] + self.code[1]:
                 self.code_table(address, branches, reached)
             # A string that is also a literal gets the reason of §6.1; no table stands in the strings.
-            elif address in self.stated and self.in_strings(address) and any(branch[1] is None for branch in branches):
+            elif ((address in self.stated and self.in_strings(address) or self.reference_place(address) is not None)
+                    and any(branch[1] is None for branch in branches)):
                 self.unbounded.add(address)
             return
         if any(branch[1] is None for branch in branches):
@@ -2398,6 +2588,9 @@ class Reader:
                 continue
             address = self.queue.pop()
             if self.place(address) is None:
+                place = self.reference_place(address)
+                if place is not None:
+                    self.objc_reference(address, place)
                 continue
             if address in self.initializations:
                 self.static_object(address, *self.initializations[address])
@@ -2458,6 +2651,7 @@ class Reader:
         declined, words, starts, data = self.functions()
         flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol, self.bound_symbol)
         flow.strings = self.strings
+        flow.selector_stub = self.selector_stub
         used, roles, lookups, self.allocated = flow.facts()
         self.initializations, self.layouts = flow.initializations, flow.layouts
         self.tables, self.data_words, self.ops, self.words = flow.tables, data, flow.ops, flow.words
@@ -2476,6 +2670,8 @@ class Reader:
         for address, by, source, register, count, ascii in flow.literals:
             self.reach(address, by, source, register)
             self.stated.setdefault(address, []).append((count, ascii))
+        for slot, place in flow.stubbed:
+            self.reach(slot, 'selectorStub', place, 1)
         self.declarations()
         lookups_of: dict = {}
         for (cell, reference), places in lookups.items():
@@ -2494,7 +2690,9 @@ class Reader:
         kept_starts = sorted(kept)
         for address, held in self.uses.items():
             # kept: a table in the code, or a string literal.
-            if self.place(address) is None and address not in kept and address not in self.tried_literals:
+            referring = self.reference_place(address)
+            if (self.place(address) is None and referring is None and address not in kept
+                    and address not in self.tried_literals):
                 inside = self.code and self.code[0] <= address < self.code[0] + self.code[1]
                 elsewhere['code' if inside else 'other'] += 1
                 continue
@@ -2504,13 +2702,17 @@ class Reader:
             if (index >= 0 and address < kept[kept_starts[index]]['end']
                     and address not in self.tried_literals):
                 start = kept_starts[index]
+            # §2: in `__got` only a proven record has a row.
+            if referring is not None and referring.name == b'__got' and start not in kept:
+                elsewhere['other'] += 1
+                continue
             uses_of.setdefault(start, []).extend((address - start, by, source, register)
                                                  for by, source, register in held)
 
         records, references = [], []
         counts = {'proven': {}, 'unknown': {}}
         for address in sorted(set(uses_of) | set(kept)):
-            place, found = self.place(address), kept.get(address)
+            place, found = self.place(address) or self.reference_place(address), kept.get(address)
             uses = [compact({'by': by, 'from': hexadecimal(source), 'register': register,
                              'offset': offset or None}, ('register',) if register is not None else ())
                     for offset, by, source, register in
@@ -2558,7 +2760,7 @@ class Reader:
                             'signatures', 'parameters', 'requirements', 'traits', 'packs', 'witnesses',
                             'instantiation', 'count', 'stride', 'element', 'size', 'extraInhabitants', 'anchor',
                             'shift', 'signed', 'clamped',
-                            'bounded', 'contextSize', 'ascii', 'name', 'text'):
+                            'bounded', 'contextSize', 'ascii', 'name', 'text', 'selector'):
                     if key in found:
                         entry[key] = found[key]
                 counts['proven'][kind] = counts['proven'].get(kind, 0) + 1
@@ -2569,7 +2771,7 @@ class Reader:
                         if target in NAMED_TARGETS:
                             row['targetKind'] = target
                     references.append(compact(row, ('record', 'offset', 'width', 'form', 'role', 'control')))
-            records.append(compact(entry, tuple(key for key in entry if key != 'traits')))
+            records.append(compact(entry, tuple(key for key in entry if key != 'traits' and (key != 'provenBy' or entry[key]))))
 
         unclaimed, unclaimed_bytes = [], 0
         index = 0

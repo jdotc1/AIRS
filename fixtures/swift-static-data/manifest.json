@@ -693,6 +693,109 @@
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },
   {
+   "bytes": 78200,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "References",
+    "-Onone",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/references-onone"
+   ],
+   "name": "references-onone",
+   "sdk": "27.3",
+   "sha256": "c201536f0230e3e25bd70abfee8e3c5478d729c442e73c8235685057bff21ed3",
+   "sources": [
+    "sources/References.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 62096,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "References",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "clang:",
+    "-O2",
+    "-fobjc-arc",
+    "-fno-objc-msgsend-selector-stubs",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/references-o"
+   ],
+   "name": "references-o",
+   "sdk": "27.3",
+   "sha256": "f5ace7b092f71876b9cbf094b6ff103b0ef51b63fafe4ad97de44392167e8c5a",
+   "sources": [
+    "sources/References.swift",
+    "sources/ReferencesSupport.m"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 61256,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "References",
+    "-Osize",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/references-osize"
+   ],
+   "name": "references-osize",
+   "sdk": "27.3",
+   "sha256": "69e55f88ac05f04d2149a2eb74e135cc8b7ed6eb8c6b6dffb9dd06d95bd93d61",
+   "sources": [
+    "sources/References.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
    "bytes": 75816,
    "flags": [
     "swiftc",
@@ -925,6 +1028,39 @@
    "sha256": "769b927c5958126ed41f8c0f416a63d1ff88f3c686244d98727915e61580176c",
    "sources": [
     "sources/Strings.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 61224,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "References",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/references-arm64e"
+   ],
+   "name": "references-arm64e",
+   "sdk": "27.3",
+   "sha256": "165a793c46d8684fe69daa9b27b8bbb6dcbcd035a2186cbe8b49b74a4109cec6",
+   "sources": [
+    "sources/References.swift"
    ],
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },
@@ -1568,6 +1704,41 @@
    "sha256": "7ce5b074767b8e015093385dea6f72f95fe668d193282b2bad1aafc266400852",
    "sources": [
     "sources/Strings.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 81240,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos11.0",
+    "-parse-as-library",
+    "-module-name",
+    "References",
+    "-O",
+    "-whole-module-optimization",
+    "-Xfrontend",
+    "-disable-availability-checking",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/references-macos11"
+   ],
+   "name": "references-macos11",
+   "sdk": "27.3",
+   "sha256": "f65fc81d4c659a4e6ee163181cfb2294d1ee7c2653aa4bbbe8b9992153f9ea5b",
+   "sources": [
+    "sources/References.swift"
    ],
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },

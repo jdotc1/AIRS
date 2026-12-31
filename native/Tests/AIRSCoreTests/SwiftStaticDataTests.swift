@@ -55,8 +55,11 @@ final class SwiftStaticDataTests: XCTestCase {
             XCTAssertEqual(document.references.count, document.counts.references, name)
             XCTAssertEqual(document.unclaimed.count, document.counts.unclaimed, name)
             // Proven records and unclaimed ranges together cover every data place exactly once.
-            // A table in the code and a string literal lie in no data place.
-            var spans = proven.filter { $0.section != "__TEXT,__text" && $0.section != "__TEXT,__cstring" }.map { ($0.address, $0.end ?? 0) }
+            // A table in the code, a string literal and an Objective-C reference lie in no data place.
+            let outside = ["selectorReference", "classReference", "protocolReference"]
+            var spans = proven.filter {
+                $0.section != "__TEXT,__text" && $0.section != "__TEXT,__cstring" && !outside.contains($0.kind ?? "")
+            }.map { ($0.address, $0.end ?? 0) }
                 + document.unclaimed.map { ($0.address, $0.end) }
             spans.sort { $0.0 < $1.0 }
             var work = SMWork()

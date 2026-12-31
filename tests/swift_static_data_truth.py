@@ -42,12 +42,17 @@ KINDS = ("typeNameReference", "typeNameCell", "captureDescriptor", "boxMetadata"
          "keyPathOnceToken", "keyPathArgumentWitnesses", "genericEnvironment", "typeName", "metadataSource",
          "existentialShape", "nonUniqueExistentialShape", "existentialShapeCache", "objcProtocolReference",
          "conformanceDescriptor", "staticArray", "staticArrayHeader", "staticObjectHeader", "typeLayout",
-         "jumpTable", "asyncFunctionPointer", "stringLiteral")
+         "jumpTable", "asyncFunctionPointer", "stringLiteral", "selectorReference", "classReference",
+         "protocolReference")
+# Kinds whose record is a slot: what it refers to is never reached through another one.
+OBJC_REFERENCES = ("selectorReference", "classReference", "protocolReference")
 # Kinds that an older truth file does not state.
-COVERED = ("jumpTable", "asyncFunctionPointer", "stringLiteral")
+COVERED = ("jumpTable", "asyncFunctionPointer", "stringLiteral", "selectorReference", "classReference",
+           "protocolReference")
 # What a truth record, and the third member of one of its references, can say besides targets and counts.
 RECORD_FIELDS = ("components", "parameters", "requirements", "addressPoint", "firstCapture", "count", "stride",
-                 "element", "flags", "extraInhabitants", "anchor", "shift", "signed", "clamped", "contextSize", "ascii")
+                 "element", "flags", "extraInhabitants", "anchor", "shift", "signed", "clamped", "contextSize", "ascii",
+                 "selector")
 # Fields that a document writes only when true, so one that the truth leaves out must be absent.
 FLAGS = ("signed", "clamped", "ascii")
 REFERENCE_FIELDS = ("targetKind", "tag", "declined", "role", "form", "width")
@@ -75,7 +80,7 @@ def wanted(truth: dict) -> dict[int, dict]:
         if entry["kind"] == "captureDescriptor":
             targets = dict(entry["references"])
             sources |= {targets[offset] for offset in source_offsets(entry) if offset in targets}
-    for entry in truth["records"]:
+    for entry in [*truth["records"], *metaclass_slots(truth)]:
         kind = entry["kind"]
         if kind == "typeName" and entry["address"] in sources:
             kind = "metadataSource"
@@ -98,6 +103,15 @@ def wanted(truth: dict) -> dict[int, dict]:
                                      **({"size": entry["layoutSize"]} if "layoutSize" in entry else {})},
                           "lookup": entry.get("reference"), "counts": entry.get("counts")}
     return found
+
+
+def metaclass_slots(truth: dict) -> list[dict]:
+    """The slots of `otherSlots` that the contract proves: a superclass slot that leads to a metaclass of the image."""
+    targets = dict(truth["slots"])
+    return [{"address": item["address"], "kind": "classReference", "size": 8, "section": item["section"],
+             "references": [[0, targets[item["address"]], {"role": "metaclass"}]]}
+            for item in truth.get("otherSlots", ())
+            if item["section"].endswith(",__objc_superrefs") and item["symbol"].startswith("_OBJC_METACLASS_$_")]
 
 
 def source_offsets(entry: dict) -> list[int]:
@@ -143,8 +157,8 @@ def differences(record: dict, references: dict[int, dict], want: dict, slots: di
     if {k: slots.get(v, v) for k, v in given.items()} != {k: slots.get(v, v) for k, v in want["references"].items()}:
         found.append(f"references are {given}, not {want['references']}")
     for offset, item in references.items():
-        if item.get("role") in ("protocolSlot", "witnessTable"):
-            continue  # its target is the slot itself; the first word of a witness table is one, too
+        if item.get("role") in ("protocolSlot", "witnessTable") or want["kind"] in OBJC_REFERENCES:
+            continue  # its target is the slot itself; the first word of a witness table, a class or a protocol is one, too
         if "slot" in item and "_" + item.get("symbol", "") != slots.get(item["slot"]) != item.get("address"):
             found.append(f"the slot {item['slot']} of the reference at {offset} leads to {slots.get(item['slot'])}")
         if ("slot" in item) != (want["references"].get(offset) in slots):
