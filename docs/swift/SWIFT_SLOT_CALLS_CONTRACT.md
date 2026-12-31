@@ -559,24 +559,19 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
   `___chkstk_darwin` and `___stack_chk_fail`. The list is closed: `_swift_willThrow` takes `x20`, and so does a
   retain or release that is named after that register.
 - A function `h` of F **takes no context** when no way from its start reaches a *context read*. The ways follow the
-  edges of the flow. On a way `x20` is *given*, as at the start of `h`, or *replaced*.
-  - Behind a word that writes all of `X20` or `W20` and is no reload, `x20` is replaced. When `h` has no save, the way ends there.
-  - Behind a *reload* `x20` is given, whatever it was before. A reload loads 8 bytes into `X20`, alone or in a pair, at
-    the `stack(d)` of a save of `h`, or with the base `SP` or `x29` at an address that the flow does not know, also when
-    `h` has no save.
-  - A way ends at a `RET` form and at a trap, and, while `x20` is replaced, at a branch that leaves `h` and at a `BR`
-    form that is no table jump and no open switch.
+  edges of the flow, go on behind a word that writes `x20`, and end at a `RET` form and at a trap. A context read is
+  each of these:
+  - a word that reads `x20` or `w20` as defined below, also when it only stores it;
+  - a load with the base `SP` or `x29` that writes `X20` or `W20`, at any address: it can bring back out of a frame
+    what `x20` held at the start of `h` or of a caller;
+  - a `BL` or `BLR` form that is no transparent call, and a branch that leaves `h`, unless it goes to the start of a
+    function of F that takes no context, to the start of `h`, or to a stub that form 1 or 2 names;
+  - a `BR` form that is no table jump, and an open switch;
+  - a word that the table of effects refuses, a data word, and the end of `h` when a way runs past its last word and
+    that is no `BL`. A `BL` there does not return and is judged as the call that it is.
 
-  A context read is each of these:
-  - while `x20` is given: a word that reads `x20` or `w20` and is no save of it;
-  - while `x20` is given: a `BL` or `BLR` form that is no transparent call, and a branch that leaves `h`, unless it goes to the start of a function
-    of F that takes no context, to the start of `h`, or to a stub that form 1 or 2 names; and a `BR` form that is no table jump;
-  - given or replaced: an open switch, a word that the table of effects refuses, a data word, and the end of `h` when a way
-    runs past its last word and that is no `BL`. A `BL` there does not return and is judged as the call that it is.
-
-  A *save* is a 64-bit store of `X20`, alone or in a pair with another register, in the first instruction block of `h`, before any call, with the base
-  `SP` or `x29` and an address `stack(d)`, when at least one word of `h` loads 8 bytes at `stack(d)` into `X20` and no word of
-  `h` loads any of these 8 bytes into anything else with an address that the flow knows. Functions that lead to one another are solved together: a function takes
+  A function that saves `x20` and uses it for itself is therefore never one that takes no context, although most such
+  functions take none. Functions that lead to one another are solved together: a function takes
   no context until a way to a context read is found. A function can be called with a context and not take it; a row
   says what the machine code uses, not what the source declares.
 - A function `h` of F **takes a context** when some way from its start reaches a *context use*, and its start is

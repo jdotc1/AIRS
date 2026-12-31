@@ -159,13 +159,15 @@ def build(G):
     # ------------------------------------------------------------------ negative: the targets
 
     member("v7-targets-take-no-context", "an object in x20, which no target takes: none", "none", QUIET, QUIET)
-    member("v7-target-that-saves-and-restores-x20", "a save and its load are no use", "none",
+    member("v7-target-that-saves-and-restores-x20", "no use, but the store is a read", "unstated",
            [str_(20, SP), mov(20, 5), ldr(20, SP, 0), RET])
-    member("v7-target-that-stores-x20-to-the-frame", "a spill that no word loads: no use, and no save",
+    member("v7-target-that-stores-x20-to-the-frame", "a spill: no use, but a read",
            "unstated", NEITHER)
     member("v7-target-that-stores-a-pair-to-the-frame", "STP of x20 with base SP is no use", "unstated",
            [stp(19, 20, SP), RET])
-    member("v7-target-that-writes-x20-first", "the way ends at the write", "none", [mov(20, 5), mov(0, 20), RET])
+    member("v7-target-that-writes-x20-first", "a use ends at the write, a read does not", "unstated",
+           [mov(20, 5), mov(0, 20), RET])
+    member("v7-target-that-only-writes-x20", "a load from elsewhere is a plain write", "none", [ldr(20, 1), RET])
     member("v7-read-behind-a-call-of-the-image", "the way ends at a BL", "unstated",
            [bl("quiet"), mov(0, 20), RET])
     member("v7-read-behind-a-blr", "the way ends at a BLR", "unstated", [site(blr(1), "blr", unknown("noTable")), mov(0, 20), RET])
@@ -373,7 +375,7 @@ def build(G):
              [*saved, b("other")], READ)
     of_other("v7-reload-from-an-unknown-address", "LDR X20, [X29] is a reload too", "unstated",
              [ldr(20, 29, 0), b("other")], READ)
-    of_other("v7-save-reload-and-branch-to-no-reader", "a B to a function without a context keeps none", "none",
+    of_other("v7-save-reload-and-branch-to-no-reader", "the save is a read", "unstated",
              [*saved, b("other")], QUIET)
 
     def beside(row, callee):
@@ -382,7 +384,7 @@ def build(G):
 
     beside(unknown("noTable"), ("v7-call-of-a-save-reload-branch-to-a-reader", "that BL is not transparent: no pair",
                                 [*saved, b("other")], READ))
-    beside(TAKEN, ("v7-call-of-a-save-and-reload", "a plain epilogue leaves the BL transparent",
+    beside(unknown("noTable"), ("v7-call-of-a-save-and-reload", "a callee that saves x20 is not transparent",
                    [*saved, RET], QUIET))
 
     # ------------------------------------------------------------------ what reads x20, word by word
@@ -393,7 +395,7 @@ def build(G):
             ("str-pre-indexed-by-minus-192", "the offset is no register", "none",
              [0xF8000C00 | 0x140 << 12 | 31 << 5]),
             ("ret-x20", "RET X20 is no read", "none", [0xD65F0000 | 20 << 5]),
-            ("stxr-status-in-w20", "the status register is written", "none",
+            ("stxr-status-in-w20", "the status register is written: no use, but the way goes on to a read", "unstated",
              [0xC8007C00 | 20 << 16 | 1 << 5 | 2, mov(0, 20)]),
             ("stp-x20-x20", "a pair of x20 with itself is no save, and a store to the frame no use", "unstated",
              [stp(20, 20, SP), ldr(20, SP, 0)]),
@@ -459,13 +461,21 @@ def build(G):
     renewed = [str_(20, SP), mov(20, 5), bl("other")]
     of_other("v7-replaced-reload-and-branch-to-a-reader", "behind the reload x20 is given again: not none",
              "unstated", [*renewed, ldr(20, SP, 0), b("other")], READ)
-    of_other("v7-replaced-reload-and-return", "a use of the new value is no read of the given one", "none",
+    of_other("v7-replaced-reload-and-return", "the save is a read", "unstated",
              [*renewed, ldr(20, SP, 0), RET], READ)
-    made("v7-replaced-reload-and-branch-to-no-reader", "a B to a function without a context keeps none",
+    made("v7-replaced-reload-and-branch-to-no-reader", "the save is a read",
          maker=returning("reads"), reads=[*renewed, ldr(20, SP, 0), b("quiet")], other=READ,
-         probe=called(members("none", ("reads",)), *RECEIVER))
-    of_other("v7-replaced-without-a-save-before-a-reader", "nothing gives x20 back: the way ends at the write",
-             "none", [mov(20, 5), b("other")], READ)
+         probe=called(members("unstated", ("reads",)), *RECEIVER))
+    of_other("v7-replaced-without-a-save-before-a-reader", "the way goes on behind the write to the reader",
+             "unstated", [mov(20, 5), b("other")], READ)
+    # The compiler can move the end of a function, its reload of x20 included, into a function of its own.
+    TAIL = [ldr(20, SP, 0), b("quiet")]
+    of_other("v7-tail-that-restores-x20", "a load of x20 out of a frame is a read", "unstated", [b("other")], TAIL)
+    of_other("v7-call-that-restores-x20", "the same through a BL", "unstated", [bl("other"), RET], TAIL)
+    of_other("v7-tail-that-loads-x20-elsewhere", "a load with another base is none", "none", [b("other")],
+             [ldr(20, 1), b("quiet")])
+    beside(unknown("noTable"), ("v7-call-of-a-tail-that-restores-x20", "that BL is not transparent: no pair",
+                                [b("other")], TAIL))
     of_other("v7-reload-in-one-of-two-branches", "one way brings the given x20 to the common B: not none",
              "unstated", [str_(20, SP), mov(20, 5), cbz(0, "join"), ldr(20, SP, 0), At("join", b("other"))], READ)
     # A switch over all cases, with no check in front of its table: an open switch is a read, given or not.

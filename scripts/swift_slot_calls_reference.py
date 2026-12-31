@@ -3375,26 +3375,19 @@ class Reader:
         first, end = flow.starts[number], flow.ends[number]
         after, _ = self.graph(number)
         self.m.work(end - first)
-        saves = self.saves(flow, number)
-        saved = {d for i in saves for d in self.saved_at(flow, i)}
-        # A node is a word and whether x20 is replaced there: in a function with a save it can hold another
-        # value between a write and a reload, and what is read, called or left for then is no context read.
-        needed, seen, pending = set(), set(), [(first, False)] if first < end else []
+        needed, seen, pending = set(), set(), [first] if first < end else []
         while pending:
-            node = pending.pop()
-            if node in seen:
+            i = pending.pop()
+            if i in seen:
                 continue
-            seen.add(node)
-            i, replaced = node
+            seen.add(i)
             self.m.work(1)
             what, effect, written, _ = flow.ops[i]
             if i in flow.data or what in (D.DATA, D.REFUSED) or effect is None or i in self.open_switches:
                 return None
             if what in (D.RET, D.TRAP):
                 continue
-            if replaced:
-                pass
-            elif what in (D.BL, D.BLR):
+            if what in (D.BL, D.BLR):
                 if not self.transparent(flow, i, needed):
                     return None
             elif what == D.BR:
@@ -3406,34 +3399,15 @@ class Reader:
                     return None  # CBZ, CBNZ, TBZ and TBNZ of x20 read it
                 if not first <= (target - flow.base) // 4 < end and not self.takes_nothing(flow, target, needed):
                     return None
-            elif 20 in source_registers(flow.words[i], effect) and i not in saves:
+            elif 20 in source_registers(flow.words[i], effect):
                 return None
+            elif effect.kind in ('load', 'update') and not effect.vector and 20 in written \
+                    and flow.words[i] >> 5 & 31 in (29, 31):
+                return None  # a frame can give back what x20 held at the start
             if i == end - 1 and what not in (D.B, D.BL, D.BR, D.RET, D.TRAP):
                 return None  # a way runs past the last word; a call there does not return
-            if what not in (D.BL, D.BLR) and 20 in written and not effect.vector:
-                if self.reloads(flow, i, saved):
-                    replaced = False
-                elif saves:
-                    replaced = True
-                else:
-                    continue
-            pending += [(j, replaced) for j in after[i] if j is not None]
+            pending += [j for j in after[i] if j is not None]
         return needed
-
-    def reloads(self, flow, index, saved):
-        """§5.4, a reload: behind it x20 holds again what it held at the start."""
-        effect = flow.ops[index][1]
-        if effect.kind != 'load' or effect.vector or effect.width != 8 or 20 not in effect.registers:
-            return False
-        access = flow.accessed.get(flow.base + 4 * index)
-        if access is None:  # an address that the flow does not know
-            return flow.words[index] >> 5 & 31 in (29, 31)
-        return access[1] + 8 * list(access[2]).index(20) in saved
-
-    def saved_at(self, flow, index):
-        """The `d` of each stack(d) at which the save at `index` keeps x20."""
-        _, at, registers, _, _ = flow.accessed[flow.base + 4 * index]
-        return [at + 8 * n for n, register in enumerate(registers) if register == 20]
 
     def takes_context(self, flow, number):
         """§5.4: whether a way from the start of the function reaches a context use."""
@@ -3498,34 +3472,6 @@ class Reader:
         if x[0] == 'arg':
             return 'ownContext' if x[1] == 20 else 'argument' if 0 <= x[1] <= 7 else None
         return {'stackArg': 'argument', 'load': 'loaded', 'object': 'new'}.get(x[0])
-
-    def saves(self, flow, number):
-        """§5.4: the saves of x20 of a function."""
-        first, end = flow.starts[number], flow.ends[number]
-        frame = [flow.accessed.get(flow.base + 4 * i) for i in range(first, end)]
-        restored, spoiled = set(), []
-        for access in frame:
-            if access is None or access[0] != 'load':
-                continue
-            _, at, registers, width, vector = access
-            for n, register in enumerate(registers):
-                if register == 20 and width == 8 and not vector:
-                    restored.add(at + 8 * n)
-                else:
-                    spoiled.append((at + width * n, at + width * (n + 1)))
-        found = set()
-        for i in range(first, end):
-            if i != first and i in self.leaders or flow.ops[i][0] in D.ENDS or flow.ops[i][0] in (D.BL, D.BLR, D.COND):
-                break
-            access = frame[i - first]
-            if access is None or access[0] == 'load' or flow.words[i] >> 5 & 31 not in (29, 31):
-                continue
-            _, at, registers, width, vector = access
-            places = [at + 8 * n for n, register in enumerate(registers) if register == 20]
-            if width == 8 and not vector and len(places) == 1 and all(
-                    d in restored and not any(low < d + 8 and d < high for low, high in spoiled) for d in places):
-                found.add(i)
-        return found
 
     def block_value(self, flow, v, regs):
         """§5.4, `block`."""
