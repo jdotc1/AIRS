@@ -3,6 +3,7 @@
 The two-level layouts and encodings follow LLVM libunwind's public
 mach-o/compact_unwind_encoding.h. Table ranges are independent of functions.
 This parser records DWARF references; the separate bounded CFI layer evaluates them.
+An entry that repeats the start and encoding of the one before it is read once and noted.
 Personality, LSDA, and ARM64e/PAC semantics are not interpreted.
 Source and issue offsets are relative to the selected Mach-O slice.
 """
@@ -103,6 +104,7 @@ def parse_compact_unwind(image: MachOImage, limits: Limits = Limits()) -> Unwind
             previous_offset, previous_lsda = function_offset, lsda_offset
 
     raw_entries: list[tuple[int, int, int]] = []
+    repeats: list[tuple[int, int]] = []
     lsda_count = 0
     for index in range(max(0, index_count - 1)):
         function_low, page_offset, lsda_low = indices[index]
@@ -145,7 +147,7 @@ def parse_compact_unwind(image: MachOImage, limits: Limits = Limits()) -> Unwind
         claim(page_offset, header_size, "Second-level page header")
         if entry_count == 0:
             fail("unwind_empty_page", "A non-sentinel second-level page has no entries", page_offset + 6)
-        if entry_count > limits.max_unwind_entries - len(raw_entries):
+        if entry_count > limits.max_unwind_entries - len(raw_entries) - len(repeats):
             fail("unwind_entry_limit", "Compact-unwind entries exceed the configured limit", page_offset + 6)
         if entry_offset < header_size or entry_offset + entry_count * stride > _PAGE_BYTES:
             fail("unwind_page_extent", "Second-level entries exceed their 4096-byte page or overlap its header", page_offset + 4)
@@ -178,6 +180,11 @@ def parse_compact_unwind(image: MachOImage, limits: Limits = Limits()) -> Unwind
                     fail("unwind_encoding_index", "A compressed entry references an absent encoding", location)
             if item == 0 and function_offset != function_low:
                 fail("unwind_page_first_entry", "A page's first entry disagrees with its first-level index", location)
+            # Linkers can write one entry several times. Only the start and the
+            # resolved encoding together make a repeat; it adds no range.
+            if function_offset == previous_entry and encoding == raw_entries[-1][1]:
+                repeats.append((function_offset, location))
+                continue
             if not function_low <= function_offset < function_high or function_offset <= previous_entry:
                 fail("unwind_entry_order", "Second-level function offsets are unordered or outside their first-level range", location)
             if address(function_offset, location) % 4:
@@ -187,6 +194,11 @@ def parse_compact_unwind(image: MachOImage, limits: Limits = Limits()) -> Unwind
             raw_entries.append((function_offset, encoding, location))
             previous_entry = function_offset
 
+    if repeats:
+        starts = len({function_offset for function_offset, _ in repeats})
+        issue("repeated_unwind_entries",
+              f"{len(repeats)} compact-unwind {'entry repeats' if len(repeats) == 1 else 'entries repeat'} the start and encoding of the entry before; "
+              f"each is read once ({starts} {'start' if starts == 1 else 'starts'})", repeats[0][1])
     previous_end = 28
     for begin, end, label in sorted(claims):
         if begin < previous_end:

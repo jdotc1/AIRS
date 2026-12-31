@@ -55,6 +55,38 @@ class EngineReportTests(unittest.TestCase):
             for key in ("verdict", "coverage", "mode", "scope", "checked_pcs", "evidence"):
                 self.assertEqual(lhs[key], rhs[key])
 
+    def test_repeated_entries_change_no_finding_and_are_named_in_the_report(self):
+        # sub sp, sp, #16; add x0, x0, #1; add sp, sp, #16; ret
+        leaf = struct.pack("<4I", 0xD10043FF, 0x91000400, 0x910043FF, 0xD65F03C0)
+        entries = ((0x1000, 0x02001000), (0x1010, 0x02001000))
+        reports = []
+        for name, table in (("plain", entries), ("repeated", entries + entries[-1:])):
+            path = self.directory / f"{name}-entries.macho"
+            path.write_bytes(build_macho(leaf * 2, function_offsets=(0, 16),
+                                         unwind_info=regular_unwind(table, 0x1020)))
+            reports.append(validate_report(audit_path(path)))
+        plain, repeated = reports
+        self.assertEqual(plain["summary"]["agreement_count"], 2)
+        self.assertEqual(repeated["summary"], plain["summary"])
+        self.assertEqual(repeated["metadata_ranges"], plain["metadata_ranges"])
+        for lhs, rhs in zip(plain["findings"], repeated["findings"], strict=True):
+            for key in ("verdict", "coverage", "mode", "scope", "checked_pcs", "evidence"):
+                self.assertEqual(lhs[key], rhs[key])
+        self.assertEqual([issue["code"] for issue in repeated["issues"]],
+                         [issue["code"] for issue in plain["issues"]] + ["repeated_unwind_entries"])
+
+    def test_a_function_over_several_ranges_stays_unresolved_beside_a_repeat(self):
+        leaf = struct.pack("<4I", 0xD10043FF, 0x91000400, 0x910043FF, 0xD65F03C0)
+        entries = ((0x1000, 0x02001000), (0x1008, 0x02001000))
+        for name, table, verdict in (("split", entries, "agreement"),
+                                     ("split-repeated", entries + entries[-1:], "unresolved")):
+            with self.subTest(name=name):
+                path = self.directory / f"{name}-entries.macho"
+                path.write_bytes(build_macho(leaf, function_offsets=(0,), unwind_info=regular_unwind(table, 0x1010)))
+                finding, = validate_report(audit_path(path))["findings"]
+                self.assertEqual(finding["verdict"], verdict)
+                self.assertEqual("multiple_metadata_ranges" in finding["reason_codes"], verdict == "unresolved")
+
     def test_fat_auto_selection_preserves_selected_slice_identity(self):
         thin = self.report("before.macho")
         for name in ("universal32.macho", "universal64.macho"):
