@@ -51,6 +51,9 @@ struct SwiftViewTreeLiterals {
     private let program: SDProgram
     private let image: SMImage
     private let symbols: [UInt64: String]
+    /// What a call of each function does not keep, and what each function writes itself, for the whole image.
+    private var lostByCallee: [Int: UInt32] = [:]
+    private var lostByBody: [Int: UInt32] = [:]
 
     init(program: SDProgram, image: SMImage, symbols: [UInt64: String]) {
         self.program = program
@@ -60,7 +63,7 @@ struct SwiftViewTreeLiterals {
 
     /// The calls of imported symbols in the function that starts at `function`, each with the strings at
     /// the registers of `wanted`. Empty when no constant of the function is stated.
-    func calls(_ function: UInt64, wanted: [String: [Int]], _ work: inout SMWork) throws -> [Call] {
+    mutating func calls(_ function: UInt64, wanted: [String: [Int]], _ work: inout SMWork) throws -> [Call] {
         guard let index = program.function(at: function) else { return [] }
         let body = program.body(index)
         let count = body.instructions.count
@@ -126,13 +129,14 @@ struct SwiftViewTreeLiterals {
         if starts.contains(where: { states[$0] == nil && !isPadding(body, $0..<ends[$0]!) }) { return [] }
 
         var found: [Call] = []
+        let reader = self
         for start in starts {
             guard var state = states[start] else { continue }
             for position in start..<ends[start]! {
-                step(body, position, &state, lost[position] ?? 0) { address, symbol, before in
+                reader.step(body, position, &state, lost[position] ?? 0) { address, symbol, before in
                     var call = Call(address: address, symbol: symbol)
                     for register in wanted[symbol] ?? [] {
-                        if let literal = string(before.registers[register], before.registers[register + 1]) {
+                        if let literal = reader.string(before.registers[register], before.registers[register + 1]) {
                             call.strings[register] = literal
                         }
                     }
@@ -148,14 +152,22 @@ struct SwiftViewTreeLiterals {
     }
 
     /// §8.6: what the function writes and does not save, with what a straight one branches to at its end.
-    private func lostByCall(_ index: Int, _ work: inout SMWork) throws -> UInt32 {
+    private mutating func lostByCall(_ index: Int, _ work: inout SMWork) throws -> UInt32 {
+        if let known = lostByCallee[index] { return known }
         var mask: UInt32 = 0
         var next: Int? = index
         var seen = Set<Int>()
         while let current = next, seen.insert(current).inserted {
-            mask |= try SDAddressFlow.lostRegisters(program, current, &work)
+            if let known = lostByBody[current] {
+                mask |= known
+            } else {
+                let own = try SDAddressFlow.lostRegisters(program, current, &work)
+                lostByBody[current] = own
+                mask |= own
+            }
             next = tailTarget(program.body(current))
         }
+        lostByCallee[index] = mask
         return mask
     }
 

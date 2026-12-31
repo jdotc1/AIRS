@@ -61,7 +61,7 @@ struct SwiftViewTreeCode {
         let flow = try SDAddressFlow.read(program, &resolver.work)
         let code = SwiftViewTreeCode(program: program, image: resolver.image)
 
-        let literals = SwiftViewTreeLiterals(program: program, image: resolver.image, symbols: reader.stubSymbols)
+        var literals = SwiftViewTreeLiterals(program: program, image: resolver.image, symbols: reader.stubSymbols)
         var wanted: [String: [Int]] = [:]
         for (symbol, register) in literalCalls { wanted[symbol, default: []].append(register) }
         for (symbol, entry) in initializers {
