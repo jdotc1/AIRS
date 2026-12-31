@@ -88,12 +88,14 @@ state at the `BR` passes to each of them, in ascending order, as to the target o
 
 **Open switches.** A switch over all cases of an enumeration checks no index, so the image states where its table starts and not where it ends. A plain `BR` that is no table jump is an *open switch* when
 
-- points 1 to 4 of D §4.6 hold for it, with the table `t`, the anchor, the width `w`, the shift and the sign that they give, and `t` is a multiple of `w` in a data place of `__TEXT`;
+- points 1 to 4 of D §4.6 hold for it, judged with the blocks and states of D's own flow, as in D's document, with the table `t`, the anchor, the width `w`, the shift and the sign that they give, and `t` is a multiple of `w` in a data place of `__TEXT`;
 - the first entry leads to a multiple of 4 in the function that is not a data word. The *possible entries* are those from `t` up to the first of: the lowest address above `t` at which a record of D's document starts, proven or unknown; the end of the data
-  place; 4096 entries. The *possible cases* are the addresses that the possible entries lead to, as D §5.12 says, that are such words; what the other entries lead to is left out;
-- with the edges from every table jump and open switch of the function to its cases, a path of the blocks leads from the start of the function to each of its blocks.
+  place. More than 4096 of them make it no open switch. The *possible cases* are the addresses that the possible entries lead to, as D §5.12 says, that are such words; what the other entries lead to is left out;
+- with the edges from every table jump and open switch of the function to its cases, a path of the blocks leads from the start of the function to each of its blocks. This is judged once, with all
+  the open switches that the other points give; when it fails, the function has none.
 
 Its possible cases begin blocks and take the state as those of a table jump do. The real cases are among them, since no other object starts inside the table. Its row is `unknown`, `tableExtent`.
+Each possible entry is one unit of work (M §3.1).
 
 **Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in two cases:
 
@@ -109,7 +111,9 @@ post-indexed form writes back. Everything else, and the start of the block, ends
 A function is closed inside when nothing in the image states an address in it other than its start: no pointer slot resolves to one, no use of D §4.5
 names one, no `ADR` gives one, and no function of the code has both an `ADRP` of a page and a 64-bit `ADD` of an unshifted immediate, in any order,
 whose sum is one. The anchors and the tables of the table jumps and the open switches of the function do not count.
-No function is closed inside when the `pointers` of the image are declined, or any fixup chain of it has a format or a start that M §4.1 declines. A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
+No function is closed inside, and none has a receiver (§5) or is a value witness (§5.1), when the `pointers` of the image in D's document (D §7) have `declined`, or any fixup chain of it has a format or a start that M §4.1 declines.
+Where this section, §5, §5.1 and §5.2 say that a pointer slot resolves to an address, the slots are those that D reads: in an image without chained fixups those of its opcodes (M §4.2). Every other rule reads pointers as S does,
+and S reads no table through opcodes. A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
 
 | Term | Meaning |
 | --- | --- |
@@ -196,22 +200,23 @@ modifier `blend(u, 0x6AE1)`. The rows `allocation`, `receiver` and `isaMask` do 
 | `class` | `allocation` | `t` is `load(object(T), 0)` or `isa(object(T))` |
 | `class` | `receiverType` | `t` is `arg(x20)`, and the function has a receiver type (§5) |
 | `class` | `receiver` | `t` is `load(arg(x20), 0)` or `isa(arg(x20))`, and the function has a receiver object (§5) |
+| `class` | `passedObject` | `t` is `load(arg(r), 0)` or `isa(arg(r))`, without a mark other than an isa mark, and what is passed in `r` is `objects` (§5.2) |
+| `class` | `passedType` | `t` is `arg(r)`, and what is passed in `r` is `types`, all of them known classes (§5.2) |
 | `class` | `isaAuth` | `t` is `load(u, 0)` or `isa(u)` with an isa mark |
 | `class` | `isaMask` | `t` is `isa(u)` |
 | `valueWitness` | `metadata` | `t` is `load(m, -8)`, where `m` is `metadata`, or a term that a rule above proves to be class metadata |
 | `valueWitness` | `ownMetadata` | `t` is `load(m, -8)`, where `m` is the own metadata of a value witness (§5.1) |
 | `valueWitness` | `genericArgument` | `t` is `load(m, -8)`, where `m` is a generic argument that is metadata (§5.1) |
+| `valueWitness` | `passedType` | `t` is `load(arg(r), -8)`, without a mark other than that of `pointerAuth`, and what is passed in `r` is `types` (§5.2) |
 | `valueWitness` | `pointerAuth` | `t` is `load(u, -8)`, with a mark of the key `DA` and the modifier `blend(plus(u, -8), 0x2E3F)` |
 | `protocolWitness` | `address` | `t` is `address(w)` and S has a proven table of the kind `protocolWitness` at `w` |
 | `protocolWitness` | `runtime` | `t` is `witness` |
 | `protocolWitness` | `genericArgument` | `t` is a generic argument that is a witness table (§5.1) |
-| `class` | `passedObject` | `t` is `load(arg(r), 0)` or `isa(arg(r))`, and what is passed in `r` is `objects` (§5.2) |
-| `class` | `passedType` | `t` is `arg(r)`, and what is passed in `r` is `types`, all of them known classes (§5.2) |
-| `valueWitness` | `passedType` | `t` is `load(arg(r), -8)`, and what is passed in `r` is `types` (§5.2) |
 | `protocolWitness` | `passedTable` | `t` is `arg(r)`, and what is passed in `r` is `tables` or `witness` (§5.2) |
 
 Otherwise the row is `indicated`, with `table` `valueWitness` and `basis` `metadataPassed`, when all of this holds: `v` is `load(t, o, p)`; `t` is `load(m, -8)`, without a mark or with that of the basis `pointerAuth`, and `m` is an `arg` or a `load`;
 `o` is the function offset in S §5 of a role of §5.1; and at the site the register of that role holds the term `m`. A value witness gets as its last argument the metadata from which its table was taken.
+Of the three checks below only the first and the last part of `noSlot` apply to it, and one that fails turns it `unknown`. It has no base keys, no `closed` and no `targets`, and the kinds of its `loads` are those of a row that is not `proven`.
 
 Otherwise the row is `unknown`: `receiverNotProven` when `t` is `load(arg(x20), 0)` or `arg(x20)`, else
 `untypedTable`. A witness table taken from an existential container or from an argument of a generic function is thus
@@ -291,9 +296,9 @@ A generic argument has no base.
 A function `f` is **internal** when the image shows every way into it, so that all of these hold:
 
 1. No declaration of F has `function` `f`, no pointer slot resolves to `f` or to a record of `f`, and no code gives the address of `f` or of a record of it (condition 3 of a receiver, without its first part).
-2. There is an export trie that is not declined, with no name at `f`. `f` is not at `imageBase` plus the entry offset of `LC_MAIN` (`0x80000028`, u64 at 8), and there is no `LC_UNIXTHREAD` (`0x5`).
+2. There is an export trie that is not declined, with no name at `f`. `f` is not at `imageBase` plus the entry offset of `LC_MAIN` (`0x80000028`, u64 at 8), and there is no `LC_UNIXTHREAD` (`0x5`) and no `LC_ROUTINES_64` (`0x1A`).
 3. No signed 32-bit word outside the code words leads to `f`, from its own address or from `imageBase`: each word at a multiple of 4 in each section that holds no code, and each at any address in a section named `__swift5_typeref`, as far as it is mapped.
-4. The `pointers` are not declined, and no fixup chain has a format or a start that M §4.1 declines.
+4. D's `pointers` are not declined, and no fixup chain has a format or a start that M §4.1 declines; the pointer slots of this section are those that D reads, as in §3.
 5. At least one `B`, `BL` or conditional branch in a code word leads to `f`, and each of them is in a function without another entry (§3). These are its **calls**.
 
 What is **passed** to `f` in a register `r` of `x0`–`x7` and `x20` is one of these, or nothing known:
@@ -302,10 +307,11 @@ What is **passed** to `f` in a register `r` of `x0`–`x7` and `x20` is one of t
 | --- | --- |
 | `tables(W)` | one of the witness tables at the addresses `W`, each a proven `protocolWitness` table of S |
 | `witness` | a witness table |
-| `types(Y)` | metadata; `Y` holds types of this image, each exact or not, and possibly `other`, some type that is not known |
+| `types(Y)` | metadata; `Y` holds types of this image, each exact or not, or it is only `other`: some type that is not known |
 | `objects(Y)` | an instance of one of the classes `Y` of this image, each exact or not |
 
-A type that is not exact stands for itself and every class that descends from it. Each call of `f` gives for `r` what the term of `r` says in the state before the branch:
+A type that is not exact stands for itself and every class that descends from it. Each call of `f` gives for `r` what the term of `r` says in the state before the branch,
+in the flow of the function that holds the branch and never in that of a walk through it (D §4.3):
 
 | Term | Gives |
 | --- | --- |
@@ -316,17 +322,17 @@ A type that is not exact stands for itself and every class that descends from it
 | `object(T)` | `objects({T, exact})` |
 | `arg(x20)` in a function that has a receiver of the class `K` | `objects({K})` for a receiver object, `types({K})` for a receiver type |
 | `arg(q)` that is the own metadata of a value witness | `types({T, exact})`, or `types({other})` without a `T` |
-| `arg(q)` in an internal function `g` | what is passed to `g` in `q` |
+| `arg(q)`, `q` one of these registers, in an internal function `g` | what is passed to `g` in `q` |
 | any other | nothing known |
 
-A term with a mark gives nothing known. What is passed in `r` is the union over all calls: `tables`, `types` and `objects` unite their sets, `tables` and `witness` give `witness`, and any other two kinds nothing known; a type that occurs exact and
-not exact is not exact. More than 8 addresses give `witness`, more than 8 types `types({other})`, and more than 8 classes of `objects` nothing known. It is the least solution: it begins without an answer for every internal function, a call that hands
+A term with a mark gives nothing known. What is passed in `r` is the union over all calls: `tables`, `types` and `objects` unite their sets, `tables` and `witness` give `witness`, and any other two kinds nothing known. Nothing known is a value, and a union with it is nothing known. `Y` holds each type once; one that occurs exact and
+not exact is not exact. A union of `types` in which one side has `other`, or with more than 8 types, is `types({other})`. More than 8 addresses give `witness`, and more than 8 classes of `objects` nothing known. It is the least solution: it begins without an answer for every internal function, a call that hands
 on what has no answer yet gives nothing to the union, and this is repeated until nothing changes. What has no answer at the end is nothing known, as no path from outside leads there.
 
 `f` can have an `arg(r)` in a term only where nothing has written the register, so what is passed holds wherever the term stands.
 
-A row with one of the three bases `passedObject`, `passedType` and `passedTable` has `bases`, the addresses of the descriptors in `Y`, ascending, when `Y` has no `other`; with one of them only it has `base` and `exact` instead. For `tables` it has neither. With `other`, or for `witness`, it has `baseReason` `notStated`.
-The checks `noSlot`, `recordDisagrees` and `discriminatorDisagrees` of §4 are made with the stated table of each element of the set, and one that fails turns the row `unknown`.
+A row with one of the three bases `passedObject`, `passedType` and `passedTable` has `bases`, the addresses of the descriptors in `Y`, ascending, when `Y` has no `other`; with one of them only it has `base` instead. `exact` is true when every element is exact. For `tables` it has neither. With `other`, or for `witness`, it has `baseReason` `notStated`.
+The checks `noSlot`, `recordDisagrees` and `discriminatorDisagrees` of §4 are made with the stated table of each element of the set; `noSlot` when it fails for any, else `recordDisagrees` when that does, else `discriminatorDisagrees`.
 
 ## 6. Targets, closed and open
 
@@ -347,7 +353,9 @@ condition 4 of §5 fails. The **family** of `K` is `K` and every class of the im
 **Candidates.** For `table` `class` with a `base`: the slot at `offset` of every table of the kinds `class` and
 `runtimeClass` of each class of the family, or of the base alone when `exact`. For `valueWitness` with an exact
 struct or enum: the slot of the stated table. For `protocolWitness` with
-`basis` `address`: the slot of the stated table. For the bases of §5.2, those of every element of the set, each by itself: a class as with a `base` that is it, a struct or enum its stated table, a witness table its slot. Otherwise there are none. `targets` lists, ascending and each once,
+`basis` `address`: the slot of the stated table. For the bases of §5.2, those of every element of the set, each by itself: a class as with a `base` that is it, a struct or enum its stated table, a witness table its slot. Otherwise there are none.
+An element *gives its candidates* when none is missing: a class for `table` `class`, when it and, if it is not exact, each class of its family has a table of the kind `class` or `runtimeClass` with a proven `function` or `import` at `offset`;
+a struct or enum for `valueWitness`, when it is exact and its stated table has a proven one there; a witness table, when its slot there has one. A class gives none for `valueWitness`: its table is one of the runtime's. `targets` lists, ascending and each once,
 the `function` of each candidate, then the `symbol` of each import.
 
 **Closed.** `closed` is true only when the first matching reason below does not exist. `openReason` is it.
@@ -357,9 +365,11 @@ the `function` of each candidate, then the `symbol` of each import.
 | `baseUnknown` | `table` is `class` or `valueWitness` without `base` and `bases` |
 | `runtimeTable` | `basis` is `runtime`, or `passedTable` with `witness`; or any table of the candidates is `provisional` or `runtimeClass`, or is that of a generic struct or enum |
 | `outsideImage` | the base is of another image; or a candidate is an import |
-| `candidateUnknown` | there is no candidate; or a table of the family is `unknown`, or lacks a proven `function` or `import` at `offset` |
+| `candidateUnknown` | there is no candidate; or an element of a set of §5.2 does not give its candidates; or a table of the family is `unknown`, or lacks a proven `function` or `import` at `offset` |
 | `hierarchyUnknown` | the base is not exact, and some class table of S is `unknown`, has `chainBroken`, or ends outside with an `outside` that is neither an imported symbol nor begins with `So`; or S's `sections` do not show that every type was read: `__swift5_types` or `__swift5_types2` has a `declined`, or `read` below `records` |
 | `exportedClass` | the base is not exact, and a class of the family is exported |
+
+For a set of §5.2 the base is not exact when any element is not, and it is never of another image.
 
 So a class call with a base that is not exact is closed only when no class that descends from it has a name that
 another image can link to. A stripped file does not say `final`, `open` or `public`: without that proof it is
@@ -370,7 +380,7 @@ provisional; a conformance that another image declares is another table and cann
 ## 7. Self, error and record
 
 - `self` is true when `table` is `class` and `x20` at the site holds the term that the table was taken from: `u`
-  of an isa load, `t` itself for the basis `receiverType`. Otherwise it is left out. That does not say that the call has no self.
+  of an isa load, `t` itself for the bases `receiverType` and `passedType`. Otherwise it is left out. That does not say that the call has no self.
 - `errorCleared` is true when `x21` holds `zero` at the site.
 - `errorTested` is true for a `BLR` form when a 64-bit `CBZ` or `CBNZ` of `x21` stands after it in its block, or ends it,
   with no call, no data word, no refused word and no word that writes `x21` between.
@@ -398,12 +408,12 @@ counts    sites! outsideFunctions! state! reason! table! closed! open!
 | `tailCall` | true for a `BR` form that is a tail call (§3), in every state but `otherEntry` rows |
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
-| `bases` | §5.2; more than one descriptor. `exact` is then true when all of them are |
+| `bases` | §5.2; more than one descriptor |
 | `reason` | of a row that is neither `proven`, `indicated` nor `jumpTable` |
 | `discriminator` | of a row whose branch takes its modifier from a register: the constant `k` of a modifier `blend(a, k)` of the branch |
 | `counts.sites` | the number of rows |
 | `counts.outsideFunctions` | indirect branches among the code words (§5) that are in no function |
-| `counts.state`, `counts.reason`, `counts.table` | objects from each value that occurs to its number of rows |
+| `counts.state`, `counts.reason`, `counts.table` | objects from each value that occurs to its number of rows, `counts.table` of the `proven` rows only |
 | `counts.closed`, `counts.open` | `proven` rows with `closed` true and false |
 
 A row has the error keys in every state but `jumpTable`, and a row with `otherEntry` has only `address`, `function`, `form`,
@@ -444,7 +454,8 @@ Limits are those of M §3.1, an item being an element of any list.
   pointers at run time, or code injected into the process.
 - A jump through a table that is neither proven by D nor an open switch leaves its function without a `proven` row. Of an open switch the possible cases can be more than the real ones; a compiler that gives
   a table by an address before it, or puts another object that the image refers to inside it, is not covered.
-- What callers pass covers the ways into a function that §5.2 lists. A function that is entered by an address that the program computes in another way is not covered.
+- What callers pass covers the ways into a function that §5.2 lists. A function that is entered by an address that the program computes in another way, or that
+  hand-written code runs into from the function before it, is not covered.
 - That no computed jump looks like a pointer jump rests on what compilers write: code that stores a sum of an address and a number and loads it again is not found.
 - An own metadata rests on the ABI of the value witness table and the checks of §5.1, not on a proof of every caller.
 - A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
