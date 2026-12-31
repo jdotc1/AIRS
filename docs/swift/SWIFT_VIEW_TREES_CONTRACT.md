@@ -564,7 +564,8 @@ Only these calls give metadata in `x0`:
   release forms, atomics, vector structure loads and stores, `LDNP`, `STNP`, `LDTR`, `STTR`) is a word
   that is **not modelled**. A prefetch is a hint.
 - Hints and the signing and authentication words keep every register. Every other word forgets the
-  registers it writes; a word whose effect is not modelled forgets `x0` to `x30`.
+  registers it writes; a word whose effect is not modelled forgets `x0` to `x30`, and `sp` too when it
+  writes `sp` back.
 - A word that reads a register holding an address and whose result is none of those above (`ADD` of an
   address and a register that is no loaded offset, a shifted `ADD`, a 32-bit or logical operation, a
   select, a bit field, a move into a vector register; a word that is not modelled counts as reading every
