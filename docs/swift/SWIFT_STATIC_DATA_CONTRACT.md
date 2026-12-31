@@ -273,7 +273,8 @@ function is held by a pointer slot, or is formed by a word of it (`formed` or `m
 start of the function itself as a value: forms it, or loads a pointer slot that resolves to it. A `B` or `BL` to the start, and
 the words of other functions, do not count. Then every word is a block of its own,
 which starts with nothing known and passes nothing on, no lookup is looked for by one path, and no table is read. A table that
-an earlier reading of the function saw stays a row without a count (`tableExtent`). Left out are:
+an earlier reading of the function saw stays a row without a count (`tableExtent`). Left out are, for the tables that the last reading of
+the function still reads:
 
 - the address at which a table that is read begins: a table in the code holds no instruction;
 - the word that forms the anchor of a table that is read (§4.6), when the `ADD` of its `BR` writes the register of that word, or the
