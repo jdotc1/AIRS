@@ -26,10 +26,10 @@ def unique(values, description):
 
 
 def validate(source):
-    exact_keys(source, ('cfg_models', 'linear_models', 'current_model', 'swift_broad_pairs', 'swift_caller_error_test_model',
+    exact_keys(source, ('cfg_models', 'linear_models', 'whole_function_models', 'current_model', 'swift_broad_pairs', 'swift_caller_error_test_model',
                        'swift_import_effect_admission_model', 'swift_indirect_target_shape_model',
                        'swift_value_witness_admission_model'))
-    for key in ('cfg_models', 'linear_models', 'swift_broad_pairs'):
+    for key in ('cfg_models', 'linear_models', 'whole_function_models', 'swift_broad_pairs'):
         if not isinstance(source[key], list):
             raise ValueError(f'{key} must be an array')
     labels = list(source['cfg_models'])
@@ -38,12 +38,19 @@ def validate(source):
         labels.append(item['label'])
         if type(item['evaluated_cfi']) is not bool:
             raise ValueError('evaluated_cfi must be a boolean')
+    for item in source['whole_function_models']:
+        exact_keys(item, ('label', 'assumptions'))
+        labels.append(item['label'])
+        names = item['assumptions']
+        if not isinstance(names, list) or not all(
+                isinstance(name, str) and re.fullmatch(r'[a-z_]+', name) for name in names) or names != sorted(set(names)):
+            raise ValueError('assumptions must be sorted unique names containing only [a-z_]')
     for value in labels:
         label(value)
     unique(labels, 'label')
     label(source['current_model'])
-    if source['current_model'] not in source['cfg_models']:
-        raise ValueError('current_model must be in cfg_models')
+    if source['current_model'] not in (*source['cfg_models'], *(item['label'] for item in source['whole_function_models'])):
+        raise ValueError('current_model must be a registered CFG or whole-function model')
     models, profiles = [], []
     for item in source['swift_broad_pairs']:
         exact_keys(item, ('model', 'profile', 'native_admitted'))
@@ -76,6 +83,7 @@ def render(source):
     cfg = source['cfg_models']
     linear = [item['label'] for item in source['linear_models']]
     evaluated = [item['label'] for item in source['linear_models'] if item['evaluated_cfi']]
+    whole = source['whole_function_models']
     pairs = source['swift_broad_pairs']
     comment = 'Generated from registry/models.json; do not edit by hand.'
     python = [
@@ -88,6 +96,9 @@ def render(source):
         *(f'    {value!r},' for value in cfg), '))',
         f'KNOWN_MODELS = CFG_MODELS | frozenset({tuple(linear)!r})',
         f'EVALUATED_CFI_MODELS = CFG_MODELS | frozenset({tuple(evaluated)!r})',
+        '# Whole-function models, each with the names of the assumptions its conclusions can rest on.',
+        'WHOLE_FUNCTION_MODELS = {',
+        *(f'    {item["label"]!r}: {tuple(item["assumptions"])!r},' for item in whole), '}',
         f'CURRENT_MODEL = {source["current_model"]!r}',
         f'SWIFT_CALLER_ERROR_TEST_MODEL = {source["swift_caller_error_test_model"]!r}',
         f'SWIFT_IMPORT_EFFECT_ADMISSION_MODEL = {source["swift_import_effect_admission_model"]!r}',
@@ -108,6 +119,9 @@ def render(source):
         f'    static let current = "{source["current_model"]}"',
         f'    static let known = cfg.union({json.dumps(linear)})',
         f'    static let evaluatedCFI = cfg.union({json.dumps(evaluated)})',
+        '    /// Whole-function models, each with the names of the assumptions its conclusions can rest on.',
+        '    static let wholeFunction: [String: Set<String>] = [',
+        *(f'        "{item["label"]}": {json.dumps(item["assumptions"])},' for item in whole), '    ]',
         f'    static let swiftCallerErrorTest = "{source["swift_caller_error_test_model"]}"',
         f'    static let swiftImportEffectAdmission = "{source["swift_import_effect_admission_model"]}"',
         f'    static let swiftIndirectTargetShape = "{source["swift_indirect_target_shape_model"]}"',

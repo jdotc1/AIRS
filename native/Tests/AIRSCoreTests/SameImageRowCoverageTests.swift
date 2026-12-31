@@ -14,14 +14,15 @@ final class SameImageRowCoverageTests: XCTestCase {
                       "container_sha256": String(repeating: "0", count: 64), "slice_sha256": String(repeating: digest, count: 64),
                       "cpu_subtype": 0, "slice_offset": 0, "slice_size": 16],
             "summary": ["function_count": 1, "agreement_count": 1, "inconsistency_count": 0, "unresolved_count": 0,
-                        "metadata_entry_count": 1, "checked_pc_count": 1],
+                        "metadata_entry_count": 1, "checked_pc_count": 1,
+                        "assumed_agreement_count": 0, "assumed_inconsistency_count": 0, "no_rule_count": 0],
             "issues": [], "limitations": ["Synthetic binding test; identity is not authenticated"],
             "metadata_ranges": [["start": "0x1000", "end": "0x1010", "encoding": "0x04000000", "mode": "frame"]],
             "findings": [["id": id, "function": ["name": name, "address": "0x1000", "end_address": "0x1010",
                                                   "image_offset": "0x0", "size": 16, "boundary_source": "lc_function_starts"],
                           "verdict": "agreement", "coverage": "compact", "mode": "frame", "scope": "synchronous_call_sites",
                           "encoding": "0x04000000", "checked_pcs": ["0x1008"], "instruction_count": 4,
-                          "reason_codes": ["supported_model_agreement"], "evidence": [], "limitations": []]]])
+                          "assumptions": [String](), "reason_codes": ["supported_model_agreement"], "evidence": [], "limitations": []]]])
     }
 
     private func object(_ data: Data) throws -> [String: Any] {
@@ -91,7 +92,8 @@ final class SameImageRowCoverageTests: XCTestCase {
         var ranges = try XCTUnwrap(report["metadata_ranges"] as? [[String: Any]])
         if offset != 0 { ranges += try XCTUnwrap(object(addition)["metadata_ranges"] as? [[String: Any]]) }
         report["metadata_ranges"] = ranges
-        report["summary"] = ["function_count": 2, "agreement_count": 2, "inconsistency_count": 0, "unresolved_count": 0, "metadata_entry_count": ranges.count, "checked_pc_count": 2]
+        report["summary"] = ["function_count": 2, "agreement_count": 2, "inconsistency_count": 0, "unresolved_count": 0, "metadata_entry_count": ranges.count, "checked_pc_count": 2,
+            "assumed_agreement_count": 0, "assumed_inconsistency_count": 0, "no_rule_count": 0]
         var image = try XCTUnwrap(report["image"] as? [String: Any]); image["slice_size"] = max(16, offset + 16); report["image"] = image
         return try JSONSerialization.data(withJSONObject: report)
     }
@@ -119,7 +121,8 @@ final class SameImageRowCoverageTests: XCTestCase {
         var value = try object(data)
         value["findings"] = []; value["metadata_ranges"] = []
         value["summary"] = ["function_count": 0, "agreement_count": 0, "inconsistency_count": 0,
-                            "unresolved_count": 0, "metadata_entry_count": 0, "checked_pc_count": 0]
+                            "unresolved_count": 0, "metadata_entry_count": 0, "checked_pc_count": 0,
+                                "assumed_agreement_count": 0, "assumed_inconsistency_count": 0, "no_rule_count": 0]
         return try JSONSerialization.data(withJSONObject: value)
     }
     func testAllSharedGroupsAreCovered() throws {

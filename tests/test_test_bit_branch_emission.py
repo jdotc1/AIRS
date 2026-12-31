@@ -58,4 +58,4 @@ class TestBitBranchEmissionTests(unittest.TestCase):
             for nz in (False,True):
                 first=self.emitted(bit,nz,'unknown',0x04000000)
                 self.assertEqual((first['verdict'],first['checked_pcs']),('unresolved',[]))
-                self.assertIn('cfg_path_feasibility_unknown',first['reason_codes'])
+                self.assertEqual(first['reason_codes'],['unknown_recovery_value'])

@@ -1,5 +1,14 @@
 # Development scope and retained evidence
 
+## Whole-function model v52 source checkpoint
+
+`arm64-whole-function-v52` replaces the bounded auditor for new reports. It follows all
+paths of a function, including loops, jump tables and stack space of a size known only at
+run time, and reads d8 to d15 and DWARF register rules. Verdicts that rest on an
+assumption name it and are counted apart. Python and native registries retain v51 and all
+earlier identities. See WHOLE_FUNCTION_UNWIND_CHECK.md for the rules, the examples and the
+limits. No release qualification is claimed.
+
 ## Extract class v51 source checkpoint
 
 `arm64-bounded-extract-class-v51` narrows the extract entry mask to
@@ -8,7 +17,7 @@ and the bitfield family are unchanged. Python and native registries retain v50.
 See EXTRACT_CLASS.md for evidence and limits. No release qualification is claimed.
 
 Status note: this page records the state at 0.3.3 build 12 and the source development
-that followed it. The ARM64/CFI model chain is carried through v51, the current source
+that followed it. The ARM64/CFI model chain is carried through v52, the current source
 model; after v47 the page records only that chain. It does not record releases after
 build 12. The current release is 0.3.4 build 32 ([release
 record](RELEASE_0_3_4_BUILD32.md)), and the current state and open items are in

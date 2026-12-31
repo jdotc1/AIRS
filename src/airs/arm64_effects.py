@@ -42,7 +42,8 @@ class Effect(NamedTuple):
     logical          rd = rn `operation` value (64-bit; rd 31 is the stack pointer,
                      rn 31 the zero register)
     vector           only `vector_writes` change
-    load, store      `registers`, each `width` bytes, at rn + offset
+    load, store      `registers`, each `width` bytes, at rn + offset; with `operation`
+                     'structure' the same bytes in all, but in other lanes or order
     update           `size` bytes at rn + offset are written; loaded or status
                      values go to `writes`
     branch, call     to `target`; branch_if may also fall through
@@ -460,4 +461,4 @@ def _structure(w: int, rt: int, rn: int, rm: int) -> Optional[Effect]:
         width = 16 if full else 8
     registers = tuple((rt + i) & 31 for i in range(count))
     step = 0 if not post else width * count if rm == 31 else None
-    return _access(not load, registers, True, width, rn, 0, step)
+    return _access(not load, registers, True, width, rn, 0, step)._replace(operation='structure')

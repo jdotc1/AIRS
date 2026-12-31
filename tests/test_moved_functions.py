@@ -15,12 +15,30 @@ MOVED = tuple('_airs_' + name for name in (
     'refused_branch', 'refused_call', 'refused_page', 'refused_word', 'sink', 'split'))
 ADDED = ('_airs_added_between', '_airs_added_dwarf', '_airs_added_frame')
 # Their recorded text or encoding holds something the move itself rewrites.
-CHANGED_BY_OLD_RULE = tuple('_airs_' + name for name in (
-    'dwarf_branch', 'dwarf_call', 'frame_branch', 'refused_branch', 'refused_call', 'refused_page', 'split'))
+CHANGED_BY_OLD_RULE = ('_airs_dwarf_branch', '_airs_dwarf_call', '_airs_split')
+PTRUE = 0x2518e3e0                      # ptrue p0.b, a vector-length instruction the model does not describe
 
 
 def by_name(report):
     return {finding['function']['name']: finding for finding in report['findings']}
+
+
+def refused(name, report, word=PTRUE):
+    """The image with an instruction that is not described and a call into the middle of a function."""
+    data, findings = bytearray((FIXTURE / name).read_bytes()), by_name(report)
+
+    def start(function):  # the __TEXT of these dylibs starts at address and file offset zero
+        return int(findings[function]['function']['address'], 16)
+
+    struct.pack_into('<I', data, start('_airs_refused_word') + 8, word)
+    call = start('_airs_refused_call') + 12
+    if struct.unpack_from('<I', data, call)[0] >> 26 != 0x25:
+        raise ValueError('The call is not where it was')
+    struct.pack_into('<I', data, call, 0x94000000 | (start('_airs_frameless') + 4 - call) // 4 & 0x3ffffff)
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / name
+        path.write_bytes(data)
+        return audit_path(path)
 
 
 def labels(comparison):
@@ -46,6 +64,8 @@ class MovedFunctionImageTests(unittest.TestCase):
     def setUpClass(cls):
         cls.before = audit_path(FIXTURE / 'before.macho')
         cls.after = audit_path(FIXTURE / 'after.macho')
+        cls.refused_before = refused('before.macho', cls.before)
+        cls.refused_after = refused('after.macho', cls.after)
 
     def test_every_moved_function_is_unchanged(self):
         comparison = compare_reports(self.before, self.after)
@@ -65,27 +85,27 @@ class MovedFunctionImageTests(unittest.TestCase):
                          CHANGED_BY_OLD_RULE)
 
     def test_the_findings_carry_each_kind_of_rewritten_text(self):
-        before, after = by_name(self.before), by_name(self.after)
+        before, after = by_name(self.refused_before), by_name(self.refused_after)
 
         def observed(findings, name, code):
             return [e['observed'] for e in findings[name]['evidence'] if e['code'] == code]
 
         for findings in (before, after):
-            self.assertTrue(observed(findings, '_airs_frame_branch', 'cfg_call_site')[0].startswith('constant 0x'))
-            for name, code in (('_airs_refused_branch', 'cfg_edge_not_modeled'),
-                               ('_airs_refused_call', 'cfg_call_target_not_modeled')):
-                self.assertIn('; preferred VM target 0x', observed(findings, name, code)[0])
             ranges = observed(findings, '_airs_split', 'metadata_range')
             self.assertEqual([text.rsplit(' mode=', 1)[1] for text in ranges], ['frame', 'dwarf'])
             self.assertEqual(findings['_airs_dwarf_call']['mode'], 'dwarf')
-        # Displacements and a table offset differ, so both masks are exercised.
-        for name, code in (('_airs_refused_branch', 'cfg_edge_not_modeled'),
-                           ('_airs_refused_call', 'cfg_call_target_not_modeled')):
-            words = [observed(findings, name, code)[0].split(';')[0] for findings in (before, after)]
-            self.assertNotEqual(*words)
-        pages = [observed(findings, '_airs_refused_page', 'unsupported_instruction')[0] for findings in (before, after)]
-        self.assertEqual(pages, ['ARM64 instruction word 0x90000040', 'ARM64 instruction word 0xb0000040'])
+            self.assertEqual(observed(findings, '_airs_refused_word', 'unsupported_instruction'),
+                             ['ARM64 instruction word 0x2518e3e0'])
+        # The displacement and a table offset differ, so both masks are exercised.
+        calls = [observed(findings, '_airs_refused_call', 'cfg_call_target_not_modeled')[0] for findings in (before, after)]
+        for call, findings in zip(calls, (before, after)):
+            inside = int(findings['_airs_frameless']['function']['address'], 16) + 4
+            self.assertEqual(call.split('; ')[1], f'preferred VM target {hex(inside)}')
         self.assertNotEqual(before['_airs_dwarf_call']['encoding'], after['_airs_dwarf_call']['encoding'])
+
+    def test_a_refused_function_that_only_moved_is_unchanged(self):
+        comparison = compare_reports(self.refused_before, self.refused_after)
+        self.assertEqual(labels(comparison), {**dict.fromkeys(MOVED, 'unchanged'), **dict.fromkeys(ADDED, 'added')})
 
     def test_real_differences_are_still_changed(self):
         data = bytearray((FIXTURE / 'after.macho').read_bytes())
@@ -98,18 +118,15 @@ class MovedFunctionImageTests(unittest.TestCase):
         nop, call = struct.unpack_from('<II', data, nop_at)
         self.assertEqual((nop, call & 0xfc000000), (0xd503201f, 0x94000000))
         struct.pack_into('<II', data, nop_at, call + 1, nop)
-        # Read another system register in the refused instruction.
-        refused = findings['_airs_refused_word']['evidence'][0]
-        word_at = int(refused['address'], 16)
-        word, = struct.unpack_from('<I', data, word_at)
-        struct.pack_into('<I', data, word_at, word ^ 0x20)
         with tempfile.TemporaryDirectory() as directory:
             edited = Path(directory) / 'edited.macho'
             edited.write_bytes(data)
             comparison = compare_reports(self.before, audit_path(edited))
-        expected = dict.fromkeys(MOVED, 'unchanged')
-        expected.update(dict.fromkeys(('_airs_frame_call', '_airs_refused_word'), 'changed'))
-        self.assertEqual(labels(comparison), {**expected, **dict.fromkeys(ADDED, 'added')})
+        expected = {**dict.fromkeys(MOVED, 'unchanged'), **dict.fromkeys(ADDED, 'added')}
+        self.assertEqual(labels(comparison), {**expected, '_airs_frame_call': 'changed'})
+        # Refuse another instruction in the same place.
+        comparison = compare_reports(self.refused_before, refused('after.macho', self.after, PTRUE + 1))
+        self.assertEqual(labels(comparison), {**expected, '_airs_refused_word': 'changed'})
 
 
 class ObservationRuleContractTests(unittest.TestCase):

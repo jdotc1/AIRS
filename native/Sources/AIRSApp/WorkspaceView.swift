@@ -173,7 +173,7 @@ struct FindingRow: View {
                 Text(finding.displayName)
                     .font(.system(.body, design: .monospaced))
                     .lineLimit(2)
-                Text(finding.verdict.title)
+                Text(finding.verdict.title(assumptions: finding.assumptions))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(finding.function.address)

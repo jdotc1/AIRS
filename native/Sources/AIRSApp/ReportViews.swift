@@ -25,6 +25,15 @@ struct ReportOverviewView: View {
                         StatTile(value: report.summary.agreementCount, title: "Agreement within scope", tint: .indigo)
                         StatTile(value: report.summary.inconsistencyCount, title: "Supported inconsistencies", tint: .orange)
                         StatTile(value: report.summary.unresolvedCount, title: "Unresolved functions")
+                        if let assumed = report.summary.assumedAgreementCount {
+                            StatTile(value: assumed, title: "Agreements on an assumption", tint: .indigo)
+                        }
+                        if let assumed = report.summary.assumedInconsistencyCount, assumed > 0 {
+                            StatTile(value: assumed, title: "Inconsistencies on an assumption", tint: .orange)
+                        }
+                        if let missing = report.summary.noRuleCount {
+                            StatTile(value: missing, title: "Functions without a rule")
+                        }
                         StatTile(value: report.summary.metadataEntryCount, title: "Metadata entries")
                         StatTile(value: report.summary.checkedPCCount, title: "Modeled PC observations")
                     }
@@ -122,7 +131,7 @@ struct FindingDetailView: View {
                     Text(finding.verdict.explanation).foregroundStyle(.secondary)
                 }
                 SectionCard("Coverage and scope") {
-                    FactRow(label: "Verdict", value: finding.verdict.title)
+                    FactRow(label: "Verdict", value: finding.verdict.title(assumptions: finding.assumptions))
                     FactRow(label: "Coverage", value: readableToken(finding.coverage))
                     FactRow(label: "Observation scope", value: readableToken(finding.scope))
                     FactRow(label: "Unwind mode", value: readableToken(finding.mode))
@@ -133,6 +142,9 @@ struct FindingDetailView: View {
                     FactRow(label: "Checked PCs", value: finding.checkedPCs.isEmpty
                             ? "No supported observation reported"
                             : finding.checkedPCs.joined(separator: ", "), monospaced: !finding.checkedPCs.isEmpty)
+                    if let assumptions = finding.assumptions, !assumptions.isEmpty {
+                        FactRow(label: "Rests on", value: assumptions.map(readableToken).joined(separator: "\n"))
+                    }
                     if finding.scope == "modeled_leaf_body" {
                         Text("This comparison describes a modeled leaf-body state. It does not establish asynchronous unwind validity or coverage of the prologue and epilogue.")
                             .font(.callout).foregroundStyle(.secondary)

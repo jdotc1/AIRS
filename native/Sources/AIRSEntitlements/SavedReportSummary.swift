@@ -28,6 +28,8 @@ public struct SavedReportSummary: Decodable, Sendable {
         public let instruction_count: Int
         public let reason_codes: [String]
         public let limitations: [String]
+        /// The names of what the verdict rests on; absent in summaries of older models.
+        public let assumptions: [String]?
     }
     public struct Metadata: Decodable, Sendable {
         public let entry_count: Int
@@ -72,7 +74,8 @@ public struct SavedReportSummary: Decodable, Sendable {
         case finding_selection, finding_name_selection, finding_order, finding_limit
     }
     private static let optionalKeys = ["finding_selection", "finding_name_selection", "finding_order", "finding_limit"]
-    private static let rowKeys = ["id", "function", "verdict", "coverage", "mode", "scope", "encoding", "checked_pcs", "instruction_count", "reason_codes", "limitations"]
+    private static let rowKeys = ["id", "function", "verdict", "coverage", "mode", "scope", "encoding", "checked_pcs", "instruction_count", "reason_codes", "limitations", "assumptions"]
+    private static let optionalRowKeys = ["encoding", "assumptions"]
 
     public static func decode(_ bytes: Data) throws -> Self {
         guard bytes.count <= 32 * 1_048_576 else { throw ReportError.invalidContents("Native summary admission is limited to 32 MiB of output; use an explicit finding limit or filter.") }
@@ -119,9 +122,11 @@ public struct SavedReportSummary: Decodable, Sendable {
         }
         guard let rawRows = root["findings"]?.array, rawRows.count == findings.count else { throw InspectionArchiveError.invalid }
         for (index, row) in findings.enumerated() {
-            try ProjectionAdmission.keys(rawRows[index], required: Self.rowKeys.filter { $0 != "encoding" }, optional: ["encoding"])
+            try ProjectionAdmission.keys(rawRows[index], required: Self.rowKeys.filter { !Self.optionalRowKeys.contains($0) }, optional: Self.optionalRowKeys)
+            try ProjectionAdmission.rejectNull(rawRows[index], keys: ["assumptions"])
             guard row.id.hasPrefix("airsf-"), ReviewPolicy.validDigest(String(row.id.dropFirst(6))), row.instruction_count >= 0,
                   row.reason_codes.count <= 4096, row.limitations.count <= 64,
+                  Set(row.assumptions ?? []).count == row.assumptions?.count ?? 0, row.verdict != .unresolved || row.assumptions?.isEmpty != false,
                   row.checked_pcs.count <= 200_000,
                   ["compact", "dwarf_reference", "dwarf_evaluated", "none", "unavailable"].contains(row.coverage),
                   ["frame", "frameless", "dwarf", "pauth_frame", "none", "unknown"].contains(row.mode),

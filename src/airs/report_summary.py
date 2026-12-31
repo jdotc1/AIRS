@@ -53,7 +53,7 @@ def summarize_report(report: dict) -> dict:
         "findings": [
             {key: deepcopy(f[key]) for key in (
                 "id", "function", "verdict", "coverage", "mode", "scope",
-                "encoding", "checked_pcs", "instruction_count", "reason_codes", "limitations",
+                "encoding", "checked_pcs", "instruction_count", "reason_codes", "limitations", "assumptions",
             ) if key in f}
             for f in findings
         ],

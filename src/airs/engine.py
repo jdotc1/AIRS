@@ -5,24 +5,30 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import asdict, replace
 import hashlib
+import json
 import plistlib
 from pathlib import Path
 import stat
 
 from . import ANALYSIS_MODEL_VERSION, REPORT_SCHEMA_VERSION, __version__
 from .audit import encoding_mode as _mode
-from .cfg import audit_current_function
 from .body_fingerprint import exact_body_fingerprint
 from .compact import parse_compact_unwind
-from .dwarf_cfi import parse_eh_frame
 from .macho import parse_macho
+from .report import MAX_REPORT_BYTES, assumption_counts
 from .types import AuditResult, Evidence, InputError, Issue, Limits
+from .whole_function import WholeFunctionAudit
 
 
+# The limits this model applies, by name; the others belong to historical models.
+APPLIED_LIMITS = ("max_file_bytes", "max_load_commands", "max_sections", "max_functions", "max_unwind_entries",
+                  "max_total_instructions", "max_evidence_per_function", "max_total_evidence", "max_total_cfg_steps")
+RESERVED_BYTES = 1 << 16  # of a report, for everything but its findings, metadata ranges and input issues
 GLOBAL_LIMITATIONS = [
-    "This is a bounded static model, not a proof that a binary always unwinds correctly.",
-    "Compact unwind is checked at supported synchronous call states or explicitly labeled leaf-body states; no asynchronous or all-PC guarantee is made.",
-    "Unsupported instructions, flow outside the bounded CFG and at-most-two sequential disjoint natural-loop subset, unsupported CFI, ARM64e/PAC and SIMD saves remain unresolved.",
+    "This is a static model, not a proof that a binary always unwinds correctly.",
+    "Unwind rules are compared at the listed calls, or in the body of a function without calls; no guarantee is made for every instruction.",
+    "What a conclusion rests on beyond the ARM64 calling convention is named on it and counted separately.",
+    "Instructions, branches and calls that cannot be followed, and ARM64e, leave a function unresolved.",
     "Exception personalities, LSDA behavior, runtime stack contents and executable behavior are not validated.",
     "The inspected file is read as data and is never loaded or executed.",
     "Selecting a .app analyzes its principal executable; embedded images are not recursively scanned in this version.",
@@ -71,50 +77,47 @@ def _serialize_evidence(evidence: Evidence) -> dict:
     return {key: value for key, value in result.items() if value is not None}
 
 
-def _split_range_evidence(function, entries, starts, maximum):
-    """Describe bounded intersections without interpreting PC-sensitive rules."""
-    if maximum == 0:
-        return ()
-    first = max(0, bisect_right(starts, function.start) - 1)
-    if first < len(entries) and entries[first].end <= function.start:
-        first += 1
-    stop = bisect_left(starts, function.end)
-    count = stop - first
-    retained = min(count, maximum - 1)
-    summary = Evidence("range_split", "The function intersects metadata boundaries; PC-sensitive rule selection is not yet implemented", function.start,
-                       observed=f"{count} intersecting ranges; {count-retained} range details omitted")
-    details = tuple(Evidence("metadata_range", "Original metadata range intersecting this function; not a checked-PC claim", entry.start,
-                             observed=f"preferred_vm=[{hex(entry.start)}, {hex(entry.end)}) encoding=0x{entry.encoding:08x} mode={_mode(entry.encoding)}")
-                    for entry in entries[first:first+retained])
-    return (summary, *details)
+def _range_evidence(function, entries, maximum: int) -> tuple[Evidence, ...]:
+    """Name the metadata ranges that cover a function between them, as far as there is room."""
+    retained = min(len(entries), max(0, maximum - 1))
+    summary = Evidence("range_split", "Several metadata ranges cover this function; each instruction is compared with its own",
+                       function.start, observed=f"{len(entries)} intersecting ranges; {len(entries) - retained} range details omitted")
+    return (summary, *(Evidence("metadata_range", "Original metadata range intersecting this function; not a checked-PC claim", entry.start,
+                                observed=f"preferred_vm=[{hex(entry.start)}, {hex(entry.end)}) encoding=0x{entry.encoding:08x} mode={_mode(entry.encoding)}")
+                       for entry in entries[:retained]))
 
 
-def _equivalent_compact_entry(image, function, entries, starts, maximum_ranges):
-    """Derive one analysis-only extent; never modify original metadata entries."""
-    if (image.architecture != "arm64" or image.cpu_subtype not in (0, 1)
-            or function.boundary_source != "lc_function_starts" or function.size <= 0):
-        return None
-    first = bisect_right(starts, function.start) - 1
-    stop = bisect_left(starts, function.end)
-    count = stop - first
-    if first < 0 or count < 2 or count > maximum_ranges:
-        return None
-    initial = entries[first]
-    if not initial.start <= function.start < initial.end or _mode(initial.encoding) not in ("frame", "frameless"):
-        return None
-    # Defensive typed-input guard; the production parser already rejects overlap.
-    if first > 0 and entries[first-1].end > function.start:
-        return None
-    end = initial.end
-    for index in range(first + 1, stop):
-        entry = entries[index]
-        if entry.start != end or entry.end <= entry.start or entry.encoding != initial.encoding:
-            return None
-        end = entry.end
-    if end < function.end:
-        return None
-    # source_offset remains the first real entry's offset, never a fabricated one.
-    return replace(initial, end=end), count
+def _budget_result(outcome: AuditResult) -> AuditResult:
+    """The outcome without its conclusion, where the report has no room for the evidence."""
+    return AuditResult("unresolved", outcome.coverage if outcome.coverage != "dwarf_evaluated" else "dwarf_reference", outcome.mode,
+                       "metadata_only", ("report_evidence_budget",), instruction_count=outcome.instruction_count,
+                       limitations=("The report's evidence budget cannot hold the evidence for this function, so it has no conclusion.",))
+
+
+def _written_size(value: object) -> int:
+    """At least the bytes of a value as an element of a list of the report."""
+    text = json.dumps(value, indent=2, sort_keys=True)
+    return len(text) + 4 * text.count("\n") + 6
+
+
+def _fit(findings: list[dict], room: int, reduced) -> bool:
+    """Take conclusions back from the end until the findings fit; whether that was needed.
+
+    `reduced` gives the finding at an index without its conclusion. The function
+    stays in the report: a report that is too large would not be written at all.
+    """
+    excess = sum(map(_written_size, findings)) - room
+    if excess <= 0:
+        return False
+    for index in range(len(findings) - 1, -1, -1):
+        smaller = reduced(index)
+        saved = _written_size(findings[index]) - _written_size(smaller)
+        if saved > 0:
+            findings[index] = smaller
+            excess -= saved
+        if excess <= 0:
+            break
+    return True
 
 
 def audit_path(path: Path | str, *, requested_arch: str = "auto", limits: Limits = Limits(), include_path: bool = False, include_function_fingerprints: bool = False) -> dict:
@@ -130,65 +133,16 @@ def audit_path(path: Path | str, *, requested_arch: str = "auto", limits: Limits
         raise InputError("file_size_limit", "Input grew beyond the configured size limit while reading")
     image = parse_macho(data, str(input_path), limits, requested_arch)
     table = parse_compact_unwind(image, limits)
-    cfi_table = None
-    if any(_mode(entry.encoding) == "dwarf" for entry in table.entries):
-        try:
-            cfi_table = parse_eh_frame(image, limits, enable_cfi_controls=True)
-        except InputError as error:
-            # A malformed or unsupported table remains metadata, never a defect.
-            cfi_table = error
+    audit = WholeFunctionAudit(image, table, limits)
     starts = [entry.start for entry in table.entries]
     findings: list[dict] = []
+    outcomes: list[AuditResult] = []
+    range_entries: list = []
     issues = list(image.issues) + list(table.issues)
-    remaining_instructions = limits.max_total_instructions
     remaining_evidence = limits.max_total_evidence
-    remaining_cfg_steps = limits.max_total_cfg_steps
-    cfg_budget_exhausted = False
-    budget_exhausted = False
     evidence_budget_exhausted = False
 
-    for function in image.functions:
-        index = bisect_right(starts, function.start) - 1
-        entry = table.entries[index] if index >= 0 and table.entries[index].start <= function.start < table.entries[index].end else None
-        entry_coverage = ("dwarf_reference" if _mode(entry.encoding) == "dwarf" else "compact") if entry else "unavailable"
-        # A single compact range may legitimately cover several functions. The
-        # converse requires identical contiguous compact rules or remains refused.
-        split = entry is not None and entry.end < function.end
-        later = bisect_right(starts, function.start)
-        split = split or (later < len(starts) and starts[later] < function.end)
-        equivalent = (_equivalent_compact_entry(image, function, table.entries, starts,
-                       min(limits.max_instructions_per_function, remaining_instructions))
-                      if split and not table.issues else None)
-        estimated_instructions = (function.size + 3) // 4
-        if remaining_evidence < max(1, limits.max_evidence_per_function):
-            evidence_budget_exhausted = True
-            outcome = AuditResult("unresolved", entry_coverage, _mode(entry.encoding) if entry else "unknown", "metadata_only", ("report_evidence_budget",), limitations=("The remaining evidence budget cannot hold the next bounded analysis; this function is explicitly unresolved.",))
-        elif split and equivalent is None:
-            outcome = AuditResult("unresolved", entry_coverage, _mode(entry.encoding) if entry else "unknown", "metadata_only", ("multiple_metadata_ranges",), evidence=_split_range_evidence(function, table.entries, starts, limits.max_evidence_per_function))
-        elif estimated_instructions > remaining_instructions:
-            budget_exhausted = True
-            outcome = AuditResult("unresolved", entry_coverage, _mode(entry.encoding) if entry else "unknown", "metadata_only", ("total_instruction_budget",), limitations=("The report includes this function, but the total instruction budget prevented semantic analysis.",))
-        else:
-            remaining_instructions -= estimated_instructions
-            effective = replace(limits,max_cfg_steps_per_function=min(limits.max_cfg_steps_per_function,remaining_cfg_steps))
-            if equivalent is None:
-                outcome = audit_current_function(image, function, entry, effective, cfi_table=cfi_table)
-            else:
-                analysis_entry, range_count = equivalent
-                note = Evidence("equivalent_compact_ranges", "Identical contiguous compact rules cover this function; original metadata ranges are retained", function.start,
-                                observed=f"{range_count} original ranges; shared encoding=0x{analysis_entry.encoding:08x}")
-                if limits.max_evidence_per_function < 2:
-                    outcome = AuditResult("unresolved", entry_coverage, _mode(entry.encoding), "metadata_only", ("evidence_limit",),
-                                          evidence=(note,)[:limits.max_evidence_per_function])
-                else:
-                    effective = replace(effective, max_evidence_per_function=limits.max_evidence_per_function-1)
-                    outcome = audit_current_function(image, function, analysis_entry, effective, cfi_table=cfi_table)
-                    outcome = replace(outcome, evidence=(note, *outcome.evidence))
-            remaining_cfg_steps = max(0,remaining_cfg_steps-outcome.cfg_steps)
-            if outcome.reason_codes == ("cfg_work_limit",) and remaining_cfg_steps == 0:
-                cfg_budget_exhausted = True
-        remaining_evidence -= len(outcome.evidence)
-
+    def describe(function, entry, outcome) -> dict:
         stable_key = f"{REPORT_SCHEMA_VERSION}:{ANALYSIS_MODEL_VERSION}:{image.slice_sha256}:{image.architecture}:{function.start:x}:{function.end:x}"
         finding = {
             "id": "airsf-" + hashlib.sha256(stable_key.encode()).hexdigest(),
@@ -203,19 +157,41 @@ def audit_path(path: Path | str, *, requested_arch: str = "auto", limits: Limits
             "instruction_count": outcome.instruction_count,
             "evidence": [_serialize_evidence(e) for e in outcome.evidence],
             "limitations": list(outcome.limitations),
+            "assumptions": list(outcome.assumptions),
         }
         if include_function_fingerprints:
             fingerprint = exact_body_fingerprint(image, function, outcome)
             if fingerprint is not None:
                 finding['function']['body_fingerprint'] = fingerprint
-        findings.append(finding)
+        return finding
 
-    if cfg_budget_exhausted:
-        issues.append(Issue("cfg_budget_reached", "The total CFG state-visit budget was exhausted; affected functions remain unresolved"))
-    if budget_exhausted:
-        issues.append(Issue("analysis_budget_reached", "The configured total instruction budget was reached; affected functions are explicitly unresolved"))
+    for function in image.functions:
+        ranges = table.entries[max(0, bisect_right(starts, function.start) - 1):bisect_left(starts, function.end)]
+        if ranges and ranges[0].end <= function.start:
+            ranges = ranges[1:]
+        entry = ranges[0] if ranges and ranges[0].start <= function.start else None
+        outcome = audit.result(function, entry, partial=entry is None and bool(ranges))
+        if len(ranges) > 1 or ranges and entry is None:
+            room = limits.max_evidence_per_function - len(outcome.evidence)
+            outcome = replace(outcome, evidence=outcome.evidence + _range_evidence(function, ranges, room))
+        if len(outcome.evidence) > min(remaining_evidence, limits.max_evidence_per_function):
+            evidence_budget_exhausted = True
+            outcome = _budget_result(outcome)
+        remaining_evidence -= len(outcome.evidence)
+
+        outcomes.append(outcome)
+        range_entries.append(entry)
+        findings.append(describe(function, entry, outcome))
+
+    metadata_ranges = [{"start": hex(e.start), "end": hex(e.end), "encoding": f"0x{e.encoding:08x}", "mode": _mode(e.encoding)} for e in table.entries]
+    room = MAX_REPORT_BYTES - sum(map(_written_size, metadata_ranges)) - sum(_written_size(asdict(issue)) for issue in issues) - RESERVED_BYTES
+    if _fit(findings, room, lambda i: describe(image.functions[i], range_entries[i], _budget_result(outcomes[i]))):
+        evidence_budget_exhausted = True
+
+    if audit.issue is not None:
+        issues.append(Issue("analysis_budget_reached", "Following the whole image needs more work than the configured limits allow; its functions are explicitly unresolved"))
     if evidence_budget_exhausted:
-        issues.append(Issue("report_evidence_budget_reached", "The remaining report evidence budget prevented further semantic analysis; affected functions are explicitly unresolved"))
+        issues.append(Issue("report_evidence_budget_reached", "The report has no room for the evidence of every function; the affected functions are explicitly unresolved"))
     if not image.functions:
         issues.append(Issue("no_function_boundaries", "No supported function-start source is available; metadata ranges are displayed without semantic findings"))
     counts = Counter(f["verdict"] for f in findings)
@@ -237,11 +213,11 @@ def audit_path(path: Path | str, *, requested_arch: str = "auto", limits: Limits
         "schema_version": REPORT_SCHEMA_VERSION,
         "report_kind": "airs.audit",
         "generator": {"name": "AIRS", "version": __version__, "analysis_model_version": ANALYSIS_MODEL_VERSION},
-        "analysis_config": {"limits": asdict(limits)},
+        "analysis_config": {"limits": {name: getattr(limits, name) for name in APPLIED_LIMITS}},
         "image": identity,
-        "summary": {"function_count": len(findings), "agreement_count": counts["agreement"], "inconsistency_count": counts["inconsistency"], "unresolved_count": counts["unresolved"], "metadata_entry_count": len(table.entries), "checked_pc_count": sum(len(f["checked_pcs"]) for f in findings)},
+        "summary": {"function_count": len(findings), "agreement_count": counts["agreement"], "inconsistency_count": counts["inconsistency"], "unresolved_count": counts["unresolved"], **assumption_counts(findings), "metadata_entry_count": len(table.entries), "checked_pc_count": sum(len(f["checked_pcs"]) for f in findings)},
         "issues": [{k: v for k, v in asdict(issue).items() if v is not None} for issue in issues],
-        "metadata_ranges": [{"start": hex(e.start), "end": hex(e.end), "encoding": f"0x{e.encoding:08x}", "mode": _mode(e.encoding)} for e in table.entries],
+        "metadata_ranges": metadata_ranges,
         "findings": findings,
         "limitations": GLOBAL_LIMITATIONS + ([
             "Exact body fingerprints preserve encoded bytes and immediates; they are optional review evidence, not source-function identity or unwind proof. Relocations may change them."

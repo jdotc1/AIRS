@@ -107,7 +107,7 @@ private struct ImageBatchRow: View {
                 if let uuid = image.uuid { Text("UUID: \(uuid)").font(.caption).textSelection(.enabled) }
             }
             if let summary = item.summary {
-                Text("\(summary.functionCount) functions · \(summary.agreementCount) agreement · \(summary.inconsistencyCount) inconsistency · \(summary.unresolvedCount) unresolved · \(summary.checkedPCCount) modeled PC observations")
+                Text("\(summary.verdictLine) · \(summary.checkedPCCount) modeled PC observations")
                     .font(.caption)
             }
             HStack {

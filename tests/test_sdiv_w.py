@@ -11,6 +11,7 @@ from airs.report import validate_report
 from airs.types import InputError
 from test_rbit_x_candidate import fixture, call_result, BASE, RET, PRO, EPI, PAIR_PRO, PAIR_EPI, CALL
 from test_report_v32_admission_candidate import synthetic_report
+from typed_image import typed_image
 
 MODEL = 'arm64-bounded-w-sdiv-v42'
 
@@ -144,7 +145,6 @@ class SDIVWTests(unittest.TestCase):
         self.assertEqual(later.reason_codes, ('unknown_recovery_value',))
 
     def test_emitted_owned_call_fixture_round_trip(self):
-        from unittest.mock import patch
         from airs.engine import audit_path
         from airs.report import dumps, load_report
         from airs.types import UnwindEntry, UnwindTable
@@ -160,7 +160,7 @@ class SDIVWTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=output) as directory:
             path = Path(directory) / 'owned.bin'
             path.write_bytes(image.data)
-            with patch('airs.engine.parse_macho', return_value=image), patch('airs.engine.parse_compact_unwind', return_value=table):
+            with typed_image(image, table):
                 report = audit_path(path)
         self.assertEqual(report['generator']['analysis_model_version'], ANALYSIS_MODEL_VERSION)
         self.assertEqual(report['summary']['function_count'], 2)

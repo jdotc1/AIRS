@@ -8,11 +8,12 @@ executed:
 | `before.macho` | Twelve functions, one imported call and one data word |
 | `after.macho` | The same functions, two added in front of them and one between a branch and its target; the data word is a page further along |
 
-Every function of `before.macho` therefore sits at another address in `after.macho` without being edited. Together
-their findings carry each kind of observation text that a move rewrites: call-site return addresses, branch targets
-with the refused instruction word (a `B` that leaves its function and a `BL` to an import stub), a refused `ADRP`
-whose page distance changes, metadata ranges in frame and DWARF mode, and DWARF encodings whose table offset moves. A frame function with one call, a frameless
-function and a refused instruction without a target are included as well.
+Every function of `before.macho` therefore sits at another address in `after.macho` without being edited. Their
+findings carry metadata ranges in frame and DWARF mode and DWARF encodings whose table offset moves. The `refused`
+functions are named after the older models that refused them: a `B` that leaves its function, a `BL` to an import
+stub, an `ADRP` whose page distance changes and an instruction without a target. The current model follows all four,
+so the test changes one instruction in each image into one it does not describe, and one call into a call to the
+middle of a function; those findings carry the refused instruction word and the branch target.
 
 Build (macOS and Xcode; existing outputs are not replaced):
 

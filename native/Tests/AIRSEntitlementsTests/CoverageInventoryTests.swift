@@ -41,6 +41,21 @@ final class CoverageInventoryTests:XCTestCase {
         value=try XCTUnwrap(JSONSerialization.jsonObject(with:data("duplicates")) as? [String:Any]);var reports=try XCTUnwrap(value["reports"] as? [[String:Any]]);reports[1]["duplicate_of"]=1;value["reports"]=reports
         XCTAssertThrowsError(try CoverageInventory.decode(JSONSerialization.data(withJSONObject:value)))
     }
+    func testVerdictsOnAnAssumptionAreCountedOnceAndWithinTheirVerdict() throws {
+        func inventory(assumed:Int) throws -> CoverageInventory {
+            var value=try XCTUnwrap(JSONSerialization.jsonObject(with:data("duplicates")) as? [String:Any]),reports=try XCTUnwrap(value["reports"] as? [[String:Any]])
+            for index in reports.indices {
+                var summary=try XCTUnwrap(reports[index]["summary"] as? [String:Any])
+                summary["assumed_agreement_count"]=assumed;summary["assumed_inconsistency_count"]=1;reports[index]["summary"]=summary
+            }
+            value["reports"]=reports
+            return try CoverageInventory.decode(JSONSerialization.data(withJSONObject:value))
+        }
+        XCTAssertTrue(try CoverageInventory.decode(data("duplicates")).assumedCounts == (0,0))
+        let counts=try inventory(assumed:2).assumedCounts
+        XCTAssertTrue(counts == (2,1),"\(counts)")
+        XCTAssertThrowsError(try inventory(assumed:4));XCTAssertThrowsError(try inventory(assumed:-1))
+    }
 }
 
 final class CoverageConfigurationTests:XCTestCase {

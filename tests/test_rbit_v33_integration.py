@@ -5,7 +5,6 @@ from pathlib import Path
 import tempfile
 from output_paths import output_root
 import unittest
-from unittest.mock import patch
 
 from airs import ANALYSIS_MODEL_VERSION
 from airs.engine import audit_path
@@ -13,6 +12,7 @@ from airs.report import dumps, load_report, validate_report
 from airs.types import InputError, UnwindTable
 from test_rbit_x_candidate import fixture, CTZ_WITNESS, RET, PRO, EPI, CALL, PAIR_PRO, PAIR_EPI, RBIT_X19_X0
 from test_report_v32_admission_candidate import synthetic_report
+from typed_image import typed_image
 
 V33 = 'arm64-bounded-rbit-v33'
 OUTPUT = output_root()
@@ -25,7 +25,7 @@ def report_for(words, encoding=0x02000000, with_callee=False):
     with tempfile.TemporaryDirectory(dir=OUTPUT) as directory:
         path = Path(directory) / 'synthetic-rbit.bin'
         path.write_bytes(image.data)
-        with patch('airs.engine.parse_macho', return_value=image), patch('airs.engine.parse_compact_unwind', return_value=UnwindTable((entry,))):
+        with typed_image(image, UnwindTable((entry,))):
             return audit_path(path)
 
 
@@ -35,19 +35,19 @@ class RBITV33IntegrationTests(unittest.TestCase):
         self.assertEqual(report['generator']['analysis_model_version'], ANALYSIS_MODEL_VERSION)
         finding = report['findings'][0]
         self.assertEqual((finding['verdict'], finding['scope']), ('agreement', 'modeled_leaf_body'))
-        self.assertEqual(finding['checked_pcs'], ['0x1000', '0x1004'])
+        self.assertEqual(finding['checked_pcs'], ['0x1000', '0x1004', '0x1008'])
         output = OUTPUT / 'rbit-v39.json'
         output.write_text(dumps(report), encoding='utf-8')
         self.assertEqual(load_report(output), report)
 
-    def test_new_model_stack_provenance_stays_unresolved(self):
+    def test_a_stack_address_in_scratch_registers_changes_nothing_preserved(self):
         # ADD X0,SP,#0; RBIT X1,X0; RET.
         for words in ((0x910003e0, 0xdac00001, RET),):
             with self.subTest(words=words):
                 report = report_for(words)
                 finding = report['findings'][0]
-                self.assertEqual(finding['verdict'], 'unresolved')
-                self.assertEqual(finding['checked_pcs'], [])
+                self.assertEqual(finding['verdict'], 'agreement')
+                self.assertEqual(finding['assumptions'], [])
                 self.assertIs(validate_report(report), report)
 
     def test_new_model_call_report_preserves_concrete_recovery_witness(self):

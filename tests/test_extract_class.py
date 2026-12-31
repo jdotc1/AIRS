@@ -82,7 +82,7 @@ class ExtractClassTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 'unsupported_instruction')
 
     def test_current_analysis_model_identity(self):
-        self.assertEqual(airs.ANALYSIS_MODEL_VERSION, 'arm64-bounded-extract-class-v51')
+        self.assertEqual(airs.ANALYSIS_MODEL_VERSION, 'arm64-whole-function-v52')
 
     def test_current_and_historical_cfg_identities(self):
         identities = (

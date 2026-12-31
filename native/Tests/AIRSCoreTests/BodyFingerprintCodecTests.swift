@@ -10,7 +10,8 @@ final class BodyFingerprintCodecTests: XCTestCase {
                    "container_sha256": String(repeating: "1", count: 64), "slice_sha256": String(repeating: "2", count: 64),
                    "cpu_subtype": 0, "slice_offset": 0, "slice_size": 16, "preferred_base": "0x1000"],
          "summary": ["function_count": 1, "agreement_count": 1, "inconsistency_count": 0, "unresolved_count": 0,
-                     "metadata_entry_count": 1, "checked_pc_count": 1],
+                     "metadata_entry_count": 1, "checked_pc_count": 1,
+                     "assumed_agreement_count": 0, "assumed_inconsistency_count": 0, "no_rule_count": 0],
          "issues": [], "limitations": ["Synthetic admission only; digest is not authenticated"],
          "metadata_ranges": [["start": "0x1000", "end": "0x1010", "encoding": "0x04000000", "mode": "frame"]],
          "findings": [["id": "airsf-" + String(repeating: "a", count: 64),
@@ -18,7 +19,7 @@ final class BodyFingerprintCodecTests: XCTestCase {
                                     "size": 16, "boundary_source": "lc_function_starts", "body_fingerprint": fingerprint()],
                        "verdict": "agreement", "coverage": "compact", "mode": "frame", "scope": "synchronous_call_sites",
                        "encoding": "0x04000000", "checked_pcs": ["0x1008"], "instruction_count": 4,
-                       "reason_codes": ["supported_model_agreement"], "evidence": [], "limitations": []]]]
+                       "assumptions": [String](), "reason_codes": ["supported_model_agreement"], "evidence": [], "limitations": []]]]
     }
 
     private func fingerprint() -> [String: Any] {
@@ -120,7 +121,8 @@ final class BodyFingerprintCodecTests: XCTestCase {
             default:
                 findings[0]["verdict"] = "unresolved"; findings[0]["scope"] = "metadata_only"; findings[0]["checked_pcs"] = []
                 wire["summary"] = ["function_count": 1, "agreement_count": 0, "inconsistency_count": 0, "unresolved_count": 1,
-                                   "metadata_entry_count": 1, "checked_pc_count": 0]
+                                   "metadata_entry_count": 1, "checked_pc_count": 0,
+                                   "assumed_agreement_count": 0, "assumed_inconsistency_count": 0, "no_rule_count": 0]
             }
             findings[0]["function"] = function; wire["findings"] = findings; wire["image"] = image
             XCTAssertThrowsError(try decode(wire), fault)

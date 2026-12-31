@@ -36,7 +36,8 @@ inconsistency and unresolved; repeated reason strings within one finding count
 once. Unresolved findings remain in the full function denominator.
 
 `findings` preserves original IDs, function objects, verdicts, coverage, mode,
-scope, encoding, checked PCs, instruction counts, reasons and limitations. Full
+scope, encoding, checked PCs, instruction counts, reasons and limitations, and,
+for whole-function models, the names of the assumptions a verdict rests on. Full
 evidence payloads remain in the original audit report and are located by ID.
 `metadata` records entry counts by mode and retains every issue. Metadata ranges
 are not additional discovered functions. Source limitations remain separate from

@@ -143,6 +143,18 @@
         "checked_pc_count": {
           "type": "integer",
           "minimum": 0
+        },
+        "assumed_agreement_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "assumed_inconsistency_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "no_rule_count": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
@@ -394,6 +406,14 @@
           "instruction_count": {
             "type": "integer",
             "minimum": 0
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 65536
+            },
+            "maxItems": 16
           }
         },
         "required": [

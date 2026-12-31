@@ -1050,7 +1050,7 @@ def _with_refusal_instruction(image: MachOImage, function: FunctionRange,
     """Annotate retained instruction refusals; never follow targets or add rows."""
     target_kinds = {'cfg_edge_not_modeled': BRANCHES,
                     'cfg_call_target_not_modeled': ('bl',)}
-    codes = {'unsupported_instruction', 'unsupported_control_flow', 'unsupported_pauth'} | target_kinds.keys()
+    codes = {'branch_target_not_known', 'unsupported_instruction', 'unsupported_control_flow', 'unsupported_pauth'} | target_kinds.keys()
     if (result.verdict != 'unresolved' or image.architecture != 'arm64'
             or image.cpu_subtype not in (0, 1)):
         return result

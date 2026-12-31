@@ -17,8 +17,9 @@ Each language now maintains one immutable explicit CFG identity set, with known
 and evaluated-CFI sets derived by adding the exact historical linear identities.
 
 The current CFG label count is 50, asserted by the registry tests.
-`arm64-bounded-extract-class-v51` is current; v50 and earlier identities remain
-registered with their historical policies. Unknown labels are not registered CFG
+`arm64-whole-function-v52` is current. It is registered in a list of its own, with the
+names of the assumptions its verdicts can rest on; both validators refuse any other name.
+v51 and earlier identities remain registered with their historical policies. Unknown labels are not registered CFG
 models; generic saved-report wire validation remains unchanged. The counts below
 describe historical checkpoints.
 

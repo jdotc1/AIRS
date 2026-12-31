@@ -26,6 +26,11 @@ private struct ReuseFixture {
         cache = AnalysisReuse(root: root.appendingPathComponent("reuse"), library: library, maximumEntries: maximumEntries)
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: project.appendingPathComponent("examples/mixed.audit.json"))) as? [String: Any])
         object["generator"] = ["name":"AIRS", "version":"0.1.0", "analysis_model_version":AnalysisModels.current]
+        // The members that the current model adds to a report of the first one.
+        var summary = try XCTUnwrap(object["summary"] as? [String: Any]), findings = try XCTUnwrap(object["findings"] as? [[String: Any]])
+        for index in findings.indices { findings[index]["assumptions"] = [String]() }
+        for (key, count) in ["assumed_agreement_count": 0, "assumed_inconsistency_count": 0, "no_rule_count": 1] { summary[key] = count }
+        object["summary"] = summary; object["findings"] = findings
         object["future_unknown"] = ["kept":true]
         raw = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) + Data("\n \n".utf8)
     }
@@ -55,7 +60,7 @@ final class AnalysisReuseTests: XCTestCase {
     }
     func testReusePinFollowsCurrentModelAndRejectsAnyOtherModel() async throws {
         let f = try ReuseFixture(); defer { try? FileManager.default.removeItem(at: f.root) }
-        XCTAssertTrue(AnalysisModels.cfg.contains(AnalysisModels.current))
+        XCTAssertNotNil(AnalysisModels.wholeFunction[AnalysisModels.current])
         _ = try await f.enroll()
         let hit = try await f.lookup(); XCTAssertNotNil(hit)
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: f.raw) as? [String: Any])
@@ -68,8 +73,8 @@ final class AnalysisReuseTests: XCTestCase {
             provenance: LibraryProvenance(sourceLabel: "Owned replay", inspectedInput: f.input))
         XCTAssertNil(id)
     }
-    func testExtractClassCurrentAdmissionRejectsUnknownLabel() async throws {
-        XCTAssertEqual(AnalysisModels.current, "arm64-bounded-extract-class-v51")
+    func testCurrentAdmissionRejectsUnknownLabel() async throws {
+        XCTAssertEqual(AnalysisModels.current, "arm64-whole-function-v52")
         let fixture = try ReuseFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         _ = try await fixture.enroll()
@@ -78,7 +83,7 @@ final class AnalysisReuseTests: XCTestCase {
         let decoded = try JSONSerialization.jsonObject(with: fixture.raw)
         var wire = try XCTUnwrap(decoded as? [String: Any])
         var generator = try XCTUnwrap(wire["generator"] as? [String: Any])
-        generator["analysis_model_version"] = "arm64-bounded-extract-class-v51-future"
+        generator["analysis_model_version"] = "arm64-whole-function-v52-future"
         wire["generator"] = generator
         let data = try JSONSerialization.data(withJSONObject: wire)
         // Generic wire import remains available; current-model reuse must refuse.
