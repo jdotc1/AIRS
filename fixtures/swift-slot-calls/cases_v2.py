@@ -310,6 +310,25 @@ def build(G):
          probe, {("probe", 8): {"state": "jumpTable", "jumpTable": "table", "targets": ["anchor", "c1"]},
                  ("probe", 12): after})
 
+    # A word that only forms an anchor states nothing; every other statement of the same address does.
+    switched = {("probe", 8): {"state": "jumpTable", "jumpTable": "jt", "targets": ["anchor", "c1"]}}
+    shut = unknown("otherEntry")
+
+    def anchored(name, why, *words, edits=(), lost=True):
+        probe = switch(NOP, [At("l", ldr(16, 1)), *words, site(br(16), "br", shut if lost else tail), At("c1", RET)],
+                       site(br(10), "br", shut) if lost else jumping(["anchor", "c1"]))
+        rows = {("probe", 8): shut, ("probe", len(words) + 11): shut} if lost else \
+            {**switched, ("probe", len(words) + 11): tail}
+        flow(name, "3 closed inside", why, probe, rows, edits=[entries(probe, ["anchor", "c1"]), *edits])
+
+    anchored("v9-anchor-in-a-pointer-slot", "a slot states the anchor: a computed goto can go there",
+             edits=[f.rebase("spare", ("probe", 36))])
+    anchored("v9-anchor-from-a-second-adr", "another ADR states the anchor", adr(3, "anchor"))
+    anchored("v9-anchor-from-adrp-and-add", "an ADRP and ADD state the anchor", adrp(3, "anchor"), lo(3, 3, "anchor"))
+    anchored("v9-anchor-register-read-behind-the-jump", "the word that forms the anchor gives it to a case too",
+             mov(3, 9))
+    anchored("v9-anchor-stated-by-its-own-word", "only the word of the jump names it", lost=False)
+
     # -------------------------------------------------------------- §3, tail calls
 
     def part(number, *words):
