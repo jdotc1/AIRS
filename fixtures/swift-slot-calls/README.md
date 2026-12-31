@@ -251,7 +251,7 @@ uses in a callee that is walked through, the mangled name helper and witness
 jumps, with `cases_v6.py` also `synthetic-functions` and `synthetic-functions-arm64e`, for calls of function
 values, async returns and direct async calls, the check of the return address, values of an earlier run and
 landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contexts-arm64e`, for closed sets that
-state their context by what their targets read, and `cases.json`. Each of the <!--cases-->585<!--/--> cases changes bytes of one of
+state their context by what their targets read, and `cases.json`. Each of the <!--cases-->588<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
 for each of the <!--images-->69<!--/--> images and each case, and for <!--copies-->1656<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.
