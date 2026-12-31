@@ -1,0 +1,279 @@
+{
+ "model": "swift-view-trees-v1",
+ "image": "shelf-onone",
+ "module": "Shelf",
+ "app": {
+  "type": "Shelf.ShelfApp",
+  "witness": "0x100004588",
+  "body": "0x100003c78",
+  "scenes": [
+   {
+    "index": 0,
+    "kind": "WindowGroup",
+    "title": "Lanterns",
+    "id": "lanterns",
+    "closure": "0x100004230",
+    "modifiers": [],
+    "content": [
+     {
+      "kind": "view",
+      "name": "LanternList",
+      "literals": [
+       "3"
+      ],
+      "labels": {
+       "count": "3"
+      },
+      "captures": [],
+      "modifiers": []
+     }
+    ]
+   },
+   {
+    "index": 1,
+    "kind": "Window",
+    "title": "Ledger",
+    "id": "ledger",
+    "closure": "0x100004384",
+    "modifiers": [],
+    "content": [
+     {
+      "kind": "view",
+      "name": "LedgerView",
+      "literals": [],
+      "labels": {},
+      "captures": [],
+      "modifiers": []
+     }
+    ]
+   }
+  ]
+ },
+ "views": [
+  {
+   "type": "Shelf.LanternBadge",
+   "witness": "0x10000185c",
+   "body": "0x1000010ec",
+   "content": [
+    {
+     "kind": "view",
+     "name": "Text",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [
+      {
+       "name": "padding",
+       "literals": [
+        "3"
+       ]
+      },
+      {
+       "name": "border",
+       "literals": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Shelf.LanternList",
+   "witness": "0x100003840",
+   "body": "0x100001898",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "closure": "0x100001990",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "Lantern shelf"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [
+        {
+         "name": "font",
+         "literals": []
+        },
+        {
+         "name": "padding",
+         "literals": [
+          "6"
+         ]
+        },
+        {
+         "name": "background",
+         "literals": []
+        },
+        {
+         "name": "opacity",
+         "literals": [
+          "0.8"
+         ]
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Trim the wick"
+       ],
+       "labels": {},
+       "captures": [
+        "height"
+       ],
+       "modifiers": [],
+       "action": {
+        "form": "closure",
+        "address": "0x1000026d0",
+        "forwarder": "0x100005228",
+        "captures": [
+         "height"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Refill the oil"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "action": {
+        "form": "function",
+        "function": "refillOil",
+        "address": "0x100000e20"
+       }
+      },
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "closure": "0x1000026f4",
+       "children": [
+        {
+         "kind": "view",
+         "name": "LanternBadge",
+         "literals": [
+          "amber"
+         ],
+         "labels": {
+          "colour": "amber"
+         },
+         "captures": [],
+         "modifiers": []
+        },
+        {
+         "kind": "view",
+         "name": "LanternBadge",
+         "literals": [
+          "amber"
+         ],
+         "labels": {
+          "colour": "amber"
+         },
+         "captures": [],
+         "modifiers": []
+        }
+       ]
+      },
+      {
+       "kind": "if",
+       "then": [
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [
+          "The shelf is crowded"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": []
+        }
+       ],
+       "else": [
+        {
+         "kind": "view",
+         "name": "Image",
+         "literals": [
+          "lamp.table"
+         ],
+         "labels": {
+          "systemName": "lamp.table"
+         },
+         "captures": [],
+         "modifiers": []
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "ForEach",
+       "literals": [
+        "copper",
+        "brass",
+        "pewter"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "closure": "0x100002940",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [],
+         "labels": {},
+         "captures": [],
+         "modifiers": []
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Shelf.LedgerView",
+   "witness": "0x100003c64",
+   "body": "0x100003858",
+   "content": [
+    {
+     "kind": "view",
+     "name": "Text",
+     "literals": [
+      "Nothing owed"
+     ],
+     "labels": {},
+     "captures": [],
+     "modifiers": [
+      {
+       "name": "frame",
+       "literals": [
+        "220"
+       ]
+      },
+      {
+       "name": "padding",
+       "literals": []
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

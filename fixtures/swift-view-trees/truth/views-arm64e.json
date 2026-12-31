@@ -1,0 +1,524 @@
+{
+ "model": "swift-view-trees-v1",
+ "image": "views-arm64e",
+ "module": "Views",
+ "app": {
+  "type": "Views.Demo",
+  "witness": "0x100002868",
+  "body": null,
+  "scenes": [
+   {
+    "index": 0,
+    "kind": "WindowGroup",
+    "title": null,
+    "id": null,
+    "closure": "0x10000269c",
+    "modifiers": [],
+    "content": [
+     {
+      "kind": "view",
+      "name": "Stack",
+      "literals": [],
+      "labels": {},
+      "captures": [],
+      "modifiers": []
+     },
+     {
+      "kind": "view",
+      "name": "Cond",
+      "literals": [
+       "true"
+      ],
+      "labels": {
+       "flag": "true"
+      },
+      "captures": [],
+      "modifiers": []
+     },
+     {
+      "kind": "view",
+      "name": "Listing",
+      "literals": [
+       "x"
+      ],
+      "labels": {
+       "names": "x"
+      },
+      "captures": [],
+      "modifiers": []
+     },
+     {
+      "kind": "view",
+      "name": "Chain",
+      "literals": [],
+      "labels": {},
+      "captures": [],
+      "modifiers": []
+     },
+     {
+      "kind": "view",
+      "name": "Parent",
+      "literals": [],
+      "labels": {},
+      "captures": [],
+      "modifiers": []
+     },
+     {
+      "kind": "view",
+      "name": "Action",
+      "literals": [],
+      "labels": {},
+      "captures": [],
+      "modifiers": []
+     },
+     {
+      "kind": "view",
+      "name": "Erased",
+      "literals": [
+       "false"
+      ],
+      "labels": {
+       "flag": "false"
+      },
+      "captures": [],
+      "modifiers": []
+     },
+     {
+      "kind": "view",
+      "name": "Uses",
+      "literals": [],
+      "labels": {},
+      "captures": [],
+      "modifiers": []
+     }
+    ]
+   }
+  ]
+ },
+ "views": [
+  {
+   "type": "Views.Stack",
+   "witness": "0x100000fb8",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [
+      "7"
+     ],
+     "labels": {
+      "spacing": "7"
+     },
+     "captures": [],
+     "modifiers": [],
+     "closure": "0x100000e70",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "Title here"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      },
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "closure": null,
+       "children": [
+        {
+         "kind": "view",
+         "name": "Image",
+         "literals": [
+          "star"
+         ],
+         "labels": {
+          "systemName": "star"
+         },
+         "captures": [],
+         "modifiers": []
+        },
+        {
+         "kind": "view",
+         "name": "Spacer",
+         "literals": [],
+         "labels": {},
+         "captures": [],
+         "modifiers": []
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Views.Cond",
+   "witness": "0x10000130c",
+   "body": "0x100000ff0",
+   "content": [
+    {
+     "kind": "if",
+     "then": [
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "yes"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      }
+     ],
+     "else": [
+      {
+       "kind": "view",
+       "name": "Image",
+       "literals": [
+        "no"
+       ],
+       "labels": {
+        "systemName": "no"
+       },
+       "captures": [],
+       "modifiers": []
+      }
+     ]
+    },
+    {
+     "kind": "if",
+     "then": [
+      {
+       "kind": "view",
+       "name": "Divider",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      }
+     ],
+     "else": []
+    }
+   ]
+  },
+  {
+   "type": "Views.Listing",
+   "witness": "0x10000168c",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "List",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "closure": null,
+     "children": [
+      {
+       "kind": "view",
+       "name": "ForEach",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "closure": "0x100001314",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [],
+         "labels": {},
+         "captures": [],
+         "modifiers": []
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Views.Chain",
+   "witness": "0x100001aac",
+   "body": "0x100001700",
+   "content": [
+    {
+     "kind": "view",
+     "name": "Text",
+     "literals": [
+      "chain"
+     ],
+     "labels": {},
+     "captures": [],
+     "modifiers": [
+      {
+       "name": "font",
+       "literals": []
+      },
+      {
+       "name": "padding",
+       "literals": [
+        "12"
+       ]
+      },
+      {
+       "name": "background",
+       "literals": []
+      },
+      {
+       "name": "frame",
+       "literals": [
+        "40"
+       ]
+      },
+      {
+       "name": "onAppear",
+       "literals": [],
+       "action": {
+        "form": "closure",
+        "address": "0x100001a18",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Views.Child",
+   "witness": "0x100001ab0",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "Text",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": []
+    }
+   ]
+  },
+  {
+   "type": "Views.Parent",
+   "witness": "0x100001b30",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "closure": "0x100001b18",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Child",
+       "literals": [
+        "a"
+       ],
+       "labels": {
+        "label": "a"
+       },
+       "captures": [],
+       "modifiers": []
+      },
+      {
+       "kind": "view",
+       "name": "Child",
+       "literals": [
+        "b"
+       ],
+       "labels": {
+        "label": "b"
+       },
+       "captures": [],
+       "modifiers": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Views.Action",
+   "witness": "0x1000020d0",
+   "body": "0x100001b8c",
+   "content": [
+    {
+     "kind": "view",
+     "name": "Button",
+     "literals": [
+      "Add one"
+     ],
+     "labels": {},
+     "captures": [
+      "self"
+     ],
+     "modifiers": [],
+     "action": {
+      "form": "closure",
+      "address": null,
+      "forwarder": "0x100003c84",
+      "captures": [
+       "self"
+      ]
+     }
+    },
+    {
+     "kind": "view",
+     "name": "Button",
+     "literals": [],
+     "labels": {},
+     "captures": [
+      "self"
+     ],
+     "modifiers": [],
+     "action": {
+      "form": "closure",
+      "address": null,
+      "forwarder": "0x100003e28",
+      "captures": [
+       "self"
+      ]
+     },
+     "children": [
+      {
+       "kind": "view",
+       "name": "Label",
+       "literals": [
+        "Less",
+        "minus"
+       ],
+       "labels": {
+        "systemImage": "minus"
+       },
+       "captures": [],
+       "modifiers": []
+      }
+     ],
+     "labelClosure": "0x100002078"
+    }
+   ]
+  },
+  {
+   "type": "Views.Erased",
+   "witness": "0x100002194",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "closure": "0x1000020d4",
+     "children": [
+      {
+       "kind": "call",
+       "name": "pick",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      },
+      {
+       "kind": "view",
+       "name": "AnyView",
+       "literals": [
+        "c"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Views.Wrapper",
+   "witness": "0x100002354",
+   "body": "0x1000021f0",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [
+      {
+       "name": "padding",
+       "literals": []
+      }
+     ],
+     "closure": null,
+     "children": [
+      {
+       "kind": "call",
+       "name": "content",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Views.Uses",
+   "witness": "0x100002684",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "Wrapper",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "closure": "0x100002364",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "inside"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": []
+      },
+      {
+       "kind": "view",
+       "name": "Toggle",
+       "literals": [
+        "t",
+        "true"
+       ],
+       "labels": {
+        "isOn": "true"
+       },
+       "captures": [],
+       "modifiers": []
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

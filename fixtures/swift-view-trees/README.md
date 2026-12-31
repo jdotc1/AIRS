@@ -1,0 +1,37 @@
+# SwiftUI view trees: images and truth
+
+Two small programs of our own, and what the compiler says about their views. The images are data:
+nothing here loads or runs them.
+
+| Program | Module | Holds |
+| --- | --- | --- |
+| `sources/Views.swift` | `Views` | ten small views, one `App` with one `WindowGroup` |
+| `sources/Shelf.swift` | `Shelf` | one `App` with a `WindowGroup` and a `Window`, a child view, modifiers in a set order, buttons with a closure and with a function, two equal siblings, `if`/`else`, `ForEach` |
+
+`images/` holds the stripped copies, for macOS 27: `arm64` at `-Onone`, `-O` and `-Osize`, and
+`arm64e` at `-O`. `manifest.json` states the compiler, the options and the digest of each.
+
+```
+python3 build.py --output FOLDER --install
+python3 truth.py --build FOLDER
+```
+
+## Truth files
+
+`truth/NAME.json` is made from two sources only: the typed syntax tree of the source
+(`swiftc -dump-ast -dump-ast-format json`) and the symbols of the unstripped twin. No image byte is
+decoded. It states `app` (`type`, `witness`, `body`, `scenes`) and `views` (`type`, `witness`,
+`body`, `content`). A scene states `kind`, `title`, `id`, `closure`, `modifiers` and `content`.
+
+A node is a `view`, a `call` (a method or property of the view itself, whose result stands there), an
+`if` (`then`, `else`) or a `switch` (`cases`). A view or call states `name`, `literals`, `labels`,
+`captures`, `modifiers` (in the order applied), and where the source has them `action`, `children`,
+`closure` (of its content) and `labelClosure`.
+
+- An address is that of a function in the twin. `null` means that the twin has no function of that
+  name, as when the optimizer puts it inside another one; it does not mean that the source has none.
+- `witness` is the function that the witness table gives for `body`; `body` is the getter itself.
+- An `action` has the `address` of its closure or function, and for a closure the `forwarder` that
+  applies its captured values, when the twin has one.
+- Literals are those of the source, as text. They say nothing about what an image holds.
+- The tree is the source's. It does not say what is shown at run time.

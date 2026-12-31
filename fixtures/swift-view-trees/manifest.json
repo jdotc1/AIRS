@@ -1,0 +1,99 @@
+{
+  "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+  "images": [
+    {
+      "name": "views-onone",
+      "source": "sources/Views.swift",
+      "module": "Views",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 101664,
+      "sha256": "6e73b58128db478ab87652558cad01e3b3015bd9d02de3a0dfe6b7161fe098d9"
+    },
+    {
+      "name": "views-o",
+      "source": "sources/Views.swift",
+      "module": "Views",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 81264,
+      "sha256": "060d0b9e172b6fd6544c9a82305816abdfbbaa779d2fca19c98f9b07c33ad000"
+    },
+    {
+      "name": "views-osize",
+      "source": "sources/Views.swift",
+      "module": "Views",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 81344,
+      "sha256": "c31d4a369a5e0cf1a1435688c214315d7cc8f9cd5975e8b575ae4e4c0dfd0e2a"
+    },
+    {
+      "name": "views-arm64e",
+      "source": "sources/Views.swift",
+      "module": "Views",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 81168,
+      "sha256": "b0ad4bcb0bfcc229681629a0687bcf2f8112820b3e46598b1fc828606d18ab8f"
+    },
+    {
+      "name": "shelf-onone",
+      "source": "sources/Shelf.swift",
+      "module": "Shelf",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 80848,
+      "sha256": "b0c6404e791bbdd0c792834bbb69c1e7ccdd0b29d9fd8ef7f2a711176b35705e"
+    },
+    {
+      "name": "shelf-o",
+      "source": "sources/Shelf.swift",
+      "module": "Shelf",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 61184,
+      "sha256": "37c2b3097b14051e3c050bf9b4651abcea16c7348c0d959c4c75c25a7886946a"
+    },
+    {
+      "name": "shelf-osize",
+      "source": "sources/Shelf.swift",
+      "module": "Shelf",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 61264,
+      "sha256": "99964f3731e93fbca8f3b6ff15792c73f9947c6f787c8afab7ed22c001ca2299"
+    },
+    {
+      "name": "shelf-arm64e",
+      "source": "sources/Shelf.swift",
+      "module": "Shelf",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 61088,
+      "sha256": "4aed604453a9ed6339403073c688c9080389012d24fd61a5d4e56de3e5cde339"
+    }
+  ]
+}
