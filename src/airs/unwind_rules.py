@@ -217,6 +217,11 @@ class FrameTable:
                 furthest = end, offsets
         return found
 
+    def length(self, offset: int) -> int:
+        """Bytes of the program of the record at offset; 0 where there is none."""
+        record = self._records.get(offset)
+        return 0 if record is None else record.limit - record.program
+
     def rows(self, offset: int, start: int, end: int) -> tuple[tuple[int, Rule], ...]:
         """Rules by first address, for the record at offset covering exactly [start, end)."""
         record = self._records.get(offset)
