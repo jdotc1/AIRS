@@ -54,6 +54,24 @@ class SlotCallTruthTests(unittest.TestCase):
         row['convention']['stackSize'] = True
         self.assertTrue(T.score(changed, truth)['wrong'])
 
+    def test_a_changed_context_row_is_wrong(self):
+        truth = T.load_truth('passing-o')
+        original = T.R.read_slot_calls((T.FIXTURES / 'images/passing-o.macho').read_bytes())
+        result = T.score(original, truth)
+        self.assertEqual(result['wrong'], [])
+        self.assertEqual(result['contexts'], {'right': 11, 'wider': 0, 'wrong': 0, 'untied': 0})
+        index = {row.get('contextFrom'): i for i, row in enumerate(original['calls'])}
+        for source, other in (('argument', 'loaded'), ('ownContext', 'argument'), ('loaded', 'new'), ('new', 'loaded')):
+            for key, value in (('contextFrom', other), ('context', 'x0'), ('targets', [])):
+                changed = copy.deepcopy(original)
+                changed['calls'][index[source]][key] = value
+                result = T.score(changed, truth)
+                self.assertTrue(result['wrong'], (source, key))
+                self.assertEqual(result['contexts']['wrong'], 1, (source, key))
+        for row in (row for row in copy.deepcopy(original)['calls'] if 'contextFrom' in row):
+            del row['contextFrom']  # a row may leave it out
+            self.assertEqual(T.score(dict(original, calls=[row]), truth)['wrong'], [])
+
 
 if __name__ == '__main__':
     unittest.main()

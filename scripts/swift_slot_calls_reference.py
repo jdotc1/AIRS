@@ -38,7 +38,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v6'
+MODEL = 'swift-slot-calls-v7'
 FLOW_MODEL = 'swift-slot-flow-v6'
 
 # What §3 adds to D's instruction kinds.
@@ -100,7 +100,6 @@ BLOCK_COPY = '_Block_copy'
 # the next word, BRK #0xC471.
 RETURN_CHECK = (0xD50323FF, 0xCA1E07D0, 0xB6F00050, 0xD4388E20)
 FRAME_MARK = 0xB24403BD  # ORR X29, X29, #0x1000000000000000: the word of an async function
-# §5.4: the stubs that take nothing in x20 and leave it.
 # §5.4: the C functions of a transparent call, which take nothing in x20. The list is closed:
 # swift_willThrow takes x20, and so does a retain or release that is named after that register.
 C_FUNCTIONS = frozenset("""swift_retain swift_release swift_retain_n swift_release_n swift_bridgeObjectRetain
@@ -112,8 +111,8 @@ swift_getWitnessTable swift_getAssociatedTypeWitness swift_getAssociatedConforma
 swift_checkMetadataState swift_getSingletonMetadata swift_getGenericMetadata swift_getForeignTypeMetadata
 swift_getTypeByMangledNameInContext swift_getTypeByMangledNameInContext2
 swift_getTypeByMangledNameInContextInMetadataState swift_getTypeByMangledNameInContextInMetadataState2
-swift_arrayInitWithCopy swift_arrayDestroy objc_retain objc_release objc_opt_self memcpy memmove memset bzero
-__chkstk_darwin __stack_chk_fail""".split())
+swift_arrayInitWithCopy swift_arrayDestroy swift_dynamicCast objc_retain objc_release objc_opt_self memcpy
+memmove memset bzero __chkstk_darwin __stack_chk_fail""".split())
 # Where the terms that name a word keep it.
 NAMED_AT = {'load': 3, 'isa': 2, 'word': 1, 'returned': 1, 'either': 1}
 
@@ -218,6 +217,63 @@ def read_registers(word, effect):
     if word & 0x7F800000 in (0x33000000, 0x72800000) or word >> 16 == 0xDAC1:
         return (n, m, a, d)
     return (n, m, a)
+
+
+def source_registers(word, effect):
+    """§5.4: the general registers that the architecture gives a word as source operands, 31 for SP and the
+    zero register alike. The registers of a call or a jump are none: such a word does not count as a read."""
+    d, n, a, m = word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31
+    group = word >> 25 & 15
+    if effect.kind == 'trap':  # UDF
+        return ()
+    if group in (8, 9):  # an immediate
+        family = word >> 23 & 7
+        if family in (0, 1):  # ADR, ADRP
+            return ()
+        if family == 5:  # MOVK keeps bits of Rd; MOVN and MOVZ read nothing
+            return (d,) if word >> 29 & 3 == 3 else ()
+        if family == 6:  # BFM keeps bits of Rd
+            return (n, d) if word >> 29 & 3 == 1 else (n,)
+        return (n, m) if family == 7 else (n,)  # EXTR
+    if group in (5, 13):  # registers
+        if word >> 28 & 1 == 0:
+            return (n, m)
+        if word >> 24 & 1:  # Ra of SMULH and UMULH is no operand
+            return (n, m) if word >> 21 & 3 == 2 else (n, m, a)
+        family = word >> 21 & 7
+        if family == 2 and word >> 11 & 1:  # CCMP and CCMN of an immediate
+            return (n,)
+        if family == 6 and word >> 30 & 1:  # one source; the PAC, AUT and XPAC words change Rd
+            return (n, d) if m == 1 else (n,)
+        return (n, m)
+    if group in (7, 15):  # a vector register, or from a general one: SCVTF, UCVTF, FMOV, DUP, INS
+        if word & 0x5F000000 == 0x1E000000:
+            if not word >> 21 & 1:
+                return (n,) if word >> 16 & 31 in (2, 3) else ()
+            return (n,) if word >> 10 & 63 == 0 and word >> 16 & 31 in (2, 3, 7, 15) else ()
+        lane = m & 15
+        if word & 0xBFE0FC00 == 0x0E000C00:
+            return (n,) if lane and (lane != 8 or word >> 30 & 1) else ()
+        return (n,) if word & 0xFFE0FC00 == 0x4E001C00 and lane else ()
+    if group in (10, 11):  # CBZ, CBNZ, TBZ, TBNZ and MSR
+        return (d,) if word & 0x7C000000 == 0x34000000 or word >> 20 == 0xD51 else ()
+    family, vector = word >> 27 & 7, word >> 26 & 1
+    if family == 3 and not word >> 24 & 1:  # a literal
+        return ()
+    given = () if vector or effect.kind != 'store' else effect.registers
+    if family == 7 and word >> 21 & 1 and not word >> 24 & 1:
+        if word >> 10 & 3 == 2:  # a register offset
+            return (n, m, *given)
+        return (n, m) if effect.kind == 'update' else (n,)  # an atomic memory operation
+    if family == 1 and vector:  # a structure, after which the base is changed by a register
+        return (n, m) if word >> 23 & 1 else (n,)
+    if effect.kind == 'update':
+        if word >> 23 & 1:  # CAS
+            return (n, m, d)
+        if word >> 21 & 1 and word >> 31 == 0:  # CASP
+            return (n, m, m + 1, d, d + 1)
+        return (n, d, a) if word >> 21 & 1 else (n, d)  # STXP and STXR; Rs is the status
+    return (n, *given)
 
 
 # §3 Terms ---------------------------------------------------------------------
@@ -1451,6 +1507,10 @@ class Reader:
         self.async_marked: dict = {}
         self.predecessors: dict = {}
         self.context_memo: dict = {}
+        self.takes_memo: dict = {}
+        # §5.4: the starts at which x20 can hold an error.
+        self.async_parts = {int(e['function'], 16) for key in ('asyncContinuations', 'asyncReturns')
+                            for e in mapped.get(key, ()) if 'function' in e}
         self.internal: dict = {}
         self.not_internal: dict = {}
         self.values: dict = {}
@@ -3209,13 +3269,7 @@ class Reader:
 
         def reads(i):
             what, effect, _, _ = flow.ops[i]
-            if effect is None or what == D.REFUSED:
-                return True
-            if effect.kind in ('call', 'call_register', 'branch_register', 'return'):
-                return False
-            if effect.vector:
-                return effect.rn == 20
-            return 20 in read_registers(flow.words[i], effect)
+            return effect is None or what == D.REFUSED or 20 in source_registers(flow.words[i], effect)
 
         if index == first or index not in before:
             return False
@@ -3363,9 +3417,7 @@ class Reader:
                 target = flow.ops[i][3]
                 if not first <= (target - flow.base) // 4 < end and not self.takes_nothing(flow, target, needed):
                     return None
-            elif effect.vector and effect.rn != 20:
-                pass
-            elif (effect.vector or 20 in read_registers(flow.words[i], effect)) and i not in saves:
+            elif 20 in source_registers(flow.words[i], effect) and i not in saves:
                 return None
             if i == end - 1 and what not in (D.B, D.BL, D.BR, D.RET, D.TRAP):
                 return None  # a way runs past the last word; a call there does not return
@@ -3373,6 +3425,60 @@ class Reader:
                 continue
             pending += [j for j in after[i] if j is not None]
         return needed
+
+    def takes_context(self, flow, number):
+        """§5.4: whether a way from the start of the function reaches a context use."""
+        found = self.takes_memo.get(number)
+        if found is None:
+            found = self.takes_memo[number] = self.context_use(flow, number)
+        return found
+
+    def context_use(self, flow, number):
+        if flow.base + 4 * flow.starts[number] in self.async_parts:
+            return False
+        seen, entered, pending = set(), {number}, [(flow.starts[number], number)]
+        while pending:
+            i, h = pending.pop()
+            if i in seen or i >= flow.ends[h]:
+                continue
+            seen.add(i)
+            self.m.work(1)
+            what, effect, written, _ = flow.ops[i]
+            if i in flow.data or what in (D.DATA, D.REFUSED) or effect is None:
+                continue
+            word = flow.words[i]
+            # In a store to the frame the stored registers do not count: read as a load, it has none.
+            framed = effect.kind == 'store' and word >> 5 & 31 in (29, 31)
+            if 20 in source_registers(word, effect._replace(kind='load') if framed else effect):
+                return True
+            if 20 in written or what in (D.BL, D.BLR) and not self.calls_c(flow, i):
+                continue
+            if what == D.B:
+                target = flow.ops[i][3]
+                other = flow.function.get(target)
+                if other is not None and other != h:
+                    if target not in self.async_parts and other not in entered:
+                        entered.add(other)
+                        pending.append((flow.starts[other], other))
+                    continue
+            pending += [(j, h) for j in self.graph(h)[0][i] if j is not None]
+        return False
+
+    def calls_c(self, flow, index):
+        """§5.4: whether the call at `index` is a transparent call of form 1."""
+        if flow.ops[index][0] == D.BL:
+            return flow.symbol_of(flow.ops[index][3]) in C_FUNCTIONS
+        term = flow.sites.get(flow.base + 4 * index, {}).get(branch_form(flow.words[index])[1])
+        return term is not None and term[0] == 'import' and term[1] in C_FUNCTIONS
+
+    @staticmethod
+    def context_from(x):
+        """§5.4: where the function had the word in x20 from, or None."""
+        if x is None:
+            return None
+        if x[0] == 'arg':
+            return 'ownContext' if x[1] == 20 else 'argument' if 0 <= x[1] <= 7 else None
+        return {'stackArg': 'argument', 'load': 'loaded', 'word': 'loaded', 'object': 'new'}.get(x[0])
 
     def saves(self, flow, number):
         """§5.4: the saves of x20 of a function."""
@@ -3465,9 +3571,16 @@ class Reader:
                 found.update(held)
             elif held['closed']:
                 found = {'call': 'unstated', **held}
-                if all(self.no_context(flow, flow.function[int(a, 16)]) for a in held['targets']):
+                numbers = [flow.function[int(a, 16)] for a in held['targets']]
+                if all(self.no_context(flow, h) for h in numbers):
                     found['context'] = 'none'
-
+                elif form not in ('blraaz', 'blrabz', 'braaz', 'brabz') \
+                        and any(self.takes_context(flow, h) for h in numbers):
+                    found.update(call='swift', context='x20', contextBy='targets')
+                    x = regs.get(20)
+                    source = None if self.siblings(flow, raw, x) else self.context_from(x)
+                    if source:
+                        found['contextFrom'] = source
         return found
 
     def loads(self, term):
@@ -3775,7 +3888,8 @@ class Reader:
                 if key in call and (key != 'table' or call['state'] == 'proven'):
                     counts[key][call[key]] = counts[key].get(call[key], 0) + 1
             if call['state'] == 'function':
-                counts['function'][call['call']] = counts['function'].get(call['call'], 0) + 1
+                named = 'swiftContext' if 'contextBy' in call else call['call']
+                counts['function'][named] = counts['function'].get(named, 0) + 1
                 if 'closed' in call:
                     counts['functionClosed' if call['closed'] else 'functionOpen'] += 1
             elif 'closed' in call and call['state'] == 'proven':
