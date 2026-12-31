@@ -86,7 +86,8 @@ case("store-with-the-address-as-the-index", "the address is the register offset 
 case("by-a-post-index-register", "a load moves its base by a register", ("p1", 0x4CC17D20))  # ld1, [x9], x1
 case("in-a-loop-that-goes-down", "x9 holds two addresses where the paths meet",
      ("p1", THROUGH), ("p2", 0xD1002129), ("p3", H.cbnz(1, "p1")))  # sub x9, x9, #8
+# The paths meet in the block of the call, which each of them is gone through for (§4.5): on each, the slot is below `low`.
 case("on-one-path-then-a-call", "x9 is an address of the frame on one path only",
-     ("p1", H.cbz(1, "p3")), ("p2", H.mov(9, 3)), ("p3", H.bl("far")))
+     ("p1", H.cbz(1, "p3")), ("p2", H.mov(9, 3)), ("p3", H.bl("far")), change=None)
 # cmp x9, x1: it writes no register.
 case("compared-only", "nothing moves, so a call keeps the slot", ("p1", 0xEB01013F), ("p3", H.bl("far")), change=None)

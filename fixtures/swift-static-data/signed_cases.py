@@ -30,8 +30,8 @@ H.FUNCTIONS = {
              ("lost.b", H.address(0, "cellB")), ("lost.c", H.bl("helper")), H.mov(1, 19),
              ("kept.b", H.address(0, "cellJ")), ("kept.c", H.bl("helper")), RET],
     "helper": H.lookup_helper("stub.get")[:-1] + [("p7", RET)],
-    "join": [("join.a", H.address(1, "refA")), H.cbnz(3, "join.M"), ("join.b", H.address(1, "refPointer")), ("p2", NOP),
-             ("join.M", ("join.c", H.address(0, "cellK"))), ("join.d", H.bl("helper")), RET],
+    "join": [("join.a", H.address(19, "refA")), H.cbnz(3, "join.M"), ("join.b", H.address(19, "refPointer")), ("p2", NOP),
+             ("join.M", H.mov(1, 19)), ("join.c", H.address(0, "cellK")), ("join.d", H.bl("helper")), RET],
     "give": [("give.a", H.address(1, "refA")), ("p3", NOP), ("p4", RET)],
     "useGive": [H.bl("give"), ("useGive.a", H.address(0, "cellS")), ("useGive.b", H.bl("helper")), RET],
     "spill": [H.SUB_SP32, ("spill.a", H.address(8, "refA")), H.str_(8, 31, 8), ("p5", NOP), ("p6", NOP), H.ldr(1, 31, 8),
@@ -50,7 +50,7 @@ def proven(model, cell, call, ref):
 
 
 def base_model():
-    """Without a change the two paths of `join` disagree, and every other lookup is one."""
+    """Without a change the two paths of `join` disagree, each with its own lookup, and every other lookup is one."""
     whole = H.base_model()
     keep = {"captures", "second", "refPointer", "ss", "sd", "source", "refA", "si"}
     model = {"proven": {label: entry for label, entry in whole["proven"].items() if label in keep},
@@ -61,12 +61,15 @@ def base_model():
     facts = model["facts"]
     facts += [(target, "formed", label, register) for label, target, register in (
         ("kept.a", "refA", 19), ("lost.a", "refPointer", 1), ("lost.b", "cellB", 0), ("kept.b", "cellJ", 0),
-        ("join.a", "refA", 1), ("join.b", "refPointer", 1), ("join.c", "cellK", 0), ("give.a", "refA", 1),
+        ("join.a", "refA", 19), ("join.b", "refPointer", 19), ("join.c", "cellK", 0), ("give.a", "refA", 1),
         ("useGive.a", "cellS", 0), ("spill.a", "refA", 8), ("spill.b", "cellT", 0))]
     for cell, call, ref in (("cellB", "lost.c", "refPointer"), ("cellJ", "kept.c", "refA"),
                             ("cellS", "useGive.b", "refA"), ("cellT", "spill.c", "refA")):
         facts += [(cell, "cell", call, 0), (ref, "reference", call, 1)]
         proven(model, cell, call, ref)
+    facts += [("cellK", "cell", "join.d", 0), ("refA", "reference", "join.d", 1),
+              ("refPointer", "reference", "join.d", 1)]
+    model["reasons"]["cellK"] = "lookupsDisagree"
     return model
 
 
@@ -88,7 +91,8 @@ def lost(cell, call):
 
 def joined(model):
     """The second path ends before the join, so the first reference arrives alone."""
-    model["facts"] += [("cellK", "cell", "join.d", 0), ("refA", "reference", "join.d", 1)]
+    model["facts"].remove(("refPointer", "reference", "join.d", 1))
+    del model["reasons"]["cellK"]
     proven(model, "cellK", "join.d", "refA")
 
 
@@ -104,7 +108,7 @@ for name, word in (("blraa", 0xD73F0909), ("blrab", 0xD73F0D09), ("blraaz", 0xD6
 for name, word in (("braa", 0xD71F0A11), ("brab", 0xD71F0E11), ("braaz", 0xD61F0A1F), ("brabz", 0xD61F0E1F),
                    ("retaa", 0xD65F0BFF), ("retab", 0xD65F0FFF)):
     case(name, "a block ends and passes nothing to the next word", [("p2", word)], joined)
-case("call-on-one-path", "a signed call does not end its block", [("p2", 0xD73F0909)])
+case("call-on-one-path", "a signed call does not end its block and keeps x19", [("p2", 0xD73F0909)])
 for name, word in (("retaa", 0xD65F0BFF), ("retab", 0xD65F0FFF)):
     case(f"short-ends-in-{name}", "a short function is walked", [("p4", word)])
 case("short-ends-in-braa", "a branch of the register kind ends no short function", [("p4", 0xD71F0A11)],
