@@ -111,6 +111,53 @@ class Compared:
             self.sequence(inner, children, where)
 
 
+def buttons(node) -> list[dict]:
+    """The `Button` nodes of a part of the truth, in order."""
+    if isinstance(node, dict):
+        found = [node] if node.get("name") == "Button" and node.get("action") else []
+        return found + [b for value in node.values() for b in buttons(value)]
+    if isinstance(node, list):
+        return [b for value in node for b in buttons(value)]
+    return []
+
+
+def compare_code(name: str) -> dict:
+    """§8: the action and closure rows against the truth; wrong rows, and found of all."""
+    document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
+    truth = json.loads((FIXTURES / "truth" / f"{name}.json").read_text())
+    actions = [b["action"] for b in buttons(truth)]
+    scenes = [s["closure"] for s in truth["app"]["scenes"] if s.get("closure")]
+    result = {"wrong": [], "actions": len(actions), "found": 0, "address": 0, "forwarder": 0,
+              "captures": 0, "scenes": len(truth["app"]["scenes"]), "closures": 0}
+    for row in document["rows"]:
+        if row["kind"] == "closure" and "function" in row:
+            if row["function"] in scenes and row.get("address", row["function"]) == row["function"]:
+                result["closures"] += 1
+            else:
+                result["wrong"].append(f"closure {row['function']}")
+        if row["kind"] != "action" or "function" not in row:
+            continue
+        match = [a for a in actions if row["function"] in (a.get("address"), a.get("forwarder"))]
+        if len(match) != 1:
+            result["wrong"].append(f"action {row['function']}")
+            continue
+        action = match[0]
+        result["found"] += 1
+        for key in ("address", "forwarder"):
+            if key in row:
+                if row[key] == action.get(key):
+                    result[key] += 1
+                else:
+                    result["wrong"].append(f"{key} {row[key]} for {action.get(key)}")
+        stated = row["captures"]
+        if stated != "unknown":
+            if (0 if stated == "none" else len(stated)) == len(action.get("captures", [])):
+                result["captures"] += 1
+            else:
+                result["wrong"].append(f"captures of {row['function']}")
+    return result
+
+
 def compare(name: str) -> Compared:
     document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
     truth = json.loads((FIXTURES / "truth" / f"{name}.json").read_text())
@@ -149,12 +196,16 @@ class ViewTreeReaderTests(unittest.TestCase):
         for name in NAMES:
             self.assertEqual(compare(name).wrong, [], name)
 
+    def test_no_action_or_closure_row_is_wrong(self):
+        for name in NAMES:
+            self.assertEqual(compare_code(name)["wrong"], [], name)
+
     def test_every_node_has_its_unknown_edges(self):
         for name in NAMES:
             document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
             edges = {(r["parent"], r["role"]) for r in document["rows"] if r["kind"] == "unknown"}
             need = {"view": ("arguments", "modifiers"), "scene": ("arguments", "modifiers", "closure"),
-                    "modifier": ("arguments",), "choice": ("condition",), "foreach": ("count",)}
+                    "modifier": ("arguments",), "choice": ("condition",), "action": ("node",), "closure": ("scene",), "foreach": ("count",)}
             for row in document["rows"]:
                 for role in need.get(row["kind"], ()):
                     self.assertIn((row["id"], role), edges, (name, row))

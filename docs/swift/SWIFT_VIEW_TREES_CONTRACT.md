@@ -51,8 +51,8 @@ A row is identified by its root's `descriptor` and the path of roles and orders 
 - Roles: `body` (under a root), `content`, `label`, `icon`, `case`, `modifier`, `generic`
   (the type is given to an own view's generic parameter; whether its `body` shows it is not stated).
 
-Reserved for the next step of this model, without new keys: rows of kind `literal` (`value`,
-`address`, `evidence`) and `action` (`address`, `captures`, `evidence`) under a root.
+`action` and `closure` rows come from code and are §8's. Reserved, without new keys: rows of kind
+`literal` (`value`, `address`, `evidence`) under a root.
 
 ## 3. Bodies
 
@@ -111,6 +111,9 @@ They are written by this rule, not when something is noticed.
 | --- | --- | --- |
 | every `view` and `scene` | `arguments`, `modifiers` | `notInType` |
 | every `scene` | `closure` | `notProven` |
+| every `action` | `node` | `notProven` |
+| every `closure` | `scene` | `notProven` |
+| an `action` or `closure` of an initializer that is not listed | `closure` | `unlistedInitializer` |
 | every `modifier` | `arguments` | `notInType` |
 | every `choice` | `condition` | `notInType` |
 | the `modifier` of an opaque result | `content` | `opaqueArguments` |
@@ -132,10 +135,65 @@ A body is declined as a whole, with `record`, `descriptor` when known and `reaso
 characters), `typeDepth` (more than 64 levels), `rowLimit` (more than 100,000 rows in the document),
 `textLimit` (M §3.1).
 
-## 8. Checks
+## 8. Rows from code
+
+An `action` row says that code reached from a root gives this closure value to a `Button` initializer;
+a `closure` row, that code reached from the `app` root gives it to a scene initializer as content.
+Neither says which node or scene it belongs to, that the call runs, or that what it makes is shown: a
+scene or a button can be made and thrown away. Both stand under the root with an `unknown` edge to it.
+
+### 8.1 The code of a body
+
+The functions reached from the root's `address`: the function itself, then every function that a
+reached one branches to (`B`, `BL`) or forms the address of (`ADR`, `ADRP` with `ADD`), among the
+image's function starts. Calls through a register are not followed. Not searched: the witness of
+another root, and the functions that an action row of the image states. A function reached from two
+roots gives its rows under each, with `sharedFunction` in `evidence`.
+
+### 8.2 Initializers
+
+A call is one of these imported symbols. The registers hold the function and its context.
+
+| Initializer | Row | Function, context |
+| --- | --- | --- |
+| `Button(_: LocalizedStringKey, action:)` of `Button<Text>` | `action` | `x4`, `x5` |
+| `Button(action:label:)` | `action` | `x0`, `x1` |
+| `WindowGroup(id:title:lazyContent:)` | `closure` | `x6`, `x7` |
+| `Window(_: LocalizedStringKey, id:content:)` | `closure` | `x6`, `x7` |
+
+Another initializer of `Button` gives an `action` row with `captures` `"unknown"` and no function. A
+scene initializer that is not listed, or that is a local copy without a symbol, gives no row. The type
+of a scene's content is not stated.
+
+### 8.3 The function
+
+The values are those of M's address flow (the static data contract's) at the call.
+
+- `function`: the address given to the initializer, when it is one function start of the image. It is
+  stated without saying what it is.
+- `address`: the closure or function itself. Only when the context is the constant 0: then `function`
+  is it.
+- `forwarder`: `function` again, when the context is a box for captures (§8.4): it is entered through a
+  forwarder of the compiler's.
+- `branchesTo`: where a forwarder goes, when it does nothing but load from its context, move registers
+  and branch there. It is not stated as the closure: a closure that was inlined into its forwarder
+  and ends in a call looks the same.
+
+A signed function pointer (`arm64e`) is no address to the flow: the row then has none of these.
+
+### 8.4 Captures
+
+- `"none"`: the context is the constant 0.
+- A list of `{type, value}`: the context is the result of `swift_allocObject` for metadata of kind
+  `0x400` (a box) with a capture descriptor without metadata sources. The types are the descriptor's;
+  every value is `"unknown"`. `box` is the metadata's address.
+- `"unknown"`: anything else.
+
+## 9. Checks
 
 `tests/test_swift_view_trees_reference.py` reads the images of `fixtures/swift-view-trees` and holds
 every row against the truth that the compiler gives for the same sources. A row that the truth does
 not have is wrong. What the truth has and no row states is counted apart; with these sources it is one
-`font` modifier in each image, which keeps the type of its `Text`. Real applications, library
+`font` modifier in each image, which keeps the type of its `Text`. Of the action and closure rows,
+`function` must be the closure or the forwarder of the truth, and `address` and `forwarder` each its own. Real applications, library
 evolution, more than two scenes and two scenes of one type are not covered.
