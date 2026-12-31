@@ -51,6 +51,25 @@ def bit_mask(word: int):
     return element & (WIDE if wide else 0xFFFFFFFF)
 
 
+def restored_registers(flow, number) -> set:
+    """Of x19 to x28, what a function saves in a frame of its own and loads back: it moves `sp`,
+    stores the register from `sp` or `x29` before it writes it, and loads it from one of them."""
+    written, stored, loaded, framed = set(), set(), set(), False
+    for index in range(flow.starts[number], flow.ends[number]):
+        word, effect = flow.words[index], flow.ops[index][1]
+        framed = framed or bool(effect and effect.writes_sp)
+        pair = word & 0xFC000000 == 0xA8000000  # STP, LDP of two X registers
+        single = word & 0xFFC00000 in (0xF9000000, 0xF9400000) or word & 0xFFA00000 == 0xF8000000
+        if (pair or single) and word >> 5 & 31 in (29, 31):
+            registers = (word & 31, word >> 10 & 31) if pair else (word & 31,)
+            if word >> 22 & 1:
+                loaded.update(registers)
+            else:
+                stored.update(set(registers) - written)
+        written.update(flow.ops[index][2])
+    return stored & loaded & set(range(19, 29)) if framed else set()
+
+
 def lost_registers(flow, target) -> set:
     """Of x19 to x28, what a call of a function of the image does not keep. The compiler's outliner
     makes functions under no calling convention at -Osize: what one writes and does not save is lost,
@@ -122,7 +141,13 @@ class ConstantFlow(D.Flow):
             held = {r: v for r, v in state.regs.items() if v[0] in ('k', 's0', 's1')}
             before = self.seen.get(place)
             self.seen[place] = held if before is None else {r: v for r, v in before.items() if held.get(r) == v}
+        number = None if target is None else self.function.get(target)
+        kept = {} if number is None else {r: state.regs.get(r) for r in restored_registers(self, number)}
         super().call(state, target, place, facts, depth)
+        for register, value in kept.items():  # reading a short one through does not follow its frame
+            state.regs.pop(register, None)
+            if value is not None:
+                state.set(register, value)
         if target is not None and self.short(target) is None:  # a short one has been read through
             for register in lost_registers(self, target):
                 state.regs.pop(register, None)

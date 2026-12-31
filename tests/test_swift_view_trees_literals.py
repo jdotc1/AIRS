@@ -94,6 +94,28 @@ class LiteralTests(unittest.TestCase):
             else:
                 self.check(found, reason="notConstant")
 
+    def test_a_register_that_a_called_function_saves_and_loads_back(self):
+        def bl(source, target):
+            return 0x94000000 | (target - source) & 0x3FFFFFF
+
+        first = small(b"abc")
+        main = [w | 19 if w & 31 == 0 else w & ~31 | 20 for w in first]
+        call = len(main)
+        main += [0, 0xAA1303E0, 0xAA1403E1, 0x94000100, RET]
+        callee = len(main)
+        saves, loads = 0xA9BE4FF4, 0xA8C24FF4  # STP x20, x19, [sp, #-32]!; LDP x20, x19, [sp], #32
+        write = [0xAA0003F3, 0xAA0103F4]  # MOV x19, x0; MOV x20, x1
+        # Read through (short) and summed up (longer than 16 words); then, read through, one that loads
+        # nothing back.
+        for body, expected in (([saves, *write, loads, RET], "abc"),
+                               ([saves, *write, *[0xD503201F] * 16, loads, RET], "abc"),
+                               ([saves, *write, RET], None)):
+            words = main + body
+            words[call] = bl(call, callee)
+            reader = L.Literals(BASE, words, [BASE, BASE + 4 * callee])
+            found = reader.text(BASE + 4 * (call + 3), 0)
+            self.check(found, expected) if expected else self.check(found, reason="notConstant")
+
     def test_what_is_not_known(self):
         self.check(answer(small(b"abc")[:4]), reason="notConstant")
         self.check(answer(formed(0, 1) + formed(1, 2)), reason="notAString")
