@@ -31,8 +31,10 @@ Refusal, Declined = M.Refusal, M.Declined
 compact, hexadecimal = M.compact, M.hexadecimal
 
 KIND = 'airs.swift-dispatch-slots'
-MODEL = 'swift-dispatch-slots-v1'
+MODEL = 'swift-dispatch-slots-v2'
 
+# §7
+SECTIONS = ('__swift5_types', '__swift5_types2', '__swift5_protos', '__swift5_proto')
 # §3.2
 NOT_LOCATED = ('tables:', 'resilientSuperclass:', 'completion:', 'methods:', 'overrides:')
 # §3.4
@@ -79,6 +81,7 @@ class Reader:
         self.slots: list = []  # order key, entry
         self.witness_tables: dict = {}  # address of a value witness table: (reason, flags)
         self.users: dict = {}  # address of a value witness table: descriptors
+        self.provisional: set = set()  # address, kind of each provisional table
         self.items = 0
 
     def add_items(self, count: int) -> None:
@@ -90,6 +93,8 @@ class Reader:
         self.add_items(1)
         entry = {'address': hexadecimal(address), 'kind': kind, 'state': 'unknown' if reason else 'proven',
                  'reason': reason, **keys}
+        if keys.get('provisional'):
+            self.provisional.add((address, kind))
         self.tables.append(((address, kind, order), compact(entry)))
 
     def slot(self, table: int, kind: str, source: int, content: str, keys: dict,
@@ -97,7 +102,8 @@ class Reader:
         self.add_items(1)
         entry = {'table': hexadecimal(table), 'tableKind': kind, 'offset': offset,
                  'state': 'proven' if offset is not None and content != 'unknown' else 'unknown',
-                 'reason': reason, 'from': hexadecimal(source), 'content': content, **more, **keys}
+                 'reason': reason, 'provisional': (table, kind) in self.provisional,
+                 'from': hexadecimal(source), 'content': content, **more, **keys}
         order = (table, kind, offset is None, offset or 0, source)
         self.slots.append((order, compact(entry)))
 
@@ -272,6 +278,7 @@ class Reader:
     def methods(self, chain: list):
         """The method slots of §3.3: (offset or None, keys, declaring class, entry, override)."""
         entries = [self.map_types[c] for c in chain]
+        self.m.work(sum(1 + len(e.get('overrides', ())) + len(e.get('methods', ())) for e in entries))
         first: list = []  # for each class of the chain: {method address: override}
         for entry in entries:
             table: dict = {}
@@ -288,7 +295,6 @@ class Reader:
         found = []
         for i, c in enumerate(chain):
             for method in entries[i].get('methods', ()):
-                self.add_items(1)
                 offset = None if resilient[i] else 8 * (entries[i]['methodTableOffset'] + method['index'])
                 keys = {'role': method.get('kind'), 'instance': method.get('instance'),
                         'async': method.get('async'), 'calleeAllocated': method.get('calleeAllocated'),
@@ -300,6 +306,24 @@ class Reader:
             for address, override in first[i].items():
                 nearest.setdefault(address, (c, override))
         return found
+
+    def overrides_resolve(self, chain: list) -> bool:
+        """§3.2: every override of the chain says which slot it fills, and none of a class fills one twice."""
+        place = {hexadecimal(c): i for i, c in enumerate(chain)}
+        for i, c in enumerate(chain):
+            overrides, seen = self.map_types[c].get('overrides', ()), set()
+            self.m.work(1 + len(overrides))
+            for override in overrides:
+                method, declaring = override.get('method', {}), override.get('class', {})
+                if 'symbol' in method:
+                    filled, known = ('symbol', method['symbol']), 'symbol' in declaring
+                else:
+                    filled = ('address', method.get('address'))
+                    known = 'index' in method and place.get(declaring.get('address'), -1) > i
+                if not known or filled in seen:
+                    return False
+                seen.add(filled)
+        return True
 
     def imported_methods(self, chain: list):
         """§3.3, one for each imported method that the chain overrides."""
@@ -366,12 +390,13 @@ class Reader:
         known = self.types[address]
         traits = known.get('traits', ())
         points = self.metadata_of[address]
-        identity = hexadecimal(address)
         runtime = 'generic' in traits or 'resilientSuperclass' in traits
-        if not runtime and not points:
-            self.table(address, 'class', self.reasons[address], type=identity)
-            return
         chain, outside, broken = self.chain(address)
+        identity = {'type': hexadecimal(address), 'chain': [hexadecimal(c) for c in chain[1:]],
+                    'chainBroken': bool(broken), 'outside': outside}
+        if not runtime and not points:
+            self.table(address, 'class', self.reasons[address], **identity)
+            return
         chain_traits = [self.types[c].get('traits', ()) for c in chain]
 
         def has(name):
@@ -380,22 +405,22 @@ class Reader:
         dynamic = sorted(name for name, trait in (
             ('genericClass', 'generic'), ('incompleteMetadata', 'singletonInitialization'),
             ('resilientSuperclass', 'resilientSuperclass')) if has(trait))
-        unlocated = any(item.startswith(NOT_LOCATED)
-                        for c in chain for item in self.map_types[c].get('declined', ()))
-        methods, imported = [], {}
-        if not broken and not unlocated:
-            methods, imported = self.methods(chain), self.imported_methods(chain)
+        shared = {'dynamic': dynamic, **identity,
+                  'unread': ['outsideMethods'] if outside and not outside.startswith('So') else None}
+        # The first reasons of §3.2, which both kinds of table have.
+        first = ('chain' if broken
+                 else 'notLocated' if any(item.startswith(NOT_LOCATED) for c in chain
+                                          for item in self.map_types[c].get('declined', ()))
+                 else 'overrideUnresolved' if not self.overrides_resolve(chain) else None)
+        methods, imported = ([], {}) if first else (self.methods(chain), self.imported_methods(chain))
         offsets = [m[0] for m in methods if m[0] is not None]
         overlap = len(offsets) != len(set(offsets))
-        shared = {'type': identity, 'chain': [hexadecimal(c) for c in chain[1:]], 'outside': outside,
-                  'dynamic': dynamic}
 
         if runtime:
-            reason = ('chain' if broken else 'notLocated' if unlocated
-                      else 'defaultOverrides' if has('defaultOverrideTable')
-                      else 'methodsOverlap' if overlap else None)
+            reason = first or ('defaultOverrides' if has('defaultOverrideTable')
+                               else 'methodsOverlap' if overlap else None)
             if reason:
-                self.table(address, 'runtimeClass', reason, type=identity)
+                self.table(address, 'runtimeClass', reason, **identity)
             else:
                 self.table(address, 'runtimeClass', **shared)
                 for found in methods:
@@ -404,12 +429,11 @@ class Reader:
                     self.imported_slot(address, 'runtimeClass', symbol, declaring, override)
 
         for a, (p, z) in points.items():
-            reason = ('chain' if broken else 'notLocated' if unlocated
-                      else 'superclassDisagrees' if not self.superclass_agrees(a, chain, outside)
-                      else 'methodOutsideMetadata' if any(o < 80 or o + 8 > z - p for o in offsets)
-                      else 'methodsOverlap' if overlap else None)
+            reason = first or ('superclassDisagrees' if not self.superclass_agrees(a, chain, outside)
+                               else 'methodOutsideMetadata' if any(o < 80 or o + 8 > z - p for o in offsets)
+                               else 'methodsOverlap' if overlap else None)
             if reason:
-                self.table(a, 'class', reason, type=identity)
+                self.table(a, 'class', reason, **identity)
                 continue
             self.table(a, 'class', start=hexadecimal(a - p), end=hexadecimal(a - p + z),
                        provisional=has('singletonInitialization') or has('generic'), **shared)
@@ -497,6 +521,7 @@ class Reader:
         pattern = 'genericWitnessTable' in traits
         self.table(t, 'protocolWitness', None, address, end=hexadecimal(t + 8 * words), provisional=pattern,
                    privateWords=private,
+                   unread=['requirementsBeyondEnd'] if words < 1 + len(protocol.requirements) else None,
                    dynamic=sorted(n for n in ('genericWitnessTable', 'resilientWitnesses') if n in traits),
                    **identity)
         content, keys, why = self.word(t)
@@ -562,15 +587,22 @@ class Reader:
         entry = self.map_conformances[address]
         prefix = 'resilientWitnesses:'
         reason = next((item[len(prefix):] for item in entry.get('declined', ()) if item.startswith(prefix)), None)
+        elements = entry.get('resilientWitnesses', ())
+        filled = [(key, e['requirement'][key]) for e in elements for key in ('index', 'symbol')
+                  if key in e.get('requirement', {})]
+        if reason is None and len(filled) != len(set(filled)):
+            reason = 'repeatedRequirement'
         if reason:
             self.table(address, 'runtimeWitness', reason, address, **identity)
             return
         traits = known.get('traits', ())
-        self.table(address, 'runtimeWitness', None, address,
+        protocol = self.f.located_protocol(known['protocol'])
+        stated = {index for key, index in filled if key == 'index'}
+        complete = protocol is not None and len(stated) == len(protocol.requirements)
+        self.table(address, 'runtimeWitness', None, address, unread=None if complete else ['requirementDefaults'],
                    dynamic=sorted(n for n in ('genericWitnessTable', 'resilientWitnesses') if n in traits),
                    **identity)
-        protocol = self.f.located_protocol(known['protocol'])
-        for element in entry.get('resilientWitnesses', ()):
+        for element in elements:
             content, keys, declined = held(element)
             requirement = element.get('requirement', {})
             more, offset, why = {}, None, declined
@@ -719,6 +751,7 @@ class Reader:
         document = {'kind': KIND, 'schemaVersion': 1, 'model': MODEL,
                     'metadataModel': self.metadata['model'], 'functionModel': self.map['model'],
                     'pointerModel': self.metadata['pointerModel'], 'image': self.metadata['image'],
+                    'sections': [s for s in self.metadata['sections'] if s['name'] in SECTIONS],
                     'counts': counts, 'types': types, 'tables': tables, 'slots': slots}
         limits(document)
         return document

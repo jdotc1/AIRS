@@ -21,6 +21,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -70,10 +71,17 @@ IMAGES = tuple(
 BY_NAME = {image.name: image for image in IMAGES}
 
 
-def run(arguments: list[str]) -> subprocess.CompletedProcess:
-    result = subprocess.run(arguments, cwd=HERE, capture_output=True, text=True, errors="replace")
+def run(arguments: list[str], log: Path | None = None) -> subprocess.CompletedProcess:
+    """Run one command. With log, standard error goes to that file and not to a pipe."""
+    if log is None:
+        result = subprocess.run(arguments, cwd=HERE, capture_output=True, text=True, errors="replace")
+    else:
+        with log.open("wb") as stream:
+            result = subprocess.run(arguments, cwd=HERE, stdout=subprocess.PIPE, stderr=stream,
+                                    text=True, errors="replace")
     if result.returncode != 0:
-        raise BuildError(f"{' '.join(arguments[:3])} failed:\n{result.stderr[-6000:]}")
+        errors = result.stderr if log is None else log.read_text(errors="replace")
+        raise BuildError(f"{' '.join(arguments[:3])} failed:\n{errors[-6000:]}")
     return result
 
 
@@ -97,6 +105,20 @@ def published_flags(image: Image) -> list[str]:
     return [*flags, "-emit-library", *link_arguments(image)]
 
 
+def first_function(ir: str) -> str:
+    """The first function that the module defines, by a name that the backend's filter accepts."""
+    for line in ir.splitlines():
+        if not line.startswith("define ") or "available_externally" in line:
+            continue
+        found = re.search(r'@(?:"([^"]*)"|([-$._A-Za-z0-9]+))\(', line)
+        if found:
+            name = found[1] or found[2]
+            # The filter takes a list parted by commas; an escaped name is not spelled as the backend has it.
+            if "," not in name and "\\" not in name:
+                return name
+    raise BuildError("the IR defines no function that can select the dump")
+
+
 def merged_module(text: str) -> str:
     """The first module that the backend prints after it merged globals."""
     marker = "IR Dump After Merge internal globals"
@@ -107,7 +129,7 @@ def merged_module(text: str) -> str:
     return text[start:end if end >= 0 else len(text)]
 
 
-def build_one(image: Image, output: Path) -> None:
+def build_one(image: Image, output: Path, toolchain: str) -> None:
     work = output / "work" / image.name
     work.mkdir(parents=True, exist_ok=True)
     # The leaf name is the identifier of the linker's ad-hoc signature.
@@ -116,13 +138,28 @@ def build_one(image: Image, output: Path) -> None:
     source = f"sources/{image.source}"
     run([*common, "-emit-library", source, *link_arguments(image),
          "-Xlinker", "-map", "-Xlinker", str(output / f"{image.name}.map"), "-o", str(linked)])
-    run([*common, "-emit-ir", source, "-o", str(output / f"{image.name}.ll")])
-    merged = ""
-    if "-Onone" not in image.options:
-        dump = run([*common, "-c", source, "-o", str(work / "dump.o"), "-Xllvm", "-print-after=global-merge",
-                    "-Xllvm", "-print-module-scope"]).stderr
-        merged = merged_module(dump)
-    (output / f"{image.name}.merged.txt").write_text(merged)
+    ir, printed, key = output / f"{image.name}.ll", output / f"{image.name}.merged.txt", work / "dump.key"
+    run([*common, "-emit-ir", source, "-o", str(ir)])
+    if "-Onone" in image.options:
+        printed.write_text("")
+    else:
+        # The whole module is printed for each function that passes the filter, so one name prints it once.
+        name = first_function(ir.read_text())
+        printing = [*common, "-c", source, "-o", str(work / "dump.o"), "-Xllvm", "-print-after=global-merge",
+                    "-Xllvm", "-print-module-scope", "-Xllvm", f"-filter-print-funcs={name}"]
+        made_of = hashlib.sha256("\0".join([toolchain, *printing]).encode() + ir.read_bytes()).hexdigest()
+        # The same compiler, options and IR print the same module, so an earlier dump of them is read again.
+        if not (printed.exists() and key.exists() and key.read_text() == made_of):
+            key.unlink(missing_ok=True)
+            dump = work / "dump.txt"
+            # The compiler skips code generation, and so the dump, when the object already holds the same module.
+            (work / "dump.o").unlink(missing_ok=True)
+            run(printing, log=dump)
+            merged = merged_module(dump.read_text(errors="replace"))
+            if not merged:
+                raise BuildError(f"{image.name}: the dump filtered to {name} holds no merged module; see {dump}")
+            printed.write_text(merged)
+            key.write_text(made_of)
 
     full = output / f"{image.name}.full"
     stripped = output / f"{image.name}.macho"
@@ -159,9 +196,9 @@ def main() -> int:
 
     wanted = [BY_NAME[name] for name in dict.fromkeys(options.only)] if options.only else list(IMAGES)
     try:
-        with ThreadPoolExecutor(max_workers=JOBS) as pool:
-            list(pool.map(lambda image: build_one(image, output), wanted))
         toolchain = shared.toolchain_line("swiftc")
+        with ThreadPoolExecutor(max_workers=JOBS) as pool:
+            list(pool.map(lambda image: build_one(image, output, toolchain), wanted))
         sdk = run(["xcrun", "--show-sdk-version"]).stdout.strip()
         records = [describe(image, output, toolchain, sdk) for image in wanted]
     except BuildError as error:

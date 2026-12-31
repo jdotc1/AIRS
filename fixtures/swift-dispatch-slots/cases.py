@@ -45,7 +45,7 @@ ENUM_OPERATIONS = ("getEnumTag", "destructiveProjectEnumData", "destructiveInjec
 CACHE, BOXWV, UNITWV, INTWV = "__objc_empty_cache", "_$sBoWV", "_$sytWV", "_$sBi64_WV"
 ROOT_OBJECT, INT, NSOBJECT = "_OBJC_CLASS_$__TtCs12_SwiftObject", "_$sSiN", "_OBJC_CLASS_$_NSObject"
 BASE_NOMINAL, BASE_META, FOO, RETAIN = "_$s3Lib4BaseCMn", "_$s3Lib4BaseCN", "_$s3Lib4BaseC3fooyyFTq", "_swift_retain"
-LIB_PROTO, LIB_REQUIREMENT = "_$s3Lib5ProtoMp", "_$s3Lib5ProtoP3fooyyFTq"
+LIB_PROTO, LIB_REQUIREMENT, BAR = "_$s3Lib5ProtoMp", "_$s3Lib5ProtoP3fooyyFTq", "_$s3Lib4BaseC3baryyFTq"
 
 
 def plain(symbol: str) -> str:
@@ -167,6 +167,8 @@ def new_parts():
         "meta": image.section("__DATA_CONST", "__const", 8),
         "data": image.section("__DATA", "__data", 8),
     }
+    for name in ("types", "protos", "proto"):
+        sections[name].label(f"{name}.start")
     sections["strings"].label("name.demo").text("Demo")
     sections["const"].label("module").u32(0).rel(None).rel("name.demo")
     return image, sections
@@ -218,6 +220,7 @@ def unknown(reason):
 class Model:
     def __init__(self) -> None:
         self.types, self.tables, self.slots = {}, {}, {}
+        self.sections = []
 
     def type(self, a, label, kind, **keys):
         self.types[a.h(label)] = {"address": a.h(label), "kind": kind, **keys}
@@ -228,6 +231,8 @@ class Model:
 
     def slot(self, a, table, kind, source, content, offset=None, **keys):
         row = {"table": a.h(table), "tableKind": kind, "from": a.h(source), **content, **keys}
+        if any(t["address"] == row["table"] and t["kind"] == kind and "provisional" in t for t in self.tables.values()):
+            row["provisional"] = True
         if offset is not None:
             row["offset"] = offset
         row["state"] = "proven" if offset is not None and row["content"] != "unknown" else "unknown"
@@ -253,16 +258,23 @@ class Model:
         for key in [k for k, row in self.slots.items() if row["table"] == a.h(place) and row["tableKind"] == kind]:
             del self.slots[key]
 
-    def decline(self, a, place, kind, reason, conformance=None):
+    def decline(self, a, place, kind, reason, conformance=None, **more):
         """A table becomes unknown: it keeps its identity and loses its slots."""
         row = self.tables[f"{a.h(place)}|{kind}|{a.h(conformance) if conformance else ''}"]
-        identity = ("address", "kind", "type", "typeSymbol", "typeName", "conformance", "protocol", "protocolSymbol")
-        kept = {key: value for key, value in row.items() if key in identity}
+        identity = ("address", "kind", "type", "typeSymbol", "typeName", "conformance", "protocol", "protocolSymbol",
+                    "chain", "chainBroken", "outside")
+        kept = {key: value for key, value in {**row, **more}.items() if key in identity and value}
         kept.update(state="unknown", reason=reason)
         row.clear()
         row.update(kept)
         for key in [k for k, slot in self.slots.items() if slot["table"] == a.h(place) and slot["tableKind"] == kind]:
             del self.slots[key]
+
+
+def sections(a, types, protos, proto):
+    """The rows of `sections`, by the number of records of each section."""
+    return [{"name": f"__swift5_{name}", "address": a.h(f"{name}.start"), "bytes": 4 * count, "records": count, "read": count}
+            for name, count in (("types", types), ("protos", protos), ("proto", proto))]
 
 
 def table_key(row):
@@ -292,9 +304,9 @@ def document(model):
         for row in lists[name]:
             found.setdefault(row[key], {"proven": 0, "unknown": 0})[row["state"]] += 1
         counts[name] = found
-    return {"kind": "airs.swift-dispatch-slots", "schemaVersion": 1, "model": "swift-dispatch-slots-v1",
+    return {"kind": "airs.swift-dispatch-slots", "schemaVersion": 1, "model": "swift-dispatch-slots-v2",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
-            "pointerModel": "swift-metadata-pointer-v1", "counts": counts, **lists}
+            "pointerModel": "swift-metadata-pointer-v1", "sections": model.sections, "counts": counts, **lists}
 
 
 CASES: list[dict] = []
@@ -313,6 +325,8 @@ def case(image: str, name: str, rule: str, why: str, edits=(), change=None):
     difference = {}
     if before["counts"] != after["counts"]:
         difference["counts"] = after["counts"]
+    if before["sections"] != after["sections"]:
+        difference["sections"] = after["sections"]
     for key, of in (("types", lambda r: r["address"]), ("tables", table_key), ("slots", slot_key)):
         old, new = {of(r): r for r in before[key]}, {of(r): r for r in after[key]}
         changed = {k: new.get(k) for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)}
@@ -335,8 +349,9 @@ def classes_image():
         "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "xa")])
     data.label("rodata").u64(0, 0)
     data.label("rec.r1").rel("fn.r1").u32(32)
+    typeref.label("bad.name").u8(0x80, 0)
 
-    for label, symbol in (("slot.base", BASE_NOMINAL), ("slot.foo", FOO)):
+    for label, symbol in (("slot.base", BASE_NOMINAL), ("slot.foo", FOO), ("slot.bar", BAR)):
         got.label(label).bind(symbol)
     for symbol in (CACHE, BOXWV, UNITWV, INTWV, ROOT_OBJECT, INT, NSOBJECT, BASE_META, RETAIN):
         got.label(f"slot.{plain(symbol)}").bind(symbol)
@@ -378,7 +393,7 @@ def classes_image():
     klass("Grandchild", superclass=[(1, "Child")], sizes=(3, 16, 0), overrides=[("Root", "Root.m0", "fn.g0")])
     klass("Solo", sizes=(3, 14, 4), fields=(1, 12), methods=(10, [(METHOD, "fn.s0"), (INIT, "fn.s1")]))
     klass("OutSym", superclass=[(2, "slot.base")], sizes=(3, 12, 1), methods=(11, [(METHOD, "fn.out")]),
-          overrides=[("slot.base", "slot.foo", "fn.foo"), ("slot.base", "rodata", "fn.x0")])
+          overrides=[("slot.base", "slot.foo", "fn.foo"), ("slot.base", "slot.bar", "fn.x0")])
     klass("OutName", superclass=["So8NSObjectC"])
     klass("Loop", superclass=[(1, "Loop")])
     klass("Once", sizes=(3, 11, 1), methods=(10, [(METHOD, "fn.once")]), singleton=True)
@@ -547,6 +562,7 @@ def value_table(a, m, label, types, size, stride, flags, extra, functions, **key
 
 def classes_model(a):
     m = Model()
+    m.sections = sections(a, 24, 0, 0)
     for name in ("Root", "Child", "Grandchild", "Solo", "OutSym", "OutName", "Loop", "Once", "Gen"):
         m.type(a, name, "class", metadata=[a.h(f"{name}.a")])
     m.type(a, "Res", "class", reason="resilientSuperclass")
@@ -559,7 +575,7 @@ def classes_model(a):
     m.table(a, "Twice", "class", "unknown", reason="severalMetadata", type=a.h("Twice"))
     m.table(a, "Odd", "class", "unknown", reason="notFound", type=a.h("Odd"))
     m.table(a, "Texted", "class", "unknown", reason="notFound", type=a.h("Texted"))
-    m.table(a, "Loop.a", "class", "unknown", reason="chain", type=a.h("Loop"))
+    m.table(a, "Loop.a", "class", "unknown", reason="chain", type=a.h("Loop"), chainBroken=True)
 
     root_object = imported(ROOT_OBJECT)
     class_table(a, m, "Root", 13)
@@ -590,12 +606,14 @@ def classes_model(a):
     field(a, m, "Solo", 96, "Solo", integer(16))
     word(a, m, "Solo", 104, integer(0x200000001))
 
-    class_table(a, m, "OutSym", 12, outside=plain(BASE_NOMINAL))
+    class_table(a, m, "OutSym", 12, outside=plain(BASE_NOMINAL), unread=["outsideMethods"])
     fixed_words(a, m, "OutSym", 12, imported(BASE_META))
     word(a, m, "OutSym", 80, function(a, "fn.x1"))
     method_slot(a, m, "OutSym.a", "class", ("OutSym.a", 88), function(a, "fn.out"), 88, "OutSym", 0, "method")
     m.slot(a, "OutSym.a", "class", "OutSym.o0", function(a, "fn.foo"), reason="outsideImage",
            declaringSymbol=plain(BASE_NOMINAL), declarationSymbol=plain(FOO))
+    m.slot(a, "OutSym.a", "class", "OutSym.o1", function(a, "fn.x0"), reason="outsideImage",
+           declaringSymbol=plain(BASE_NOMINAL), declarationSymbol=plain(BAR))
 
     class_table(a, m, "OutName", 10, outside="So8NSObjectC")
     fixed_words(a, m, "OutName", 10, local(a, "rodata"))
@@ -728,7 +746,32 @@ def classes_cases():
 
     # §3.1 chain
     add("superclass-declined", "3.2 chain", "M declines the superclass name", [a.write("super.OutName", b"\x80")],
-        lambda a, m: m.decline(a, "OutName.a", "class", "chain"))
+        lambda a, m: m.decline(a, "OutName.a", "class", "chain", chainBroken=True, outside=None))
+
+    def ends_early(a, m):
+        m.decline(a, "Child.a", "class", "chain", chainBroken=True, chain=None)
+        m.decline(a, "Grandchild.a", "class", "chain", chainBroken=True, chain=[a.h("Child")])
+    add("superclass-declined-further-back", "3.2 chain", "the classes in front of the break are kept",
+        [a.rel(("Child", 20), "bad.name")], ends_early)
+
+    def lost_child(a, m):
+        lose("Child")(a, m)
+        m.tables[f"{a.h('Child')}|class|"]["chain"] = [a.h("Root")]
+        m.decline(a, "Grandchild.a", "class", "superclassDisagrees")
+    add("subclass-without-metadata", "3.2", "an unknown table keeps its chain", [a.rebase(("Child.a", 32), "rodata")], lost_child)
+
+    def lost_and_broken(a, m):
+        m.tables[f"{a.h('Lost')}|class|"]["chainBroken"] = True
+    add("broken-chain-without-metadata", "3.2", "chainBroken under another reason", [a.rel(("Lost", 20), "bad.name")], lost_and_broken)
+
+    def undeclared(a, m):
+        del m.types[a.h("Lost")]
+        m.remove_table(a, "Lost", "class")
+        for section in m.sections:
+            if section["name"] == "__swift5_types":
+                section["read"] -= 1
+                section["declined"] = {"nullReference": 1}
+    add("type-record-declined", "7 sections", "a type that M declines is in no list but is counted", [a.u32("rec.Lost", 0)], undeclared)
 
     # §3.2 reasons in their order
     def decline(tables, reason):
@@ -743,6 +786,32 @@ def classes_cases():
     add("root-methods-unmapped", "3.2 notLocated", "every class behind it", [a.u32(("Root.vtable", 4), 0x100000)], decline(roots, "notLocated"))
     add("overrides-unmapped", "3.2 notLocated", "F declines the override table", [a.u32("Grandchild.otable", 0x100000)],
         decline([("Grandchild.a", "class")], "notLocated"))
+
+    # §3.2 overrides that do not say which slot they fill
+    add("override-method-unknown", "3.2 overrideUnresolved", "the method leads to a local address that is no method",
+        [a.rel(("OutSym.o0", 4), "rodata")], decline([("OutSym.a", "class")], "overrideUnresolved"))
+    behind = [("Res", "runtimeClass"), ("Under.a", "class")]
+    add("override-method-unknown-at-run-time", "3.2 overrideUnresolved",
+        "the method of the base class would stand in the slot that the runtime overrides",
+        [a.rel(("Res.o0", 4), "rodata")], decline(behind, "overrideUnresolved"))
+    add("override-method-missing", "3.2 overrideUnresolved", "the method is a null reference", [a.u32(("Res.o0", 4), 0)],
+        decline(behind, "overrideUnresolved"))
+    add("override-class-missing", "3.2 overrideUnresolved", "the class is a null reference", [a.u32("Res.o0", 0)],
+        decline(behind, "overrideUnresolved"))
+    add("override-of-another-class", "3.2 overrideUnresolved", "a method of a class that is not behind it",
+        [a.rel("Grandchild.o0", "Solo"), a.rel(("Grandchild.o0", 4), "Solo.m0")],
+        decline([("Grandchild.a", "class")], "overrideUnresolved"))
+    add("override-of-its-own-method", "3.2 overrideUnresolved", "the class itself is not behind it",
+        [a.rel("Child.o0", "Child"), a.rel(("Child.o0", 4), "Child.m0")],
+        decline([("Child.a", "class"), ("Grandchild.a", "class")], "overrideUnresolved"))
+    add("override-repeated", "3.2 overrideUnresolved", "two overrides of one method",
+        [a.rel(("OutSym.o1", 4), "slot.foo", indirect=True)], decline([("OutSym.a", "class")], "overrideUnresolved"))
+
+    def generic_child(a, m):
+        m.decline(a, "Gen.a", "class", "superclassDisagrees", chain=[a.h("Root")])
+        m.decline(a, "Gen", "runtimeClass", "methodsOverlap", chain=[a.h("Root")])
+    add("methods-overlap-at-run-time", "3.2 methodsOverlap", "a table that the runtime builds",
+        [a.rel(("Gen", 20), "super.Child"), a.u32("Gen.vtable", 10)], generic_child)
 
     def overrides_gone(a, m):
         m.decline(a, "Gen", "runtimeClass", "defaultOverrides")
@@ -777,8 +846,6 @@ def classes_cases():
             ("Root.a", "class", ("Root.a", 88)), ("Child.a", "class", ("Child.a", 88)),
             ("Grandchild.a", "class", ("Grandchild.a", 88)), ("Res", "runtimeClass", "Root.m1"),
             ("Under.a", "class", ("Under.a", 88)))])
-    add("override-method-without-symbol", "3.3", "an override whose method has no symbol gives none",
-        [a.rel(("OutSym.o0", 4), "rodata")], lambda a, m: m.slots.pop(f"{a.h('OutSym.a')}|class|{a.h('OutSym.o0')}"))
 
     # §3.4 roles
     add("field-offset-on-method", "3.4", "a method slot comes before fieldOffset", [a.u32(("Solo", 40), 10)],
@@ -953,6 +1020,7 @@ def runtime_slot(a, m, conformance, element, index, content):
 
 def protocols_model(a):
     m = Model()
+    m.sections = sections(a, 1, 2, 7)
     m.type(a, "Point", "struct", reason="notFound")
 
     def identity(conformance, protocol):
@@ -978,14 +1046,16 @@ def protocols_model(a):
     for index, content in enumerate(contents):
         witness_slot(a, m, "table.full", 8 * (index + 1), "Every", index, content)
 
-    witness_table("few", "Every", 3, provisional=True, dynamic=["genericWitnessTable"], privateWords=2)
+    witness_table("few", "Every", 3, provisional=True, dynamic=["genericWitnessTable"], privateWords=2,
+                  unread=["requirementsBeyondEnd"])
     witness_slot(a, m, "table.few", 8, "Every", 0, {**local(a, "table.full"), "witnessTable": a.h("table.full")})
     witness_slot(a, m, "table.few", 16, "Every", 1, function(a, "fn.m"))
 
     both = ["genericWitnessTable", "resilientWitnesses"]
-    witness_table("both", "Two", 2, provisional=True, dynamic=both, privateWords=0)
+    witness_table("both", "Two", 2, provisional=True, dynamic=both, privateWords=0, unread=["requirementsBeyondEnd"])
+    defaults = ["requirementDefaults"]
     witness_slot(a, m, "table.both", 8, "Two", 0, function(a, "fn.w0"))
-    m.table(a, "both", "runtimeWitness", dynamic=both, **identity("both", "Two"))
+    m.table(a, "both", "runtimeWitness", dynamic=both, unread=defaults, **identity("both", "Two"))
     runtime_slot(a, m, "both", 0, 0, function(a, "fn.w0"))
 
     m.table(a, "res", "runtimeWitness", dynamic=["resilientWitnesses"], **identity("res", "Two"))
@@ -995,11 +1065,11 @@ def protocols_model(a):
     m.slot(a, "res", "runtimeWitness", "res.w3", unknown("requirementDescriptor"))
 
     m.table(a, "table.fixed", "protocolWitness", "unknown", reason="extent", **identity("fixed", "Two"))
-    m.table(a, "fixed", "runtimeWitness", dynamic=["resilientWitnesses"], **identity("fixed", "Two"))
+    m.table(a, "fixed", "runtimeWitness", dynamic=["resilientWitnesses"], unread=defaults, **identity("fixed", "Two"))
     runtime_slot(a, m, "fixed", 0, 0, function(a, "fn.w0"))
 
     m.table(a, "table.lib", "protocolWitness", "unknown", reason="importedProtocol", **identity("lib", None))
-    m.table(a, "lib", "runtimeWitness", dynamic=["resilientWitnesses"], **identity("lib", None))
+    m.table(a, "lib", "runtimeWitness", dynamic=["resilientWitnesses"], unread=defaults, **identity("lib", None))
     content = function(a, "fn.w0")
     content["reason"] = "importedProtocol"
     m.slot(a, "lib", "runtimeWitness", "lib.w0", content, declarationSymbol=plain(LIB_REQUIREMENT))
@@ -1086,6 +1156,16 @@ def protocols_cases():
         [a.u32(("both.flags", 4), 0x100000)],
         lambda a, m: (declined_list("both")(a, m), m.decline(a, "table.both", "protocolWitness", "extent", conformance="both")))
 
+    add("runtime-witnesses-for-one-requirement", "4 repeatedRequirement", "two elements with one index",
+        [a.rel("res.w1", "Two.r1")],
+        lambda a, m: m.decline(a, "res", "runtimeWitness", "repeatedRequirement", conformance="res"))
+
+    def left_to_the_default(a, m):
+        m.tables[f"{a.h('res')}|runtimeWitness|{a.h('res')}"]["unread"] = ["requirementDefaults"]
+        m.change(a, "res", "runtimeWitness", "res.w1", unknown("nullReference"), offset=None, role=None, instance=None,
+                 declaring=None, declaration=None, index=None)
+    add("runtime-witness-missing", "4 unread", "a requirement without an element", [a.u32("res.w1", 0)], left_to_the_default)
+
     def symbol_kind(a, m):
         m.change(a, "res", "runtimeWitness", "res.w1", function(a, "fn.x0"))
     add("runtime-witness-word", "4", "what the element holds", [a.rel(("res.w1", 4), "fn.x0")], symbol_kind)
@@ -1128,6 +1208,17 @@ def reader_of_the_dispatch_slots():
     return found
 
 
+def pattern_below_zero(M, reader, name, data):
+    """§5: a pattern at -2 is misaligned before it is unmapped. The hand-made images begin at 4 GiB, so a 32-bit
+    reference leads below 0 only in a compiled image, which begins at 0: there an address is a file offset."""
+    types = reader.read_dispatch_slots(data)["types"]
+    at = 32 + next(int(t["address"], 16) for t in types if t["kind"] == "struct" and t.get("reason") == "generic")
+    written = struct.pack("<i", -2 - at).hex()
+    result, document = M.outcome(reader, M.changed(data, [[at, written]]))
+    assert b'"valueWitnessReason":"misalignedAddress"' in document
+    return [name, at, written, result]
+
+
 def digests():
     M = load("swift_metadata_expected", HERE.parent / "swift-runtime-metadata" / "expected.py")
     reader = reader_of_the_dispatch_slots()
@@ -1146,6 +1237,8 @@ def digests():
         data = images[name]
         lines += [json.dumps(row, separators=(",", ":")) + ","
                   for row in M.changed_copies(reader, name, data, M.interesting(data), ROWS)]
+        if name == "values-o":
+            lines.append(json.dumps(pattern_below_zero(M, reader, name, data), separators=(",", ":")) + ",")
     lines[-1] = lines[-1][:-1] + "]}"
     return ("\n".join(lines) + "\n").encode()
 

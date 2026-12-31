@@ -60,6 +60,8 @@ struct SSBuilding {
         self.metadata = metadata
         self.functions = functions
         result = SwiftDispatchSlots(image: metadata.image)
+        let shared: Set = ["__swift5_types", "__swift5_types2", "__swift5_protos", "__swift5_proto"]
+        result.sections = metadata.sections.filter { shared.contains($0.name) }
         for (index, type) in metadata.types.enumerated() { typeIndex[type.address] = index }
         for (index, item) in metadata.protocols.enumerated() { protocolIndex[item.address] = index }
         points = .init(repeating: [], count: metadata.types.count)
@@ -91,16 +93,18 @@ struct SSBuilding {
         try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
     }
 
-    private mutating func add(_ slot: SwiftDispatchSlots.Slot) throws {
+    /// Adds a slot of `table`.
+    private mutating func add(_ slot: SwiftDispatchSlots.Slot, _ table: SwiftDispatchSlots.Table) throws {
         try count(1, slot.symbol, slot.declaringSymbol, slot.declarationSymbol)
         try resolver.work.add(values: 1)
         var slot = slot
         slot.state = slot.offset != nil && slot.content != "unknown" ? "proven" : "unknown"
+        slot.provisional = table.provisional
         result.slots.append(slot)
     }
 
     private mutating func add(_ table: SwiftDispatchSlots.Table) throws {
-        try count(1 + table.chain.count + table.types.count + table.dynamic.count, table.outside, table.typeName,
+        try count(1 + table.chain.count + table.types.count + table.dynamic.count + table.unread.count, table.outside, table.typeName,
                   table.typeSymbol, table.protocolSymbol)
         result.tables.append(table)
     }
@@ -203,8 +207,12 @@ struct SSBuilding {
         guard generic, !metadata.types[index].declined.contains("trailing:unrecognizedFlags") else { return }
         do {
             guard image.isMapped(smStep(row.address, 28), 8) else { throw SMDeclined("unmappedAddress") }
+            // The alignment is checked first, also of an address below 0, so it is taken modulo 2^64.
+            let relative = Int64(Int32(bitPattern: try image.word(row.address + 32)))
+            guard relative == 0 || (row.address &+ 32 &+ UInt64(bitPattern: relative)) % 4 == 0 else {
+                throw SMDeclined("misalignedAddress")
+            }
             guard let pattern = try resolver.direct(row.address + 32) else { return }
-            guard pattern % 4 == 0 else { throw SMDeclined("misalignedAddress") }
             guard image.isMapped(pattern, 16) else { throw SMDeclined("unmappedAddress") }
             let value = Int32(bitPattern: try image.word(pattern + 12))
             guard value != 0 else { return }
@@ -278,7 +286,7 @@ struct SSBuilding {
                 slot.role = offset == 0x40 ? "size" : offset == 0x48 ? "stride" : "flagsAndExtraInhabitantCount"
                 try word(at, into: &slot)
             }
-            try add(slot)
+            try add(slot, table)
         }
     }
 
@@ -373,17 +381,47 @@ struct SSBuilding {
     private mutating func classTables(_ index: Int) throws {
         let runtime = trait(index, "generic") || trait(index, "resilientSuperclass")
         let found = points[index]
+        let chain = try chain(index)
         if found.isEmpty && !runtime {
-            var table = SwiftDispatchSlots.Table(address: metadata.types[index].address, kind: "class")
-            table.type = table.address
+            var table = classTable(chain, at: metadata.types[index].address, kind: "class")
             table.state = "unknown"
             table.reason = result.types[index].reason
             try add(table)
             return
         }
-        let chain = try chain(index)
         if runtime { try classTable(index, chain, nil) }
         for point in found { try classTable(index, chain, point) }
+    }
+
+    /// A table with the keys that it has in every state.
+    private func classTable(_ chain: SSChain, at address: UInt64, kind: String) -> SwiftDispatchSlots.Table {
+        var table = SwiftDispatchSlots.Table(address: address, kind: kind)
+        table.type = metadata.types[chain.classes[0]].address
+        table.chain = chain.classes.dropFirst().map { metadata.types[$0].address }
+        table.chainBroken = chain.broken
+        table.outside = chain.outside
+        return table
+    }
+
+    /// §3.2: every override of the chain says which slot it fills, and none of a class fills one twice.
+    private mutating func overridesResolve(_ chain: SSChain) throws -> Bool {
+        var place: [UInt64: Int] = [:]
+        for (position, index) in chain.classes.enumerated() { place[functions.types[index].address] = position }
+        for (position, index) in chain.classes.enumerated() {
+            let overrides = functions.types[index].overrides
+            try resolver.work.add(values: 1 + overrides.count)
+            var addresses = Set<UInt64>(), symbols = Set<[UInt8]>()
+            for entry in overrides {
+                if let symbol = entry.method?.symbol {
+                    guard entry.class.symbol != nil, symbols.insert(Array(symbol.utf8)).inserted else { return false }
+                } else {
+                    guard let address = entry.method?.address, entry.method?.index != nil,
+                          let owner = entry.class.address, let behind = place[owner], behind > position,
+                          addresses.insert(address).inserted else { return false }
+                }
+            }
+        }
+        return true
     }
 
     /// One method slot of §3.3 before its content is read from a table.
@@ -402,18 +440,15 @@ struct SSBuilding {
 
     private mutating func entries(_ chain: SSChain, table: UInt64, kind: String) throws -> [Entry] {
         var overrides: [UInt64: (position: Int, entry: SwiftFunctionMap.Override)] = [:]
-        var amount = 0
         for (position, index) in chain.classes.enumerated() {
             let type = functions.types[index]
             try resolver.work.add(values: 1 + type.overrides.count + type.methods.count)
-            amount += type.methods.count
             for entry in type.overrides {
                 if let address = entry.method?.address, overrides[address] == nil {
                     overrides[address] = (position, entry)
                 }
             }
         }
-        try SMBudget.require(amount <= SMBudget.items - items)
         var resilient = [Bool](repeating: false, count: chain.classes.count)
         var behind = false
         for position in chain.classes.indices.reversed() {
@@ -454,7 +489,6 @@ struct SSBuilding {
                 slot.declaringSymbol = owner
                 slot.declarationSymbol = symbol
                 try resolver.work.add(values: 1)
-                try SMBudget.require(found.count < SMBudget.items - items)
                 found.append(.init(slot: slot, held: entry.function))
             }
         }
@@ -474,6 +508,7 @@ struct SSBuilding {
         where functions.types[index].declined.contains(where: { text in parts.contains { text.hasPrefix($0) } }) {
             return "notLocated"
         }
+        if try !overridesResolve(chain) { return "overrideUnresolved" }
         guard let point else {
             return chain.classes.contains { trait($0, "defaultOverrideTable") } ? "defaultOverrides" : nil
         }
@@ -498,21 +533,17 @@ struct SSBuilding {
     /// A table of metadata at `point`, or the one that the runtime builds.
     private mutating func classTable(_ index: Int, _ chain: SSChain, _ point: SSPoint?) throws {
         try resolver.work.add(values: chain.classes.count)
-        let descriptor = metadata.types[index].address
         let kind = point == nil ? "runtimeClass" : "class"
-        let address = point?.address ?? descriptor
-        var table = SwiftDispatchSlots.Table(address: address, kind: kind)
-        table.type = descriptor
+        let address = point?.address ?? metadata.types[index].address
+        var table = classTable(chain, at: address, kind: kind)
         var reason = try tableReason(chain, point)
         var methods: [Entry] = []
         if reason == nil {
             methods = try entries(chain, table: address, kind: kind)
-            if let point {
-                let limit = Int64(point.z - point.p)
-                let offsets = methods.compactMap(\.slot.offset)
-                if offsets.contains(where: { $0 < 80 || $0 > limit - 8 }) { reason = "methodOutsideMetadata" }
-                else if Set(offsets).count != offsets.count { reason = "methodsOverlap" }
-            }
+            let offsets = methods.compactMap(\.slot.offset)
+            let limit = point.map { Int64($0.z - $0.p) } ?? .max
+            if point != nil, offsets.contains(where: { $0 < 80 || $0 > limit - 8 }) { reason = "methodOutsideMetadata" }
+            else if Set(offsets).count != offsets.count { reason = "methodsOverlap" }
         }
         if let reason {
             table.state = "unknown"
@@ -520,8 +551,7 @@ struct SSBuilding {
             try add(table)
             return
         }
-        table.chain = chain.classes.dropFirst().map { metadata.types[$0].address }
-        table.outside = chain.outside
+        if let outside = chain.outside, !outside.isEmpty, !outside.hasPrefix("So") { table.unread = ["outsideMethods"] }
         var dynamic: [String] = []
         if chain.classes.contains(where: { trait($0, "generic") }) { dynamic.append("genericClass") }
         if chain.classes.contains(where: { trait($0, "singletonInitialization") }) {
@@ -535,7 +565,7 @@ struct SSBuilding {
             try add(table)
             for var entry in methods {
                 hold(entry.held, in: &entry.slot)
-                try add(entry.slot)
+                try add(entry.slot, table)
             }
             return
         }
@@ -555,7 +585,7 @@ struct SSBuilding {
             } else {
                 hold(entry.held, in: &entry.slot)
             }
-            try add(entry.slot)
+            try add(entry.slot, table)
         }
         let fields = try named(chain, point)
         for offset in stride(from: -Int64(point.p), to: Int64(point.z - point.p), by: 8) where !placed.contains(offset) {
@@ -570,7 +600,7 @@ struct SSBuilding {
                 slot.index = found.index
             }
             try word(at, into: &slot)
-            try add(slot)
+            try add(slot, table)
         }
     }
 
@@ -663,7 +693,7 @@ struct SSBuilding {
         }
         // F's checks passed, so the protocol is one of this image whose requirements M read.
         guard let protocolAddress = item.protocol.address, let position = protocolIndex[protocolAddress] else {
-            return try unknown("notLocated")
+            return try unknown("extent")
         }
         let declared = metadata.protocols[position].requirements
         let generic = item.flags & (1 << 17) != 0
@@ -673,10 +703,11 @@ struct SSBuilding {
             words = stated.words
             table.privateWords = stated.privateWords
             table.provisional = true
+            if words < 1 + declared.count { table.unread = ["requirementsBeyondEnd"] }
         } else if item.flags & (1 << 16) != 0 {
             return try unknown("extent")
         }
-        guard image.isMapped(address, words * 8) else { return try unknown("unmappedAddress") }
+        guard image.isMapped(address, words * 8) else { return try unknown("extent") }
         table.dynamic = dynamic(item)
         table.end = address + UInt64(words) * 8
         try add(table)
@@ -685,7 +716,7 @@ struct SSBuilding {
         first.offset = 0
         first.role = "conformanceDescriptor"
         try word(address, into: &first)
-        try add(first)
+        try add(first, table)
         guard words > 1 else { return }
         // F found the signature and the requirements mapped.
         let signature = Int(try image.word(protocolAddress + 12))
@@ -715,7 +746,7 @@ struct SSBuilding {
                     hold(try targets.slot(at, declaration, &resolver), in: &slot)
                 }
             }
-            try add(slot)
+            try add(slot, table)
         }
     }
 
@@ -779,15 +810,31 @@ struct SSBuilding {
                                          _ found: SwiftFunctionMap.Conformance) throws {
         var table = SwiftDispatchSlots.Table(address: item.address, kind: "runtimeWitness")
         identify(&table, item)
+        var indices = Set<Int>(), symbols = Set<[UInt8]>(), named = 0
+        try resolver.work.add(values: found.resilientWitnesses.count)
+        for entry in found.resilientWitnesses {
+            if let index = entry.requirement?.index { indices.insert(index); named += 1 }
+            if let symbol = entry.requirement?.symbol { symbols.insert(Array(symbol.utf8)); named += 1 }
+        }
         if let failure = found.declined.first(where: { $0.hasPrefix("resilientWitnesses:") }) {
-            table.state = "unknown"
             table.reason = String(failure.dropFirst("resilientWitnesses:".count))
+        } else if indices.count + symbols.count != named {
+            table.reason = "repeatedRequirement"
+        }
+        if table.reason != nil {
+            table.state = "unknown"
             try add(table)
             return
         }
         table.dynamic = dynamic(item)
-        try add(table)
         let position = item.protocol.address.flatMap { protocolIndex[$0] }
+        // The runtime takes a requirement without an element from the defaults of the protocol.
+        let complete = position.map {
+            !functions.protocols[$0].declined.contains("defaults:notLocated")
+                && metadata.protocols[$0].requirements.count == indices.count
+        }
+        if complete != true { table.unread = ["requirementDefaults"] }
+        try add(table)
         for entry in found.resilientWitnesses {
             var slot = SwiftDispatchSlots.Slot(table: item.address, tableKind: "runtimeWitness", from: entry.address)
             if let index = entry.requirement?.index, let position,
@@ -809,7 +856,7 @@ struct SSBuilding {
                 slot.reason = entry.function.declined ?? "requirementDescriptor"
             }
             hold(entry.function, in: &slot)
-            try add(slot)
+            try add(slot, table)
         }
     }
 

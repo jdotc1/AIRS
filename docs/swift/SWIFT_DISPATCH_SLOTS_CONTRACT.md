@@ -5,7 +5,7 @@ through a table: it loads a function from a fixed offset in the class metadata, 
 value witness table. A stripped image keeps these tables and loses their names. This contract says how
 AIRS finds the tables that the image holds and what stands in every word of them.
 
-- Document kind `airs.swift-dispatch-slots`, schema 1, model `swift-dispatch-slots-v1`.
+- Document kind `airs.swift-dispatch-slots`, schema 1, model `swift-dispatch-slots-v2`.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M here, and
   on [SWIFT_FUNCTION_MAP_CONTRACT.md](SWIFT_FUNCTION_MAP_CONTRACT.md), called F. The image and its
   refusals, limits, pointers and the form of a document are those of M. What an entry of a table holds,
@@ -29,7 +29,8 @@ when it is eight mapped zero bytes. u16 and u32 are unsigned little-endian integ
    image; their rows are taken from the descriptor and say so by the kind of the table (`runtimeClass`,
    `runtimeWitness`).
 3. A table is `provisional` when the image holds it and the runtime completes or copies it before use.
-   Its rows say what the file holds.
+   Its rows say what the file holds, not what the running table does, and each of its slots says
+   `provisional`, too.
 4. Dead methods leave a slot that leads to a function of the runtime, such as `swift_deletedMethodError`.
    The linker merges equal functions, so one function can stand in slots that have nothing to do with
    each other. A slot is identified by its table and offset, never by its function.
@@ -41,6 +42,14 @@ when it is eight mapped zero bytes. u16 and u32 are unsigned little-endian integ
    from the defaults of its protocol (F `defaults` lists those). The words of struct and enum metadata and of
    metadata patterns get no slots. M follows pointers only by chained fixups: in an image without them no
    metadata is found.
+8. What is left out is said. `unread` of a proven table names the slots that the running table has and that
+   have no row of their own. `sections` counts the type and conformance records that M declined, which are
+   in no list. An `unknown` table of a class keeps its `chain`, so that the class is still seen to descend
+   from the classes there.
+9. A row alone does not admit a call. That a slot of a class gives every function that a call can reach needs
+   more: no table of the class or of one that descends from it is `unknown` or `provisional`, no table of any
+   class has `chainBroken`, `sections` has no declined type records, and no class outside the image descends
+   from the class. This document does not decide the last point.
 
 ## 2. Metadata
 
@@ -94,16 +103,30 @@ Any other class without metadata has one `unknown` table of the kind `class`, wi
 descriptor and the reason of §2, `severalMetadata` or `notFound`: the image holds or should hold its table,
 and this model did not find it.
 
+A table of a class has `chain` and `outside` in every state. When a class stands in its own chain, or when M
+declined the superclass of a class of the chain, the table has `chainBroken` and no `outside`, and `chain` ends
+with the last class that was reached for the first time.
+
 A table is `unknown` with the first reason that applies:
 
 | Reason | When |
 | --- | --- |
-| `chain` | a class stands in its own chain, or M declined the superclass of a class of the chain |
+| `chain` | the table has `chainBroken` |
 | `notLocated` | F's list `declined` of a class of the chain has an item that begins with `tables:`, `resilientSuperclass:`, `completion:`, `methods:` or `overrides:` |
+| `overrideUnresolved` | an override of a class `c` of the chain does not say which slot it fills, or two of them fill the same one |
 | `defaultOverrides` | the table is a `runtimeClass`, and a class of the chain has the trait `defaultOverrideTable` |
 | `superclassDisagrees` | the table is a `class`, the pointer slot at `a + 8` is not empty, and it does not lead to what the chain says: metadata of the next class; where the chain ends, an imported symbol; and where `outside` begins with `So`, an Objective-C class, an imported symbol or any local address |
 | `methodOutsideMetadata` | the table is a `class`, and a slot of §3.3 with an offset does not lie in the bytes from 80 to `z - p` |
 | `methodsOverlap` | two slots of §3.3 have the same offset |
+
+An override says which slot it fills when its `method` has an `index` and its `class` is the `address` of a class
+behind `c` in the chain, or when both have a `symbol`. Two overrides of one class fill the same slot when their
+methods have the same `address` or the same `symbol`. Otherwise the function of a class further back could be
+taken for the one that the runtime puts there.
+
+A proven table has `unread` with `outsideMethods` when the chain ends outside and `outside` does not begin with
+`So`: the methods that classes of other images declare have no slots here, but for those that the chain
+overrides. In a `class` table their words are among the words without a `role`.
 
 A `class` table is `provisional` when a class of the chain has the trait `singletonInitialization` or `generic`.
 A `class` table is the whole metadata record: `p` bytes in front of `a` and `z - p` from `a` on, as the record
@@ -130,8 +153,7 @@ without one. What the slot holds is
 One more slot stands for each symbol that is the `method` of an override whose `class` has a `symbol`, in
 any class of the chain. It holds what that override holds in the first class of the chain that has one,
 there the first one; `from` is its address. It has no offset, the reason `outsideImage`,
-`declaringSymbol` and `declarationSymbol` with the symbols of `class` and `method`, and no `role`. An
-override whose `method` has no symbol gives none.
+`declaringSymbol` and `declarationSymbol` with the symbols of `class` and `method`, and no `role`.
 
 ### 3.4 The other words
 
@@ -178,7 +200,8 @@ descriptor, and with `resilientWitnesses` + 4 + 8 × their count (M §10). `w` i
 not stated when M declined `trailing`, `conditions` or `witnesses`, when the 4 bytes at `q` are not mapped, or
 when `w` is 0 or above 1 + `r`. The table is `provisional`, and `privateWords` is the u16 at `q + 2` shifted
 right by one. So many words, for private data and conditional conformances, stand in front of the table that the
-runtime makes. The image does not hold them: they have no slots, and nothing stands in front of `t`.
+runtime makes. The image does not hold them: they have no slots, and nothing stands in front of `t`. With `w` below 1 + `r` the table has `unread` with
+`requirementsBeyondEnd`.
 
 The table has a slot for each of its `w` words. The one at 0 has the role `conformanceDescriptor`. The one at 8
 × (`index` + 1) is that of the requirement with that `index`. A requirement beyond the extent has none.
@@ -199,7 +222,9 @@ reason. A requirement that M declines gives a slot without `role`, `unknown` wit
 
 **At run time.** A conformance with the trait `resilientWitnesses` has a table of the kind `runtimeWitness`;
 `address` is that of the conformance. It is `unknown` when F has `resilientWitnesses:` in `declined`, with F's
-reason. It has a slot for each element of F's `resilientWitnesses`, with what that holds; `from` is its
+reason, and else with `repeatedRequirement` when the `requirement` of two elements has the same `index` or the
+same `symbol`. It has `unread` with `requirementDefaults` unless the protocol is one of the image and each of its
+requirements has an element: the runtime takes the others from the defaults of the protocol. It has a slot for each element of F's `resilientWitnesses`, with what that holds; `from` is its
 address. When its `requirement` has an `index`, the offset is 8 × (`index` + 1), and `role`, `instance`, `async`,
 `calleeAllocated`, `declaring`, `declaration` and `index` are as above. These are entries, not words.
 Otherwise the offset is not known.
@@ -219,8 +244,8 @@ to when it is generic, and what its metadata leads to otherwise. The table that 
 leads to is a table of the document, too, but no key of the type. A class has neither key.
 
 `valueWitnessReason` is for generic types only, the first of these that fails: the two references are mapped
-as one range (`unmappedAddress`); the pattern is at a multiple of 4 (`misalignedAddress`); its 16 bytes are
-mapped as one range (`unmappedAddress`); the fourth word resolves (the reason of M §4); then the checks
+as one range (`unmappedAddress`); the pattern is at a multiple of 4, an address below 0 included
+(`misalignedAddress`); its 16 bytes are mapped as one range (`unmappedAddress`); the fourth word resolves (the reason of M §4); then the checks
 below. A second reference or a fourth word of zero ends the search with none of the three keys.
 
 | Check | Otherwise |
@@ -276,12 +301,13 @@ A slot that is not a word (a runtime table, or without an offset) has the conten
 ## 7. Document
 
 ```
-document  kind! schemaVersion! model! metadataModel! functionModel! pointerModel! image! counts! types! tables! slots!
+document  kind! schemaVersion! model! metadataModel! functionModel! pointerModel! image! sections! counts! types!
+          tables! slots!
 counts    types! tables! slots!
 type      address! kind! metadata reason valueWitnessTable valueWitnessSymbol valueWitnessReason
-table     address! kind! state! reason provisional dynamic start end type typeSymbol typeName chain outside conformance
-          protocol protocolSymbol privateWords types size stride flags extraInhabitants
-slot      table! tableKind! state! reason offset role index declaring declaration declaringSymbol declarationSymbol
+table     address! kind! state! reason provisional dynamic unread start end type typeSymbol typeName chain chainBroken
+          outside conformance protocol protocolSymbol privateWords types size stride flags extraInhabitants
+slot      table! tableKind! state! reason provisional offset role index declaring declaration declaringSymbol declarationSymbol
           implementing instance async calleeAllocated from! content! function asyncRecord contextSize symbol target value
           empty witnessTable typeName accessor
 ```
@@ -289,11 +315,14 @@ slot      table! tableKind! state! reason offset role index declaring declaratio
 | Key | Value |
 | --- | --- |
 | `metadataModel`, `pointerModel`, `image` | as M writes `model`, `pointerModel` and `image`; `functionModel` is F's `model` |
+| `sections` | M's objects for `__swift5_types`, `__swift5_types2`, `__swift5_protos` and `__swift5_proto`, so that a record which M declined is seen |
 | `types` | one object for each object of M's `types`, in its order; `metadata` lists the address points, ascending |
-| `state` of a table | `proven`, or `unknown` with `reason`. An `unknown` table has no other keys than `address`, `kind`, `state`, `reason`, and those of its identity: `type` of a class table; `conformance` and those of the protocol and the type of a witness table |
+| `state` of a table | `proven`, or `unknown` with `reason`. An `unknown` table has no other keys than `address`, `kind`, `state`, `reason`, and those of its identity: `type`, `chain`, `chainBroken` and `outside` of a class table; `conformance` and those of the protocol and the type of a witness table |
 | `start` | of a table of the kind `class`, where the metadata begins. Any other table begins at `address` |
 | `end` | of the kinds `class`, `protocolWitness` and `valueWitness` |
-| `provisional` | true, or left out |
+| `provisional` | of a table: true, or left out; of a slot: as of its table |
+| `unread` | of a proven table: what of the running table has no row of its own, sorted. `outsideMethods` (§3.2), `requirementDefaults` and `requirementsBeyondEnd` (§4) |
+| `chainBroken` | true, or left out (§3.2) |
 | `dynamic` | of a proven table: what the runtime does, sorted. `genericClass`, `incompleteMetadata` (`singletonInitialization`) and `resilientSuperclass` when a class of the chain has that trait; `genericWitnessTable` and `resilientWitnesses` for a conformance with that trait; `incompleteValue` for the flag `0x400000` |
 | `type`, `chain` | of a table of a class: the descriptor, and those of the classes behind it in the chain, in its order. The superclass is the first of `chain`; without one it is `outside`, if any |
 | `conformance` | of a witness table: its descriptor |

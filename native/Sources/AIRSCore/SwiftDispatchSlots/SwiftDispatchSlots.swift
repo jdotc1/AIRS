@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftDispatchSlots: Equatable, Sendable {
     public static let kind = "airs.swift-dispatch-slots"
     public static let schemaVersion = 1
-    public static let model = "swift-dispatch-slots-v1"
+    public static let model = "swift-dispatch-slots-v2"
 
     /// One object of M's `types`.
     public struct NominalType: Equatable, Sendable {
@@ -34,12 +34,15 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
         public var reason: String?
         public var provisional = false
         public var dynamic: [String] = []
+        /// What the running table has and no row of this document.
+        public var unread: [String] = []
         public var start: UInt64?
         public var end: UInt64?
         public var type: UInt64?
         public var typeSymbol: String?
         public var typeName: String?
         public var chain: [UInt64] = []
+        public var chainBroken = false
         public var outside: String?
         public var conformance: UInt64?
         public var protocolAddress: UInt64?
@@ -56,6 +59,7 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
             var b = SMBuilder()
             b.address("address", address); b.put("kind", .string(kind)); b.put("state", .string(state))
             b.text("reason", reason); b.flag("provisional", provisional); b.strings("dynamic", dynamic)
+            b.strings("unread", unread); b.flag("chainBroken", chainBroken)
             b.address("start", start); b.address("end", end); b.address("type", type)
             b.text("typeSymbol", typeSymbol); b.text("typeName", typeName)
             b.list("chain", chain, hex); b.text("outside", outside); b.address("conformance", conformance)
@@ -73,6 +77,8 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
         public var tableKind: String
         public var state = "unknown"
         public var reason: String?
+        /// As of its table.
+        public var provisional = false
         public var offset: Int64?
         public var role: String?
         public var index: Int?
@@ -100,7 +106,7 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
         var json: SMJSON {
             var b = SMBuilder()
             b.address("table", table); b.put("tableKind", .string(tableKind)); b.put("state", .string(state))
-            b.text("reason", reason)
+            b.text("reason", reason); b.flag("provisional", provisional)
             if let offset { b.put("offset", offset < 0 ? .negative(offset.magnitude) : .integer(UInt64(offset))) }
             b.text("role", role); b.number("index", index); b.address("declaring", declaring)
             b.address("declaration", declaration); b.text("declaringSymbol", declaringSymbol)
@@ -138,6 +144,8 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
     }
 
     public var image: SwiftMetadataImageInfo
+    /// The sections that list types, protocols and conformances, with the records that were declined.
+    public var sections: [SwiftMetadataSection] = []
     public var counts = Counts()
     public var types: [NominalType] = []
     public var tables: [Table] = []
@@ -151,7 +159,7 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
          ("model", .string(Self.model)), ("metadataModel", .string(SwiftMetadataDocument.model)),
          ("functionModel", .string(SwiftFunctionMap.model)),
          ("pointerModel", .string(SwiftMetadataDocument.pointerModel)), ("image", image.json),
-         ("counts", counts.json)]
+         ("sections", .list(sections) { $0.json }), ("counts", counts.json)]
     }
 
     var json: SMJSON {
