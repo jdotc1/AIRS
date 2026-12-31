@@ -365,7 +365,7 @@ the `function` of each candidate, then the `symbol` of each import.
 | Reason | When |
 | --- | --- |
 | `baseUnknown` | `table` is `class` or `valueWitness` without `base` and `bases` |
-| `runtimeTable` | `basis` is `runtime`, or `passedTable` with `witness`; or any table of the candidates is `provisional` or `runtimeClass`, or is that of a generic struct or enum |
+| `runtimeTable` | `basis` is `runtime`, or `passedTable` with `witness`; or any table of the candidates is `provisional` or `runtimeClass`, or is that of a struct or enum that is generic or has the trait `foreignInitialization` (M): of a type that comes from C the runtime keeps one metadata record for all images that carry one, and it need not be this image's |
 | `outsideImage` | the base is of another image; or a candidate is an import |
 | `candidateUnknown` | there is no candidate; or an element of a set of §5.2 does not give its candidates; or a table of the family is `unknown`, or lacks a proven `function` or `import` at `offset` |
 | `hierarchyUnknown` | the base is not exact, and some class table of S is `unknown`, has `chainBroken`, or ends outside with an `outside` that is neither an imported symbol nor begins with `So`; or S's `sections` do not show that every type was read: `__swift5_types` or `__swift5_types2` has a `declined`, or `read` below `records` |
