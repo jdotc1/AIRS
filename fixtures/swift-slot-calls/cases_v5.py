@@ -17,7 +17,8 @@ def build(G):
     encoded, uleb, B = G["encoded"], G["uleb"], G["B"]
 
     IMAGE = "synthetic-uses"
-    SYMBOLS = {"box": "_swift_allocBox", "lookup": "_swift_getTypeByMangledNameInContext", "ext": "_other"}
+    SYMBOLS = {"box": "_swift_allocBox", "lookup": "_swift_getTypeByMangledNameInContext", "ext": "_other",
+               "dyn": "_swift_getDynamicType", "array": "_$sSaMa"}
 
     def ldrb(t, n, offset):
         return 0x39400000 | offset << 10 | n << 5 | t
@@ -256,6 +257,68 @@ def build(G):
          [mov(19, 1), *destroy(19, not_proven()), bl("latesize"), RET])
     uses("walked-callee-before-with-a-call-first", "towards the site the order in the walk says nothing",
          [mov(19, 1), bl("latesize"), *destroy(19, sized), RET])
+
+    # -------------------------------------------------------------- what counts as metadata at the site
+
+    def destroy_with(table, passed, row):
+        """A destroy by the table in front of x`table` that takes x`passed` as the type."""
+        return [At("v", ldur(8, table, -8)), At("s", ldr(9, 8, 8)), mov(1, passed), site(blr(9), "blr", row), RET]
+
+    def refused(reason, loads):
+        return {"state": "unknown", "reason": "untypedTable", "conventionReason": reason, "loads": loads}
+
+    def two_loads(before, row, table, passed):
+        """x19 is used as metadata on the other path, or before the paths part; two loads at 8 of it."""
+        return [mov(19, 0), *before, cbz(1, "o"), *([] if before else box(19)), RET,
+                At("o", NOP), At("m", ldr(20, 19, 8)), *box(20), bl("stub.ext"), At("n", ldr(21, 19, 8)),
+                *destroy_with(table, passed, row)]
+
+    of_second = [("n", "load", 8), *TABLE_LOADS]
+    uses("load-out-of-a-term-used-on-another-path",
+         "x19 is no metadata here: the two loads are two values and nothing proves the second",
+         two_loads([], not_proven(of_second), 21, 21))
+    uses("table-of-one-load-and-type-of-another", "x19 is no metadata here: the type is not the same value",
+         two_loads([], refused("typeNotPassed", OF_LOAD), 20, 21))
+    uses("load-out-of-a-term-used-on-every-path", "x19 is metadata at the site: the two loads are one value",
+         two_loads(box(19), proven("typeParameter", argument(0, 8), OF_LOAD), 20, 21))
+
+    def size_block(m):
+        return [ldur(9, m, -8), ldr(9, 9, 64), addi(9, 9, 15), 0x927CED29, 0x910003EA, 0xCB09014A, 0x9100015F]
+
+    def of_runtime(symbol, *loads):
+        return {"root": "result", "symbol": symbol, "loads": list(loads)}
+
+    def of_metadata(source, sized, **keys):
+        """A row of the basis `metadata`, and whether the function sizes a block by it."""
+        row = proven("metadata", source, [("v", "valueWitnessTable", -8), ("s", "slot", 8)])
+        row.update(state="proven", basis="metadata", targets=[], closed=False, **keys)
+        if sized:
+            row["convention"]["stackSize"] = True
+        return row
+
+    def two_calls(stub, sized_by, destroyed, row):
+        return [mov(19, 0), mov(20, 1), mov(1, 19), bl(stub), mov(21, 0), mov(1, 20), bl(stub), mov(22, 0),
+                *size_block(sized_by), *destroy(destroyed, row), RET]
+
+    dynamic = {"baseReason": "notStated", "openReason": "baseUnknown"}
+    array = {"baseSymbol": "$sSaMa", "exact": True, "openReason": "outsideImage"}
+    for name, stub, symbol, keys in (("dynamic-types", "stub.dyn", "swift_getDynamicType", dynamic),
+                                     ("array-metadata", "stub.array", "$sSaMa", array)):
+        uses(f"block-of-one-of-two-{name}", "two calls give two values: the block of one sizes nothing of the other",
+             two_calls(stub, 21, 22, of_metadata(of_runtime(symbol), False, **keys)))
+        uses(f"block-of-the-same-of-two-{name}", "the block is sized by the value that is destroyed",
+             two_calls(stub, 22, 22, of_metadata(of_runtime(symbol), True, **keys)))
+
+    loaded = of_runtime("swift_getDynamicType", 16)
+    at_16 = [("n", "load", 16), *TABLE_LOADS]
+    uses("field-of-one-of-two-dynamic-types", "the word at 16 of another call's result is another value",
+         [mov(19, 0), mov(20, 1), mov(1, 19), bl("stub.dyn"), ldr(21, 0, 16), *box(21), mov(1, 20), bl("stub.dyn"),
+          At("n", ldr(22, 0, 16)), *destroy(22, not_proven(at_16)), RET])
+    uses("field-of-one-dynamic-type-twice", "two loads at 16 of one call's result are one value",
+         [mov(1, 0), bl("stub.dyn"), mov(23, 0), ldr(21, 23, 16), *box(21), At("n", ldr(22, 23, 16)),
+          *destroy(22, proven("typeParameter", loaded, at_16)), RET])
+    uses("marked-register-shows-no-use", "the register's own term has a mark of a signature",
+         [At("m", ldr(19, 0, 8)), 0xDAC13BE0 | 19, *box(19), *destroy(19, not_proven(OF_LOAD)), RET])
 
     # -------------------------------------------------------------- the mangled name helper
 
