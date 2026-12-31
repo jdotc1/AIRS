@@ -68,7 +68,8 @@ protocol (a `ViewModifier`) has no root.
 A root has no content but an `unknown` edge when its `Body` is `Never` (`noBody`: a representable, a
 primitive), when it is SwiftUI's `_ShapeView` (`shape`), or when one descriptor has several `Body`
 records for the same protocol (`severalRecords`). Where several types conform to `App`, each is a root
-with an `unknown` edge `entryPoint`: which one starts is not stated.
+with an `unknown` edge `entryPoint`: which one starts is not stated. A declined app counts as one of
+them, and one whose descriptor is not read as a type of its own; two records of one type are one app.
 These edges, in the order of the app roots, follow the rows of all trees (every root and what stands
 under it) and come before the first row of §8.
 
@@ -145,6 +146,9 @@ characters), `typeDepth` (more than 64 levels), `rowLimit` (more than 1,000,000 
 Two parts are declined as a whole when their rows would take the document over that limit, with a
 `reason` alone, after the entries of the bodies: the `entryPoint` edges of §3 (`entryPoint:rowLimit`),
 then all rows of §8 (`code:rowLimit`). The rows before them stay. No part is ever cut short.
+
+The rows of §8 are also declined as a whole, as `code:` and the reason, when the reading of the code
+is refused, for one at a limit on work. Such a limit is each reader's own.
 
 ## 8. Rows from code
 

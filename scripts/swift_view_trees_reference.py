@@ -321,8 +321,9 @@ def read_image(data: bytes) -> dict:
             walk.orders = orders
             declined.append({k: v for k, v in (('descriptor', descriptor), ('record', record['address']),
                                                ('reason', error.reason)) if v})
+    # A declined app counts too: the one that is left is not the only one.
     apps = [row['id'] for row in walk.rows if row['kind'] == 'app']
-    if len(apps) > 1:
+    if apps and len({body[5] or body[6]['address'] for body in bodies if body[3] == 'App'}) > 1:
         if len(walk.rows) + len(apps) > ROW_LIMIT:
             declined.append({'reason': 'entryPoint:rowLimit'})
         else:
