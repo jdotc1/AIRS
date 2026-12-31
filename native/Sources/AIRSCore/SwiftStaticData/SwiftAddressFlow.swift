@@ -858,6 +858,8 @@ struct SDAddressFlow {
             }
             known = try callee(index, &work)
         }
+        // A stub that lies in the code can be a short function, too, so this comes before the flow goes through it.
+        if records, let target, let selector = program.selectorStubs[target] { use(selector, .selectorStub, site, 1) }
         if depth < 4, let body = known?.short {
             try work.add(body.instructions.count)
             for (position, instruction) in body.instructions.enumerated() {
@@ -893,7 +895,6 @@ struct SDAddressFlow {
                 address: text, count: count.tag == .constant ? count.bits : nil,
                 ascii: ascii.tag == .constant && ascii.bits <= 1 ? ascii.bits == 1 : nil))
         }
-        if records, let target, let selector = program.selectorStubs[target] { use(selector, .selectorStub, site, 1) }
         if records, let target, program.allocators.contains(target) {
             let metadata = state.registers[0]
             if metadata.tag == .entry { allocationRoles[current, default: 0] |= 1 << UInt8(metadata.bits) }

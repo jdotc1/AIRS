@@ -936,6 +936,7 @@ class Reader:
         self.tried_literals: set = set()  # where a stringLiteral is tried
         self.listings = None  # §5.16, once asked for
         self.method_bytes = None
+        self.selectors_read = {}
 
     # §2 Places, and what §3 needs of the load commands.
     def commands(self):
@@ -1302,6 +1303,12 @@ class Reader:
 
     def selector(self, address: int):
         """(the text, the address after its zero byte) of the selector at an address, or None."""
+        # Many slots can lead to one long name, so each is read once.
+        if address not in self.selectors_read:
+            self.selectors_read[address] = self.selector_at(address)
+        return self.selectors_read[address]
+
+    def selector_at(self, address: int):
         if not self.method_names or not self.method_names[0] <= address < self.method_names[1]:
             return None
         start, end = self.method_names

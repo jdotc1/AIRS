@@ -824,7 +824,7 @@ A **selector stub** is an entry of the first section `__objc_stubs` of `__TEXT`,
 - 12: `ADRP X1`; `LDR X1, [X1, #i]`; `B t`
 
 The pointer slot that the second `LDR` of the first two names resolves to the symbol `objc_msgSend`, and `t` is an import stub (§3.2) that leads to it. The loads are of 8 bytes, and no `ADD` is shifted. A call (§4.3) whose target is the start of a selector stub is a use of the address
-that `LDR X1` loads from, as `selectorStub`, from the call, with the register 1. It is a fact of this section and not of the flow. No word of a stub is a use, and an address that only stubs without a call use is not reached.
+that `LDR X1` loads from, as `selectorStub`, from the call, with the register 1. It is a fact of this section and not of the flow. No word of a stub that lies outside the code (§2) is a use, and an address that only stubs without a call use is not reached.
 
 As for every record, the target of a proven one is reached (§5), with the use `record`. An address in a reference place that is used as a table and is no proven record has the reason that it would have in the strings.
 
