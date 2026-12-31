@@ -2328,7 +2328,8 @@ class Reader:
                 self.tails.add(index)
                 self.direct[index] = found_record
                 continue
-            leaves = v is not None and (v[0] == 'import' or v[0] == 'a' and not low <= v[1] < high)
+            leaves = (v is not None and (v[0] == 'import' or v[0] == 'a' and not low <= v[1] < high)
+                      and regs.get(31) == ('s', 0) and index not in flow.behind_calls(number))
             loaded = v is not None and (v[0] == 'load' or v[0] == 'code' and v[1][0] == 'load')
             if leaves or number not in self.open_functions and self.loaded_jump(flow, index, number, v, loaded):
                 self.tails.add(index)
@@ -2340,16 +2341,21 @@ class Reader:
                 self.tails.add(index)
             else:
                 found.setdefault(number, []).append(('br', index, None if v is None else v[0]))
+        for index, _ in sites:  # a constant target behind the start of a function
+            register = branch_form(flow.words[index])[1]
+            v = None if register == 31 else flow.sites.get(flow.base + 4 * index, {}).get(register)
+            v = v[1] if v is not None and v[0] == 'code' else v
+            into = flow.number_of(v[1]) if v is not None and v[0] == 'a' else None
+            if into is not None and v[1] != flow.base + 4 * flow.starts[into]:
+                found.setdefault(into, []).append(('middle', index, None))
         for number, start in enumerate(flow.starts):
             for index in range(start, flow.ends[number]):
                 op = flow.ops[index]
                 if op[0] not in (D.B, D.BL, D.COND):
                     continue
                 target = (op[3] - flow.base) // 4
-                if not flow.starts[0] <= target < len(flow.words):
-                    continue
-                into = bisect_right(flow.starts, target) - 1
-                if into != number and target != flow.starts[into]:
+                into = flow.number_of(op[3])
+                if into is not None and into != number and target != flow.starts[into]:
                     found.setdefault(into, []).append(('middle', index, None))
         for number in self.handler_functions(flow):
             found.setdefault(number, []).append(('handler', None, None))

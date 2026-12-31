@@ -76,6 +76,7 @@ way, at any word, when one of these holds:
 
 - it has a `BR` form that is neither a table jump, nor an open switch, nor a tail call: it can be a jump through a table that nothing proves;
 - a `B`, `BL` or conditional branch of another function leads into it, but not to its start;
+- the target of a `BLR` or `BR` form of any function, its own included, has the term `address(a)`, or `code` of it, with `a` in it, but not its start;
 - the unwind data names a handler table for it, whose landing pads the unwinder enters. These are the functions
   that hold a function offset of the handler index of the first `__TEXT,__unwind_info`: the entries of 8 bytes,
   a function offset u32 from `imageBase` first, from the third word of the first entry of the first-level index to that
@@ -104,7 +105,9 @@ Each possible entry is one unit of work (M §3.1).
 
 **Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in six cases:
 
-- its term is `import`, or `address(a)` with `a` outside the function;
+- its term is `import`, or `address(a)` with `a` outside the function, the stack pointer holds at the `BR` what it held at the
+  start, and no path of the function leads to the `BR` from one of its own `BL` and `BLR` words on which no other word writes `x30` (D §4.4,
+  the return address, with its paths): else the callee comes back behind that call;
 - its term is `load` or `code` of a `load`, or it is a *pointer jump*, its function is *closed inside*, the stack pointer
   holds at the `BR` what it held at the start, and the base of that load holds no frame address (below);
 - it is a **witness jump** (below);
@@ -1063,6 +1066,9 @@ Limits are those of M §3.1, an item being an element of any list.
 - What callers pass covers the ways into a function that §5.2 lists. A program that takes the start of a function from its own unwind sections and calls it is not covered. A function that is entered by an address that the program computes in another way, or that
   hand-written code runs into from the function before it, is not covered.
 - That no computed jump looks like a pointer jump rests on what compilers write: code that stores a sum of an address and a number and loads it again is not found.
+- A function that leaves with `x30` pointing behind one of its own calls is entered again there when the callee returns. §3 asks for this at a `BR` with a
+  constant or imported target and at a jump with a whole target. It is not looked for at a direct `B` or conditional branch out of the function, at a jump to a
+  loaded pointer, a witness jump, an async return or a direct async call: compilers load `x30` again before these.
 - An own metadata rests on the ABI of the value witness table and the checks of §5.1, not on a proof of every caller.
 - A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
 - An open set says nothing about how large the true set is.

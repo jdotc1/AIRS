@@ -1111,11 +1111,14 @@ class Flow:
     def own_return(self, number):
         """§4.4: the address of a word by which a return address inside the function can become a value in it: a `BL`
         to a function that hands it out, or a word that reads x30 behind one of the function's own calls. Or None."""
-        first, end = self.starts[number], self.ends[number]
-        calls = [i for i in range(first, end) if self.ops[i][0] in (BL, BLR)]
-        for i in calls:
+        for i in range(self.starts[number], self.ends[number]):
             if self.ops[i][0] == BL and self.number_of(self.ops[i][3]) in self.link_givers():
                 return self.base + 4 * i
+        return next((self.base + 4 * i for i in sorted(self.behind_calls(number)) if self.link_read(i)), None)
+
+    def behind_calls(self, number):
+        """§4.4: the words of a function before which x30 can hold what one of its own calls put there."""
+        calls = [i for i in range(self.starts[number], self.ends[number]) if self.ops[i][0] in (BL, BLR)]
         ways = self.link_ways(number, True) if calls else {}
         pending, seen = [j for i in calls for j in ways[i]], set()
         while pending:
@@ -1123,12 +1126,10 @@ class Flow:
             if i in seen:
                 continue
             seen.add(i)
-            if self.link_read(i):
-                return self.base + 4 * i
             signs = self.words[i] >> 16 == 0xDAC1
             if self.ops[i][0] not in (BL, BLR) and (signs or 30 not in self.ops[i][2]):
                 pending.extend(ways[i])
-        return None
+        return seen
 
     def table_after(self, address):
         """The address of the next table that any function reads, or None."""

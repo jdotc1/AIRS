@@ -411,6 +411,28 @@ def build(G):
     from_callee("v12-return-address-from-behind-a-branch", "the callee leaves to a function that copies x30",
                 [*branch, NOP, G["b"]("probe")], [bl("other"), mov(9, 30), mov(30, 9), ldr(0, 20, 16)], inner)
 
+    # A constant target behind the start of a function, and a constant jump that leaves with x30 pointing behind a call.
+    entry = "3 other entries"
+    other = G["constant"]("other")
+    flow("v12-blr-to-an-address-inside", entry, "the BLR comes back above itself with another state",
+         [push, adr(8, "probe", 8), mov(0, 8), site(blr(8), "blr", shut), pop, RET],
+         {("probe", 3): shut})
+    inner_word = G["constant"](hex(f.at["other"] + 8))
+    flow("v12-blr-to-an-address-inside-another-function", entry, "that function is entered in its middle",
+         [push, adr(8, "other", 8), site(blr(8), "blr", inner_word), pop, RET],
+         {("probe", 2): inner_word, ("other", 3): shut},
+         Full([ldr(8, 0), ldr(8, 8, 8), NOP, site(blr(8), "blr", shut), *[NOP] * 11, RET]))
+    leaving = {**other, "tailCall": True}
+    for name, why, body, row in (
+            ("behind-a-call", "x30 still points behind the BL", [bl("other"), adr(9, "other")], shut),
+            ("behind-a-call-with-the-frame-loaded", "x30 is the caller's again",
+             [push, bl("other"), pop, adr(9, "other")], leaving),
+            ("with-the-frame-standing", "SP does not hold what it held at the start", [push, adr(9, "other")], shut)):
+        last = shut if row is shut else other
+        flow(f"v12-constant-jump-{name}", "3 tail calls", why,
+             [cbz(5, "L"), *body, site(br(9), "br", row), At("L", adr(9, "other")), site(blr(9), "blr", last), RET],
+             {("probe", len(body) + 1): row, ("probe", len(body) + 3): last})
+
     # A pointer slot that resolves to the start of `probe`, which the words of `probe` load.
     own = [f.rebase("spare", "probe")]
     slot = lambda r: [adrp(r, "spare"), G["ldr_lo"](r, r, "spare")]
