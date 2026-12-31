@@ -1150,12 +1150,12 @@ struct SwiftViewTreeSlots {
     /// Loads and stores of one register or a pair; any other form is not modelled.
     private mutating func memory(_ word: UInt32, at site: UInt64, _ state: inout State,
                                  _ resolver: inout SMResolver) throws {
-        let rt = Int(word & 31), rn = Int(word >> 5 & 31), second = Int(word >> 10 & 31)
+        let rn = Int(word >> 5 & 31)
         let form = Self.access(word)
         let (width, offset, writeback, registers) = (form.width, form.offset, form.writeback, form.registers)
-        let (load, extends, indexed, modelled, vector) = (form.load, form.extends, form.indexed, form.modelled,
-                                                          form.vector)
-        let base = rn == 31 ? state.stack : state.registers[rn]
+        let (load, extends, modelled, vector) = (form.load, form.extends, form.modelled, form.vector)
+        var indexed = form.indexed
+        var base = rn == 31 ? state.stack : state.registers[rn]
         guard modelled else {
             escape(state.stack, &state)
             for register in 0..<31 {
@@ -1163,6 +1163,24 @@ struct SwiftViewTreeSlots {
                 state.registers[register] = nil
             }
             return
+        }
+        if indexed {
+            let rm = Int(word >> 16 & 31)
+            let other = rm == 31 ? nil : state.registers[rm]
+            var named: Address?
+            // [Xn, Xm] with no shift or extension names the address that ADD Xd, Xn, Xm would give.
+            if word >> 13 & 7 == 3 && word >> 12 & 1 == 0 {
+                for (first, second) in [(base, other), (other, base)] {
+                    if case .address(let held) = first, case .offset(let added) = second { named = held.adding(added) }
+                }
+            }
+            if let named {
+                base = .address(named)
+                indexed = false
+            } else if !load {
+                escape(base, &state)
+                escape(other, &state)
+            }
         }
         // What is stored is taken before the base is written back.
         let held: [Value?] = registers.map { vector || $0 == 31 ? nil : state.registers[$0] }
@@ -1208,12 +1226,6 @@ struct SwiftViewTreeSlots {
                 }
             } else {
                 // Through a base or an index that is not known.
-                if case .address(let address) = base {
-                    for place in state.live.keys where place.region == address.region {
-                        lose(place, "writtenOver", &state)
-                    }
-                    state.cells = state.cells.filter { $0.key.region != address.region }
-                }
                 if case .address(let stored) = held[position] {
                     outlive(stored, &state)
                 }
