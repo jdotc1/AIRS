@@ -61,7 +61,7 @@ in the flow, for the short functions and for the words of a callee (D §4.3), an
 ## 3. Flow (`swift-slot-flow-v3`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
-one difference: a block that nothing reaches starts with nothing known and then passes its state on like any
+two differences. One is stated under *Addresses that move*. The other: a block that nothing reaches starts with nothing known and then passes its state on like any
 other, also to a block that had one. The lowest block without a state is taken when none is pending.
 The terms replace D's values. `page`, `address` and `stack` are D's. Two terms are equal when they are of the
 same kind with equal parts, the addresses of their loads included.
@@ -96,6 +96,14 @@ state at the `BR` passes to each of them, in ascending order, as to the target o
 
 Its possible cases begin blocks and take the state as those of a table jump do. The real cases are among them, since no other object starts inside the table. Its row is `unknown`, `tableExtent`.
 Each possible entry is one unit of work (M §3.1).
+
+**Addresses that move.** Code can go back in an array from an address that it made in the middle or at the end, so an address in the frame says nothing about the slots below it once it moves by an amount that the flow does not know. `low` is then *below every slot*,
+so that a call, and a store that cannot be placed, forget all of them. This happens at each of these:
+
+- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit logical word with an immediate, writes a general register other than 31 and has a source that holds a `stack(d)`. `MOV` of a register is none, nor is `ADD` or `SUB` of an immediate;
+- a store whose offset is a register and whose base holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
+- a load or store changes a base that holds a `stack(d)` by a register;
+- where paths meet, a register other than `x29` and `SP`, or a slot, holds two different `stack(d)` on them.
 
 **Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in two cases:
 
@@ -461,3 +469,4 @@ Limits are those of M §3.1, an item being an element of any list.
 - An own metadata rests on the ABI of the value witness table and the checks of §5.1, not on a proof of every caller.
 - A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
 - An open set says nothing about how large the true set is.
+- That a pointer which is an address of the frame on one path and something else on another does not go back below the lowest address made in the frame is what compilers write; it is not shown. Nor is that a callee stays above an address in the middle of an array that it is given.

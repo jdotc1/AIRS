@@ -179,6 +179,29 @@ def common(mine, theirs):
     return with_mark(parts, mark) if changed else mine
 
 
+BELOW = -(1 << 62)  # `low` below every slot
+
+
+def computes(word):
+    """§3, addresses that move: the sources of a 64-bit word that computes another value, else nothing."""
+    if not word >> 31 or word & 31 == 31:
+        return ()
+    if word >> 23 & 63 == 0x24:  # a logical word with an immediate
+        return (word >> 5 & 31,) if word >> 5 & 31 != 31 else ()
+    if word >> 25 & 7 != 5 or word >> 16 == 0xDAC1 or word >> 21 & 0xFF == 0xD2:
+        return ()
+    if word & 0xFFE0FFE0 == 0xAA0003E0:  # MOV of a register
+        return ()
+    first, second, third = word >> 5 & 31, word >> 16 & 31, word >> 10 & 31
+    extended = word >> 21 & 0xFF == 0x59  # ADD, SUB with an extended register: 31 is SP
+    sources = [first] if first != 31 or extended else []
+    if word >> 21 & 0xFF != 0xD6 or word >> 30 & 1 == 0:  # not a word with one source
+        sources += [second] if second != 31 else []
+    if word >> 24 & 31 == 0x1B and third != 31:  # MADD, MSUB and their like
+        sources.append(third)
+    return sources
+
+
 class State(D.State):
     __slots__ = ()
 
@@ -186,7 +209,13 @@ class State(D.State):
         return State(self.regs.copy(), self.slots.copy(), self.low)
 
     def meet(self, other) -> bool:
+        moved = self.low != BELOW and any(
+            term[0] == 's' and (mine is self.slots or key not in (29, 31))
+            and theirs.get(key, term)[0] == 's' and theirs.get(key, term)[1] != term[1]
+            for mine, theirs in ((self.regs, other.regs), (self.slots, other.slots)) for key, term in mine.items())
         changed = super().meet(other)
+        if moved:
+            self.low, changed = BELOW, True
         for mine, theirs in ((self.regs, other.regs), (self.slots, other.slots)):
             for key, term in list(mine.items()):
                 kept = common(term, theirs[key])
@@ -263,7 +292,14 @@ class Flow(D.Flow):
             for r in writes:
                 regs.pop(r, None)
 
+        for r in computes(self.words[(place - self.base) // 4]):
+            if r in regs and regs[r][0] == 's':
+                state.low = BELOW
         if what == D.MEMORY:
+            base = regs.get(effect.rn) if effect.rn is not None else None
+            if base is not None and base[0] == 's' and (
+                    effect.offset is None and effect.kind != 'load' or number and effect.step is None):
+                state.low = BELOW
             self.memory(state, effect, writes, number, place, facts)
         elif what == D.ADD:
             source = regs.get(effect.rn)

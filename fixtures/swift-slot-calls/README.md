@@ -184,8 +184,8 @@ the form of a value witness call; they are scored by themselves, never as proven
 `cases.py` writes the synthetic images `synthetic-calls` and
 `synthetic-calls-arm64e`, with `cases_v2.py` also `synthetic-flow`,
 `synthetic-values` and `synthetic-opcode-calls`, which has fixup opcodes, with
-`cases_v3.py` also `synthetic-passed`, for what callers pass, open switches and
-indicated calls, and `cases.json`. Each of the 288 cases changes bytes of one of them and states the
+`cases_v3.py` also `synthetic-passed`, for what callers pass, open switches,
+indicated calls and addresses of the frame that move, and `cases.json`. Each of the 301 cases changes bytes of one of them and states the
 rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
 for each image and case, and for 792 copies of the images with a few bytes
 changed. A second reader must give the same.
