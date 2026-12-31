@@ -1192,6 +1192,12 @@ struct SDAddressFlow {
 
     // MARK: Calls
 
+    /// For the view trees: what a call of the function `index` does not keep of x19 to x28.
+    static func lostRegisters(_ program: SDProgram, _ index: Int, _ work: inout SMWork) throws -> UInt32 {
+        var flow = SDAddressFlow(program)
+        return try flow.callee(index, &work).lost
+    }
+
     private mutating func callee(_ index: Int, _ work: inout SMWork) throws -> Callee {
         if let known = callees[index] { return known }
         let body = program.body(index)

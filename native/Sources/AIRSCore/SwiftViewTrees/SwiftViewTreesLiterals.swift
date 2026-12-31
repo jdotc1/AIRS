@@ -67,6 +67,14 @@ struct SwiftViewTreeLiterals {
         if count == 0 { return [] }
         try work.add(count)
 
+        // What each call of a function of the image does not keep, by the position of the call.
+        var lost: [Int: UInt32] = [:]
+        for (position, instruction) in body.instructions.enumerated() where !instruction.isData {
+            guard instruction.effect?.kind == .call, let target = instruction.effect?.target,
+                  let callee = program.function(at: target) else { continue }
+            lost[position] = try lostByCall(callee, &work)
+        }
+
         var leaders: Set<Int> = [0]
         for (position, instruction) in body.instructions.enumerated() {
             if instruction.isData { leaders.insert(position + 1); continue }
@@ -99,7 +107,7 @@ struct SwiftViewTreeLiterals {
             try work.add(end - start + state.slots.count)
             steps += 1
             if steps > 64 * starts.count { return [] }
-            for position in start..<end { step(body, position, &state, nil) }
+            for position in start..<end { step(body, position, &state, lost[position] ?? 0, nil) }
             for next in successors(body, end - 1) {
                 var passed = state
                 // A key is followed only on a straight line.
@@ -121,7 +129,7 @@ struct SwiftViewTreeLiterals {
         for start in starts {
             guard var state = states[start] else { continue }
             for position in start..<ends[start]! {
-                step(body, position, &state) { address, symbol, before in
+                step(body, position, &state, lost[position] ?? 0) { address, symbol, before in
                     var call = Call(address: address, symbol: symbol)
                     for register in wanted[symbol] ?? [] {
                         if let literal = string(before.registers[register], before.registers[register + 1]) {
@@ -137,6 +145,32 @@ struct SwiftViewTreeLiterals {
             }
         }
         return found
+    }
+
+    /// §8.6: what the function writes and does not save, with what a straight one branches to at its end.
+    private func lostByCall(_ index: Int, _ work: inout SMWork) throws -> UInt32 {
+        var mask: UInt32 = 0
+        var next: Int? = index
+        var seen = Set<Int>()
+        while let current = next, seen.insert(current).inserted {
+            mask |= try SDAddressFlow.lostRegisters(program, current, &work)
+            next = tailTarget(program.body(current))
+        }
+        return mask
+    }
+
+    /// The function that a function without any other branch goes on to with its last word, a `B`.
+    private func tailTarget(_ body: SDBody) -> Int? {
+        guard let last = body.instructions.last, !last.isData, last.effect?.kind == .branch,
+              let target = last.effect?.target else { return nil }
+        for instruction in body.instructions.dropLast() {
+            if instruction.isData { return nil }
+            switch instruction.effect?.kind {
+            case .branch, .branchIf, .branchRegister, .return, .trap: return nil
+            default: continue
+            }
+        }
+        return program.function(at: target)
     }
 
     /// Words that nothing runs into: `NOP` and `BRK`.
@@ -163,7 +197,7 @@ struct SwiftViewTreeLiterals {
 
     // MARK: One word
 
-    private func step(_ body: SDBody, _ position: Int, _ state: inout State,
+    private func step(_ body: SDBody, _ position: Int, _ state: inout State, _ lost: UInt32,
                       _ visit: ((UInt64, String, State) -> Void)?) {
         let instruction = body.instructions[position]
         if instruction.isData { return }
@@ -178,7 +212,7 @@ struct SwiftViewTreeLiterals {
         if let effect = instruction.effect,
            effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch {
             let inside = effect.kind == .branch && effect.target.flatMap { body.index(of: $0) } != nil
-            if !inside { call(effect.target, address, &state, visit) }
+            if !inside { call(effect.target, address, &state, lost, visit) }
             return
         }
         if word & 0x1f80_0000 == 0x1280_0000 {  // MOVN, MOVZ, MOVK
@@ -254,13 +288,14 @@ struct SwiftViewTreeLiterals {
         for register in 0..<31 where effect.writes >> register & 1 != 0 { state.registers[register] = .unknown }
     }
 
-    private func call(_ target: UInt64?, _ address: UInt64, _ state: inout State,
+    private func call(_ target: UInt64?, _ address: UInt64, _ state: inout State, _ lost: UInt32,
                       _ visit: ((UInt64, String, State) -> Void)?) {
         let symbol = target.flatMap { symbols[$0] }
         let before = state
         if let symbol { visit?(address, symbol, before) }
         for register in 0...18 { state.registers[register] = .unknown }
         state.registers[30] = .unknown
+        for register in 19...28 where lost >> UInt32(register) & 1 != 0 { state.registers[register] = .unknown }
         if symbol == Self.key {
             for index in 0..<4 { state.registers[index] = .key(call: address, index: index) }
         }
