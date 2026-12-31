@@ -1,0 +1,1072 @@
+#!/usr/bin/env python3
+"""Reference reader for the static data of one ARM64 Mach-O Swift image.
+
+This is the check on the native reader. It follows
+docs/swift/SWIFT_STATIC_DATA_CONTRACT.md, and the parts below name its
+sections, in order. "M" is the contract it builds on, read by
+swift_metadata_reference.py; instructions are read with arm64_effects.
+Inspected bytes are data: nothing is loaded or executed.
+"""
+from __future__ import annotations
+
+import argparse
+from bisect import bisect_right
+import heapq
+import importlib.util
+from pathlib import Path
+import struct
+import sys
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# Loaded by path: an isolated interpreter has neither folder on its module path.
+_ROOT = Path(__file__).resolve().parents[1]
+M = _load('swift_metadata_reference', _ROOT / 'scripts/swift_metadata_reference.py')
+A = _load('arm64_effects', _ROOT / 'src/airs/arm64_effects.py')
+
+Refusal, Declined = M.Refusal, M.Declined
+compact, hexadecimal = M.compact, M.hexadecimal
+MASK = (1 << 64) - 1
+
+KIND = 'airs.swift-static-data'
+MODEL = 'swift-static-data-v1'
+FLOW_MODEL = 'swift-address-flow-v1'
+
+LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
+SYMBOL_STUBS = 8
+TEXT_PLACES = (b'__const', b'__constg_swiftt', b'__swift5_typeref', b'__swift5_capture')
+OTHER_PLACES = (b'__const', b'__data', b'__bss', b'__common')
+# §4.3: symbol: (register of the name, register of the length).
+TYPE_LOOKUPS = {'swift_getTypeByMangledNameInContext': (0, 1),
+                'swift_getTypeByMangledNameInContext2': (0, 1),
+                'swift_getTypeByMangledNameInContextInMetadataState': (1, 2),
+                'swift_getTypeByMangledNameInContextInMetadataState2': (1, 2)}
+SHORT_WORDS, SHORT_DEPTH = 16, 4
+TARGET_KINDS = {'class': 'typeDescriptor', 'struct': 'typeDescriptor', 'enum': 'typeDescriptor',
+                'nominal': 'typeDescriptor', 'protocol': 'protocolDescriptor',
+                'opaqueType': 'opaqueTypeDescriptor', 'accessor': 'code'}
+
+
+# §3, §4 Instructions and address flow ------------------------------------------
+
+# What one word does to the flow.
+(PAGE, ADDRESS, MOVE, ADD, NAME, LENGTH, TAG, MEMORY, OTHER,
+ B, COND, BR, RET, TRAP, BL, BLR, REFUSED, DATA) = range(18)
+ENDS = frozenset((B, COND, BR, RET, TRAP, DATA))
+NO_PASS = frozenset((B, BR, RET, TRAP, DATA))
+BRANCHES = frozenset((B, COND, BR, RET, TRAP, BL, BLR))
+
+# A value is (tag, number): 'p' page, 'a' address, 's' stack, 'e' entry, 'w' word,
+# 'n' name, 'l' length, 't' type. None, or no entry, is nothing known.
+ENTRY = tuple(('e', r) for r in range(8))
+
+
+def classify(word: int, address: int):
+    """(what, effect, registers written, number) of one word that is not data."""
+    effect = A.decode_effect(word, address)
+    if effect is None:
+        return REFUSED, None, (), 0
+    kind = effect.kind
+    writes = effect.writes + (31,) if effect.writes_sp else effect.writes
+    what, number = OTHER, 0
+    if kind == 'constant':
+        form = word & 0x9F000000
+        if form == 0x90000000:
+            what = PAGE
+        elif form == 0x10000000:
+            what = ADDRESS
+    elif kind == 'move':
+        what = MOVE
+    elif kind == 'add':
+        what = ADD
+    elif kind == 'add_extended':
+        if word & 0xFFE0FC00 == 0x8B20C000:
+            what = NAME
+    elif kind == 'logical':
+        if effect.operation == 'orr' and effect.value == 1:
+            what = TAG
+    elif kind == 'compute':
+        if word & 0xFFFFFC00 == 0x9360FC00:
+            what, number = LENGTH, (word >> 5) & 31
+    elif kind in ('load', 'store', 'update'):
+        what = MEMORY
+        if effect.rn is None and kind == 'load':  # literal
+            immediate = (word >> 5) & 0x7FFFF
+            number = (address + 4 * (immediate - ((immediate & 0x40000) << 1))) & MASK
+        else:  # whether the base register is changed, by zero too
+            family = (word >> 27) & 7
+            number = bool(effect.step != 0
+                          or family == 5 and word >> 23 & 1
+                          or family == 7 and not word >> 24 & 1 and not word >> 21 & 1 and word >> 10 & 1)
+    elif kind == 'branch':
+        what, number = B, effect.target
+    elif kind == 'branch_if':
+        what, number = COND, effect.target
+    elif kind == 'branch_register':
+        what = BR
+    elif kind == 'return':
+        what = RET
+    elif kind == 'trap':
+        what = TRAP
+    elif kind == 'call':
+        what, number = BL, effect.target
+    elif kind == 'call_register':
+        what, number = BLR, None
+    return what, effect, writes, number
+
+
+class State:
+    __slots__ = ('regs', 'slots', 'low')
+
+    def __init__(self, regs=None, slots=None, low=None):
+        self.regs = {} if regs is None else regs
+        self.slots = {} if slots is None else slots
+        self.low = low
+
+    def copy(self):
+        return State(self.regs.copy(), self.slots.copy(), self.low)
+
+    def set(self, register, value):
+        self.regs[register] = value
+        if value[0] == 's' and register != 29 and register != 31:
+            if self.low is None or value[1] < self.low:
+                self.low = value[1]
+
+    def forget_above(self):
+        """Every slot that ends above `low`."""
+        if self.low is not None and self.slots:
+            for d in [d for d in self.slots if d + 8 > self.low]:
+                del self.slots[d]
+
+    def meet(self, other) -> bool:
+        changed = False
+        for mine, theirs in ((self.regs, other.regs), (self.slots, other.slots)):
+            lost = [k for k, v in mine.items() if theirs.get(k) != v]
+            for k in lost:
+                del mine[k]
+            changed = changed or bool(lost)
+        if other.low is not None and (self.low is None or other.low < self.low):
+            self.low, changed = other.low, True
+        return changed
+
+
+class Facts:
+    """§4.5, of one block: uses (address, by, from, register), roles and calls."""
+    __slots__ = ('uses', 'roles', 'calls')
+
+    def __init__(self):
+        self.uses, self.roles, self.calls = [], [], []
+
+
+class Flow:
+    """The flow over the words of the code. `symbol_of` names what a stub leads to."""
+
+    def __init__(self, base: int, words, starts, data=frozenset(), symbol_of=lambda target: None):
+        self.base, self.words, self.data, self.symbol_of = base, words, data, symbol_of
+        self.starts = [(start - base) // 4 for start in starts]
+        self.ends = self.starts[1:] + [len(words)]
+        self.function = {start: index for index, start in enumerate(starts)}
+        self.ops: list = [None] * len(words)
+        self.memo: dict = {}
+        self.shorts: dict = {}
+        self.summaries: dict = {}
+        self.refused = 0
+        for index in range(self.starts[0] if self.starts else len(words), len(words)):
+            self.ops[index] = self.decode(index)
+            self.refused += self.ops[index][0] == REFUSED
+
+    def decode(self, index):
+        if index in self.data:
+            return DATA, None, (), 0
+        word = self.words[index]
+        found = self.memo.get(word)
+        if found is None:
+            found = classify(word, self.base + 4 * index)
+            effect = found[1]
+            relative = effect is not None and (effect.kind in ('constant', 'branch', 'branch_if', 'call')
+                                               or effect.kind == 'load' and effect.rn is None)
+            if not relative:
+                self.memo[word] = found
+        return found
+
+    # §4.2 One instruction; calls and branches are not here.
+    def step(self, state: State, op, place: int, facts: Facts):
+        what, effect, writes, number = op
+        regs = state.regs
+        if what == OTHER:
+            for r in writes:
+                regs.pop(r, None)
+        elif what == MEMORY:
+            self.memory(state, effect, writes, number, place, facts)
+        elif what == ADD:
+            source = regs.get(effect.rn)
+            for r in writes:
+                regs.pop(r, None)
+            if source is not None and writes:
+                if source[0] in 'pa':
+                    value = (source[1] + effect.value) & MASK
+                    facts.uses.append((value, 'formed' if source[0] == 'p' else 'moved', place, effect.rd))
+                    state.set(effect.rd, ('a', value))
+                elif source[0] == 's':
+                    state.set(effect.rd, ('s', source[1] + effect.value))
+        elif what == PAGE or what == ADDRESS:
+            for r in writes:
+                regs.pop(r, None)
+            if writes:
+                if what == ADDRESS:
+                    facts.uses.append((effect.value, 'formed', place, effect.rd))
+                state.set(effect.rd, ('p' if what == PAGE else 'a', effect.value))
+        elif what == MOVE:
+            value = None if effect.rm == 31 else regs.get(effect.rm)
+            for r in writes:
+                regs.pop(r, None)
+            if value is not None and writes:
+                state.set(effect.rd, value)
+        elif what == NAME:
+            first, second = regs.get(effect.rn), None if effect.rm == 31 else regs.get(effect.rm)
+            for r in writes:
+                regs.pop(r, None)
+            if first and second and first[0] == 'e' and second == ('w', first[1]):
+                state.set(effect.rd, ('n', first[1]))
+        elif what == LENGTH:
+            source = None if number == 31 else regs.get(number)
+            for r in writes:
+                regs.pop(r, None)
+            if source and source[0] == 'w' and writes:
+                state.set(writes[0], ('l', source[1]))
+        elif what == TAG:
+            source = None if effect.rn == 31 else regs.get(effect.rn)
+            for r in writes:
+                regs.pop(r, None)
+            if source and source[0] == 't' and writes:
+                state.set(effect.rd, source)
+        elif what == REFUSED:
+            regs.clear()
+            state.slots.clear()
+
+    def memory(self, state, effect, writes, number, place, facts):
+        regs, kind, rn, offset = state.regs, effect.kind, effect.rn, effect.offset
+        if rn is None:  # literal load
+            facts.uses.append((number, 'accessed', place, None))
+            for r in writes:
+                regs.pop(r, None)
+            return
+        base = regs.get(rn)
+        tag = base[0] if base else ''
+        if offset is not None and (tag == 'p' or tag == 'a'):
+            facts.uses.append(((base[1] + offset) & MASK, 'accessed', place, rn))
+        at = base[1] + offset if tag == 's' and offset is not None else None
+        eights = not effect.vector and effect.width == 8 and kind != 'update'
+        results = []
+        if eights and kind == 'load':
+            if at is not None:
+                results = [(r, state.slots.get(at + 8 * i)) for i, r in enumerate(effect.registers)]
+            elif tag == 'e' and offset == 0 and len(effect.registers) == 1:
+                results = [(effect.registers[0], ('w', base[1]))]
+        stored = None
+        if eights and kind == 'store':
+            stored = [None if r == 31 else regs.get(r) for r in effect.registers]
+            if len(stored) == 1 and stored[0] and stored[0][0] == 't' and tag == 'e' and offset == 0:
+                facts.roles.append((base[1], stored[0][1]))
+        for r in writes:
+            regs.pop(r, None)
+        if kind != 'load':
+            if at is not None:
+                if state.slots:
+                    end = at + effect.size
+                    for d in [d for d in state.slots if d < end and d + 8 > at]:
+                        del state.slots[d]
+                if stored:
+                    for i, value in enumerate(stored):
+                        if value is not None:
+                            state.slots[at + 8 * i] = value
+            elif rn == 29 or rn == 31:
+                state.slots.clear()
+            else:
+                state.forget_above()
+        moved = None
+        if number:  # the base register is changed
+            if effect.step is not None and tag:
+                if tag == 'p' or tag == 'a':
+                    moved = ('a', (base[1] + effect.step) & MASK)
+                elif tag == 's':
+                    moved = ('s', base[1] + effect.step)
+        loaded = effect.registers if kind == 'load' and not effect.vector else ()
+        for r, value in results:
+            if value is not None and r != 31 and loaded.count(r) == 1 and not (number and r == rn):
+                state.set(r, value)
+        if moved is not None and rn not in loaded:
+            state.set(rn, moved)
+
+    # §4.3 Calls
+    def short(self, target):
+        """The word indexes of a function the flow goes through, or None."""
+        found = self.shorts.get(target, False)
+        if found is False:
+            found = None
+            number = self.function.get(target)
+            if number is not None:
+                start, end = self.starts[number], self.ends[number]
+                if 0 < end - start <= SHORT_WORDS:
+                    ops = self.ops[start:end]
+                    whats = [op[0] for op in ops]
+                    last, goal = whats[-1], ops[-1][3]
+                    leaves = last == B and (goal == target or not
+                                            self.base + 4 * start <= goal < self.base + 4 * end)
+                    if ((last == RET or leaves) and REFUSED not in whats and DATA not in whats
+                            and not any(w in (B, COND, BR, RET, TRAP) for w in whats[:-1])
+                            and whats.count(BL) + whats.count(BLR) <= 1):
+                        found = range(start, end)
+            self.shorts[target] = found
+        return found
+
+    def summary(self, number):
+        """(registers of x19-x28 that are lost, whether every slot is)."""
+        found = self.summaries.get(number)
+        if found is None:
+            written, saved, stores, moves = set(), set(), False, False
+            for what, effect, writes, _ in self.ops[self.starts[number]:self.ends[number]]:
+                written.update(writes)
+                moves = moves or bool(effect and effect.writes_sp)
+                if effect and effect.kind in ('store', 'update'):
+                    stores = stores or effect.rn == 31
+                    if (effect.kind == 'store' and not effect.vector and effect.width == 8
+                            and effect.rn in (29, 31)):
+                        saved.update(effect.registers)
+            found = self.summaries[number] = (
+                tuple(r for r in range(19, 29) if r in written and r not in saved), stores and not moves)
+        return found
+
+    def call(self, state: State, target, place: int, facts: Facts, depth=0):
+        regs = state.regs
+        if target is not None:
+            held = tuple(regs.get(r) for r in range(8))
+            if any(v is not None and v[0] in 'ea' for v in held):
+                facts.calls.append((place, target, held))
+            body = self.short(target) if depth < SHORT_DEPTH else None
+            if body is not None:
+                for index in body:
+                    op = self.ops[index]
+                    what, at = op[0], self.base + 4 * index
+                    if what == BL or what == BLR:
+                        regs.pop(30, None)
+                        self.call(state, op[3], at, facts, depth + 1)
+                    elif what == B:
+                        self.call(state, op[3], at, facts, depth + 1)
+                    elif what != RET:
+                        self.step(state, op, at, facts)
+                return
+        found = None
+        number = None if target is None else self.function.get(target)
+        if target is not None and number is None:
+            symbol = self.symbol_of(target)
+            if symbol in TYPE_LOOKUPS:
+                first, second = TYPE_LOOKUPS[symbol]
+                name, length = regs.get(first), regs.get(second)
+                if name and name[0] == 'n' and length == ('l', name[1]):
+                    found = ('t', name[1])
+        for r in [r for r in regs if r <= 18 or r == 30]:
+            del regs[r]
+        state.forget_above()
+        if number is not None:
+            lost, every = self.summary(number)
+            for r in lost:
+                regs.pop(r, None)
+            if every:
+                state.slots.clear()
+        if found is not None:
+            state.set(0, found)
+
+    # §4.4 Order
+    def run(self, number: int) -> list[Facts]:
+        """The facts of each block of one function, from the states that stand at the end."""
+        first, end = self.starts[number], self.ends[number]
+        if first == end:
+            return []
+        ops, base = self.ops, self.base
+        low_address, high_address = base + 4 * first, base + 4 * end
+        leaders = {first}
+        for index in range(first, end):
+            what = ops[index][0]
+            if what in ENDS:
+                leaders.add(index + 1)
+                if (what == B or what == COND) and low_address <= ops[index][3] < high_address:
+                    leaders.add((ops[index][3] - base) // 4)
+        leaders.discard(end)
+        order = sorted(leaders)
+        limits = dict(zip(order, order[1:] + [end]))
+        states: dict = {first: State({**dict(enumerate(ENTRY)), 31: ('s', 0)})}
+        facts: dict = {}
+        pending, queued, closed = [first], {first}, set()
+        unreached = 0
+        while True:
+            while pending:
+                block = heapq.heappop(pending)
+                queued.discard(block)
+                state, found = states[block].copy(), Facts()
+                facts[block] = found
+                limit = limits[block]
+                what = OTHER
+                for index in range(block, limit):
+                    op = ops[index]
+                    what = op[0]
+                    if what in BRANCHES or what == DATA:
+                        place = base + 4 * index
+                        target = op[3]
+                        if what == BL or what == BLR:
+                            state.regs.pop(30, None)
+                            self.call(state, target, place, found)
+                        elif what == B:
+                            if not low_address <= target < high_address or target == low_address:
+                                self.call(state, target, place, found)
+                        elif what == COND:
+                            if not low_address <= target < high_address:
+                                self.call(state.copy(), target, place, found)
+                    else:
+                        self.step(state, op, base + 4 * index, found)
+                passed = []
+                if what == B or what == COND:
+                    target = ops[limit - 1][3]
+                    if low_address <= target < high_address and not (what == B and target == low_address):
+                        passed.append((target - base) // 4)
+                if what not in NO_PASS and limit < end:
+                    passed.append(limit)
+                for successor in passed:
+                    if successor in closed:
+                        continue
+                    held = states.get(successor)
+                    if held is None:
+                        states[successor] = state.copy()
+                    elif not held.meet(state):
+                        continue
+                    if successor not in queued:
+                        queued.add(successor)
+                        heapq.heappush(pending, successor)
+            while unreached < len(order) and order[unreached] in states:
+                unreached += 1
+            if unreached == len(order):
+                return [facts[block] for block in order]
+            closed = set(states)
+            block = order[unreached]
+            states[block] = State()
+            pending, queued = [block], {block}
+
+    def facts(self):
+        """(uses as a set, {function: roles}, {(cell, reference): calls}) of the whole code."""
+        uses, roles, sites = set(), {}, {}
+        for number, start in enumerate(self.starts):
+            address = self.base + 4 * start
+            for found in self.run(number):
+                uses.update(found.uses)
+                if found.roles:
+                    roles.setdefault(address, set()).update(found.roles)
+                for place, target, held in found.calls:
+                    sites.setdefault(target, set()).add((address, place, held))
+        spread = [(function, role) for function, held in roles.items() for role in held]
+        while spread:
+            function, (c, r) = spread.pop()
+            for caller, _, held in sites.get(function, ()):
+                first, second = held[c], held[r]
+                if first and second and first[0] == 'e' and second[0] == 'e':
+                    role = (first[1], second[1])
+                    if role not in roles.setdefault(caller, set()):
+                        roles[caller].add(role)
+                        spread.append((caller, role))
+        lookups: dict = {}
+        for function, held_roles in roles.items():
+            for _, place, held in sites.get(function, ()):
+                for c, r in held_roles:
+                    first, second = held[c], held[r]
+                    if first and second and first[0] == 'a' and second[0] == 'a':
+                        lookups.setdefault((first[1], second[1]), set()).add(place)
+                        uses.add((first[1], 'cell', place, c))
+                        uses.add((second[1], 'reference', place, r))
+        return uses, roles, lookups
+
+
+# The reader -------------------------------------------------------------------
+
+def spelled(name: bytes) -> str:
+    return ''.join(chr(b) if 0x21 <= b <= 0x7E and b not in b',%' else '%%%02x' % b for b in name)
+
+
+class Place:
+    def __init__(self, segment, name, address, size, writable):
+        self.segment, self.name, self.address, self.end = segment, name, address, address + size
+        self.text = '%s,%s' % (spelled(segment), spelled(name))
+        self.writable = writable
+
+
+class Reader:
+    def __init__(self, data: bytes):
+        # M reads first: an image that it refuses is refused here with the same code.
+        self.m = M.Reader(data)
+        self.metadata = self.m.document()
+        self.image, self.fixups = self.m.image, self.m.fixups
+        self.commands()
+        self.uses: dict[int, set] = {}
+        self.queue: list[int] = []
+        self.candidates: dict = {}  # (address, kind): entry
+
+    # §2 Places, and what §3 needs of the load commands.
+    def commands(self):
+        data, image = self.image.data, self.image
+        self.linkedit: dict = {}
+        self.places: list[Place] = []
+        self.sections: list[tuple[int, int]] = []
+        self.stubs: list[tuple[int, int, int]] = []
+        self.code = self.names = self.captures = None
+        position, segments = 32, iter(image.segments)
+        for _ in range(struct.unpack_from('<I', data, 16)[0]):
+            command, size = struct.unpack_from('<2I', data, position)
+            if command == M.LC_SEGMENT_64:
+                self.segment(next(segments), position, size)
+            elif command in (LC_FUNCTION_STARTS, LC_DATA_IN_CODE):
+                self.linkedit.setdefault(command, (position, size))
+            position += size
+        self.ordered = sorted(self.places, key=lambda p: p.address)
+        self.place_starts = [p.address for p in self.ordered]
+
+    def segment(self, segment, position, size):
+        data = self.image.data
+        protection = struct.unpack_from('<I', data, position + 60)[0]
+        read_only = struct.unpack_from('<I', data, position + 68)[0] & 0x10
+        writable = bool(protection & 2) and not read_only
+        headers = range(position + 72, position + size, 80)
+        for at, (name, address, length) in zip(headers, segment.sections):
+            flags, stride = struct.unpack_from('<I', data, at + 64)[0], struct.unpack_from('<I', data, at + 72)[0]
+            inside = segment.address <= address and address + length <= segment.address + segment.size
+            if length and inside:
+                self.sections.append((address, address + length))
+            text = segment.name == b'__TEXT'
+            if text:
+                if name == b'__text' and self.code is None:
+                    self.code = (address, length)
+                if flags & 0xFF == SYMBOL_STUBS and stride:
+                    self.stubs.append((address, length, stride))
+            place = None
+            if (name in (TEXT_PLACES if text else OTHER_PLACES) and length and inside
+                    and not any(address < p.end and p.address < address + length for p in self.places)):
+                place = Place(segment.name, name, address, length, writable)
+                self.places.append(place)
+            if text and name == b'__swift5_typeref' and not hasattr(self, 'seen_names'):
+                self.seen_names, self.names = True, place
+            if text and name == b'__swift5_capture' and not hasattr(self, 'seen_captures'):
+                self.seen_captures, self.captures = True, place
+
+    def place(self, address: int, size: int = 1):
+        index = bisect_right(self.place_starts, address) - 1
+        if index >= 0 and address + size <= self.ordered[index].end:
+            return self.ordered[index]
+        return None
+
+    def zero(self, address: int) -> bool:
+        """§2: eight bytes are zero."""
+        if self.image.mapped(address, 8):
+            return self.image.read(address, 8) == bytes(8)
+        if any(start <= address and address + 8 <= end for start, end in self.sections):
+            for segment in self.image.segments:
+                if segment.address <= address and address + 8 <= segment.address + segment.size:
+                    return address >= segment.address + segment.filesize
+        return False
+
+    # §3.1 Functions
+    def linkedit_data(self, command):
+        position, size = self.linkedit[command]
+        if size < 16:
+            return None
+        offset, length = struct.unpack_from('<2I', self.image.data, position + 8)
+        if offset + length > len(self.image.data):
+            return None
+        return self.image.data[offset:offset + length]
+
+    def functions(self):
+        """(declined reason or None, words, function starts, data word indexes)."""
+        if self.code is None or self.code[0] % 4 or not self.image.mapped(*self.code):
+            return 'noCode', (), [], set()
+        address, size = self.code
+        found = {command: self.linkedit_data(command) for command in self.linkedit}
+        if None in found.values():
+            return 'functionStarts', (), [], set()
+        stream = found.get(LC_FUNCTION_STARTS, b'')
+        starts, at, value = [], 0, self.image.base
+        while at < len(stream):
+            delta = shift = count = 0
+            while True:
+                if at >= len(stream) or count == 10:
+                    return 'functionStarts', (), [], set()
+                byte = stream[at]
+                at += 1
+                count += 1
+                delta |= (byte & 0x7F) << shift
+                shift += 7
+                if not byte & 0x80:
+                    break
+            if not delta:
+                break
+            value += delta
+            if value > MASK:
+                return 'functionStarts', (), [], set()
+            if address <= value < address + size:
+                if value % 4:
+                    return 'functionStarts', (), [], set()
+                starts.append(value)
+        if not starts:
+            return 'noFunctionStarts', (), [], set()
+        count = size // 4
+        words = struct.unpack_from('<%dI' % count, self.image.read(address, size))
+        data = set()
+        entries = found.get(LC_DATA_IN_CODE, b'')
+        for at in range(0, len(entries) - 7, 8):
+            offset, length = struct.unpack_from('<IH', entries, at)
+            start = self.image.base + offset - address
+            if length:
+                data.update(range(max(0, start // 4), min(count, (start + length + 3) // 4)))
+        return None, words, starts, data
+
+    # §3.2 Import stubs
+    def stub_symbol(self, target: int):
+        for start, size, stride in self.stubs:
+            if start <= target < start + size:
+                if (target - start) % stride or target + stride > start + size or stride not in (12, 16):
+                    return None
+                if not self.image.mapped(target, stride):
+                    return None
+                words = struct.unpack('<%dI' % (stride // 4), self.image.read(target, stride))
+                slot = self.stub_slot(words, target)
+                if slot is None:
+                    return None
+                try:
+                    kind, symbol = self.fixups.resolve(slot)
+                except Declined:
+                    return None
+                return symbol if kind == 'import' else None
+        return None
+
+    @staticmethod
+    def stub_slot(words, address):
+        register = words[0] & 31
+        if words[0] & 0x9F000000 != 0x90000000 or register == 31:
+            return None
+        page = A.decode_effect(words[0], address).value
+        if len(words) == 3:
+            if (words[1] & 0xFFC003FF == 0xF9400000 | register << 5 | 16 and words[2] == 0xD61F0200):
+                return (page + 8 * (words[1] >> 10 & 0xFFF)) & MASK
+            return None
+        if (words[1] & 0xFF8003FF == 0x91000000 | register << 5 | register
+                and words[2] == 0xF9400000 | register << 5 | 16 and words[3] == 0xD71F0A00 | register):
+            return (page + A.decode_effect(words[1]).value) & MASK
+        return None
+
+    # §5 Records
+    def reach(self, address: int, by: str, source: int, register=None):
+        held = self.uses.get(address)
+        if held is None:
+            held = self.uses[address] = set()
+            self.queue.append(address)
+        held.add((by, source, register))
+
+    def slots(self):
+        """§5: every slot of every chain of the image."""
+        fixups, image = self.fixups, self.image
+        if fixups.failure or fixups.table is None:
+            return
+        blob = fixups.blob
+        for segment, at in zip(image.segments, fixups.table):
+            if not at or at + 22 > len(blob):
+                continue
+            form, pages = struct.unpack_from('<H', blob, at + 6)[0], struct.unpack_from('<H', blob, at + 20)[0]
+            if at + 22 + 2 * pages > len(blob) or form not in (2, 6, 12):
+                continue
+            for page in range(pages):
+                start = struct.unpack_from('<H', blob, at + 22 + 2 * page)[0]
+                if start & 0x8000:
+                    continue
+                try:
+                    positions = fixups._chain(segment, page, start, form)
+                except Declined:
+                    continue
+                for position in sorted(positions):
+                    try:
+                        kind, target = fixups.resolve(segment.address + position)
+                    except Declined:
+                        continue
+                    if kind == 'local':
+                        self.reach(target, 'pointer', segment.address + position)
+
+    def name_end(self, address: int):
+        """The address after the zero byte of the name at `address`, or None when it is no name."""
+        names = self.names
+        if names is None or not names.address <= address < names.end:
+            return None
+        try:
+            self.m.scan(address)
+        except Declined:
+            return None
+        image, at = self.image, address
+        while at < names.end and image.mapped(at, 1):
+            byte = image.read(at, 1)[0]
+            if not byte:
+                return at + 1 if at > address else None
+            at += 5 if byte <= 0x17 else 1
+        return None
+
+    def source_end(self, address: int):
+        names = self.names
+        if names is None or not names.address <= address < names.end:
+            return None
+        at = address
+        while at < names.end and self.image.mapped(at, 1):
+            byte = self.image.read(at, 1)[0]
+            if not byte:
+                return at + 1 if at > address else None
+            if not 0x21 <= byte <= 0x7E:
+                return None
+            at += 1
+        return None
+
+    def named_word(self, at: int):
+        """(target, end) of a direct reference to a name, or None."""
+        target = self.image.direct(at)
+        if target is None:
+            return None
+        end = self.name_end(target)
+        return None if end is None else (target, end)
+
+    def length_record(self, address: int, sign: int):
+        """§5.1: (name, end) of a typeNameReference (sign 1) or a selfNamedTypeCell (-1)."""
+        place = self.place(address, 8)
+        if place is None or address % 8 or not self.image.mapped(address, 8):
+            return None
+        if sign > 0 and not (place.segment == b'__TEXT' and place.name == b'__const'):
+            return None
+        if sign < 0 and place.segment == b'__TEXT':
+            return None
+        found = self.named_word(address)
+        if found is None:
+            return None
+        length = found[1] - 1 - found[0]
+        return found if self.image.u32(address + 4) == (sign * length) & 0xFFFFFFFF else None
+
+    def cell_place(self, address: int) -> bool:
+        place = self.place(address, 8)
+        return (place is not None and place.segment != b'__TEXT' and not address % 8
+                and self.zero(address))
+
+    def candidate(self, address, kind, end, **more):
+        found = self.candidates.get((address, kind))
+        if found is None:
+            found = self.candidates[address, kind] = dict(address=address, kind=kind, end=end,
+                                                          provenBy=set(), references=[], **more)
+            return found, True
+        return found, False
+
+    def name_reference(self, record, at, role, target, end):
+        """A direct reference from a record to a name."""
+        address = record['address']
+        record['references'].append(dict(offset=at - address, role=role, address=hexadecimal(target),
+                                         targetKind='data'))
+        self.reach(target, 'record', address)
+        name, new = self.candidate(target, 'typeName', end)
+        name['provenBy'].add(address)
+        if new:
+            self.type_name(name)
+
+    def type_name(self, record):
+        address = record['address']
+        _, positions = self.m.scan(address)
+        record['name'] = self.m.written(address)[0]
+        for control, at in positions:
+            found = self.m.reference(control, at, 0).record
+            row = dict(offset=at - address, role='symbolic', control=control,
+                       address=found.get('address'), symbol=found.get('symbol'),
+                       declined=found.get('declined'))
+            if found.get('form') == 'indirect':
+                row['indirect'] = True
+                row['slot'] = hexadecimal(at + self.image.i32(at))
+            if 'kind' in found:
+                row['targetKind'] = TARGET_KINDS.get(found['kind'], 'data')
+            record['references'].append(row)
+            if found.get('address') is not None:
+                self.reach(int(found['address'], 16), 'record', address)
+
+    def walk(self):
+        """§5.2: (records that fit, where the walk stopped or None)."""
+        place = self.captures
+        if place is None:
+            return 0, None
+        start, end = place.address, place.end
+        if start % 4 or not self.image.mapped(start, end - start):
+            return 0, start
+        position, records = start, 0
+        while position < end:
+            if end - position < 12:
+                return records, position
+            count, sources, bindings = struct.unpack('<3I', self.image.read(position, 12))
+            size = 12 + 4 * count + 8 * sources
+            if size > end - position:
+                return records, position
+            records += 1
+            self.reach(position, 'section', start)
+            self.descriptor(position, size, count, sources, bindings, start)
+            position += size
+        return records, None
+
+    def descriptor(self, address, size, count, sources, bindings, start):
+        words = [(address + 12 + 4 * i, 'captureType') for i in range(count)]
+        for i in range(sources):
+            at = address + 12 + 4 * count + 8 * i
+            words += [(at, 'sourceType'), (at + 4, 'metadataSource')]
+        references = []
+        for at, role in words:
+            if role == 'metadataSource':
+                target = self.image.direct(at)
+                if target is None:
+                    continue
+                end = self.source_end(target)
+                found = None if end is None else (target, end)
+            else:
+                found = self.named_word(at)
+            if found is None:
+                return
+            references.append((at, role, found))
+        record, _ = self.candidate(address, 'captureDescriptor', address + size,
+                                   captures=count, sources=sources, bindings=bindings)
+        record['provenBy'].add(start)
+        for at, role, (target, end) in references:
+            if role == 'metadataSource':
+                record['references'].append(dict(offset=at - address, role=role,
+                                                 address=hexadecimal(target), targetKind='data'))
+                self.reach(target, 'record', address)
+                text = self.image.read(target, end - 1 - target).decode('ascii')
+                found, _ = self.candidate(target, 'metadataSource', end, text=text)
+                found['provenBy'].add(address)
+            else:
+                self.name_reference(record, at, role, target, end)
+
+    def recognize(self, lookups_of):
+        """The records that are tried at each reached address."""
+        while self.queue:
+            address = self.queue.pop()
+            if self.place(address) is None:
+                continue
+            for kind, sign in (('typeNameReference', 1), ('selfNamedTypeCell', -1)):
+                found = self.length_record(address, sign)
+                if found:
+                    record, _ = self.candidate(address, kind, address + 8)
+                    record['provenBy'].add(found[0])
+                    self.name_reference(record, address, 'name', *found)
+            looked = lookups_of.get(address)
+            if looked and len(looked) == 1 and self.cell_place(address):
+                reference = next(iter(looked))
+                if self.length_record(reference, 1):
+                    record, _ = self.candidate(address, 'typeNameCell', address + 8, lookup=reference)
+                    record['provenBy'].update(looked[reference])
+                    record['provenBy'].add(reference)
+
+    def proven(self):
+        """§5.3: (the proven records by address, addresses of those dropped)."""
+        ordered = sorted(self.candidates.values(), key=lambda r: (r['address'], r['end']))
+        kept, dropped = {}, set()
+        cluster, limit = [], 0
+
+        def close():
+            if len(cluster) == 1:
+                kept[cluster[0]['address']] = cluster[0]
+            else:
+                dropped.update(r['address'] for r in cluster)
+
+        for record in ordered:
+            if cluster and record['address'] >= limit:
+                close()
+                cluster = []
+            cluster.append(record)
+            limit = max(limit, record['end']) if len(cluster) > 1 else record['end']
+        if cluster:
+            close()
+        # A cell needs its reference to be proven.
+        for address, record in list(kept.items()):
+            if record['kind'] == 'typeNameCell' and kept.get(record['lookup'], {}).get('kind') != 'typeNameReference':
+                del kept[address]
+        return kept, dropped
+
+    # §6, §7 Document
+    def document(self) -> dict:
+        declined, words, starts, data = self.functions()
+        flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol)
+        used, roles, lookups = flow.facts()
+        if declined:
+            code = {'declined': declined}
+        else:
+            first = flow.starts[0]
+            code = {'functions': len(starts), 'words': len(words) - first,
+                    'data': sum(1 for index in data if index >= first), 'refused': flow.refused,
+                    'lookupFunctions': len(roles)}
+        for address, by, source, register in used:
+            self.reach(address, by, source, register)
+        lookups_of: dict = {}
+        for (cell, reference), places in lookups.items():
+            lookups_of.setdefault(cell, {})[reference] = places
+        self.slots()
+        captured, stopped = self.walk()
+        self.recognize(lookups_of)
+        kept, dropped = self.proven()
+
+        uses_of: dict[int, list] = {}
+        elsewhere = {'code': 0, 'other': 0}
+        kept_starts = sorted(kept)
+        for address, held in self.uses.items():
+            if self.place(address) is None:
+                inside = self.code and self.code[0] <= address < self.code[0] + self.code[1]
+                elsewhere['code' if inside else 'other'] += 1
+                continue
+            index = bisect_right(kept_starts, address) - 1
+            start = address
+            if index >= 0 and address < kept[kept_starts[index]]['end']:
+                start = kept_starts[index]
+            uses_of.setdefault(start, []).extend((address - start, by, source, register)
+                                                 for by, source, register in held)
+
+        records, references = [], []
+        counts = {'proven': {}, 'unknown': {}}
+        for address in sorted(set(uses_of) | set(kept)):
+            place, found = self.place(address), kept.get(address)
+            uses = [compact({'by': by, 'from': hexadecimal(source), 'register': register,
+                             'offset': offset or None}, ('register',) if register is not None else ())
+                    for offset, by, source, register in
+                    sorted(uses_of.get(address, ()), key=lambda u: (u[0], u[1], u[2], -1 if u[3] is None else u[3]))]
+            entry = {'address': hexadecimal(address), 'section': place.text, 'uses': uses}
+            if place.writable:
+                entry['writable'] = True
+            if found is None:
+                looked = lookups_of.get(address)
+                if address in dropped:
+                    reason = 'overlap'
+                elif looked and not (not address % 8 and place.segment != b'__TEXT' and self.zero(address)):
+                    reason = 'cellNotZero'
+                elif looked and len(looked) > 1:
+                    reason = 'lookupsDisagree'
+                elif looked and kept.get(next(iter(looked)), {}).get('kind') != 'typeNameReference':
+                    reason = 'lookupReference'
+                else:
+                    reason = 'notRecognized'
+                entry.update(state='unknown', reason=reason)
+                counts['unknown'][reason] = counts['unknown'].get(reason, 0) + 1
+            else:
+                kind = found['kind']
+                entry.update(state='proven', kind=kind, end=hexadecimal(found['end']),
+                             provenBy=[hexadecimal(a) for a in sorted(found['provenBy'])])
+                if 'lookup' in found:
+                    entry['lookup'] = hexadecimal(found['lookup'])
+                for key in ('captures', 'sources', 'bindings', 'name', 'text'):
+                    if key in found:
+                        entry[key] = found[key]
+                counts['proven'][kind] = counts['proven'].get(kind, 0) + 1
+                for row in sorted(found['references'], key=lambda r: r['offset']):
+                    row = dict(row, record=hexadecimal(address), width=4, form='relative')
+                    references.append(compact(row, ('record', 'offset', 'width', 'form', 'role', 'control')))
+            records.append(entry)
+
+        unclaimed, unclaimed_bytes = [], 0
+        index = 0
+        for place in self.ordered:
+            position = place.address
+            while index < len(kept_starts) and kept_starts[index] < place.end:
+                record = kept[kept_starts[index]]
+                if record['address'] > position:
+                    unclaimed.append((position, record['address'], place))
+                position = max(position, record['end'])
+                index += 1
+            if position < place.end:
+                unclaimed.append((position, place.end, place))
+        ranges = []
+        for start, end, place in unclaimed:
+            unclaimed_bytes += end - start
+            ranges.append(compact({'address': hexadecimal(start), 'end': hexadecimal(end),
+                                   'section': place.text, 'writable': place.writable},
+                                  ('address', 'end', 'section')))
+
+        captures = {'records': captured,
+                    'proven': sum(1 for r in kept.values() if r['kind'] == 'captureDescriptor')}
+        if stopped is not None:
+            captures['stopped'] = hexadecimal(stopped)
+        counts.update(references=len(references), unclaimed=len(ranges), unclaimedBytes=unclaimed_bytes)
+        document = {'kind': KIND, 'schemaVersion': 1, 'model': MODEL, 'flowModel': FLOW_MODEL,
+                    'metadataModel': self.metadata['model'], 'pointerModel': self.metadata['pointerModel'],
+                    'image': self.metadata['image'], 'code': code, 'captures': captures,
+                    'elsewhere': elsewhere, 'counts': counts, 'records': records,
+                    'references': references, 'unclaimed': ranges}
+        limits(document)
+        return document
+
+
+def limits(document) -> None:
+    """M §3.1, where an item is an element of any list in the document."""
+    items = strings = 0
+    stack = [document]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            strings += M.utf8_length(value)
+        elif isinstance(value, dict):
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            items += len(value)
+            stack.extend(value)
+        if items > M.ITEM_LIMIT or strings > M.STRING_LIMIT:
+            raise Refusal('documentLimit')
+
+
+def read_static_data(data: bytes) -> dict:
+    """The document of one thin image, or Refusal."""
+    return Reader(bytes(data)).document()
+
+
+def canonical(document: dict) -> bytes:
+    """M §12.1."""
+    return M.canonical(document)
+
+
+def lines(document: dict) -> bytes:
+    """§7: the document as JSON lines."""
+    tables = (('records', 'record'), ('references', 'reference'), ('unclaimed', 'range'))
+    listed = {key for key, _ in tables}
+    head = {key: value for key, value in document.items() if key not in listed}
+    uuid = document['image'].get('uuid')
+    named = {} if uuid is None else {'image': uuid}
+    out = [canonical(dict(head, table='image'))]
+    for key, table in tables:
+        out += [canonical(dict(element, table=table, **named)) for element in document[key]]
+    return b''.join(out)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description='Read the Swift static data of a Mach-O image.')
+    parser.add_argument('image')
+    parser.add_argument('--arch', choices=('arm64', 'arm64e'))
+    parser.add_argument('--lines', action='store_true', help='write JSON lines')
+    options = parser.parse_args(argv)
+    try:
+        with open(options.image, 'rb') as handle:
+            # A universal file may be larger than the limit of one slice; read a bounded amount.
+            data = handle.read(4 * M.IMAGE_LIMIT + 1)
+        document = read_static_data(M.select_slice(data, options.arch))
+        output = lines(document) if options.lines else canonical(document)
+    except Refusal as refusal:
+        print(refusal.code, file=sys.stderr)
+        return 2
+    except OSError as error:
+        print(error.strerror or 'unreadable', file=sys.stderr)
+        return 1
+    sys.stdout.buffer.write(output)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

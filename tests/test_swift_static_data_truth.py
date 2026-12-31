@@ -1,0 +1,59 @@
+"""The committed static data documents agree with the compiler, and the scorer notices what does not."""
+import copy
+import importlib.util
+import json
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / 'fixtures/swift-static-data'
+spec = importlib.util.spec_from_file_location('swift_static_data_truth', ROOT / 'tests/swift_static_data_truth.py')
+T = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(T)
+
+
+def document(name):
+    return json.loads((FIXTURES / 'expected' / f'{name}.json').read_text())
+
+
+class StaticDataTruthTests(unittest.TestCase):
+    def test_no_answer_is_wrong(self):
+        for name in T.image_names():
+            with self.subTest(image=name):
+                self.assertEqual(T.load_truth(name)['gaps'], [])
+                self.assertEqual(T.score(document(name), T.load_truth(name))['wrong'], [])
+
+    def test_the_readme_states_the_answers(self):
+        self.assertIn(T.table(T.image_names()), (FIXTURES / 'README.md').read_text())
+
+    def test_a_changed_record_is_wrong(self):
+        for name in ('closures-onone', 'typenames-osize'):
+            truth, original = T.load_truth(name), document(name)
+            for index, record in enumerate(original['records']):
+                if record['state'] != 'proven':
+                    continue
+                for key, value in (('address', hex(int(record['address'], 16) + 4)), ('end', hex(int(record['end'], 16) + 4)),
+                                   ('kind', 'other'), ('section', '__TEXT,__text')):
+                    changed = copy.deepcopy(original)
+                    changed['records'][index][key] = value
+                    self.assertTrue(T.score(changed, truth)['wrong'], (name, record['address'], key))
+
+    def test_a_changed_reference_is_wrong(self):
+        for name in ('closures-onone', 'typenames-osize'):
+            truth, original = T.load_truth(name), document(name)
+            for index, item in enumerate(original['references']):
+                for key in ('offset', 'address', 'symbol', 'slot'):
+                    if key not in item:
+                        continue
+                    changed = copy.deepcopy(original)
+                    value = item[key]
+                    changed['references'][index][key] = (value + 1 if isinstance(value, int) else value + 'x' if key == 'symbol'
+                                                         else hex(int(value, 16) + 8))
+                    self.assertTrue(T.score(changed, truth)['wrong'], (name, item, key))
+                changed = copy.deepcopy(original)
+                del changed['references'][index]
+                self.assertTrue(T.score(changed, truth)['wrong'], (name, item))
+
+
+if __name__ == '__main__':
+    unittest.main()

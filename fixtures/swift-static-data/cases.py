@@ -1,0 +1,907 @@
+#!/usr/bin/env python3
+"""Write cases.json and the hand-made image of the static data reader. Needs no tool.
+
+The image is assembled word by word, and what the contract says about it is written out here:
+the proven records, the facts by which addresses are reached and the reasons of the rest.
+Each case changes the image and states the same for the changed one. From these statements
+the rows of a document follow by arithmetic alone (order, the uses that fall into a record,
+unclaimed ranges, counts). No reader is run.
+
+    python3 cases.py
+"""
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+from pathlib import Path
+import struct
+import sys
+
+HERE = Path(__file__).resolve().parent
+
+
+def load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+B = load("swift_metadata_image_builder", HERE.parent / "swift-runtime-metadata" / "image_builder.py")
+NAME = "synthetic-static"
+GET = "_swift_getTypeByMangledNameInContext2"
+GET_STATE = "_swift_getTypeByMangledNameInContextInMetadataState"
+
+
+# ------------------------------------------------------------------ instruction words
+
+
+def adr(d, target, pc):
+    delta = target - pc
+    return 0x10000000 | (delta & 3) << 29 | (delta >> 2 & 0x7FFFF) << 5 | d
+
+
+def adrp(d, target, pc):
+    delta = (target >> 12) - (pc >> 12)
+    return 0x90000000 | (delta & 3) << 29 | (delta >> 2 & 0x7FFFF) << 5 | d
+
+
+def add(d, n, immediate):
+    return 0x91000000 | immediate << 10 | n << 5 | d
+
+
+def mov(d, m):
+    return 0xAA0003E0 | m << 16 | d
+
+
+def ldr(t, n, offset=0):
+    return 0xF9400000 | offset // 8 << 10 | n << 5 | t
+
+
+def str_(t, n, offset=0):
+    return 0xF9000000 | offset // 8 << 10 | n << 5 | t
+
+
+def add_sxtw(d, n, m):
+    return 0x8B20C000 | m << 16 | n << 5 | d
+
+
+def asr32(d, n):
+    return 0x9360FC00 | n << 5 | d
+
+
+def jump(base, target, pc):
+    return base | (target - pc) // 4 & 0x3FFFFFF
+
+
+def when(base, t, target, pc):
+    return base | ((target - pc) // 4 & 0x7FFFF) << 5 | t
+
+
+def bl(target):
+    return lambda pc, at: jump(0x94000000, at[target], pc)
+
+
+def b(target):
+    return lambda pc, at: jump(0x14000000, at[target], pc)
+
+
+def cbz(t, target):
+    return lambda pc, at: when(0xB4000000, t, at[target], pc)
+
+
+def cbnz(t, target):
+    return lambda pc, at: when(0xB5000000, t, at[target], pc)
+
+
+def address(d, target):
+    return lambda pc, at: adr(d, at[target], pc)
+
+
+NOP, RET, BR16, REFUSED = 0xD503201F, 0xD65F03C0, 0xD61F0200, 0xFFFFFFFF
+SUB_SP32, ADD_SP32 = 0xD10083FF, 0x910083FF
+# The frame of the optimised helper: x29 and x30, then x20 and x19.
+ENTER = [0xA9BE7BFD, 0xA9014FF4]
+LEAVE = [0xA9414FF4, 0xA8C27BFD, RET]
+
+
+def lookup_helper(stub):
+    """The optimised form: cell in x0, reference in x1; longer than a short function."""
+    return ENTER + [mov(19, 0), ldr(8, 1), add_sxtw(0, 1, 8), asr32(1, 8), bl(stub), str_(0, 19)] + [NOP] * 6 + LEAVE
+
+
+def unoptimised_helper(stub):
+    """The -Onone form: both arguments go through stack slots; the metadata state is the first argument."""
+    return ([SUB_SP32, str_(0, 31, 8), str_(1, 31, 16), ldr(8, 31, 16), ldr(9, 8), ldr(8, 31, 16), add_sxtw(1, 8, 9),
+             asr32(2, 9), bl(stub), ldr(8, 31, 8), str_(0, 8)] + [NOP] * 4 + [ADD_SP32, RET])
+
+
+def call(helper, cell, reference, x=0, y=1):
+    return [address(x, cell), address(y, reference), (f"{helper}@{cell}", bl(helper))]
+
+
+# Each function: a list of words. A word is a number, a function of (address, labels), or (label, word).
+FUNCTIONS = {
+    "main": [lambda pc, at: adrp(0, at["cellA"], pc), ("main.a", lambda pc, at: add(0, 0, at["cellA"] & 0xFFF)),
+             lambda pc, at: adrp(1, at["refA"], pc), ("main.b", lambda pc, at: add(1, 1, at["refA"] & 0xFFF)),
+             ("main.c", bl("helper")),
+             ("main.d", address(0, "cellB")), ("main.e", address(1, "refB")), ("main.f", bl("helper")), RET],
+    "helper": lookup_helper("stub.get"),
+    "plain": unoptimised_helper("stub.state"),
+    "usePlain": [("usePlain.a", address(0, "cellO")), ("usePlain.b", address(1, "refA")), ("usePlain.c", bl("plain")), RET],
+    "pass": [mov(0, 2), mov(1, 3), ("pass.b", b("helper"))],
+    "passTwice": [mov(2, 5), mov(3, 6), ("passTwice.b", b("pass"))],
+    "usePass": [("usePass.a", address(5, "cellQ")), ("usePass.b", address(6, "refA")), ("usePass.c", bl("passTwice")), RET],
+    "give": [("give.a", address(1, "refA")), RET],
+    "useGive": [bl("give"), ("useGive.a", address(0, "cellS")), ("useGive.b", bl("helper")), RET],
+    "leaf": [RET],
+    "outlined": [mov(19, 0), bl("leaf"), ("outlined.b", bl("leaf")), RET],
+    "useOutlined": [("useOutlined.a", address(19, "cellE")), ("useOutlined.b", address(0, "cellE")), bl("outlined"),
+                    mov(0, 19), ("useOutlined.c", address(1, "refA")), ("useOutlined.d", bl("helper")), RET],
+    "agree": [cbz(3, "agree.L"), ("agree.a", address(1, "refA")), b("agree.M"),
+              ("agree.L", ("agree.b", address(1, "refA"))), ("agree.M", ("agree.c", address(0, "cellJ"))),
+              ("agree.d", bl("helper")), RET],
+    "differ": [cbz(3, "differ.L"), ("differ.a", address(1, "refA")), b("differ.M"),
+               ("differ.L", ("differ.b", address(1, "refB"))), ("differ.M", ("differ.c", address(0, "cellK"))),
+               bl("helper"), RET],
+    "table": [BR16, ("table.a", address(0, "cellN")), ("table.b", address(1, "refA")), ("table.c", bl("helper")), RET],
+    "loop": [("loop.a", address(20, "refA")), ("loop.L", mov(1, 20)), ("loop.b", address(0, "cellL")),
+             ("loop.c", bl("helper")), ("loop.n", NOP), cbnz(0, "loop.L"), RET],
+    "spill": [SUB_SP32, ("spill.a", address(8, "refA")), str_(8, 31, 8), ("spill.n", NOP), ldr(1, 31, 8),
+              ("spill.b", address(0, "cellT")), ("spill.c", bl("helper")), ADD_SP32, RET],
+    "data": [("data.a", address(0, "cellD")), ("data.b", address(1, "refA")), ("data.w", NOP),
+             ("data.c", bl("helper")), RET],
+    "refused": [("refused.a", address(0, "cellR")), ("refused.b", address(1, "refA")), ("refused.w", NOP),
+                ("refused.c", bl("helper")), RET],
+    "twice": [("twice.a", address(0, "cellX")), ("twice.b", address(1, "refA")), ("twice.c", bl("helper")),
+              ("twice.d", address(0, "cellX")), ("twice.e", address(1, "refB")), ("twice.f", bl("helper")), RET],
+    "nonzero": call("helper", "cellY", "refA") + [RET],
+    "short": call("helper", "cellZ", "refBad") + [RET],
+    "constant": call("helper", "cellRO", "refA") + [RET],
+    "nothing": lookup_helper("stub.nothing"),
+    "useNothing": call("nothing", "cellM", "refA") + [RET],
+    "tour": [("tour.unterminated", address(8, "refUnterminated")), ("tour.outside", address(8, "refOutside")),
+             ("tour.indirect", address(8, "refIndirect")), ("tour.null", address(8, "refNull")),
+             ("tour.control", address(8, "refControl")), ("tour.import", address(8, "refImport")),
+             ("tour.self", address(8, "self")), ("tour.wrong", address(8, "selfWrong")),
+             address(10, "refA"), ("tour.moved", add(10, 10, 4)),
+             lambda pc, at: adrp(9, at["slot.int"], pc), ("tour.slot", lambda pc, at: ldr(9, 9, at["slot.int"] & 0xFFF)),
+             ("tour.code", address(11, "main")), RET],
+}
+# The facts of a call whose label is made by `call`.
+for name, entry in (("nonzero", "nonzero"), ("short", "short"), ("constant", "constant"), ("useNothing", "useNothing")):
+    FUNCTIONS[name][0] = (f"{entry}.a", FUNCTIONS[name][0])
+    FUNCTIONS[name][1] = (f"{entry}.b", FUNCTIONS[name][1])
+    FUNCTIONS[name][2] = (f"{entry}.c", FUNCTIONS[name][2][1])
+# tour.a10 is the ADR in front of the move.
+FUNCTIONS["tour"][8] = ("tour.a10", FUNCTIONS["tour"][8])
+
+
+# ------------------------------------------------------------------ the image
+
+
+class Image(B.Image):
+    """With room for two more load commands."""
+
+    def _commands_size(self, used):
+        return super()._commands_size(used) + 32
+
+    def _header(self, used, extent, placed, commands_size, fixups_size):
+        header = bytearray(super()._header(used, extent, placed, commands_size - 32, fixups_size))
+        count, size = struct.unpack_from("<II", header, 16)
+        struct.pack_into("<II", header, 16, count + 2, size + 32)
+        for command in (0x26, 0x29):
+            header += struct.pack("<IIII", command, 16, 0, 0)
+        return bytes(header)
+
+
+def uleb(value):
+    out = bytearray()
+    while True:
+        out.append(value & 0x7F | (0x80 if value > 0x7F else 0))
+        value >>= 7
+        if not value:
+            return bytes(out)
+
+
+def walk(words):
+    """The words of one function as (labels, word)."""
+    for item in words:
+        labels = []
+        while isinstance(item, tuple):
+            labels.append(item[0])
+            item = item[1]
+        yield labels, item
+
+
+def layout(at):
+    """The image with every word encoded against the addresses `at`, which are all zero on the first pass."""
+    image = Image()
+    text = image.section("__TEXT", "__text", 4)
+    for name, words in FUNCTIONS.items():
+        text.label(name)
+        for labels, word in walk(words):
+            for label in labels:
+                if label != name:
+                    text.label(label)
+            pc = at.get("main", 0) + len(text.data)
+            text.u32(word if isinstance(word, int) else word(pc, at) if at else 0)
+    text.label("code.end")
+
+    def stub(section, label, slot, authenticated):
+        section.label(label)
+        if not at:
+            section.raw(bytes(16 if authenticated else 12))
+            return
+        here = at[label]
+        low = at[slot] & 0xFFF
+        if authenticated:
+            section.u32(adrp(17, at[slot], here), add(17, 17, low), ldr(16, 17), 0xD71F0A11)
+        else:
+            section.u32(adrp(16, at[slot], here), ldr(16, 16, low), 0xD61F0200)
+
+    plain = image.section("__TEXT", "__stubs", 4)
+    stub(plain, "stub.get", "slot.get", False)
+    stub(plain, "stub.nothing", "slot.empty", False)
+    stub(image.section("__TEXT", "__auth_stubs", 16), "stub.state", "slot.state", True)
+
+    const = image.section("__TEXT", "__const")
+    const.label("module").u32(0).rel(None).rel("module.name")
+    const.label("module.name").text("Demo").align(4)
+    const.label("point").u32(0x51).rel("module").rel("point.name").rel(None).rel(None).u32(0, 0)
+    const.label("point.name").text("Point").align(8)
+    for label, target, add_, length in (
+            ("refA", "si", 0, 2), ("refB", "symbolic", 0, 5), ("refBad", "ss", 0, 3), ("refPointer", "sd", 0, 2),
+            ("refUnterminated", "tail", 0, 2), ("refOutside", "module.name", 0, 4), ("refIndirect", "indirect", 0, 5),
+            ("refNull", "null", 0, 5), ("refControl", "control", 0, 5), ("refImport", "import", 0, 5)):
+        const.label(label).rel(target, add_).u32(length)
+
+    names = image.section("__TEXT", "__swift5_typeref", 2)
+    names.label("si").text("Si")
+    names.label("ss").text("SS")
+    names.label("sd").text("Sd")
+    names.label("source").text("AB")
+    names.label("symbolic").mangled((1, "point"))
+    names.label("indirect").mangled((2, "slot.point"))
+    names.label("null").u8(1).u32(0).u8(0)
+    names.label("control").mangled((3, "point"))
+    names.label("import").mangled((2, "slot.int"))
+    names.label("tail").raw(b"Sb\0\0")   # the section ends before the zero
+
+    captures = image.section("__TEXT", "__swift5_capture", 4)
+    captures.label("captures").u32(1, 1, 0).rel("ss").rel("sd").rel("source")
+    captures.label("second").u32(0, 1, 3).rel("ss").rel(None)
+    captures.label("third").u32(1, 0, 0).rel("module.name")
+    captures.label("fourth").u32(100, 0, 0)
+
+    got = image.section("__DATA_CONST", "__got")
+    got.label("slot.get").bind(GET)
+    got.label("slot.state").bind(GET_STATE)
+    got.label("slot.point").rebase("point")
+    got.label("slot.int").bind("_$sSiMn")
+    got.label("slot.pointer").rebase("refPointer")
+    constant = image.section("__DATA_CONST", "__const")
+    constant.label("cellRO").u64(0)
+
+    data = image.section("__DATA", "__data")
+    for label in ("cellB", "cellO", "cellQ", "cellS", "cellE", "cellJ", "cellK", "cellN", "cellL", "cellT", "cellD",
+                  "cellR", "cellX", "cellZ", "cellM"):
+        data.label(label).u64(0)
+    data.label("cellY").u64(5)
+    data.label("slot.empty").u64(0)
+    data.label("self").rel("sd").u32(-2 & 0xFFFFFFFF)
+    data.label("selfWrong").rel("sd").u32(2)
+    bss = image.section("__DATA", "__bss", B.PAGE)
+    bss.label("cellA").u64(0)
+    return image
+
+
+def commands(data):
+    at = 32
+    for _ in range(struct.unpack_from("<I", data, 16)[0]):
+        number, size = struct.unpack_from("<II", data, at)
+        yield at, number
+        at += size
+
+
+def command(data, number):
+    return next(at for at, found in commands(data) if found == number)
+
+
+def segment(data, name):
+    return next(at for at, number in commands(data) if number == 0x19 and data[at + 8:at + 24].rstrip(b"\0") == name.encode())
+
+
+def header_of(data, segment_name, section):
+    start = segment(data, segment_name)
+    for index in range(struct.unpack_from("<I", data, start + 64)[0]):
+        at = start + 72 + 80 * index
+        if data[at:at + 16].rstrip(b"\0") == section.encode():
+            return at
+    raise KeyError(section)
+
+
+def assemble():
+    first = layout({}).build()
+    built = layout(first.addresses).build()
+    assert built.addresses == first.addresses
+    at, data = built.addresses, bytearray(built.data)
+    for section, stride in (("__stubs", 12), ("__auth_stubs", 16)):
+        header = header_of(data, "__TEXT", section)
+        struct.pack_into("<I", data, header + 64, 8)
+        struct.pack_into("<I", data, header + 72, stride)
+    header = header_of(data, "__TEXT", "__swift5_typeref")
+    struct.pack_into("<Q", data, header + 40, struct.unpack_from("<Q", data, header + 40)[0] - 2)
+    # __bss: no file bytes, past the file-backed part of its segment.
+    header = header_of(data, "__DATA", "__bss")
+    struct.pack_into("<I", data, header + 48, 0)
+    struct.pack_into("<I", data, header + 64, 1)
+    struct.pack_into("<Q", data, segment(data, "__DATA") + 48, B.PAGE)
+
+    starts, previous = bytearray(), B.BASE
+    for name in FUNCTIONS:
+        starts += uleb(at[name] - previous)
+        previous = at[name]
+    starts += b"\0"
+    starts += bytes(-len(starts) % 8)
+    entry = struct.pack("<IHH", at["data.w"] - B.BASE, 4, 1)
+    for number, blob in ((0x26, bytes(starts)), (0x29, entry)):
+        struct.pack_into("<II", data, command(data, number) + 8, len(data), len(blob))
+        data += blob
+    linkedit = segment(data, "__LINKEDIT")
+    size = len(data) - struct.unpack_from("<Q", data, linkedit + 40)[0]
+    struct.pack_into("<Q", data, linkedit + 48, size)
+    offsets = {label: value for label, value in built.offsets.items()}
+    return bytes(data), at, offsets
+
+
+DATA, AT, OFFSET = assemble()
+
+
+# ------------------------------------------------------------------ what the contract says
+
+
+def place(label):
+    """An address: a label, or (label, offset)."""
+    return AT[label[0]] + label[1] if isinstance(label, tuple) else AT[label]
+
+
+TEXT_NAMES = {"mangled": "_____"}
+POINT = {"address": hex(AT["point"]), "form": "direct", "kind": "struct", "name": "Demo.Point"}
+
+
+def type_name(mangled, text=None, references=None, declined=None):
+    made = {"mangled": mangled}
+    for key, value in (("text", text), ("references", references), ("declined", declined)):
+        if value:
+            made[key] = value
+    return made
+
+
+def reference(offset, role, target=None, **more):
+    """A reference of a record: (offset, keys, the label that it reaches)."""
+    keys = {"offset": offset, "width": 4, "form": "relative", "role": role, **more}
+    return (offset, keys, target)
+
+
+def name_of(target, role="name", offset=0):
+    return reference(offset, role, target, address=hex(AT[target]), targetKind="data")
+
+
+def symbolic(control, target=None, **more):
+    return reference(1, "symbolic", target, control=control, **more)
+
+
+def record(kind, size, references=(), proof=(), **more):
+    return {"kind": kind, "size": size, "references": list(references), "proof": list(proof), "more": more}
+
+
+def base_model():
+    point = hex(AT["point"])
+    proven = {
+        "refA": record("typeNameReference", 8, [name_of("si")], ["si"]),
+        "refB": record("typeNameReference", 8, [name_of("symbolic")], ["symbolic"]),
+        "refPointer": record("typeNameReference", 8, [name_of("sd")], ["sd"]),
+        "refIndirect": record("typeNameReference", 8, [name_of("indirect")], ["indirect"]),
+        "refNull": record("typeNameReference", 8, [name_of("null")], ["null"]),
+        "refControl": record("typeNameReference", 8, [name_of("control")], ["control"]),
+        "refImport": record("typeNameReference", 8, [name_of("import")], ["import"]),
+        "si": record("typeName", 3, name=type_name("Si", "Swift.Int")),
+        "ss": record("typeName", 3, name=type_name("SS", "Swift.String")),
+        "sd": record("typeName", 3, name=type_name("Sd", "Swift.Double")),
+        "source": record("metadataSource", 3, text="AB"),
+        "symbolic": record("typeName", 6, [symbolic(1, "point", address=point, targetKind="typeDescriptor")],
+                           name=type_name("_____", "Demo.Point", [POINT])),
+        "indirect": record("typeName", 6, [symbolic(2, "point", address=point, targetKind="typeDescriptor",
+                                                    slot=hex(AT["slot.point"]), indirect=True)],
+                           name=type_name("_____", "Demo.Point", [{**POINT, "form": "indirect"}])),
+        "null": record("typeName", 6, [symbolic(1, declined="nullReference")],
+                       name=type_name("_____", references=[{"declined": "nullReference"}], declined="nullReference")),
+        "control": record("typeName", 6, [symbolic(3, declined="symbolicReference:3")],
+                          name=type_name("_____", references=[{"declined": "symbolicReference:3"}],
+                                         declined="symbolicReference:3")),
+        "import": record("typeName", 6, [symbolic(2, slot=hex(AT["slot.int"]), indirect=True, symbol="$sSiMn",
+                                                  targetKind="typeDescriptor")],
+                         name=type_name("_____", "Swift.Int", [{"form": "indirect", "kind": "nominal",
+                                                                "symbol": "$sSiMn", "name": "Swift.Int"}])),
+        "captures": record("captureDescriptor", 24,
+                           [name_of("ss", "captureType", 12), name_of("sd", "sourceType", 16),
+                            name_of("source", "metadataSource", 20)], ["captures"], captures=1, sources=1, bindings=0),
+        "second": record("captureDescriptor", 20, [name_of("ss", "sourceType", 12)], ["captures"],
+                         captures=0, sources=1, bindings=3),
+        "self": record("selfNamedTypeCell", 8, [name_of("sd")], ["sd"]),
+    }
+    facts = [("captures", "section", "captures", None), ("second", "section", "captures", None),
+             ("third", "section", "captures", None),
+             ("point", "pointer", "slot.point", None), ("refPointer", "pointer", "slot.pointer", None)]
+
+    def formed(label, target, register):
+        facts.append((target, "formed", label, register))
+
+    def looked(call_label, cell, ref, registers=(0, 1)):
+        facts.append((cell, "cell", call_label, registers[0]))
+        facts.append((ref, "reference", call_label, registers[1]))
+
+    def cell(label, ref, calls):
+        proven[label] = record("typeNameCell", 8, proof=[*calls, ref], lookup=hex(AT[ref]))
+
+    def plain(label_a, label_b, label_c, cell_, ref, registers=(0, 1)):
+        formed(label_a, cell_, registers[0])
+        formed(label_b, ref, registers[1])
+        looked(label_c, cell_, ref, registers)
+
+    plain("main.a", "main.b", "main.c", "cellA", "refA")
+    cell("cellA", "refA", ["main.c"])
+    plain("main.d", "main.e", "main.f", "cellB", "refB")
+    cell("cellB", "refB", ["main.f"])
+    plain("usePlain.a", "usePlain.b", "usePlain.c", "cellO", "refA")
+    cell("cellO", "refA", ["usePlain.c"])
+    plain("usePass.a", "usePass.b", "usePass.c", "cellQ", "refA", (5, 6))
+    looked("passTwice.b", "cellQ", "refA", (2, 3))
+    looked("pass.b", "cellQ", "refA")
+    cell("cellQ", "refA", ["pass.b", "passTwice.b", "usePass.c"])
+    formed("give.a", "refA", 1)
+    formed("useGive.a", "cellS", 0)
+    looked("useGive.b", "cellS", "refA")
+    cell("cellS", "refA", ["useGive.b"])
+    formed("useOutlined.a", "cellE", 19)
+    formed("useOutlined.b", "cellE", 0)
+    formed("useOutlined.c", "refA", 1)
+    formed("agree.a", "refA", 1)
+    formed("agree.b", "refA", 1)
+    formed("agree.c", "cellJ", 0)
+    looked("agree.d", "cellJ", "refA")
+    cell("cellJ", "refA", ["agree.d"])
+    formed("differ.a", "refA", 1)
+    formed("differ.b", "refB", 1)
+    formed("differ.c", "cellK", 0)
+    plain("table.a", "table.b", "table.c", "cellN", "refA")
+    cell("cellN", "refA", ["table.c"])
+    formed("loop.a", "refA", 20)
+    formed("loop.b", "cellL", 0)
+    looked("loop.c", "cellL", "refA")
+    cell("cellL", "refA", ["loop.c"])
+    formed("spill.a", "refA", 8)
+    formed("spill.b", "cellT", 0)
+    looked("spill.c", "cellT", "refA")
+    cell("cellT", "refA", ["spill.c"])
+    formed("data.a", "cellD", 0)
+    formed("data.b", "refA", 1)
+    plain("refused.a", "refused.b", "refused.c", "cellR", "refA")
+    cell("cellR", "refA", ["refused.c"])
+    plain("twice.a", "twice.b", "twice.c", "cellX", "refA")
+    plain("twice.d", "twice.e", "twice.f", "cellX", "refB")
+    plain("nonzero.a", "nonzero.b", "nonzero.c", "cellY", "refA")
+    plain("short.a", "short.b", "short.c", "cellZ", "refBad")
+    plain("constant.a", "constant.b", "constant.c", "cellRO", "refA")
+    cell("cellRO", "refA", ["constant.c"])
+    formed("useNothing.a", "cellM", 0)
+    formed("useNothing.b", "refA", 1)
+    for label, target in (("unterminated", "refUnterminated"), ("outside", "refOutside"), ("indirect", "refIndirect"),
+                          ("null", "refNull"), ("control", "refControl"), ("import", "refImport"), ("self", "self"),
+                          ("wrong", "selfWrong")):
+        formed(f"tour.{label}", target, 8)
+    formed("tour.a10", "refA", 10)
+    facts.append((("refA", 4), "moved", "tour.moved", 10))
+    facts.append(("slot.int", "accessed", "tour.slot", 9))
+    formed("tour.code", "main", 11)
+
+    words = sum(len(words) for words in FUNCTIONS.values())
+    return {"proven": proven, "facts": facts,
+            "reasons": {"cellX": "lookupsDisagree", "cellY": "cellNotZero", "cellZ": "lookupReference"},
+            "code": {"functions": len(FUNCTIONS), "words": words, "data": 1, "refused": 0,
+                     "lookupFunctions": 4},
+            "captures": {"records": 3, "proven": 2, "stopped": hex(AT["fourth"])}}
+
+
+# Data places in load-command order: segment, section, first label, size, writable.
+def places():
+    found = []
+    for segment_name, section, writable in (("__TEXT", "__const", False), ("__TEXT", "__swift5_typeref", False),
+                                            ("__TEXT", "__swift5_capture", False), ("__DATA_CONST", "__const", False),
+                                            ("__DATA", "__data", True), ("__DATA", "__bss", True)):
+        header = header_of(DATA, segment_name, section)
+        start, size = struct.unpack_from("<QQ", DATA, header + 32)
+        found.append((f"{segment_name},{section}", start, start + size, writable))
+    return found
+
+
+PLACES = places()
+CODE = (AT["main"], AT["code.end"])
+
+
+def rows(model):
+    """The lists and counts that the statements of a model amount to."""
+    proven = model["proven"]
+    places = model.get("places", PLACES)
+    spans = sorted((AT[label], AT[label] + entry["size"], label) for label, entry in proven.items())
+    facts = [(place(target), by, AT[source], register) for target, by, source, register in model["facts"]]
+    references = []
+    for label, entry in proven.items():
+        for offset, keys, target in entry["references"]:
+            references.append({"record": hex(AT[label]), **{k: v for k, v in keys.items() if v is not False}})
+            if target:
+                facts.append((AT[target], "record", AT[label], None))
+    references.sort(key=lambda row: (int(row["record"], 16), row["offset"]))
+
+    def holder(value):
+        return next((found for found in spans if found[0] <= value < found[1]), None)
+
+    def data_place(value):
+        return next((found for found in places if found[1] <= value < found[2]), None)
+
+    reached = {}
+    elsewhere = {"code": set(), "other": set()}
+    for value, by, source, register in facts:
+        found = holder(value)
+        if found:
+            reached.setdefault(found[0], set()).add((value - found[0], by, source, register))
+        elif data_place(value):
+            reached.setdefault(value, set()).add((0, by, source, register))
+        else:
+            elsewhere["code" if CODE[0] <= value < CODE[1] else "other"].add(value)
+    records = []
+    labels = {AT[label]: label for label in AT}
+    reasons = {AT[label]: reason for label, reason in model["reasons"].items()}
+    for start in sorted(set(reached) | {span[0] for span in spans}):
+        where = data_place(start)
+        found = holder(start)
+        row = {"address": hex(start), "section": where[0]}
+        if where[3]:
+            row["writable"] = True
+        uses = []
+        for offset, by, source, register in sorted(reached.get(start, ()), key=lambda u: (u[0], u[1], u[2], u[3] or 0)):
+            use = {"by": by, "from": hex(source)}
+            if register is not None:
+                use["register"] = register
+            if offset:
+                use["offset"] = offset
+            uses.append(use)
+        if uses:
+            row["uses"] = uses
+        if found:
+            entry = proven[found[2]]
+            row.update(state="proven", kind=entry["kind"], end=hex(found[1]), **entry["more"])
+            proof = [AT[label] for label in entry["proof"]]
+            if entry["kind"] in ("typeName", "metadataSource"):
+                proof = [int(r["record"], 16) for r in references if r.get("address") == hex(start)]
+            if proof:
+                row["provenBy"] = [hex(value) for value in sorted(set(proof))]
+        else:
+            row.update(state="unknown", reason=reasons.get(start, "notRecognized"))
+        records.append(row)
+
+    unclaimed = []
+    for section, start, end, writable in places:
+        at = start
+        for first, last, _ in [s for s in spans if start <= s[0] < end] + [(end, end, None)]:
+            if first > at:
+                row = {"address": hex(at), "end": hex(first), "section": section}
+                if writable:
+                    row["writable"] = True
+                unclaimed.append(row)
+            at = max(at, last)
+    counts = {"proven": {}, "unknown": {}, "references": len(references), "unclaimed": len(unclaimed),
+              "unclaimedBytes": sum(int(r["end"], 16) - int(r["address"], 16) for r in unclaimed)}
+    for row in records:
+        key = row["kind"] if row["state"] == "proven" else row["reason"]
+        counts[row["state"]][key] = counts[row["state"]].get(key, 0) + 1
+    code = {key: value for key, value in model["code"].items() if key == "declined" or "declined" not in model["code"]}
+    return {"code": code, "captures": {k: v for k, v in model["captures"].items() if v is not None},
+            "elsewhere": {key: len(value) for key, value in elsewhere.items()},
+            "counts": counts, "records": records, "references": references, "unclaimed": unclaimed}
+
+
+def document(model):
+    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v1",
+            "flowModel": "swift-address-flow-v1", "metadataModel": "swift-runtime-metadata-v1",
+            "pointerModel": "swift-metadata-pointer-v1", **rows(model)}
+
+
+# ------------------------------------------------------------------ the cases
+
+
+def put(label, value, delta=0):
+    """An edit of one word; `value` is a number or a function of (address, labels)."""
+    word = value if isinstance(value, int) else value(AT[label] + delta, AT)
+    return [OFFSET[label] + delta, struct.pack("<I", word & 0xFFFFFFFF).hex()]
+
+
+def relative(label, target, delta=0, more=0):
+    return put(label, AT[target] + more - (AT[label] + delta), delta)
+
+
+def header(segment_name, section, field, value):
+    offset, form = {"address": (32, "<Q"), "size": (40, "<Q"), "flags": (64, "<I")}[field]
+    return [header_of(DATA, segment_name, section) + offset, struct.pack(form, value).hex()]
+
+
+def drop(model, *labels, calls=()):
+    """Without the records `labels`, and without the lookups of the calls `calls`."""
+    for label in labels:
+        model["proven"].pop(label)
+    model["facts"] = [f for f in model["facts"] if not (f[2] in calls and f[1] in ("cell", "reference"))]
+
+
+def without(model, *sources):
+    model["facts"] = [f for f in model["facts"] if f[2] not in sources]
+
+
+BASE = base_model()
+CASES = []
+
+
+def case(name, rule, edits=(), change=None):
+    model = copy.deepcopy(BASE)
+    if change:
+        change(model)
+    before, after = document(BASE), document(model)
+    difference = {}
+    for key in ("code", "captures", "elsewhere", "counts", "unclaimed"):
+        if before[key] != after[key]:
+            difference[key] = after[key]
+    for key, of in (("records", lambda r: r["address"]), ("references", lambda r: f"{r['record']}+{r['offset']}")):
+        old, new = {of(r): r for r in before[key]}, {of(r): r for r in after[key]}
+        changed = {k: new.get(k) for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)}
+        if changed:
+            difference[key] = changed
+    CASES.append({"name": name, "image": NAME, "rule": rule, "edits": [list(e) for e in edits], "differs": difference})
+
+
+def no_lookup(cell, *calls, reason=None):
+    def change(model):
+        drop(model, cell, calls=calls)
+        if reason:
+            model["reasons"][cell] = reason
+    return change
+
+
+def declined(reason):
+    def change(model):
+        model["code"] = {"declined": reason}
+        model["facts"] = [f for f in model["facts"] if f[1] in ("section", "pointer")]
+        keep = {"captures", "second", "refPointer", "ss", "sd", "source"}
+        model["proven"] = {k: v for k, v in model["proven"].items() if k in keep}
+        model["reasons"] = {}
+    return change
+
+
+case("image-as-built", "all")
+
+# §5.1 references and names
+def not_a_reference(label, name):
+    """`label` is no longer recognized, nor `name`, which only it refers to; its cells have a bad lookup."""
+    def change(model):
+        drop(model, label, name)
+    return change
+
+
+case("name-length-one-more", "5.1 the length is exact", [put("refImport", 6, 4)], not_a_reference("refImport", "import"))
+case("name-length-one-less", "5.1 the length is exact", [put("refNull", 4, 4)], not_a_reference("refNull", "null"))
+
+
+def tail_is_a_name(model):
+    model["proven"]["refUnterminated"] = record("typeNameReference", 8, [name_of("tail")], ["tail"])
+    model["proven"]["tail"] = record("typeName", 3, name=type_name("Sb", "Swift.Bool"))
+    header_ = model.get("places", PLACES)
+    model["places"] = [*header_[:1], (header_[1][0], header_[1][1], header_[1][2] + 1, False), *header_[2:]]
+
+
+assert DATA[OFFSET["tail"] + 2] == 0
+case("name-gets-its-zero-byte", "5 a name has its zero byte in the names",
+     [header("__TEXT", "__swift5_typeref", "size", PLACES[1][2] - PLACES[1][1] + 1)], tail_is_a_name)
+case("name-starts-at-a-zero-byte", "5 a name has at least one byte",
+     [relative("refImport", "si", more=2), put("refImport", 0, 4)], not_a_reference("refImport", "import"))
+
+
+def overlap(model):
+    drop(model, "si")
+    model["proven"]["refPointer"] = record("typeNameReference", 8, [name_of("inner")], ["inner"])
+    model["reasons"].update({"si": "overlap", "inner": "overlap"})
+
+
+AT["inner"] = AT["si"] + 1
+case("names-that-overlap", "5.3", [relative("refPointer", "si", more=1), put("refPointer", 1, 4)], overlap)
+
+# §5.1 selfNamedTypeCell
+case("self-named-length-not-negated", "5.1 selfNamedTypeCell", [put("self", 2, 4)],
+     lambda m: drop(m, "self"))
+
+
+def second_self(model):
+    model["proven"]["selfWrong"] = record("selfNamedTypeCell", 8, [name_of("sd")], ["sd"])
+
+
+case("self-named-made-right", "5.1 selfNamedTypeCell", [put("selfWrong", -2, 4)], second_self)
+
+# §5.2 captures
+
+
+def third_does_not_fit(model):
+    model["facts"] = [f for f in model["facts"] if f[0] != "third"]
+    model["captures"] = {"records": 2, "proven": 2, "stopped": hex(AT["third"])}
+
+
+case("capture-that-fits-no-more", "5.2 the walk stops", [put("third", 100)], third_does_not_fit)
+
+
+def third_is_right(model):
+    model["proven"]["third"] = record("captureDescriptor", 16, [name_of("ss", "captureType", 12)], ["captures"],
+                                      captures=1, sources=0, bindings=0)
+    model["captures"]["proven"] = 3
+
+
+case("capture-reference-made-right", "5.2", [relative("third", "ss", 12)], third_is_right)
+
+
+def source_refused(model):
+    drop(model, "captures", "source")
+
+
+case("metadata-source-with-a-space", "5.2 bytes 0x21 to 0x7e", [put("source", 0x01002041)], source_refused)
+case("capture-type-null", "5.2 only a metadata source may be null", [put("captures", 0, 12)], source_refused)
+
+
+def unaligned(model):
+    drop(model, "captures", "second", "source")
+    model["facts"] = [f for f in model["facts"] if f[1] != "section"]
+    model["captures"] = {"records": 0, "proven": 0, "stopped": hex(AT["captures"] + 2)}
+    model["places"] = [*PLACES[:2], (PLACES[2][0], PLACES[2][1] + 2, PLACES[2][2] + 2, False), *PLACES[3:]]
+
+
+case("captures-not-aligned", "5.2 no walk",
+     [header("__TEXT", "__swift5_capture", "address", AT["captures"] + 2)], unaligned)
+
+
+# §3.1 functions
+for name, edits, reason in (
+        ("function-starts-missing", [[command(DATA, 0x26), struct.pack("<I", 0x99).hex()]], "noFunctionStarts"),
+        ("function-starts-truncated", [[command(DATA, 0x26) + 12, struct.pack("<I", 1).hex()]], "functionStarts"),
+        ("function-start-misaligned",
+         [[struct.unpack_from("<I", DATA, command(DATA, 0x26) + 8)[0], uleb(AT["main"] + 2 - B.BASE).hex()]],
+         "functionStarts")):
+    case(name, "3.1", edits, declined(reason))
+
+
+def no_data_words(model):
+    model["code"].update(data=0)
+    looked = [("cellD", "cell", "data.c", 0), ("refA", "reference", "data.c", 1)]
+    model["facts"] += looked
+    model["proven"]["cellD"] = record("typeNameCell", 8, proof=["data.c", "refA"], lookup=hex(AT["refA"]))
+
+
+case("data-word-is-an-instruction", "3.1 and 4.4 a data word passes no state on",
+     [[command(DATA, 0x29) + 12, struct.pack("<I", 0).hex()]], no_data_words)
+
+
+def refused(model):
+    drop(model, "cellR", calls=("refused.c",))
+    model["code"]["refused"] = 1
+
+
+case("refused-word-forgets", "4.2 a refused word", [put("refused.w", REFUSED)], refused)
+
+# §4.3 and §4.4
+case("slot-overwritten", "4.2 a store forgets the slot", [put("spill.n", str_(31, 31, 8))],
+     no_lookup("cellT", "spill.c"))
+case("join-made-to-disagree", "4.4 a value stays only if both agree",
+     [put("agree.L", address(1, "refB"))],
+     lambda m: (no_lookup("cellJ", "agree.d")(m), without(m, "agree.b"), m["facts"].append(("refB", "formed", "agree.b", 1))))
+
+
+def join_agrees(model):
+    without(model, "differ.b")
+    model["facts"] += [("refA", "formed", "differ.b", 1), ("cellK", "cell", "differ.d", 0),
+                       ("refA", "reference", "differ.d", 1)]
+    model["proven"]["cellK"] = record("typeNameCell", 8, proof=["differ.d", "refA"], lookup=hex(AT["refA"]))
+
+
+AT["differ.d"] = AT["differ.c"] + 4
+case("join-made-to-agree", "4.4", [put("differ.L", address(1, "refA"))], join_agrees)
+
+
+def loop_changes_it(model):
+    drop(model, "cellL", calls=("loop.c",))
+    model["facts"].append(("refB", "formed", "loop.n", 20))
+
+
+case("loop-that-changes-the-register", "4.4 the states of a loop are met", [put("loop.n", address(20, "refB"))],
+     loop_changes_it)
+
+
+def outlined_is_short(model):
+    model["facts"] += [("cellE", "cell", "useOutlined.d", 0), ("refA", "reference", "useOutlined.d", 1)]
+    model["proven"]["cellE"] = record("typeNameCell", 8, proof=["useOutlined.d", "refA"], lookup=hex(AT["refA"]))
+
+
+case("outlined-with-one-call-is-gone-through", "4.3 at most one BL", [put("outlined.b", NOP)], outlined_is_short)
+
+# §6.1 reasons
+def zero_now(model):
+    del model["reasons"]["cellY"]
+    model["proven"]["cellY"] = record("typeNameCell", 8, proof=["nonzero.c", "refA"], lookup=hex(AT["refA"]))
+
+
+case("cell-made-zero", "5.1 eight zero bytes", [put("cellY", 0)], zero_now)
+
+
+def no_longer_zero(model):
+    drop(model, "cellB")
+    model["reasons"]["cellB"] = "cellNotZero"
+
+
+case("cell-made-not-zero", "6.1 cellNotZero", [put("cellB", 1, 4)], no_longer_zero)
+
+# §3.2 stubs
+
+
+def stub_leads(model):
+    model["code"]["lookupFunctions"] = 5
+    model["facts"] += [("cellM", "cell", "useNothing.c", 0), ("refA", "reference", "useNothing.c", 1)]
+    model["proven"]["cellM"] = record("typeNameCell", 8, proof=["useNothing.c", "refA"], lookup=hex(AT["refA"]))
+
+
+case("stub-made-to-lead-to-the-lookup", "3.2",
+     [put("stub.nothing", lambda pc, at: adrp(16, at["slot.get"], pc)),
+      put("stub.nothing", lambda pc, at: ldr(16, 16, at["slot.get"] & 0xFFF), 4)], stub_leads)
+
+
+def stub_breaks(model):
+    for label in ("cellA", "cellB", "cellQ", "cellS", "cellJ", "cellN", "cellL", "cellT", "cellR", "cellRO"):
+        model["proven"].pop(label)
+    calls = {"main.c", "main.f", "usePass.c", "passTwice.b", "pass.b", "useGive.b", "agree.d", "table.c", "loop.c",
+             "spill.c", "refused.c", "twice.c", "twice.f", "nonzero.c", "short.c", "constant.c"}
+    drop(model, calls=calls)
+    model["reasons"] = {}
+    model["code"]["lookupFunctions"] = 1
+
+
+case("stub-of-another-form-leads-nowhere", "3.2 any other entry", [put("stub.get", NOP, 8)], stub_breaks)
+
+# §2 and §6 places
+
+
+def constant_is_writable(model):
+    model["places"] = [*PLACES[:3], (*PLACES[3][:3], True), *PLACES[4:]]
+
+
+case("constant-segment-without-the-read-only-flag", "7 writable",
+     [[segment(DATA, "__DATA_CONST") + 68, struct.pack("<I", 0).hex()]], constant_is_writable)
+
+
+def files():
+    text = {"kind": "airs.swift-static-data-cases", "schemaVersion": 1, "images": {NAME: document(BASE)}, "cases": CASES}
+    lines = [f'{{"kind":{json.dumps(text["kind"])},"schemaVersion":1,', '"images":{',
+             f"{json.dumps(NAME)}:{json.dumps(text['images'][NAME], sort_keys=True, separators=(',', ':'))}}},", '"cases":[']
+    lines += [json.dumps(case_, sort_keys=True, separators=(",", ":")) + "," for case_ in CASES]
+    lines[-1] = lines[-1][:-1] + "]}"
+    return {f"images/{NAME}.macho": DATA, "cases.json": ("\n".join(lines) + "\n").encode()}
+
+
+if __name__ == "__main__":
+    for name, data in files().items():
+        (HERE / name).parent.mkdir(exist_ok=True)
+        (HERE / name).write_bytes(data)
+    print(f"{len(CASES)} cases")

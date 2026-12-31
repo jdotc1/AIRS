@@ -265,8 +265,13 @@ class Linked:
                 self.symbols.add((address, name))
         # The slots of the global offset table have no names in the map; the fixups name their targets.
         self.slots: dict[str, set[int]] = defaultdict(set)
+        # What the loader writes at each address: the hex address or the imported symbol.
+        self.targets: dict[int, str] = {}
         for line in tool("dyld_info", "-fixups", str(twin)).splitlines():
             words = line.split()
+            if len(words) >= 5 and words[2].startswith("0x") and words[3].endswith(("bind", "rebase")):
+                self.targets[int(words[2], 16)] = (words[4].split("/", 1)[-1] if words[3].endswith("bind")
+                                                   else hex(int(words[4], 16)))
             if len(words) >= 5 and words[1] in ("__got", "__auth_got", "__auth_ptr") and words[2].startswith("0x"):
                 if words[3].endswith("bind"):
                     self.slots[words[4].split("/", 1)[-1]].add(int(words[2], 16))
@@ -518,6 +523,7 @@ def image_truth(build: Path, name: str) -> dict:
         "image": name,
         "records": [records[key] for key in sorted(records)],
         "symbols": symbol_table(linked, kinds),
+        "slots": [[hex(address), linked.targets[address]] for address in sorted(linked.targets)],
         "gaps": [{"what": what, "kind": kind, "count": len(names), "symbols": sorted(names)}
                  for (what, kind), names in sorted(gaps.items())],
     }

@@ -72,7 +72,9 @@ def source_offsets(entry: dict) -> list[int]:
     return [12 + 4 * captures + 8 * index + 4 for index in range(sources)]
 
 
-def differences(record: dict, references: dict[int, dict], want: dict) -> list[str]:
+def differences(record: dict, references: dict[int, dict], want: dict, slots: dict[str, str]) -> list[str]:
+    """`slots` says what each pointer slot leads to. The linker can use another slot of the same symbol than
+    the one the compiler wrote, so a reference through a slot is compared by what the slot leads to."""
     found = []
     for key, value in (("kind", want["kind"]), ("end", hex(want["end"])), ("section", want["section"]),
                        ("lookup", want["lookup"])):
@@ -81,8 +83,13 @@ def differences(record: dict, references: dict[int, dict], want: dict) -> list[s
     if want["counts"] and [record.get(key, 0) for key in ("captures", "sources", "bindings")] != want["counts"]:
         found.append(f"the counts are not {want['counts']}")
     given = {offset: item.get("slot") or item.get("address") or item.get("symbol") for offset, item in references.items()}
-    if given != want["references"]:
+    if {k: slots.get(v, v) for k, v in given.items()} != {k: slots.get(v, v) for k, v in want["references"].items()}:
         found.append(f"references are {given}, not {want['references']}")
+    for offset, item in references.items():
+        if "slot" in item and "_" + item.get("symbol", "") != slots.get(item["slot"]) != item.get("address"):
+            found.append(f"the slot {item['slot']} of the reference at {offset} leads to {slots.get(item['slot'])}")
+        if ("slot" in item) != (want["references"].get(offset) in slots):
+            found.append(f"the reference at {offset} is {'' if 'slot' in item else 'not '}through a slot")
     return found
 
 
@@ -90,6 +97,7 @@ def score(document: dict, truth: dict) -> dict:
     """Counts of answers for each kind, what is wrong, and where the unknown records are."""
     want = wanted(truth)
     symbols = {int(symbol["address"], 16): symbol for symbol in truth["symbols"]}
+    slots = dict(truth["slots"])
     references: dict[str, dict[int, dict]] = {}
     for item in document["references"]:
         references.setdefault(item["record"], {})[item["offset"]] = item
@@ -107,7 +115,7 @@ def score(document: dict, truth: dict) -> dict:
                 counts[entry["kind"]]["unknown"] += 1
                 seen.add(address)
             continue
-        found = differences(record, references.get(record["address"], {}), entry) if entry else ["the truth has no such record"]
+        found = differences(record, references.get(record["address"], {}), entry, slots) if entry else ["the truth has no such record"]
         kind = entry["kind"] if entry else record["kind"]
         counts.setdefault(kind, Counter())["wrong" if found else "right"] += 1
         wrong += [f"{record['address']} {record['kind']}: {text}" for text in found]
@@ -115,14 +123,6 @@ def score(document: dict, truth: dict) -> dict:
     for address, entry in want.items():
         if address not in seen:
             counts[entry["kind"]]["unreached"] += 1
-    names = {symbol["symbol"]: symbol["address"] for symbol in truth["symbols"]}
-    for item in document["references"]:
-        if "slot" not in item:
-            continue
-        slot = symbols.get(int(item["slot"], 16), {"symbol": ""})["symbol"]
-        named = "_" + slot[6:] if slot.startswith("l_got.") else slot.removeprefix("slot for ")
-        if item.get("address", item.get("symbol")) not in (names.get(named), named, named.removeprefix("_")):
-            wrong.append(f"{item['record']}+{item['offset']}: the slot is {slot or 'not one'}")
     return {"counts": counts, "wrong": wrong, "elsewhere": elsewhere}
 
 
