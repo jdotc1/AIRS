@@ -534,11 +534,13 @@ binds `s` and `s` states nothing, wherever the term came from: a term does not s
 symbol is fixed when the pointers are not all read (condition 4 of §5.2).
 **Imported metadata** is `import(s)` with `s` a fixed address point symbol, or `plus(import(s), 8)` with `s` a fixed
 full record symbol. For a full record symbol the flow holds the table as `load(import(s), 0)`, which is `load(m, −8)`
-of `m` = `plus(import(s), 8)`; on arm64e the address in its modifier is that of the slot, `m − 8`. Imported metadata is
+of `m` = `plus(import(s), 8)`; on arm64e the address in its modifier is that of the slot, `m − 8`. In the whole of §5.3
+this `load(import(s), 0)` is `load(m, −8)`, as evidence for `stackSize` too, and nowhere else: `pointerAuth` of §4 and the
+witness call of §3 do not use it. An `import` with a mark, under `plus` or not, is no imported metadata. Imported metadata is
 one value wherever the function has it, and its words do not change.
 
 **Box destroyers.** A *box record* at `p`, a multiple of 8, is: the word `0x400` (u64, no pointer slot) at `p`, a u32
-`o` at `p + 8`, at `p + 16` a rebasing pointer slot whose target is the start of a proven `captureDescriptor` of D,
+`o` at `p + 8`, at least 16 and a multiple of 8 (the words at 0 and 8 of an object are its header), at `p + 16` a rebasing pointer slot whose target is the start of a proven `captureDescriptor` of D,
 and at `p − 16` a rebasing pointer slot whose target is the start of a function `f` of F, the *destroyer* of the
 record. The *metadata words* of a record are `o + 8 i` for each metadata source of its descriptor whose source string
 is exactly `B` followed by the decimal number `i`, without a leading zero, `i` below the number of bindings, and whose
@@ -550,7 +552,8 @@ when a type name of a metadata source of a descriptor cannot be read to its end,
 A function `f` of F is a **box destroyer** when at least one box record names it; every pointer slot that resolves to
 `f`, or to a record of `f`, is the word `p − 16` of a box record; no `B`, `BL` or conditional branch in a code word
 leads to `f`, one of `f` itself included; no code gives the address of `f` or of a record of it (condition 3 of a
-receiver); no declaration of F has `function` `f`; there is an export trie that is not declined, with no name at `f`;
+receiver); no signed 32-bit word outside the code and the pointer slots leads to `f` (the relative words of condition 3 of
+§5.2; the bytes of a pointer are no relative word); no declaration of F has `function` `f`; there is an export trie that is not declined, with no name at `f`;
 `f` is not the entry of the image, and the pointers are all read (conditions 2 and 4 of §5.2). In a box destroyer
 `load(arg(x20), d, p)` is metadata when `d` is a metadata word of **every** box record that names `f`. All such loads
 with one `d` are one value: a binding is written once, before the context is used.

@@ -2016,14 +2016,23 @@ class Reader:
                     or int.from_bytes(image.read(p, 8), 'little') != 0x400):
                 continue
             offset = int.from_bytes(image.read(p + 8, 4), 'little')
+            if offset < 16 or offset % 8:  # the words at 0 and 8 are the header of the object
+                continue
             words = self.metadata_words(found[1], descriptors[found[1]], offset)
             records.setdefault(named[1], []).append((p - 16, words))
+        naming: dict = {}  # f: the slots by which its box records name it
+        for f, named in records.items():
+            self.m.work(len(named))
+            naming[f] = {at for at, _ in named}
         others = set()  # functions that another pointer slot leads to
         for slot, found in slots.items():
             if found[0] == 'local':
                 for f in leads_to(found[1]):
-                    if f in records and not any(slot == at for at, _ in records[f]):
+                    self.m.work(1)
+                    if f in records and slot not in naming[f]:
                         others.add(f)
+        if records:
+            others |= self.word_led(records, slots)  # and those that a relative word leads to
         entries, thread = self.entry_points()
         found = {}
         for f, named in records.items():
@@ -2119,7 +2128,7 @@ class Reader:
         """§5.3: the symbol whose name states that `m` is metadata, or None."""
         if m[0] == 'import':
             names, symbol = ADDRESS_POINTS, m[1]
-        elif m[0] == 'plus' and m[1][0] == 'import' and m[2] == 8:
+        elif m[0] == 'plus' and m[1][0] == 'import' and m[2] == 8 and mark_of(m[1]) is None:
             names, symbol = FULL_RECORDS, m[1][1]
         else:
             return None
@@ -2478,8 +2487,9 @@ class Reader:
             position += size
         return entries, thread
 
-    def word_led(self, candidates):
-        """§5.2 condition 3: the candidates that a signed 32-bit word outside the code leads to."""
+    def word_led(self, candidates, slots=()):
+        """§5.2 condition 3: the candidates that a signed 32-bit word outside the code leads to.
+        A word that stands in one of `slots` is part of a pointer and is passed over."""
         found: set = set()
         image = self.image
         raw = self.s.f.targets.sections.raw
@@ -2499,6 +2509,8 @@ class Reader:
                 self.m.work((end - start) // step)
                 blob = image.read(start, end - start)
                 for at in range(0, len(blob) - 3, step):
+                    if (start + at) & ~7 in slots:
+                        continue
                     value = int.from_bytes(blob[at:at + 4], 'little', signed=True)
                     for target in ((start + at + value) & MASK, (image.base + value) & MASK):
                         if target in candidates:
@@ -2951,9 +2963,15 @@ class Reader:
         found += [(key, *held) for key, several in flow.walked.items() for held in several]
         for (function, place), kind, (term, came), ends in found:
             if kind == 'sized':
-                if not (term[0] == 'load' and term[1][0] == 'load' and term[1][2] == -8):
+                if not (term[0] == 'load' and term[1][0] == 'load'):
                     continue
-                term = term[1][1]
+                table = term[1]
+                if table[2] == -8:
+                    term = table[1]
+                elif table[2] == 0 and table[1][0] == 'import' and FULL_RECORDS.fullmatch(table[1][1]):
+                    term = ('plus', table[1], 8)  # §5.3: the table of a full record stands at its symbol
+                else:
+                    continue
             uses.setdefault(function, []).append(((term, came), kind, (place - flow.base) // 4, ends))
         # By the shape of the term; a register whose term has itself a mark shows no use.
         self.uses: dict = {}  # (function, shape): [(term, calls, kind, index, counts towards the ends)]

@@ -42,10 +42,11 @@ def build(G):
 
     CAPTURED = proven("captureDescriptor", 1, {"root": "argument", "register": 20, "loads": [16]}, BOX_LOADS)
 
-    def pointer(symbol, row, plus=False):
+    def pointer(symbol, row, plus=False, between=()):
         """The pointer in the __got slot of `symbol`, or 8 bytes behind it, is taken as a type and destroyed."""
         slot = f"v9.{symbol}"
-        return [adrp(8, slot), lambda here, at: ldr(8, 8, at[slot] & 0xFFF), *([addi(8, 8, 8)] if plus else []),
+        return [adrp(8, slot), lambda here, at: ldr(8, 8, at[slot] & 0xFFF), *between,
+                *([addi(8, 8, 8)] if plus else []),
                 At("v", ldur(9, 8, -8)), At("s", ldr(10, 9, 8)), mov(1, 8), site(blr(10), "blr", row), RET]
 
     def destroyer(row=None, offset=16):
@@ -114,8 +115,8 @@ def build(G):
     def made(name, rule, why, bodies, edits=(), image=IMAGE):
         case(name, rule, why, bodies, edits, image=image)
 
-    def symbol(name, why, sym, plus=False, row=None, edits=()):
-        made(name, "5.3 imported metadata", why, {"v9imp": pointer(sym, row or lost(LOADS), plus)}, edits)
+    def symbol(name, why, sym, plus=False, row=None, edits=(), between=()):
+        made(name, "5.3 imported metadata", why, {"v9imp": pointer(sym, row or lost(LOADS), plus, between)}, edits)
 
     def box(name, why, row=None, offset=16, edits=(), more=None):
         made(name, "5.3 box destroyers", why, {"v9box": destroyer(row, offset), **(more or {})}, edits)
@@ -130,6 +131,11 @@ def build(G):
         return a.rel((cap, 12 + 8 * index), f"name.{label}")
 
     TWO = a.rebase("box.a.descriptor", "cap.two")
+
+    def word(offset, load):
+        """A destroyer that reads the word at `offset` of its context."""
+        return [At("m", load(1, 20, offset)), At("v", ldur(8, 1, -8)), At("s", ldr(9, 8, 8)),
+                site(blr(9), "blr", indicated([("m", "load", offset), ("v", "load", -8), ("s", "slot", 8)])), RET]
 
     # ------------------------------------------------------------------ negative: imported symbols
 
@@ -146,13 +152,13 @@ def build(G):
 
     # ------------------------------------------------------------------ negative: box destroyers
 
-    box("v9-binding-without-a-source", "the word at 16 is a binding that no source states, as a witness table",
-        edits=[a.u32(("box.a", 8), 8)])
+    made("v9-binding-without-a-source", "5.3 box destroyers",
+         "the word at 24 is a binding that no source states, as a witness table", {"v9box": word(24, ldr)})
     box("v9-source-past-the-bindings", "B1 where there is one binding", edits=[source(("cap.one", 0), "B1")])
     box("v9-source-of-a-requirement", "R0 is no binding", edits=[source(("cap.one", 0), "R0")])
     box("v9-source-with-a-leading-zero", "B00 is not the form", edits=[source(("cap.one", 0), "B00")])
-    box("v9-pack-source", "the word is a tagged pointer to an array of metadata",
-        edits=[TWO, a.u32(("box.a", 8), 8), type_name(("cap.two", 1), "pack")])
+    made("v9-pack-source", "5.3 box destroyers", "the word is a tagged pointer to an array of metadata",
+         {"v9box": word(24, ldr)}, [TWO, type_name(("cap.two", 1), "pack")])
     box("v9-type-name-that-cannot-be-read", "the descriptor proves nothing",
         edits=[a.u32(("cap.one", 12), 0x40000000)])
     box("v9-two-records-with-different-words", "one of the two boxes has no type at 16",
@@ -167,17 +173,28 @@ def build(G):
     box("v9-destroyer-with-an-exported-name", "another image can call it",
         edits=a.trie(trie([("_destroy", export(a.offset("v9box")))])))
 
+    made("v9-box-offset-inside-the-header", "5.3 box destroyers", "the word at 8 of an object is its header",
+         {"v9box": word(8, ldr)}, [a.u32(("box.a", 8), 8)])
+    made("v9-box-offset-not-a-multiple-of-8", "5.3 box destroyers", "no binding stands there",
+         {"v9box": word(20, ldur)}, [a.u32(("box.a", 8), 20)])
+    box("v9-destroyer-that-a-relative-word-leads-to", "it can be called through the word",
+        edits=[a.rel(("box.a", 12), "v9box")])
+    # A signed import is not the address that the symbol binds, whatever is added to it.
+    symbol("v9-full-record-marked-import", "an import with a mark is no imported metadata", "$sytN", plus=True,
+           row=lost(FULL_LOADS),
+           between=[G["autdza"](8)])
+
     # ------------------------------------------------------------------ positive
 
     for name, sym, plus in (("v9-address-point-symbol", "$sSSN", False), ("v9-nominal-type-of-another-module", "$s5Other4TypeVN", False),
                             ("v9-full-record-of-the-empty-tuple", "$sytN", True), ("v9-full-record-of-a-builtin", "$sBoN", True)):
         symbol(name, "the name states the type", sym, plus, of_symbol(sym, FULL_LOADS if plus else LOADS))
     box("v9-one-binding", "the destroyer releases what the box holds", CAPTURED)
-    box("v9-second-of-two-bindings", "B1 stands 8 bytes behind the offset", CAPTURED, edits=[TWO, a.u32(("box.a", 8), 8)])
-    box("v9-first-binding-beside-a-pack", "a pack does not take the word of another source",
-        proven("captureDescriptor", 1, {"root": "argument", "register": 20, "loads": [8]},
-               [("m", "load", 8), ("v", "load", -8), ("s", "slot", 8)]),
-        offset=8, edits=[TWO, a.u32(("box.a", 8), 8), type_name(("cap.two", 1), "pack")])
+    AT_24 = proven("captureDescriptor", 1, {"root": "argument", "register": 20, "loads": [24]},
+                   [("m", "load", 24), ("v", "load", -8), ("s", "slot", 8)])
+    box("v9-second-of-two-bindings", "B1 stands 8 bytes behind the offset", AT_24, offset=24, edits=[TWO])
+    box("v9-first-binding-beside-a-pack", "a pack does not take the word of another source", CAPTURED,
+        edits=[TWO, type_name(("cap.two", 1), "pack")])
     box("v9-two-records-with-equal-words", "merged destroyers", CAPTURED, edits=[a.rebase("box.b.destroy", "v9box")])
 
     symbol("v9-slot-that-is-written-but-not-bound", "the writable word is no pointer slot", "$s1M1WVN",
@@ -205,3 +222,16 @@ def build(G):
         adrp(8, slot), lambda here, at: ldr(8, 8, at[slot] & 0xFFF), addi(0, 8, 8), At("v", ldur(16, 0, -8)),
         mov(17, 8), movk48(17, VALUE_DIVERSITY), autda(16, 17), At("s", G["ldr_pre"](9, 16, 8)), mov(1, 0),
         movk48(16, DESTROY), site(blraa(9, 16), "blraa", signed_row), RET]}, image=SIGNED)
+
+    # ------------------------------------------------------------------ a stack block sized by a named type
+
+    # The size is read from the table of the type, which for a full record is the pointer at the symbol itself.
+    for name, sym, plus in (("v9-block-sized-by-an-address-point", "$sSSN", False),
+                            ("v9-block-sized-by-a-full-record", "$sytN", True)):
+        slot, loads = f"v9.{sym}", FULL_LOADS if plus else LOADS
+        row = of_symbol(sym, loads)
+        row["convention"] = {**row["convention"], "origin": "stackSize", "stackSize": True}
+        body = [adrp(8, slot), lambda here, at, slot=slot: ldr(8, 8, at[slot] & 0xFFF), addi(19, 8, 8 if plus else 0),
+                ldur(9, 19, -8), ldr(9, 9, 64), addi(9, 9, 15), 0x927CED29, 0x910003EA, 0xCB09014A, 0x9100015F,
+                At("v", ldur(9, 19, -8)), At("s", ldr(10, 9, 8)), mov(1, 19), site(blr(10), "blr", row), RET]
+        made(name, "5.3 imported metadata", "a use of the size is evidence", {"v9imp": body})
