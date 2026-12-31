@@ -67,6 +67,8 @@ A root has no content but an `unknown` edge when its `Body` is `Never` (`noBody`
 primitive), when it is SwiftUI's `_ShapeView` (`shape`), or when one descriptor has several `Body`
 records for the same protocol (`severalRecords`). Where several types conform to `App`, each is a root
 with an `unknown` edge `entryPoint`: which one starts is not stated.
+These edges, in the order of the app roots, follow the rows of all trees (every root and what stands
+under it) and come before the first row of §8.
 
 ## 4. From a type to rows
 
@@ -226,6 +228,23 @@ root. The table of §8.2 says where each initializer takes them.
 A `title` says what the initializer was given as key or text, not what is shown.
 
 A captured value of §8.4 keeps the key `value` of its entry for a later module.
+
+### 8.7 The order of these rows
+
+The `rows` of §8 follow all others, so their ids are higher. "Root order" is that of §3; a root without
+an `address` has no row here.
+
+1. `action` and `closure` rows, one list: by root in root order, then by the address of the
+   initializer's call, whatever the kind. Each is followed at once by the rows under it, in this order:
+   its `unknown` edge (`node` for an action, `scene` for a closure); for an initializer that the table
+   does not list, the `unknown` edge `closure` (`unlistedInitializer`); its `title` literal; its `id`
+   literal.
+2. After the last of them, the `literal` rows with role `literal`: by root in root order, then by the
+   address of the function, then of the call, then by register. Each is followed at once by its
+   `unknown` edge `node`.
+
+`order` counts from 0 for each parent and role, as in §2: the `action`, `closure` and `literal` rows of
+one root are three counts.
 
 ## 9. Checks
 
