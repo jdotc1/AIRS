@@ -114,6 +114,11 @@ struct SCBuilding {
     var passingCalls: [UInt64: [(caller: UInt64, call: SCCall)]] = [:]
     /// Every address that a pointer slot, a use, an ADR or an ADRP and ADD states, ascending.
     private var stated: [UInt64] = []
+    /// The pointer slots, ascending, and what signed words outside the code lead to in the functions, once asked.
+    var sortedSlots: [UInt64] = []
+    var wordTargets: [UInt64]?
+    /// §3: the registers that can hold a frame address before each word of the function that was asked last.
+    var bases: (function: UInt64, masks: [UInt32])?
     /// False when some pointer slots cannot be listed, so that no function is closed inside, and none has
     /// a receiver or is a value witness.
     private var entriesReadable = false
@@ -217,6 +222,8 @@ struct SCBuilding {
         var symbols: [UInt64: String] = [:]
         var pointers: [(slot: UInt64, target: UInt64)] = []
         let pointerSlots = try resolver.pointers.slots(&resolver.work)
+        try resolver.work.add(values: pointerSlots.count)
+        sortedSlots = pointerSlots.sorted()
         for slot in pointerSlots {
             try resolver.work.add(values: 1)
             do {
@@ -346,6 +353,12 @@ struct SCBuilding {
                     passed = [:]
                     defer { passed = held }
                     leaves = try row(site, start, open: false, result.uses, jump: true, &flow).convention != nil
+                }
+                // Nor any of these: a jump with a whole target.
+                if !leaves {
+                    leaves = try leavesWithWholeTarget(site, program.body(index), result.uses.graph, flow.terms)
+                        && isClosedInside(start, next, own)
+                        && noWordLeadsInside(start, next, program, end, data)
                 }
                 if leaves { result.tails.insert(site.address) } else { result.entered = true }
             }
@@ -924,6 +937,17 @@ struct SCBuilding {
                          _ data: [(start: UInt64, end: UInt64)],
                          but slots: [UInt64] = [], except left: Set<UInt64> = []) throws -> Set<UInt64> {
         var found = Set<UInt64>()
+        if candidates.isEmpty { return found }
+        try signedWords(data, but: slots) { at, target in
+            if candidates.contains(target) && !left.contains(at) { found.insert(target) }
+        }
+        return found
+    }
+
+    /// Every signed 32-bit word outside the code words, but those that hold a byte of one of `slots`, with what
+    /// it leads to from its own address and from `imageBase`.
+    mutating func signedWords(_ data: [(start: UInt64, end: UInt64)], but slots: [UInt64],
+                              _ found: (_ at: UInt64, _ target: UInt64) -> Void) throws {
         /// Whether the four bytes hold a byte of a pointer slot.
         func isPointer(_ address: UInt64) -> Bool {
             var low = 0, high = slots.count
@@ -933,7 +957,6 @@ struct SCBuilding {
             }
             return low < slots.count && (slots[low] <= address || slots[low] - address < 4)
         }
-        if candidates.isEmpty { return found }
         let typeref = Array("__swift5_typeref".utf8)
         // What the unwinder is told about the functions leads to none of them.
         let text = Array("__TEXT".utf8), unwinder = [Array("__unwind_info".utf8), Array("__eh_frame".utf8)]
@@ -948,14 +971,12 @@ struct SCBuilding {
             let first = everywhere ? 0 : Int((4 - section.address % 4) % 4)
             for position in stride(from: first, through: length - 4, by: everywhere ? 1 : 4) {
                 let value = UInt64(bitPattern: Int64(Int32(bitPattern: image.u32(file: region.offset + position))))
-                for target in [section.address &+ UInt64(position) &+ value, image.imageBase &+ value]
-                where candidates.contains(target) && !isPointer(section.address &+ UInt64(position))
-                    && !left.contains(section.address &+ UInt64(position)) {
-                    found.insert(target)
+                let at = section.address &+ UInt64(position)
+                for target in [at &+ value, image.imageBase &+ value] where !isPointer(at) {
+                    found(at, target)
                 }
             }
         }
-        return found
     }
 
     /// §5.1: of the functions that pass the other conditions, those whose slots are all of one role.

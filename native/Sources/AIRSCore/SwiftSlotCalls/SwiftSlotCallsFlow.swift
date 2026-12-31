@@ -604,6 +604,8 @@ struct SCFlow {
                 if site.isJump {
                     try resolver.work.add(range.count)
                     site.released = SCStack.released(body, position, checks, &resolver)
+                    if case .stack(0) = terms[state.registers[31].term] { site.stackAtStart = true }
+                    site.inAsync = returnsAsync
                     site.asyncReturn = returnsAsync && site.released
                         && SCStack.asyncReturn(body, position, behind, checks, arm64e: arm64e)
                 }

@@ -197,6 +197,9 @@ struct SCSite {
     var pointerJump = false
     /// A `BR` form in a function that has released its frame there.
     var released = false
+    /// A `BR` form where the stack pointer holds what it held at the start, and whether its function is async.
+    var stackAtStart = false
+    var inAsync = false
     /// The words of an async return (§3) but for what the term of the target says.
     var asyncReturn = false
     /// The function of the record of a direct async call.
