@@ -44,7 +44,7 @@ struct SwiftViewTreeCode {
 
     /// One call of an initializer, with what it states.
     private struct Stated {
-        let site, caller: UInt64
+        let site, inner, caller: UInt64
         let symbol, kind: String
         var row: SwiftViewTrees.Row
     }
@@ -53,11 +53,12 @@ struct SwiftViewTreeCode {
     private let image: SMImage
 
     /// All the rows of §8, or none of them and one declined entry, whatever stops the reading but a cancellation.
-    static func append(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, rowLimit: Int) throws {
+    static func append(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, rowLimit: Int,
+                       sources: SwiftMetadataDocument? = nil) throws {
         let mark = result.rows.count
         let reason: String
         do {
-            return try rows(to: &result, &resolver, rowLimit)
+            return try rows(to: &result, &resolver, rowLimit, sources)
         } catch is TooManyRows {
             reason = "rowLimit"
         } catch let refusal as SwiftMetadataRefusal {
@@ -69,7 +70,8 @@ struct SwiftViewTreeCode {
         result.declined.append(.init(record: nil, descriptor: nil, reason: "code:" + reason))
     }
 
-    private static func rows(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, _ rowLimit: Int) throws {
+    private static func rows(to result: inout SwiftViewTrees, _ resolver: inout SMResolver, _ rowLimit: Int,
+                             _ metadata: SwiftMetadataDocument?) throws {
         let roots = result.rows.indices.filter { result.rows[$0].parent == nil && result.rows[$0].address != nil }
         if roots.isEmpty { return }
         var reader = try SDCodeReader(&resolver)
@@ -83,6 +85,7 @@ struct SwiftViewTreeCode {
             }
             if symbol == "swift_allocObject" { program.boxAllocators.insert(stub) }
         }
+        program.watchesPlaces = metadata != nil
         let flow = try SDAddressFlow.read(program, &resolver.work)
         let code = SwiftViewTreeCode(program: program, image: resolver.image)
         let captures = SwiftViewTreeCaptures(program: program, image: resolver.image, symbols: reader.stubSymbols)
@@ -95,24 +98,48 @@ struct SwiftViewTreeCode {
                 wanted[symbol, default: []].append(register)
             }
         }
+        // §8.8: the places that reach an initializer's call through a tail, by the function that holds them.
+        var tails: [SDCode.Place: SwiftViewTreeTails.Tail] = [:]
+        var tailsByCaller: [UInt64: [UInt64: SwiftViewTreeTails.Tail]] = [:]
+        for (place, call) in flow.placed {
+            guard let symbol = symbols[call.target], initializers[symbol] != nil,
+                  let direct = program.instruction(at: place.site)?.effect,
+                  direct.kind == .call || direct.kind == .branch, let target = direct.target,
+                  let links = SwiftViewTreeTails.links(program, from: target, to: place.inner) else { continue }
+            tails[place] = SwiftViewTreeTails.Tail(symbol: symbol, links: links)
+            tailsByCaller[call.function, default: [:]][place.site] = tails[place]
+        }
+        let replaced = try onlyTails(program, tails, &resolver.work)
         var read: [UInt64: [SwiftViewTreeLiterals.Call]] = [:]
         func calls(_ function: UInt64, _ work: inout SMWork) throws -> [SwiftViewTreeLiterals.Call] {
             if let known = read[function] { return known }
-            let found = try literals.calls(function, wanted: wanted, &work)
+            let found = try literals.calls(function, wanted: wanted, tails: tailsByCaller[function] ?? [:], &work)
             read[function] = found
             return found
         }
 
+        var sources = metadata.map { SwiftViewTreeSources(program: program, types: $0.types) }
+        sources?.stubs = reader.stubSymbols
         var stated: [Stated] = []
         var excluded = Set<UInt64>()
-        for site in flow.watched.keys.sorted() {
-            guard let call = flow.watched[site], let symbol = symbols[call.target] else { continue }
+        var places = flow.watched.map { (SDCode.Place(site: $0.key, inner: $0.key), $0.value) }
+        places.removeAll { replaced.contains($0.1.function) && initializers[symbols[$0.1.target] ?? ""] != nil }
+        places += tails.keys.compactMap { place in flow.placed[place].map { (place, $0) } }
+        places.sort { ($0.0.site, $0.0.inner) < ($1.0.site, $1.0.inner) }
+        for (place, call) in places {
+            let site = place.site
+            let through = tails[place]?.links ?? []
+            guard let symbol = symbols[call.target] else { continue }
             var row = SwiftViewTrees.Row(kind: initializers[symbol]?.kind ?? "action")
             if let entry = initializers[symbol] {
                 try code.values(&row, call.registers[entry.function], call.registers[entry.context], &resolver)
                 if case .types(let types) = row.captures, let box = row.box {
-                    let values = try captures.values(function: call.function, site: site, context: entry.context,
-                                                     metadata: box, types: types.map(\.type), &resolver.work)
+                    // §8.8: at a tail they are read at c, from the register that reaches i's context register.
+                    let context = SwiftViewTreeTails.origin(entry.context, through)
+                    let values = try context.map {
+                        try captures.values(function: call.function, site: site, context: $0, metadata: box,
+                                            types: types.map(\.type), &resolver.work)
+                    } ?? types.map { _ in SwiftViewTreeCaptures.unknown("changedInTail") }
                     row.captures = .types(zip(types, values).map {
                         SwiftViewTrees.Captures.Capture(type: $0.type, value: $1)
                     })
@@ -120,13 +147,23 @@ struct SwiftViewTreeCode {
             } else {
                 row.captures = .unknown
             }
+            // §8.9: not for a row of an initializer that the table does not list.
+            if let entry = initializers[symbol], row.function == nil,
+               let outcome = try sources?.source(function: call.function, site: site, through: through,
+                                                 registers: (entry.function, entry.context), &resolver) {
+                switch outcome {
+                case .source(let found): row.source = found
+                case .unknown(let reason): row.sourceUnknown = SwiftViewTreeSources.stated(reason)
+                }
+            }
             // §8.1: only what an action row states is not searched; the code of a scene's content is.
             if row.kind == "action" {
                 for address in [row.function, row.forwarder, row.address, row.branchesTo] {
                     if let address { excluded.insert(address) }
                 }
             }
-            stated.append(Stated(site: site, caller: call.function, symbol: symbol, kind: row.kind, row: row))
+            stated.append(Stated(site: site, inner: place.inner, caller: call.function, symbol: symbol,
+                                 kind: row.kind, row: row))
         }
 
         let witnesses = Set(roots.compactMap { result.rows[$0].address })
@@ -151,7 +188,11 @@ struct SwiftViewTreeCode {
                 orders[entry.kind, default: 0] += 1
                 row.evidence = ["call:0x" + String(entry.site, radix: 16), "symbol:" + entry.symbol,
                                 "function:0x" + String(entry.caller, radix: 16)]
+                if entry.inner != entry.site {
+                    row.evidence.insert("through:0x" + String(entry.inner, radix: 16), at: 1)
+                }
                 if times[entry.caller, default: 0] > 1 { row.evidence.append("sharedFunction") }
+                row.evidence += entry.row.source?.evidence ?? []
                 try add(row, &result, rowLimit)
                 let id = result.rows.count - 1
                 // Which node or scene it belongs to is not stated.
@@ -188,8 +229,14 @@ struct SwiftViewTreeCode {
                     try add(row, &result, rowLimit)
                     // The id is not listed under the root a second time.
                     tied[position].insert(entry.site)
+                    tied[position].insert(entry.inner)
                 }
             }
+        }
+        // §8.10.
+        if let metadata {
+            try SwiftViewTreeSlots.apply(to: &result, from: 0, program: program, stubs: reader.stubSymbols,
+                                         types: metadata.types, &resolver)
         }
         // §8.5: the other strings, by root, function, call and register.
         for (position, root) in roots.enumerated() {
@@ -231,6 +278,49 @@ struct SwiftViewTreeCode {
 
     private static func isButtonInitializer(_ symbol: String) -> Bool {
         symbol.utf8.starts(with: "$s7SwiftUI6ButtonV".utf8) && symbol.utf8.reversed().starts(with: "Cf".utf8)
+    }
+
+    // MARK: Tails
+
+    /// §8.8: the functions that hold the initializer's call of a tail and that nothing else names: each `B`,
+    /// `BL`, conditional branch and address formation of them is a recorded place or a link of one.
+    private static func onlyTails(_ program: SDProgram, _ tails: [SDCode.Place: SwiftViewTreeTails.Tail],
+                                  _ work: inout SMWork) throws -> Set<UInt64> {
+        var found: Set<UInt64> = []
+        var named: Set<UInt64> = []
+        for (place, tail) in tails {
+            found.insert(tail.links.last!.body.start)
+            named.insert(place.site)
+            for link in tail.links.dropLast() { named.insert(link.body.address(link.call)) }
+        }
+        if found.isEmpty { return [] }
+        for index in program.starts.indices {
+            let body = program.body(index)
+            try work.add(body.instructions.count)
+            var pages: [UInt32: UInt64] = [:]
+            for (position, instruction) in body.instructions.enumerated() where !instruction.isData {
+                let word = instruction.word, at = body.address(position)
+                let immediate = UInt64((word >> 5 & 0x7ffff) << 2 | (word >> 29 & 3))
+                let signed = immediate >= 1 << 20 ? immediate &- 1 << 21 : immediate
+                if let kind = instruction.effect?.kind, kind == .branch || kind == .branchIf || kind == .call,
+                   let target = instruction.effect?.target, !named.contains(at),
+                   kind == .call || body.index(of: target) == nil {
+                    found.remove(target)
+                }
+                if word & 0x9f00_0000 == 0x1000_0000 { found.remove(at &+ signed) }  // ADR
+                var formed: (register: UInt32, page: UInt64)?
+                if word & 0x9f00_0000 == 0x9000_0000 {  // ADRP
+                    formed = (word & 31, (at & ~0xfff) &+ signed &<< 12)
+                } else if word & 0xff80_0000 == 0x9100_0000, let page = pages[word >> 5 & 31] {  // ADD
+                    found.remove(page &+ UInt64(word >> 10 & 0xfff) << (word >> 22 & 1 == 1 ? 12 : 0))
+                }
+                if let writes = instruction.effect?.writes {
+                    for register in pages.keys where writes >> register & 1 != 0 { pages[register] = nil }
+                }
+                if let formed { pages[formed.register] = formed.page }
+            }
+        }
+        return found
     }
 
     // MARK: The code of a body

@@ -187,6 +187,10 @@ def expected(document: dict) -> dict:
                 for child in branch:
                     node(child, where)
             return
+        if n["kind"] == "either":  # one of two values that the body swaps or assigns
+            for child in n["of"]:
+                node(child, where)
+            return
         passes(n, where)
         inner = n.get("closure") or n.get("labelClosure")
         for child in n.get("children", []):  # a closure with no function of its own is inside its caller

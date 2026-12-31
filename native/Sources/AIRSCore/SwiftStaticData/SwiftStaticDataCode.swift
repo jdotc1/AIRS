@@ -15,6 +15,9 @@ struct SDCode: Equatable, Sendable {
     }
     /// By the address of the call.
     var watched: [UInt64: Watched] = [:]
+    /// A watched call that the flow reaches through functions that the call at `site` goes into (view trees §8.8).
+    struct Place: Hashable, Sendable { let site, inner: UInt64 }
+    var placed: [Place: Watched] = [:]
     /// One use of `address`: by the instruction at `from`, in `register`.
     struct Use: Hashable, Sendable {
         let address: UInt64

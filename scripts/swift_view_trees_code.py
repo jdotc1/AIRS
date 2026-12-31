@@ -13,6 +13,7 @@ import struct
 import swift_static_data_reference as D
 import swift_view_trees_captures as K
 import swift_view_trees_literals as L
+import swift_view_trees_sources as S
 
 # §8.2 The initializers that are read: symbol → (kind, register of the function, of its context).
 # The table is written by scripts/gen-swift-view-trees-initializers.py.
@@ -38,12 +39,24 @@ CLEAR_FLAG = 0x12000002  # `and w2, wN, #1`, without its source register
 KEY = '$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC'
 
 
-def calls_of(data: bytes):
-    """The reader of the static data, its address flow and the state before every call."""
+def tail_block(flow, target) -> bool:
+    """§8.8: a straight block that the flow goes through and that holds at most one call, a final `B`
+    counted as one."""
+    body = flow.short(target)
+    return body is not None and \
+        sum(flow.ops[i][0] in (D.BL, D.BLR) for i in body) + (flow.ops[body[-1]][0] == D.B) <= 1
+
+
+def calls_of(data: bytes, listed=None):
+    """The reader of the static data, its address flow and the state before every call. With `listed`,
+    a test of a symbol, a call that leads through tail blocks to such a symbol is also a call, under
+    the pair (the word that leads there, the call of the symbol); `chains` holds the words between."""
     readings: dict[int, dict] = {}  # by function: the calls of its last reading
     current: dict = {}
     found: list = []
     plain = D.Flow
+    chains: dict = {}  # (c, i): [(start of a link function, its call that goes on)]
+    links: list = []   # of the walk that is running
 
     class Recording(plain):
         def follow(self, number, *args, **options):
@@ -64,7 +77,27 @@ def calls_of(data: bytes):
                 if before is not None:
                     held = {r: v if before[1][r] == v else None for r, v in held.items()}
                 current[place] = (symbol, held)
-            return super().call(state, target, place, facts, depth)
+            elif listed and links and links[0][0] is not None:
+                symbol = self.symbol_of(target) if target else None
+                origin = links[0][0]
+                if symbol and listed(symbol) and self.ops[(origin - self.base) // 4][0] in (D.BL, D.B) \
+                        and all(tail_block(self, link) for _, link in links):
+                    held = {r: state.regs.get(r) for r in range(8)}
+                    before = current.get((origin, place))
+                    if before is not None:
+                        held = {r: v if before[1][r] == v else None for r, v in held.items()}
+                    current[origin, place] = (symbol, held)
+                    chains[origin, place] = [(link, at) for (_, link), at in
+                                             zip(links, [word for word, _ in links[1:]] + [place])]
+            if not listed:
+                return super().call(state, target, place, facts, depth)
+            if depth == 0:
+                del links[:]
+            links.append((place, target))
+            try:
+                return super().call(state, target, place, facts, depth)
+            finally:
+                links.pop()
 
     D.Flow = Recording
     try:
@@ -73,12 +106,12 @@ def calls_of(data: bytes):
     finally:
         D.Flow = plain
     calls = {place: call for reading in readings.values() for place, call in reading.items()}
-    return reader, (found[0] if found else None), calls
+    return reader, (found[0] if found else None), calls, chains
 
 
 class Code:
-    def __init__(self, data: bytes):
-        self.reader, self.flow, self.calls = calls_of(data)
+    def __init__(self, data: bytes, listed=None):
+        self.reader, self.flow, self.calls, self.chains = calls_of(data, listed)
         flow = self.flow
         self.starts = [flow.base + 4 * s for s in flow.starts] if flow else []
         self.known = set(self.starts)
@@ -90,6 +123,51 @@ class Code:
         for index in range(self.flow.starts[i], self.flow.ends[i]):
             yield base + 4 * index, self.flow.words[index]
 
+    def moved(self, chain: list) -> dict:
+        """Where the registers at the initializer were at the place: {register: register before the
+        chain's words, or None where they change it otherwise}."""
+        flow, held = self.flow, {}
+        for start, call in chain:
+            for at, word in self.words(start):
+                if at == call:
+                    break
+                op = flow.ops[(at - flow.base) // 4]
+                rd, rm = word & 31, word >> 16 & 31
+                if op[0] == D.REFUSED:  # its effect is not known: no register is as it was
+                    held = dict.fromkeys(range(32))
+                elif word & 0xFFE0FFE0 == 0xAA0003E0:  # MOV between registers
+                    held[rd] = held.get(rm, rm) if rm != 31 else None
+                else:
+                    for register in op[2]:
+                        held[register] = None
+        return held
+
+    def stores(self, chain: list) -> bool:
+        """§8.8: whether a word of the chain writes memory: then what a box holds is not known."""
+        flow = self.flow
+        ops = (flow.ops[(at - flow.base) // 4] for start, call in chain
+               for at, _ in self.words(start) if at < call)
+        return any(op[0] == D.REFUSED or op[1] and op[1].kind in ('store', 'update') for op in ops)
+
+    def only_tails(self) -> set:
+        """§8.8: the initializer calls of tail blocks that nothing names but recorded places."""
+        flow, named, formed = self.flow, {}, set()
+        for start in self.starts:
+            for at, word in self.words(start):
+                op = flow.ops[(at - flow.base) // 4]
+                if op[0] in (D.B, D.BL, D.COND):
+                    named.setdefault(op[3], set()).add(at)
+            formed |= self.leads_to(start, branches=False)
+        recorded, links = {}, set()
+        for (origin, call), chain in self.chains.items():
+            recorded.setdefault(chain[0][0], set()).add(origin)
+            for (_, at), (following, _) in zip(chain, chain[1:]):
+                recorded.setdefault(following, set()).add(at)
+            links.update((link, call) for link, _ in chain)
+        return {call for link, call in links
+                if self.containing(call) == link and link not in formed
+                and named.get(link, set()) <= recorded.get(link, set())}
+
     def is_data(self, place: int) -> bool:
         return self.flow.ops[(place - self.flow.base) // 4][0] == D.DATA
 
@@ -97,13 +175,16 @@ class Code:
         i = bisect.bisect_right(self.starts, place) - 1
         return self.starts[i] if i >= 0 else None
 
-    def leads_to(self, function: int) -> set[int]:
-        """§8.1: the functions that one function branches to or forms the address of."""
+    def leads_to(self, function: int, branches: bool = True) -> set[int]:
+        """§8.1: the functions that one function branches to or forms the address of; without
+        `branches`, only those whose address it forms."""
         pages: dict[int, int] = {}
         found = set()
         for at, word in self.words(function):
             rd, rn = word & 31, word >> 5 & 31
             if word & 0x7C000000 == 0x14000000:  # B, BL
+                if not branches:
+                    continue
                 offset = word & 0x3FFFFFF
                 found.add(at + 4 * (offset - (offset >> 25 << 26)))
             elif word & 0x1F000000 == 0x10000000:  # ADR, ADRP
@@ -130,7 +211,7 @@ class Code:
         index = (place - start) // 4
         for first in range(index - 1, -1, -1):
             at, op = ops[first]
-            if at + 4 in targets or op[0] in D.BRANCHES and op[0] not in (D.BL, D.BLR):
+            if at + 4 in targets or op[0] == D.REFUSED or op[0] in D.BRANCHES and op[0] not in (D.BL, D.BLR):
                 return None
             if op[0] == D.BL and symbol_name(flow.symbol_of(op[3])) == KEY:
                 break
@@ -255,22 +336,35 @@ def captured_values(captures, place: int, register: int, values: dict) -> list:
     return captures.values(box, types)
 
 
-def rows_from_code(data: bytes, walk, types) -> None:
-    """§8: add the `action` and `closure` rows under the roots that `walk` holds."""
-    code = Code(data)
+def rows_from_code(data: bytes, walk, types, described=None) -> None:
+    """§8: add the `action` and `closure` rows under the roots that `walk` holds. `described`, the
+    type entries of the metadata, asks for a row for each place that reaches a shared
+    tail (§8.8), and §8.9 on the rows that name no function."""
+    table = initializers()
+
+    def listed(symbol):
+        name = symbol_name(symbol)
+        return name in table or OTHER_BUTTON.fullmatch(name)
+
+    code = Code(data, listed if described is not None else None)
     if code.flow is None:
         return
-    found, taken, table = [], set(), initializers()
-    for place, (symbol, regs) in sorted(code.calls.items()):
+    found, taken = [], set()
+    tails = code.only_tails() if described is not None else set()
+    keyed = {key if isinstance(key, tuple) else (key, key): held for key, held in code.calls.items()}
+    for (place, call), (symbol, regs) in sorted(keyed.items()):
         name = symbol_name(symbol)
         entry = table.get(name)
+        if place == call and call in tails:
+            continue
+        moved = code.moved(code.chains[place, call]) if place != call else {}
         if entry is None:
             if OTHER_BUTTON.fullmatch(name):
-                found.append((place, name, 'action', None))
+                found.append((place, call, moved, name, 'action', None))
             continue
         kind = entry['kind']
         value = code.value(regs.get(entry['function']), regs.get(entry['context']), types)
-        found.append((place, name, kind, value))
+        found.append((place, call, moved, name, kind, value))
         if kind == 'action':  # an action is not searched for what a body shows
             for key in ('function', 'address'):
                 if key in value:
@@ -290,29 +384,48 @@ def rows_from_code(data: bytes, walk, types) -> None:
             seen.add(function)
             work.extend(code.leads_to(function) - taken - (addresses - {start}))
         reached[root['id']] = seen
-    captures = K.Captures.from_image(data) if any('box' in (value or {}) for *_, value in found) else None
+    captures = K.Captures.from_image(data, reader) if any('box' in (value or {}) for *_, value in found) else None
+    sources = None
+    if described is not None:
+        sources = S.Sources.from_image(data)
+        sources.use(described)
     for root in roots:
-        for place, name, kind, value in found:
+        for place, call, moved, name, kind, value in found:
             function = code.containing(place)
             if function not in reached[root['id']] or (kind == 'closure' and root['kind'] != 'app'):
                 continue
             shared = sum(function in other for other in reached.values()) > 1
-            evidence = ['call:0x%x' % place, 'symbol:' + name, 'function:0x%x' % function]
+            through = ['through:0x%x' % call] if place != call else []
+            evidence = ['call:0x%x' % place, *through, 'symbol:' + name, 'function:0x%x' % function]
             if shared:
                 evidence.append('sharedFunction')
             values = dict(value) if value is not None else {'captures': 'unknown'}
             if 'box' in values:
-                values['captures'] = captured_values(captures, place, table[name]['context'], values)
+                context = table[name]['context']
+                context = moved.get(context, context)
+                if place != call and code.stores(code.chains[place, call]):
+                    context = None
+                values['captures'] = captured_values(captures, place, context, values) if context is not None else \
+                    [{'type': one['type'], 'value': {'kind': 'unknown', 'reason': 'changedInTail'}}
+                     for one in values['captures']]
+            if sources and value is not None and 'function' not in values:  # §8.9
+                stated = sources.of(place, call, table[name]['function'], table[name]['context'])
+                if stated.get('sourceUnknown') in S.STEPS:  # which one failed is for the reader itself
+                    stated['sourceUnknown'] = 'notProven'
+                evidence += stated.pop('evidence', [])
+                values.update(stated)
             row = walk.add(kind, root['id'], kind, evidence=evidence, **values)
             walk.unknown(row, 'node' if kind == 'action' else 'scene', 'notProven')
             if value is None:
                 walk.unknown(row, 'closure', 'unlistedInitializer')
             # §8.6: what the same call is also given.
             entry, arguments = table.get(name, {}), []
-            if entry.get('title'):
+            if entry.get('title') and all(moved.get(r, r) == r for r in range(4)):
                 arguments.append(('title', code.key_before(place), 0, KEY))
             if 'id' in entry:
-                arguments.append(('id', place, entry['id'], name))
+                register = moved.get(entry['id'], entry['id'])
+                if register is not None and moved.get(entry['id'] + 1, entry['id'] + 1) == register + 1:
+                    arguments.append(('id', place, register, name))
             for role, call, register, callee in arguments:
                 if call is None:
                     continue

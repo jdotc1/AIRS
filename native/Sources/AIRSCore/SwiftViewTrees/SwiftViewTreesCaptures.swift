@@ -596,7 +596,7 @@ struct SwiftViewTreeCaptures {
 
     // MARK: §8.4.4
 
-    private static func unknown(_ reason: String) -> SMJSON {
+    static func unknown(_ reason: String) -> SMJSON {
         .object(["kind": .string("unknown"), "reason": .string(reason)])
     }
 
