@@ -694,6 +694,8 @@
 "v8-frame-pointer-given-back":"7c951f4404dbbe8be3dbe59b47efa940204ee049796df9f14cfb956ea09259d6",
 "v8-kept-table-with-a-constant-added":"f46f3026635ccff67c8f12da1e97400fb69fecd057a124e0d3186724250b3fda",
 "v8-kept-table-on-one-of-two-paths":"d3c2a939241d10c46001270f357ca0ac519e9efe13a5b86a0cfca650c6611125",
+"v8-probe-reads-a-frame-address-in-x9":"7f2decbfe8dcb6fe65c968b1b39f6fb90bc6638a9bd112c83415f4bf62d6df42",
+"v8-probe-with-its-size-in-x9":"9d2e93eaacce79a92c7a36df94e483e70dcc5faabba1327d6d751f03c4c9954c",
 "v9-full-record-taken-as-the-type":"c9e70d945a82de80f6de3700fc788eddbea70b6ca717856112f88ad759113341",
 "v9-address-point-moved":"5f069b83261fe53b27c99f21e638e40873dc456b15294e817af39ad0377697a0",
 "v9-descriptor-symbol":"d0b5d8bcb50ed956510623a5d3d7f31e9f3315a957207f56833be2a51cc09362",

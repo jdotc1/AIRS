@@ -202,3 +202,16 @@ def build(G):
                       addi(22, 22, 8), At("s", ldr(9, 22)), load=13)
     through_the_frame("v8-kept-table-on-one-of-two-paths", "one path reloads the table and one has it in x21",
                       G["cbz"](0, "join"), ldr(21, 29, 16), At("join", NOP), At("s", ldr(9, 21, 8)), load=14)
+
+    # §3, frame addresses that only serve as a base: the stack probe reads x9, also behind a block word.
+    def before_a_probe(name, why, row, *words):
+        case(name, "3 base", why, {"probe": [
+            PUSH, addi(29, SP, 0), At("t", ldr(8, 0)), str_(8, 29, 16), 0x910003E9, 0xCB010135, 0x910002BF, *words,
+            adrp(16, "slot.chkstk"), G["ldr_lo"](16, 16, "slot.chkstk"),
+            site(G["blr"](16), "blr", {"state": "notSlot", "reason": "importPointer", "symbol": "__chkstk_darwin"}),
+            bl("stub.ext"), ldr(23, 29, 16), site(blr(23), "blr", row), RET]}, image="synthetic-functions")
+
+    before_a_probe("v8-probe-reads-a-frame-address-in-x9", "x9 still holds SP at the call: nothing in the frame is safe",
+                   G["unknown"]("untracked"))
+    before_a_probe("v8-probe-with-its-size-in-x9", "x9 was written again before the call",
+                   G["unknown"]("untypedTable", [("t", "slot", 0)]), mov(9, 1))
