@@ -255,8 +255,8 @@ enum SCStack {
         }
     }
 
-    /// The addresses of the `MOV Xa, SP` words that are for a block, or that write a base register.
-    static func quiet(_ body: SDBody, _ leader: [Bool]) -> Set<UInt64> {
+    /// The addresses of the `MOV Xa, SP` words that write a base register. Those for a block are among `bases`.
+    static func quiet(_ body: SDBody) -> Set<UInt64> {
         let count = body.instructions.count
         var result = Set<UInt64>()
         var copies: [(position: Int, register: Int)] = []
@@ -276,31 +276,11 @@ enum SCStack {
                     bases[copy.register] = isBase
                 }
             }
-            if isBase || isForBlock(body, copy.position, copy.register, leader) {
+            if isBase {
                 result.insert(body.address(copy.position))
             }
         }
         return result
-    }
-
-    private static func isForBlock(_ body: SDBody, _ copy: Int, _ register: Int, _ leader: [Bool]) -> Bool {
-        let count = body.instructions.count
-        var position = copy + 1
-        while position < count, !leader[position], !reads(body.instructions[position], register) {
-            // Written again before anything read it.
-            if names(body.instructions[position], register) { return false }
-            position += 1
-        }
-        guard position < count, !leader[position], isBlockWord(body, position, leader),
-              Int(body.instructions[position].word >> 5 & 31) == register else { return false }
-        var rewritten = names(body.instructions[position], register)
-        var next = position + 1
-        while !rewritten {
-            guard next < count, !leader[next], !reads(body.instructions[next], register) else { return false }
-            rewritten = names(body.instructions[next], register)
-            next += 1
-        }
-        return true
     }
 
     /// What a block word is by its words alone: a 64-bit `SUB` or `SUBS` with a register whose result is
