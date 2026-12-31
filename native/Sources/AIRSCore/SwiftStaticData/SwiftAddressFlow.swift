@@ -147,6 +147,18 @@ struct SDProgram {
         }
         return low < starts.count && starts[low] == address ? low : nil
     }
+
+    /// The instruction at `address`, in the function that holds it.
+    func instruction(at address: UInt64) -> SDBody.Instruction? {
+        var low = 0, high = starts.count
+        while low < high {
+            let middle = (low + high) / 2
+            if starts[middle] <= address { low = middle + 1 } else { high = middle }
+        }
+        guard low > 0 else { return nil }
+        let body = body(low - 1)
+        return body.index(of: address).map { body.instructions[$0] }
+    }
 }
 
 struct SDAddressFlow {
@@ -627,14 +639,15 @@ struct SDAddressFlow {
             low += 1
         }
         try work.add(probed.count)
-        for use in probed where use.from >= start && use.from < end {
+        // The words of a callee that the walk goes through (§4.3) count like the function's own.
+        for use in probed {
             switch use.by {
             case .formed, .moved:
                 if use.address >= start && use.address < end && !tables.contains(use.address)
                     && anchors[use.from] != use.address { return true }
             case .accessed:
-                if program.slotTargets[use.address] == start, let at = body.index(of: use.from),
-                   body.instructions[at].effect?.kind == .load { return true }
+                if program.slotTargets[use.address] == start,
+                   program.instruction(at: use.from)?.effect?.kind == .load { return true }
             default: break
             }
         }

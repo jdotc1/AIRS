@@ -29,7 +29,7 @@ extension SCBuilding {
             for entry in type.overrides { implementations.insert(entry.address &+ 8) }
         }
         for function in try worded(Set(found.keys), program, end, data, but: pointerSlots.sorted(),
-                                   except: implementations) {
+                                   except: implementations).keys {
             found[function] = nil
         }
         selfArguments = found

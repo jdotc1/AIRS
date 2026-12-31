@@ -1068,7 +1068,12 @@ struct SCFlow {
                 if effect.kind == .store, single {
                     for index in 0..<Int(effect.registerCount) {
                         let register = effect.register(index)
+                        // A constant is no term of §3, so the slot holds nothing known and its reload is a word.
                         if register != 31 {
+                            switch terms[state.registers[register].term] {
+                            case .constant, .aligned: continue
+                            default: break
+                            }
                             state.keep(state.registers[register], at: offset &+ Int64(index * 8), store: address)
                         }
                     }

@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v11"
+    public static let model = "swift-slot-calls-v12"
     public static let flowModel = "swift-slot-flow-v7"
 
     public struct Load: Equatable, Sendable {
@@ -83,6 +83,7 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var state = "unknown"
         public var tailCall = false
         public var reason: String?
+        public var refusal: Refusal?
         /// Of a `function` row (§5.4).
         public var pair: String?
         public var call: String?
@@ -122,6 +123,7 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             var b = SMBuilder()
             b.address("address", address); b.address("function", function); b.put("form", .string(form))
             b.put("state", .string(state)); b.flag("tailCall", tailCall); b.text("reason", reason)
+            if let refusal { b.put("refusal", refusal.json) }
             b.text("pair", pair); b.text("call", call); b.text("context", context); b.text("contextBy", contextBy); b.text("contextFrom", contextFrom); b.text("table", table); b.text("basis", basis)
             if let offset { b.put("offset", SwiftSlotCalls.signed(offset)) }
             b.address("base", base)
@@ -145,6 +147,22 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             b.text("conventionReason", conventionReason); b.text("record", record); b.flag("self", isSelf)
             b.flag("errorCleared", errorCleared); b.flag("errorTested", errorTested)
             b.number("discriminator", discriminator); b.text("symbol", symbol); b.address("target", target)
+            return b.json
+        }
+    }
+
+    /// §5.4: why a call has no pair or no closed set.
+    public struct Refusal: Equatable, Sendable {
+        public var by: String
+        /// The number of the condition of §5.2, with `notInternal`.
+        public var condition: UInt64?
+        public var at: UInt64?
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.put("by", .string(by))
+            if let condition { b.put("condition", .integer(condition)) }
+            b.address("at", at)
             return b.json
         }
     }

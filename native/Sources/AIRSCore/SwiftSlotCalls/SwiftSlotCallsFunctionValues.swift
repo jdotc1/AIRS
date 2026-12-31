@@ -128,7 +128,7 @@ extension SCBuilding {
 
     /// The name of the line of the table by which `v` and `x` are two words of one value, no name for two arms
     /// none of which is one by a line of its own, and nil when they are none.
-    private func siblings(_ v: Int32, _ x: Int32, _ flow: SCFlow) -> String?? {
+    func siblings(_ v: Int32, _ x: Int32, _ flow: SCFlow) -> String?? {
         func line(_ v: Int32, _ x: Int32) -> String? {
             switch (flow.terms[v], flow.terms[x]) {
             case (.arg(let i), .arg(let j)) where i <= 6 && j == i + 1: return "arguments"
@@ -232,6 +232,57 @@ extension SCBuilding {
 
     private static func writesContext(_ effect: ARM64Effect) -> Bool {
         effect.kind != .call && effect.kind != .callRegister && effect.writes & (1 << 20) != 0
+    }
+
+    /// §5.4: whether x20 is not set for a call whose two words are siblings, and then the lowest write of x20
+    /// that has a user which is no call of the same pair and no transparent one, none when a way from the start
+    /// of the function has no write.
+    mutating func unsetContext(_ site: SCSite, _ body: SDBody, _ start: UInt64,
+                               _ uses: SCUses, _ flow: inout SCFlow,
+                               stubs: [UInt64: String]) throws -> (unset: Bool, write: UInt64?) {
+        let graph = uses.graph
+        guard let at = graph.position(of: site.address) else { return (true, nil) }
+        if refused.before.isEmpty {
+            refused.before = [[Int]](repeating: [], count: graph.starts.count)
+            for block in graph.starts.indices {
+                try resolver.work.add(values: 1 + graph.successors[block].count)
+                for to in graph.successors[block] { refused.before[to].append(block) }
+            }
+        }
+        let before = refused.before
+        let context = SCPairs(body: body, graph: graph, before: before)
+        var writes = Set<Int>()
+        var seen = [Bool](repeating: false, count: graph.starts.count)
+        var waiting = [(block: graph.block(at: at), end: at)]
+        while let (block, end) = waiting.popLast() {
+            var found = false
+            var position = end - 1
+            while position >= graph.starts[block] {
+                try resolver.work.add(1)
+                let instruction = body.instructions[position]
+                if !instruction.isData, let effect = instruction.effect, Self.writesContext(effect) {
+                    writes.insert(position)
+                    found = true
+                    break
+                }
+                position -= 1
+            }
+            if found { continue }
+            if block == 0 || before[block].isEmpty { return (true, nil) }
+            for from in before[block] where !seen[from] {
+                seen[from] = true
+                waiting.append((from, graph.end(of: from)))
+            }
+        }
+        let pair = SIMD2(site.target.term, site.x20)
+        for write in writes.sorted() {
+            if refused.users[write] == nil {
+                refused.users[write] = try users(of: write, refused.calls, context, start, uses, &flow, stubs: stubs)
+            }
+            let found = refused.users[write]!
+            if found.other || found.pairs.contains(where: { $0 != pair }) { return (true, body.address(write)) }
+        }
+        return (writes.isEmpty, nil)
     }
 
     /// Whether there is a write of x20 on every way to the site, and every user of each of those writes is a
@@ -553,44 +604,16 @@ extension SCBuilding {
         }
         guard held else { return true }
         call.closed = closed
-        /// `v`, or the arms of its selects.
-        func arms(_ term: Int32) -> [Int32] {
-            if case .either(_, _, let first, let second) = flow.terms[term] { return arms(first) + arms(second) }
-            return [term]
-        }
-        let ends = arms(v)
+        let ends = arms(v, flow)
         if closed, let found {
             call.targets = found.sorted().map { "0x" + String($0, radix: 16) }
             call.basis = ends.contains { if case .arg = flow.terms[$0] { true } else { false } }
                 ? "arguments" : "returned"
             return true
         }
-        call.openReason = "candidateUnknown"
-        guard let leaf = ends.first(where: { solved($0, start, flow) == nil }) else { return true }
-        switch flow.terms[leaf] {
-        case .arg(let register):
-            if internalStarts.contains(start) {
-                call.openReason = "callerUnknown"
-                call.openDetail = (passingCalls[start] ?? []).filter { item in
-                    guard let position = SCCall.registers.firstIndex(of: register) else { return false }
-                    let fed = given(item.call.terms[position], item.caller, flow)
-                    let values = fed.values.map(Optional.some) + fed.nodes.map { node -> SCPassed? in
-                        switch node.node {
-                        case .argument(let argument): passed[argument]
-                        case .result(let result): returnedValues[result]
-                        }
-                    }
-                    return values.contains { if case .functions? = $0 { false } else { true } }
-                }.map(\.call.at).min()
-            } else {
-                call.openReason = "notInternal"
-                call.openDetail = UInt64(notInternal[start] ?? 5)
-            }
-        case .returned(let place, _):
-            call.openReason = "resultUnknown"
-            call.openDetail = place
-        default: break
-        }
+        let open = openness(v, start, flow)
+        call.openReason = open.reason
+        call.openDetail = open.detail
         return true
     }
 }
