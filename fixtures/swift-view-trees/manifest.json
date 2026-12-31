@@ -235,6 +235,53 @@
       ],
       "size": 73936,
       "sha256": "0d2493cfed0f02812bdfc7d63e5d2db4a8015364d0d74376bd96555bb2aee42f"
+    },
+    {
+      "name": "paths-onone",
+      "source": "sources/Paths.swift",
+      "module": "Paths",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 92720,
+      "sha256": "a794d92d4d4fe38194489461bad5a4ffbaad617ccb9881811c036e54e5c51687"
+    },
+    {
+      "name": "paths-o",
+      "source": "sources/Paths.swift",
+      "module": "Paths",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 74624,
+      "sha256": "8e93f771e0e3e57b17ff63c0d1cded58f15014b8c7898fa3ef0ee06fd8a80c5a"
+    },
+    {
+      "name": "paths-osize",
+      "source": "sources/Paths.swift",
+      "module": "Paths",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 74688,
+      "sha256": "a584b3d1ca37016d465a3232b469d18f60fb333ad56ead38b9311780fe7f206c"
+    },
+    {
+      "name": "paths-arm64e",
+      "source": "sources/Paths.swift",
+      "module": "Paths",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 74592,
+      "sha256": "c1bc6e7889ee5e8368df346aabed6b104d3b7edb5c8ed810e58bb8bd6a573ed4"
     }
   ]
 }

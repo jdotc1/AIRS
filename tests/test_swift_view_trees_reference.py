@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import test_swift_view_trees_literals as LITERALS  # noqa: E402
 
 FIXTURES = ROOT / "fixtures" / "swift-view-trees"
-NAMES = [f"{stem}-{level}" for stem in ("views", "shelf", "words", "forms") for level in ("onone", "o", "osize", "arm64e")]
+NAMES = [f"{stem}-{level}" for stem in ("views", "shelf", "words", "forms", "paths") for level in ("onone", "o", "osize", "arm64e")]
 # The type that stands in a `Body` for a modifier of the sources.
 MODIFIERS = {"_PaddingLayout": {"padding"}, "_BackgroundStyleModifier": {"background"},
              "_BackgroundModifier": {"background"}, "_FrameLayout": {"frame"}, "_OpacityEffect": {"opacity"},
@@ -29,7 +29,8 @@ IMPLIED = {("Button", "label"), ("Toggle", "label"), ("Label", "label"), ("Label
 
 # (right, not checked) of the `literal` rows of each build, at -Onone, -O, -Osize and arm64e.
 COUNTS = {"views": [(10, 1), (10, 1), (9, 2), (9, 2)], "shelf": [(7, 0), (10, 0), (10, 0), (6, 4)],
-          "words": [(9, 0), (8, 0), (8, 0), (8, 0)], "forms": [(15, 2), (18, 2), (13, 1), (13, 7)]}
+          "words": [(9, 0), (8, 0), (8, 0), (8, 0)], "forms": [(15, 2), (18, 2), (13, 1), (13, 7)],
+          "paths": [(6, 4), (7, 3), (3, 4), (5, 5)]}
 
 
 def base(text: str) -> str:
@@ -72,7 +73,7 @@ class Compared:
         self.wrong: list[str] = []
         self.missing: list[str] = []
         self.implied = 0
-        self.parameters: list[str] = []
+        self.parameters: dict[str, str] = {}  # a generic parameter of the view: its name in a type
 
     def under(self, row: dict, *roles: str) -> list[dict]:
         return [child for child in self.children.get(row["id"], []) if child["role"] in roles
@@ -112,8 +113,8 @@ class Compared:
             return
         name = node["name"]
         types = {name, node.get("type")}
-        if node.get("type") in self.parameters:  # a generic parameter of the view, by its place
-            types.add(chr(65 + self.parameters.index(node["type"])))
+        if node.get("type") in self.parameters:  # a generic parameter of the view
+            types.add(self.parameters[node["type"]])
         matches = (row["kind"] == "foreach" if name == "ForEach" else
                    row["kind"] == "view" and (kind == "call" or base(row["type"]) in types))
         if not matches:
@@ -136,7 +137,8 @@ class Compared:
         if given and node.get("generics") == ["TupleContent"]:
             self.sequence(given, children, where)  # the tuple's elements are what the closure builds
             children = []
-        elif given and [base(child["type"]) for child in given] != node.get("generics"):
+        elif given and [base(child["type"]) for child in given] != [self.parameters.get(g, g)
+                                                                    for g in node.get("generics", [])]:
             self.wrong.append(f"{where}: generic arguments {[child['type'] for child in given]}")
         inner = self.under(row, "content", "label", "icon")
         if not children and all((name, child["role"]) in IMPLIED for child in inner):
@@ -178,9 +180,16 @@ def compare_literals(name: str) -> dict:
     document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
     truth = json.loads((FIXTURES / "truth" / f"{name}.json").read_text())
     helpers = {text for _, _, text in truth["unplaced"]}
-    of = {v["type"]: strings(v["content"]) for v in truth["views"]}
+    of = {v["type"]: strings(v) for v in truth["views"]}
     of[truth["app"]["type"]] = strings(truth["app"])
     result = {"right": 0, "not checked": 0, "wrong": []}
+
+    def root_of(row) -> str:
+        while "parent" in row:
+            row = document["rows"][row["parent"]]
+        return row["type"]
+    content = {v["type"]: v["content"] for v in truth["views"]}
+    content[truth["app"]["type"]] = truth["app"]
     built = truth["app"]["scenes"] + truth["app"].get("dropped", [])
     stated = []
     for row in document["rows"]:
@@ -199,8 +208,13 @@ def compare_literals(name: str) -> dict:
         if parent["kind"] == "closure":
             given = [s.get(row["role"]) for s in built if function in (s.get("closure"), s.get("forwarder"))]
         else:
-            given = [text for b in buttons(truth) if function in (b["action"].get("address"),
-                     b["action"].get("forwarder")) for text in b["literals"][:1]]
+            def titles(part):
+                return [text for b in buttons(part) if function in (b["action"].get("address"),
+                        b["action"].get("forwarder")) for text in b["literals"][:1]]
+            given = titles(content.get(root_of(parent), []))
+            if not given and titles(truth):  # its own function was merged into another button's
+                result["not checked"] += 1
+                continue
         if given == [row["value"]]:
             result["right"] += 1
         else:
@@ -238,7 +252,8 @@ def compare_code(name: str) -> dict:
         if row["kind"] != "action" or "function" not in row:
             continue
         match = [a for a in actions if row["function"] in (a.get("address"), a.get("forwarder"))]
-        if len(match) != 1:
+        # The optimizer makes one function of closures that do the same: then several buttons have it.
+        if len({(a.get("address"), a.get("forwarder"), len(a.get("captures", []))) for a in match}) != 1:
             result["wrong"].append(f"action {row['function']}")
             continue
         action = match[0]
@@ -255,6 +270,9 @@ def compare_code(name: str) -> dict:
                 result["captures"] += 1
             else:
                 result["wrong"].append(f"captures of {row['function']}")
+            result["wrong"].extend(f"captured text {c['value']['text']!r} of {row['function']}"
+                                   for c in (() if stated == "none" else stated)
+                                   if c["value"]["kind"] == "string" and c["value"]["text"] not in strings(truth))
     return result
 
 
@@ -284,7 +302,8 @@ def compare(name: str) -> Compared:
             compared.wrong.append(f"body {row['type']}")
             continue
         seen.add(row["type"])
-        compared.parameters = view.get("parameters", [])
+        compared.parameters = view.get("letters") or {name: chr(65 + i)
+                                                      for i, name in enumerate(view.get("parameters", []))}
         if row.get("address") not in (None, view["witness"]):
             compared.wrong.append(f"{row['type']} witness {row['address']}")
         compared.sequence(compared.under(row, "body"), view["content"], row["type"])
@@ -306,7 +325,7 @@ class ViewTreeReaderTests(unittest.TestCase):
             self.assertEqual(compare_code(name)["wrong"], [], name)
 
     def test_no_literal_row_is_wrong(self):
-        expected = [pair for stem in ("views", "shelf", "words", "forms") for pair in COUNTS[stem]]
+        expected = [pair for stem in ("views", "shelf", "words", "forms", "paths") for pair in COUNTS[stem]]
         for name, counts in zip(NAMES, expected):
             result = compare_literals(name)
             self.assertEqual(result["wrong"], [], name)

@@ -51,6 +51,21 @@ def bit_mask(word: int):
     return element & (WIDE if wide else 0xFFFFFFFF)
 
 
+def lost_registers(flow, target) -> set:
+    """Of x19 to x28, what a call of a function of the image does not keep. The compiler's outliner
+    makes functions under no calling convention at -Osize: what one writes and does not save is lost,
+    and so is what a function writes that such a straight one branches to."""
+    lost, seen = set(), set()
+    while (number := flow.function.get(target)) is not None and number not in seen:
+        seen.add(number)
+        lost.update(flow.summary(number)[0])
+        ops = flow.ops[flow.starts[number]:flow.ends[number]]
+        if not ops or ops[-1][0] != D.B or any(op[0] in (D.B, D.COND, D.BR, D.RET, D.TRAP) for op in ops[:-1]):
+            break
+        target = ops[-1][3]
+    return lost
+
+
 class ConstantFlow(D.Flow):
     """The flow of the static data reader, with a register that a constant is formed in held as
     ('k', value, addresses of the words that form it). Two paths keep a value only when the same
@@ -108,6 +123,9 @@ class ConstantFlow(D.Flow):
             before = self.seen.get(place)
             self.seen[place] = held if before is None else {r: v for r, v in before.items() if held.get(r) == v}
         super().call(state, target, place, facts, depth)
+        if target is not None and self.short(target) is None:  # a short one has been read through
+            for register in lost_registers(self, target):
+                state.regs.pop(register, None)
         if literal and all(value and value[0] == 'k' for value in literal[:2]):
             # The result is the String: its two words stand for (address, count, isASCII).
             # -Onone reloads the ASCII flag from the frame; the bytes decide it then.

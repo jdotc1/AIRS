@@ -41,7 +41,8 @@ A row is identified by its root's `descriptor` and the path of roles and orders 
 | `unknown` | something that may stand there and is not stated | `reason` |
 
 - `type` is M's spelled name, whole. `descriptor` is the address of the type's descriptor when exactly
-  one type of the image has that name.
+  one type of the image has that name. A root always states the descriptor that its own conformance
+  record names, also when several types share its name, because it identifies the row.
 - `address` of a root is the function that the conformance's witness table holds for `body`, when
   exactly one conformance of that protocol has that descriptor and F reads the entry. It is normally
   the protocol witness, not the getter of the source (F §1.6).
@@ -182,8 +183,8 @@ for actions, closures, captures, titles and ids.
   is it.
 - `forwarder`: `function` again, when the context is a box for captures (§8.4): it is entered through a
   forwarder of the compiler's.
-- `branchesTo`: where a forwarder goes, when it does nothing but load from its context, move registers
-  and branch there. It is not stated as the closure: a closure that was inlined into its forwarder
+- `branchesTo`: the function start where a forwarder goes, when it does nothing but load from its
+  context, move registers and branch there; there may be no load and no move, only the branch. It is not stated as the closure: a closure that was inlined into its forwarder
   and ends in a call looks the same.
 
 A signed function pointer (`arm64e`) is no address to the flow: the row then has none of these.
@@ -192,8 +193,22 @@ A signed function pointer (`arm64e`) is no address to the flow: the row then has
 
 - `"none"`: the context is the constant 0.
 - A list of `{type, value}`: the context is the result of `swift_allocObject` for metadata of kind
-  `0x400` (a box) with a capture descriptor without metadata sources. The types are the descriptor's;
-  every value is `"unknown"`. `box` is the metadata's address.
+  `0x400` (a box) with a capture descriptor without metadata sources. The types are the descriptor's.
+  `box` is the metadata's address. A `value` says what the code stores into the box before the call, as
+  `swift_view_trees_captures.py` proves it in the straight run that allocates it. Only types of the
+  standard library with a fixed layout have an offset; a capture of another type, and those behind it,
+  are unknown.
+
+| `value.kind` | Further keys, beside `evidence` (the addresses of the stores) |
+| --- | --- |
+| `constant` | `bytes` (hex), `width` |
+| `string` | `text` |
+| `address` | `address`, `function` (whether it is a function start) |
+| `argument` | `parts`: `register`, `offset` when loaded through it, `at`, `width` |
+| `box` | `allocation`: the address of the call that allocates it |
+| `result` | `call`, and `symbol` or `target` |
+| `unknown` | `reason`, and no `evidence` |
+
 - `"unknown"`: anything else.
 
 ### 8.5 Literal strings
@@ -225,12 +240,12 @@ root. The table of §8.2 says where each initializer takes them.
   string of the `LocalizedStringKey(stringLiteral:)` call whose four result words are in `x0` to `x3`
   at the initializer's call. That is the last such call on a straight line that no branch enters;
   the words are followed through moves between registers, through `and w2, wN, #1` on the flag, and
-  through other calls in the registers `x19` to `x28`. A key that goes through the stack is not
+  through other calls in the registers `x19` to `x28` that the called function keeps: a function of
+  the image can be outlined code, which keeps what it does not write or saves, and is read with what it
+  branches to at its end. A key that goes through the stack is not
   followed, and its string then stands under the root.
 
 A `title` says what the initializer was given as key or text, not what is shown.
-
-A captured value of §8.4 keeps the key `value` of its entry for a later module.
 
 ### 8.7 The order of these rows
 

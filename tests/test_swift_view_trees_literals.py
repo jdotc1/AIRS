@@ -73,6 +73,27 @@ class LiteralTests(unittest.TestCase):
         self.check(answer(large(16, 0xF000), text + b"\0"), reason="flags")
         self.check(answer(large(16, 0x1000), text + b"\0"), reason="asciiFlag")
 
+    def test_a_tail_of_outlined_code_loses_what_it_writes(self):
+        def bl(source, target, word=0x94000000):
+            return word | (target - source) & 0x3FFFFFF
+
+        first = small(b"abc")
+        # The string is kept in x19 and x20 over a call, then handed over.
+        main = [w | 19 if w & 31 == 0 else w & ~31 | 20 for w in first]
+        call = len(main)
+        main += [0, 0xAA1303E0, 0xAA1403E1, 0x94000100, RET]
+        outlined = len(main)
+        tail = outlined + 17
+        for written, expected in ((0xAA0303F3, None), (0xAA0303F5, "abc")):  # MOV x19, x3; MOV x21, x3
+            words = list(main) + [0xD503201F] * 16 + [bl(outlined + 16, tail, 0x14000000), written, RET]
+            words[call] = bl(call, outlined)
+            reader = L.Literals(BASE, words, [BASE, BASE + 4 * outlined, BASE + 4 * tail])
+            found = reader.text(BASE + 4 * (call + 3), 0)
+            if expected:
+                self.check(found, expected)
+            else:
+                self.check(found, reason="notConstant")
+
     def test_what_is_not_known(self):
         self.check(answer(small(b"abc")[:4]), reason="notConstant")
         self.check(answer(formed(0, 1) + formed(1, 2)), reason="notAString")

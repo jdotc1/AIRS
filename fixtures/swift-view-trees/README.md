@@ -1,6 +1,6 @@
 # SwiftUI view trees: images and truth
 
-Five small programs of our own, and what the compiler says about their views. The images are data:
+Six small programs of our own, and what the compiler says about their views. The images are data:
 nothing here loads or runs them.
 
 | Program | Module | Holds |
@@ -10,6 +10,7 @@ nothing here loads or runs them.
 | `sources/Words.swift` | `Words` | literal strings: empty, of 15 and of 16 bytes, not ASCII in both forms, one of two chosen by a condition |
 | `sources/Forms.swift` | `Forms` | a scene that is dropped beside the returned ones, a scene held in a property, a content closure given by reference, two modifiers joined into one, an AppKit view, a shape, a sheet and a toolbar, a body with two types by availability, a switch of five cases, a generic view at two types, three scenes of one kind |
 | `sources/Kept.swift` | `Kept` | buttons whose actions capture an integer, a `Bool`, a `String`, an object, a property, a binding, two of them together and a changed `var` |
+| `sources/Paths.swift` | `Paths` | values that depend on the path to a call (one of two actions, one of two titles), a title stored before another button is made, `String` titles, a type nested in a generic type, an own `VStack`, a protocol's default body |
 
 `images/` holds the stripped copies, for macOS 27: `arm64` at `-Onone`, `-O` and `-Osize`, and
 `arm64e` at `-O`. `manifest.json` states the compiler, the options and the digest of each.

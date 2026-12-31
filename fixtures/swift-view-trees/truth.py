@@ -71,6 +71,12 @@ def given_by(expression: dict) -> dict:
     return given_by(arguments[0]["expr"]) if len(arguments) == 1 and "builtin" in json.dumps(expression)[:400].lower() else {}
 
 
+def builds(brace: dict) -> bool:
+    """Whether a result builder made the statements of a block: it declares its own variables there."""
+    return any("$__builder" in json.dumps(one) for one in brace.get("elements", [])
+               if one["_kind"] in ("var_decl", "pattern_binding_decl"))
+
+
 class Program:
     def __init__(self, module: str, tree: dict, symbols: str):
         self.module, self.tree = module, tree
@@ -134,7 +140,8 @@ class Program:
 
     def witness(self, owner: str) -> str | None:
         """The address of the function in the witness table of `owner` that gives its body."""
-        pattern = rf"protocol witness for (View|App)\.body\.getter in conformance {owner}(<.*>)?"
+        within = owner.replace(".", r"(<[^.]*>)?\.")
+        pattern = rf"protocol witness for (View|App)\.body\.getter in conformance {within}(<[^.]*>)?"
         return next((a for n, a in self.symbols.items() if re.fullmatch(pattern, n)), None)
 
     def closure(self, expression, owner: str, path: tuple) -> dict:
@@ -171,19 +178,33 @@ class Program:
                     return name, expression["args"]["args"]
         return None, []
 
+    def read(self, expression: dict, path: tuple) -> tuple:
+        """The expression that a `let` of the body was given, when this one only reads it, and where its
+        closures are: in the body itself."""
+        inner = unwrap(expression)
+        if inner.get("_kind") == "declref_expr" and inner.get("decl", {}).get("base_name") in self.bound:
+            return self.bound[inner["decl"]["base_name"]], ()
+        return expression, path
+
     def component(self, expression: dict, owner: str, path: tuple) -> list:
         name, arguments = self.built(expression)
         if name is None:
+            expression, path = self.read(expression, path)
             return [self.view(expression, owner, path)]
         if name == "buildExpression":
-            return [self.view(arguments[0]["expr"], owner, path)]
+            expression, path = self.read(arguments[0]["expr"], path)
+            return [self.view(expression, owner, path)]
         return []  # it only joins components that are listed already
 
     def block(self, brace: dict, owner: str, path: tuple) -> list:
         """The components of one block of a result builder, in the order of the source."""
         found = []
+        # Without a result builder an `if` or a `switch` chooses values, not what stands on the screen.
+        built = builds(brace)
         for element in brace.get("elements", []):
             kind = element["_kind"]
+            if not built and kind in ("if_stmt", "switch_stmt"):
+                continue
             if kind == "pattern_binding_decl":
                 for entry in element["pattern_entries"]:
                     named = json.dumps(entry.get("pattern", {}))
@@ -378,17 +399,36 @@ class Program:
 
     def truth(self, image: str) -> dict:
         app, views, unplaced = None, [], []
-        for struct in self.tree["items"]:
+        # Each struct with its name through the types around it, and the generic parameters of all of them.
+        structs, waiting = [], [(one, "", {}, 0) for one in self.tree["items"]]
+        defaults = {one["extended_type"].removeprefix("$s").removesuffix("_pD"): one
+                    for one in self.tree["items"] if one["_kind"] == "extension_decl" and self.body(one)}
+        while waiting:
+            struct, around, letters, level = waiting.pop(0)
             if struct["_kind"] != "struct_decl":
                 continue
+            own = {parameter: chr(65 + i) + (str(level) if level else "")
+                   for i, parameter in enumerate(self.generic.get(name_of(struct), []))}
+            qualified, letters = around + name_of(struct), {**letters, **own}
+            structs.append((struct, qualified, letters, level))
+            waiting[:0] = [(one, qualified + ".", letters, level + bool(own)) for one in struct.get("members", [])]
+        for struct, qualified, letters, level in structs:
             conforms = {one.get("protocol", "") for one in struct.get("inherits", {}).get("conformances", [])}
-            self.parameters = self.generic.get(name_of(struct), [])
+            self.parameters, self.bound = list(letters), {}
             for member in struct.get("members", []):  # helpers: the compiler may put them into any caller
                 if member["_kind"] == "func_decl" and "body" in member and name_of(member) != "body":
                     unplaced += self.passes(member["body"])
             if self.body(struct) is None:
+                # The default `body` of a protocol of this module.
+                named = [p[2:-1] for p in conforms if p[2:-1] in defaults]  # the protocol's mangled name
+                if named:
+                    owner = re.sub(r"^\d+" + self.module + r"\d+", "", named[0])
+                    views.append({"type": f"{self.module}.{qualified}", "witness": self.witness(qualified),
+                                  "body": self.address(owner, ()),
+                                  "content": self.block(self.body(defaults[named[0]]), owner, ())})
+                    continue
                 if any(one.endswith(("5ShapeP", "19NSViewRepresentableP")) for one in conforms):
-                    views.append({"type": f"{self.module}.{name_of(struct)}", "witness": self.witness(name_of(struct)), "body": None,
+                    views.append({"type": f"{self.module}.{qualified}", "witness": self.witness(qualified), "body": None,
                                   "content": []})
                 continue
             self.locals = {}  # the `let`s of the body that are given a literal
@@ -401,7 +441,14 @@ class Program:
                         let = [n for n in nodes(entry.get("pattern", {})) if n["_kind"] == "decl_name"]
                         if value and let and let[0]["base_name"]["name"] in lets:
                             self.locals[let[0]["base_name"]["name"]] = value
-            name, brace = name_of(struct), self.body(struct)
+            for one in elements:
+                if one["_kind"] == "pattern_binding_decl":
+                    for entry in one["pattern_entries"]:
+                        initial = entry.get("processed_init", entry.get("original_init"))
+                        named = [n for n in nodes(entry.get("pattern", {})) if n["_kind"] == "decl_name"]
+                        if initial and named and unwrap(initial).get("_kind") == "call_expr":
+                            self.bound[named[0]["base_name"]["name"]] = initial
+            name, brace = qualified, self.body(struct)
             record = {"type": f"{self.module}.{name}", "witness": self.witness(name),
                       "body": self.address(name, ())}
             is_app = any(one.get("protocol") == "s:7SwiftUI3AppP"
@@ -422,8 +469,15 @@ class Program:
                                     "closure": one.get("closure"), "passes": one.get("passes", []),
                                     "content": one.get("children", [])} for one in dropped]}
             else:
-                if self.parameters:
+                if level:
+                    record["letters"] = letters
+                elif self.parameters:
                     record["parameters"] = self.parameters
+                # The strings that the statements of the body assign or keep, apart from what it returns.
+                kept = [n["value"] for one in elements if one["_kind"] not in ("return_stmt", "var_decl")
+                        for n in nodes(one) if n["_kind"] == "string_literal_expr"]
+                if kept and not builds(brace):
+                    record["literals"] = kept
                 views.append({**record, "content": self.block(brace, name, ())})
         return {"model": "swift-view-trees-v1", "image": image, "module": self.module, "app": app, "views": views,
                 "unplaced": unplaced}

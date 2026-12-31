@@ -1,0 +1,671 @@
+{
+ "model": "swift-view-trees-v1",
+ "image": "paths-osize",
+ "module": "Paths",
+ "app": {
+  "type": "Paths.PathsApp",
+  "witness": "0x100001e58",
+  "body": "0x100001d68",
+  "scenes": [
+   {
+    "index": 0,
+    "kind": "WindowGroup",
+    "title": null,
+    "id": null,
+    "closure": "0x100001e54",
+    "modifiers": [],
+    "content": [
+     {
+      "kind": "view",
+      "name": "PathsHome",
+      "literals": [],
+      "labels": {},
+      "captures": [],
+      "modifiers": [],
+      "type": "PathsHome",
+      "passes": []
+     }
+    ],
+    "passes": []
+   }
+  ],
+  "dropped": []
+ },
+ "views": [
+  {
+   "type": "Paths.EitherClosure",
+   "witness": "0x100000f88",
+   "body": "0x100000f14",
+   "content": [
+    {
+     "kind": "view",
+     "name": "Button",
+     "literals": [
+      "Either closure"
+     ],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Button",
+     "passes": [
+      [
+       "Button",
+       "",
+       "Either closure"
+      ]
+     ],
+     "action": {
+      "form": "function",
+      "function": "chosen",
+      "address": null
+     }
+    }
+   ]
+  },
+  {
+   "type": "Paths.EitherFunction",
+   "witness": "0x100001058",
+   "body": "0x100000f90",
+   "content": [
+    {
+     "kind": "view",
+     "name": "Button",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Button",
+     "passes": [],
+     "action": {
+      "form": "function",
+      "function": "chosen",
+      "address": null
+     },
+     "children": [
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "Either function"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "Either function"
+        ]
+       ]
+      }
+     ],
+     "labelClosure": "0x100000ff8"
+    }
+   ]
+  },
+  {
+   "type": "Paths.EitherTitle",
+   "witness": "0x100001138",
+   "body": "0x100001060",
+   "literals": [
+    "Open the gate",
+    "Close the gate"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "Button",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Button",
+     "passes": [],
+     "action": {
+      "captured": [],
+      "form": "closure",
+      "address": "0x100001134",
+      "forwarder": null,
+      "captures": []
+     }
+    }
+   ]
+  },
+  {
+   "type": "Paths.TwoInARow",
+   "witness": "0x1000012f8",
+   "body": "0x100001140",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "generics": [
+      "TupleContent"
+     ],
+     "passes": [],
+     "closure": "0x100001178",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Upper"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Upper"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100003268",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Lower"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Lower"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x10000326c",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Paths.StoredTitle",
+   "witness": "0x10000155c",
+   "body": "0x1000012fc",
+   "literals": [
+    "Kept for later",
+    "Kept for later",
+    "Made at once",
+    "Made at once"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "generics": [
+      "TupleContent"
+     ],
+     "passes": [],
+     "closure": "0x100001410",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Made at once"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Made at once"
+        ]
+       ],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100003268",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x10000326c",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Paths.PlainTitles",
+   "witness": "0x1000017a8",
+   "body": "0x100001560",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "generics": [
+      "TupleContent"
+     ],
+     "passes": [],
+     "closure": "0x1000015b4",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x100003268",
+        "forwarder": null,
+        "captures": []
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Ask "
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [],
+       "action": {
+        "captured": [],
+        "form": "closure",
+        "address": "0x1000017a4",
+        "forwarder": null,
+        "captures": []
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Paths.VStack",
+   "witness": "0x1000017c8",
+   "body": "0x1000017b0",
+   "parameters": [
+    "Content"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "content",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Content"
+    }
+   ]
+  },
+  {
+   "type": "Paths.Outer",
+   "witness": "0x100001b40",
+   "body": "0x100001a78",
+   "parameters": [
+    "Head"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "Inner",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Outer",
+     "generics": [
+      "Head",
+      "Divider"
+     ],
+     "passes": []
+    }
+   ]
+  },
+  {
+   "type": "Paths.Outer.Inner",
+   "witness": "0x100001a74",
+   "body": "0x1000017cc",
+   "letters": {
+    "Head": "A",
+    "Tail": "A1"
+   },
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "generics": [
+      "TupleContent"
+     ],
+     "passes": [],
+     "closure": "0x100001880",
+     "children": [
+      {
+       "kind": "view",
+       "name": "head",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Head"
+      },
+      {
+       "kind": "view",
+       "name": "tail",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "A1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Paths.RoundPlate",
+   "witness": "0x100001b88",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "Text",
+     "literals": [
+      "Shared plate"
+     ],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Text",
+     "passes": [
+      [
+       "Text",
+       "",
+       "Shared plate"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Paths.SquarePlate",
+   "witness": "0x10000325c",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "Text",
+     "literals": [
+      "Shared plate"
+     ],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Text",
+     "passes": [
+      [
+       "Text",
+       "",
+       "Shared plate"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Paths.PathsHome",
+   "witness": "0x100001d64",
+   "body": "0x100001bb4",
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "generics": [
+      "TupleContent"
+     ],
+     "passes": [],
+     "closure": null,
+     "children": [
+      {
+       "kind": "view",
+       "name": "EitherClosure",
+       "literals": [
+        "true"
+       ],
+       "labels": {
+        "first": "true"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "EitherClosure",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "EitherFunction",
+       "literals": [
+        "false"
+       ],
+       "labels": {
+        "first": "false"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "EitherFunction",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "EitherTitle",
+       "literals": [
+        "true"
+       ],
+       "labels": {
+        "first": "true"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "EitherTitle",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "TwoInARow",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "TwoInARow",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "StoredTitle",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "StoredTitle",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "PlainTitles",
+       "literals": [
+        "again"
+       ],
+       "labels": {
+        "name": "again"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "PlainTitles",
+       "passes": [
+        [
+         "PlainTitles",
+         "name",
+         "again"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "VStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "VStack",
+       "generics": [
+        "Spacer"
+       ],
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Inner",
+       "literals": [
+        "Head",
+        "bell"
+       ],
+       "labels": {
+        "head": "Head",
+        "tail": "bell"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "Outer",
+       "generics": [
+        "Text",
+        "Image"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "Head"
+        ],
+        [
+         "Image",
+         "systemName",
+         "bell"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Outer",
+       "literals": [
+        "Alone"
+       ],
+       "labels": {
+        "head": "Alone"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "Outer",
+       "generics": [
+        "Text"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "Alone"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "RoundPlate",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "RoundPlate",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "SquarePlate",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "SquarePlate",
+       "passes": []
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "unplaced": []
+}

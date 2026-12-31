@@ -11,6 +11,7 @@ import re
 import struct
 
 import swift_static_data_reference as D
+import swift_view_trees_captures as K
 import swift_view_trees_literals as L
 
 # §8.2 The initializers that are read: symbol → (kind, register of the function, of its context).
@@ -143,8 +144,9 @@ class Code:
                 value = value if value == 2 else None
             else:
                 value = None
-                if op[0] in (D.BL, D.BLR):  # a call keeps x19 to x28 only
-                    held = {r: v for r, v in held.items() if 19 <= r <= 28}
+                if op[0] in (D.BL, D.BLR):  # a call keeps x19 to x28 only, outlined code maybe less
+                    lost = L.lost_registers(flow, op[3]) if op[0] == D.BL else set()
+                    held = {r: v for r, v in held.items() if 19 <= r <= 28 and r not in lost}
                     continue
                 for register in op[2]:
                     held.pop(register, None)
@@ -156,14 +158,15 @@ class Code:
 
     def forwards(self, function: int) -> int | None:
         """§8.3: where a function goes that only loads from its context and branches on."""
-        loaded = False
+        loaded = elsewhere = False
         for at, word in self.words(function):
             if word & 0xFC000000 == 0x14000000:  # B
                 offset = word & 0x3FFFFFF
                 target = at + 4 * (offset - (offset >> 25 << 26))
-                return target if loaded and target in self.known else None
+                return target if (loaded or not elsewhere) and target in self.known else None
             if word & 0xFFC00000 in (0xF9400000, 0xA9400000):  # LDR, LDP of 64 bits
                 loaded = loaded or word >> 5 & 31 == 20
+                elsewhere = elsewhere or word >> 5 & 31 != 20
             elif word & 0xFFE0FFE0 != 0xAA0003E0:  # MOV between registers
                 return None
         return None
@@ -232,6 +235,17 @@ def symbol_name(symbol: str | None) -> str:
     return '$' + symbol.partition('$')[2] if symbol and '$' in symbol else ''
 
 
+def captured_values(captures, place: int, register: int, values: dict) -> list:
+    """§8.4: the types of a box's captures, each with what the code stores into it or why not."""
+    box = captures.box(place, register)
+    types = [capture['type'] for capture in values['captures']]
+    reason = box.get('reason') if box['state'] != 'box' else \
+        None if box['metadata'] == int(values['box'], 16) else 'anotherBox'
+    if reason:
+        return [{'type': name, 'value': {'kind': 'unknown', 'reason': reason}} for name in types]
+    return captures.values(box, types)
+
+
 def rows_from_code(data: bytes, walk, types) -> None:
     """§8: add the `action` and `closure` rows under the roots that `walk` holds."""
     code = Code(data)
@@ -267,6 +281,7 @@ def rows_from_code(data: bytes, walk, types) -> None:
             seen.add(function)
             work.extend(code.leads_to(function) - taken - (addresses - {start}))
         reached[root['id']] = seen
+    captures = K.Captures.from_image(data) if any('box' in (value or {}) for *_, value in found) else None
     for root in roots:
         for place, name, kind, value in found:
             function = code.containing(place)
@@ -277,6 +292,8 @@ def rows_from_code(data: bytes, walk, types) -> None:
             if shared:
                 evidence.append('sharedFunction')
             values = dict(value) if value is not None else {'captures': 'unknown'}
+            if 'box' in values:
+                values['captures'] = captured_values(captures, place, table[name]['context'], values)
             row = walk.add(kind, root['id'], kind, evidence=evidence, **values)
             walk.unknown(row, 'node' if kind == 'action' else 'scene', 'notProven')
             if value is None:
