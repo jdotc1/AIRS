@@ -274,7 +274,9 @@ the flow went through a short function to reach it (§4.3).
 
 A switch reads how far to jump from a table. All of this must stand in the block (§4.4) of the `BR Xt`, and every
 register is looked up backwards: the *last write* of a register before a word is the nearest word before it
-in the block that writes it.
+in the block that writes it. A word writes a register when the effects table says so or when it is one of the pointer words of
+§4.2 for that register. A word that is refused, a data word, a `BL` and a `BLR` write every register. A *register move* is an `ORR` of
+the zero register and an unshifted register, 32 or 64 bits wide. No register named here is register 31, unless it says so.
 
 1. The last write of `Xt` before the `BR` is a 64-bit `ADD Xt, Xa, Xe, LSL #s` of registers, `s` from 0 to 3; with `s` 0 the
    two operands can stand in either order, and the order given is tried first.
@@ -286,24 +288,29 @@ in the block that writes it.
 
 The use of `t` is `table`; its place is the load, its register the base.
 
-The table is **checked** when, too:
+The number of entries is known in two ways.
+
+**Clamped.** The last write of the index register before the load is `CSEL Xm, Xm, XZR, LS`, the load takes all of `Xm`, and the word before
+the `CSEL` is in the same block and is a 64-bit `CMP Xm, #n`, unshifted. The compiler writes this for arm64e. The table has `n` + 1 entries.
+
+**Checked.** The table is not clamped, and
 
 5. the block starts after a `B.HI` or `B.HS` that is not a data word, no direct branch of the function leads to its start, and the word before
    that branch is in the same block as the branch and is a `CMP` of a register `Ri` and an unshifted immediate `n`;
 6. the index of the load is `Ri`, not written in the block before the load; or its last write there is a register move from `Ri`, and `Ri`
    is not written in the block before that move;
 7. the whole index is checked: the `CMP` is a 64-bit one; or it is a 32-bit one, and the load takes `Wm` with `UXTW`, or the move of
-   point 6 is one of `W` registers, or the last write of `Ri` before the `CMP` in its block is a data-processing word with bit 31
-   clear or an `LDRB`, `LDRH` or `LDR` of a `W` register, all of which clear the high half.
+   point 6 is one of `W` registers, or the last write of `Ri` before the `CMP` in its block is an `LDRB`, `LDRH` or `LDR` of a `W` register or a
+   data-processing word with bit 31 clear that is no `ADR`: all of these clear the high half.
 
-It then has `n` + 1 entries after a `B.HI` and `n` after a `B.HS`. A `BR` whose place is reached by two walks (§4.3) is looked at in
-its own function only.
+It then has `n` + 1 entries after a `B.HI` and `n` after a `B.HS`, if its end is confirmed (§5.12). A `BR` whose place is reached by two walks
+(§4.3) is looked at in its own function only.
 
 ## 5. Records
 
 A record is tried only at an address in a data place that is reached: used by code (§4.5), the target
 of a pointer slot of the image (M §4.2; every slot of every chain and every fixup of the opcodes is tried), given by the
-walk of §5.2, named by a metadata section (§5.3), or named by a reference of a recognized record. A
+walk of §5.2, named by a metadata section (§5.3), given by F as an `asyncRecord` (§5.13), or named by a reference of a recognized record. A
 `boxMetadata` is tried at 16 bytes before each such address, too. That alone does not make its start a
 reached address: nothing else is tried there, and it has no unknown row.
 Records are recognized until no more addresses are reached.
@@ -685,13 +692,21 @@ table, at the offset 64, and many constants look like them.
 A `jumpTable` is tried only at an address used as `table` (§4.6). It has `count` entries of `width` bytes, one after the other, and
 no terminator. An entry `e`, sign-extended when the load is, leads to `anchor` + (`e` << `shift`). It is proven when
 
-- every use of `t` as `table` is checked, and all of them have the same `width`, `signed`, `shift`, `anchor` and number of entries, and
-  belong to one function;
+- every use of `t` as `table` is clamped or checked, and all of them have the same `width`, `signed`, `shift`, `anchor` and number of
+  entries, and belong to one function;
 - the number of entries is from 1 to 4096, `t` is a multiple of `width` and the entries are mapped;
-- every entry leads to a multiple of 4 inside that function that is not a data word.
+- every entry leads to a multiple of 4 inside that function that is not a data word;
+- no address after `t` and before its end is reached (§5), by any use;
+- when no use of it is clamped, its end is *confirmed*: its last entry is not 0, and from its end to the next reached address in the
+  data place, or to the end of the place when there is none, there are fewer than 16 bytes, all of them 0.
 
-A table without a check has a start and no end that the image states: a switch over all cases of an enumeration has none. It is `unknown`,
-`tableExtent`. Each entry is a reference `case`. The code addresses that it leads to are reached.
+The last two are looked at once, after no more addresses are reached. The end of a checked table needs them because the check can be the
+programmer's own and wider than the table: the compiler leaves out the cases that it knows not to occur, and what follows the table
+would be counted. A confirmed end is wrong only where an object that nothing refers to fills the space exactly.
+
+A table with neither a clamp nor a check has a start and no end that the image states: a switch over all cases of an enumeration has none.
+Each entry, also one that is 0, is a reference `case`. The code addresses that it leads to are reached. Each entry looked at is a unit of
+work (M §3.1).
 
 ### 5.13 Async function pointers
 
@@ -722,7 +737,7 @@ address in a data place that no proven record covers. Ordered by address.
 | `by` | `from` | `register` |
 | --- | --- | --- |
 | `accessed`, `allocated`, `asyncFunction`, `cell`, `formed`, `initialized`, `layout`, `moved`, `reference`, `table` | the instruction | as §4.5 and §4.6 say |
-| `declaration` | the word of F's descriptor that leads to it (§5.13) | |
+| `declaration` | the word or the pointer slot through which F's entry reaches its function (§5.13); a slot is listed as `pointer` too | |
 | `metadata` | the word of the metadata section that refers to it (§5.3, §5.9) | |
 | `pointer` | the pointer slot | |
 | `record` | the record that refers to it | |
@@ -748,7 +763,7 @@ of any other, the records and the words of metadata sections that refer to it.
 | `overlap` | a record that starts at this address was recognized and dropped by §5.14 |
 | `cellNotZero` | a lookup has it as the cell, but it is not eight zero bytes at a multiple of 8 in one data place outside `__TEXT` |
 | `lookupsDisagree` | its lookups have different references |
-| `tableExtent` | it is used as `table`, and a use is not checked |
+| `tableExtent` | it is used as `table`, and a use is neither clamped nor checked, or an address inside it is reached, or its end is not confirmed |
 | `tableUse` | it is used as `table`, and another rule of §5.12 fails |
 | `lookupReference` | its lookups have one reference that is not a proven `typeNameReference` |
 | `pointersNotRead` | any other, in an image whose `pointers` have `declined`: no slot resolves, so nothing that holds a pointer can be recognized, and no call of an imported function |
@@ -860,7 +875,7 @@ elsewhere  code! other!
 counts     proven! unknown! references! unclaimed! unclaimedBytes!
 record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings
            addressPoint firstCapture components flags signatures parameters requirements traits packs witnesses
-           instantiation count stride element size extraInhabitants anchor shift signed contextSize name text
+           instantiation count stride element size extraInhabitants anchor shift signed clamped contextSize name text
 use        by! from! register offset
 component  offset! kind! header!
 signature  parameters! requirements! keyArguments!
@@ -891,6 +906,7 @@ start      address! kind!
 | `firstCapture` | of a `boxMetadata`: the word at 24 |
 | `count`, `stride`, `element` | of the arrays of §5.10; `stride` and `element` only of a `staticArray` |
 | `count`, `stride`, `anchor`, `shift`, `signed` | of a `jumpTable`: the entries, the `width` of one, the address and the shift of §5.12; `signed` only when true |
+| `clamped` | true, of a `jumpTable` with a clamped use |
 | `contextSize` | of an `asyncFunctionPointer` |
 | `size`, `stride`, `flags`, `extraInhabitants` | of a `typeLayout`: numbers, `flags` in hexadecimal |
 | `components` | of a `keyPathPattern` that has any, in order: `offset` in the record, `kind` as in §5.4, `header` in hexadecimal |
