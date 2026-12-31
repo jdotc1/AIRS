@@ -158,6 +158,8 @@
 "shapes-objc-slot-that-does-not-resolve":"6a4a34fa815658c05ec9e311fa9a402adfd490ef8d379515c304e1b406590bff",
 "shapes-objc-name-with-a-reference":"b668892a0b4372407aeb5d0ec0e5dd68344b336428ebbfd3940ac95b18078d22",
 "conformances-image-as-built":"8d0a503bcc3995beaaf3e7d1938021b79976aacf469ed3c74ae67616a266d053",
+"conformances-of-a-protocol-static":"5efdb22454121237b8047f681677ffb3a72792a38810789d4e0b7da9058e146c",
+"conformances-of-a-protocol-indirect":"446f78d1bff239b2d08f16b4e4349c762c6a5b7a9d10652e53c49d6e07980c7c",
 "conformances-protocol-null":"f0ff8a39fdc66681606d361c6aa64eaaad33a068935461d59b7224f19a0cc384",
 "conformances-type-null":"6bfff0710d821fde19ca824a9362edcf6f0385c5097520d7fbcadb70081c7506",
 "conformances-table-null-without-generic-table":"d418046824b23f31b82e630b452e0d2f2de3895cabb08519ffc167dca8dd79da",
@@ -1048,4 +1050,5 @@
 ["typenames-osize",34360,"6a000080","ca6c3452c92b37d368b18ddf09e6ab30f1262d527ac390bd6aaf2160f4cefec9"],
 ["typenames-osize",33540,"fcff0f80","eaff515e711e24400ebba70b7180e16194239662ed6c1a767a4c25860c1da801"],
 ["typenames-osize",71340,"64890194","d0397bc1f8416892f93c205bd0739e6f9a329af847fcd16e49bcf589cf142e19"],
-["typenames-osize",5232,"030000f0","629cd76679088053466bd670067731d241b60f789ea8178a16e7f2985e86a223"]]}
+["typenames-osize",5232,"030000f0","629cd76679088053466bd670067731d241b60f789ea8178a16e7f2985e86a223"],
+["synthetic-shapes",144,"0000040000000000","9518f7502eb274ce4e32b9ef415dcf2389f2f32dfc34b55517e44af1cc0a8f3a"]]}

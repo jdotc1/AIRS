@@ -25,6 +25,7 @@ private struct SDBuilding {
     private var reached: [UInt64: Set<SwiftStaticData.Use>] = [:]
     private var pending: [UInt64] = []
     private var candidates: [SDCandidate] = []
+    private var linked = 0
     /// The records and the words of metadata sections that refer to each name and metadata source.
     private var names: [UInt64: Set<UInt64>] = [:]
     private var sources: [UInt64: Set<UInt64>] = [:]
@@ -174,6 +175,9 @@ private struct SDBuilding {
 
     /// Keeps a record and reaches what it refers to. Names and sources are records because it refers to them.
     private mutating func recognize(_ candidate: SDCandidate) throws {
+        // Dropped records count too: they are held until the overlaps are known.
+        linked += candidate.links.count
+        guard linked <= 2_000_000 else { throw SwiftMetadataRefusal(code: "workLimit") }
         candidates.append(candidate)
         try resolver.work.add(values: 1)
         for link in candidate.links {
