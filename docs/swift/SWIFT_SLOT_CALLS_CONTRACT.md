@@ -24,7 +24,7 @@ and `RETAB` are no sites. A *term* is what the flow of §3 knows about a registe
 
 ## 1. What a row means
 
-1. Every site has exactly one row. Its `state` is `proven`, `notSlot` or `unknown`.
+1. Every site has exactly one row. Its `state` is `proven`, `notSlot`, `jumpTable` or `unknown`.
 2. `proven` says: the target of this branch was loaded from a table of this `table` kind at `offset`. It does
    not say that the site is reached, or that a listed target is ever called.
 3. `base` says that the object or type at the site is that type, or with `exact` false a type that descends
@@ -376,7 +376,7 @@ Limits are those of M §3.1, an item being an element of any list.
 - It does not claim to find all dynamic calls: a devirtualized or inlined call has no site, and `objc_msgSend`,
   closures and function values are not slots. Their sites are rows that are not `proven`.
 - It does not follow values through memory other than the frame, through other functions, or through the
-  context of an async function. It has no types for arguments.
+  context of an async function. It has no types for arguments, but for those of §5.1.
 - `closed` does not cover a program that rewrites tables, changes the class of an object, or forges signed
   pointers at run time, or code injected into the process.
 - A jump through a table that D does not prove leaves its function without a `proven` row.
