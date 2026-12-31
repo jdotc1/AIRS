@@ -74,7 +74,7 @@ is authoritative for versions, matrices and skip allowances; this summary can la
   test_saved_observed_metadata_pair_without_runtime_access, and uploads the receipt.
 - native job: macOS 27 arm64 (the hosted `xcode-27` image), Xcode 27.3 or newer, Python 3.15.0. It records the host and
   toolchain, builds the release AIRSApp and airs-entitlements products, runs
-  `swift test --package-path native` with AIRS_PYTHON set, and writes native-scope.json
+  the AIRSCoreTests bundle with AIRS_PYTHON set (the app and entitlements tests are only compiled: the runner is older than macOS 27.4), and writes native-scope.json
   with the raw skip lines plus a step summary. Two skips are anticipated:
   PrivatePythonTests.testActualPrivateChildUsesIsolatedNoSiteNoBytecodeAndCancellationSettles
   (the private runtime is not prepared in CI) and
