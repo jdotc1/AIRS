@@ -4,7 +4,8 @@
 extension SCBuilding {
     /// Conditions (1) and (3): the target was taken whole, and the jump leaves as a tail call does.
     mutating func leavesWithWholeTarget(_ site: SCSite, _ body: SDBody, _ graph: SCGraph,
-                                        _ terms: SCTerms) throws -> Bool {
+                                        _ flow: inout SCFlow) throws -> Bool {
+        let terms = flow.terms
         guard site.stackAtStart, let position = graph.position(of: site.address),
               position < body.instructions.count else { return false }
         let register = Int(body.instructions[position].word >> 5 & 31)
@@ -30,7 +31,7 @@ extension SCBuilding {
             } else if try !whole(site.target.term) {
                 return false
             }
-        } else if try !setWhole(register, position, body, graph, before, framed) {
+        } else if try !setWhole(register, position, body, graph, before, framed, &flow) {
             return false
         }
 
@@ -144,7 +145,7 @@ extension SCBuilding {
     /// (1) when nothing is known of the target: on every path back the register was last set by a whole load,
     /// by a call, or by the caller.
     private mutating func setWhole(_ register: Int, _ site: Int, _ body: SDBody, _ graph: SCGraph,
-                                   _ before: [[Int]], _ framed: [UInt32]) throws -> Bool {
+                                   _ before: [[Int]], _ framed: [UInt32], _ flow: inout SCFlow) throws -> Bool {
         /// The blocks whose ends were asked, with the register.
         var seen = Set<Int>()
         var waiting: [(block: Int, end: Int, register: Int)] = [(graph.block(at: site), site, register)]
@@ -157,7 +158,13 @@ extension SCBuilding {
                 let instruction = body.instructions[position]
                 guard !instruction.isData, let effect = instruction.effect else { return false }
                 if effect.kind == .call || effect.kind == .callRegister {
-                    if register <= 1 { set = true; break }
+                    if register <= 1 {
+                        // What a callee that the flow goes through does to the register is known: no call sets it.
+                        if effect.kind == .call, let target = effect.target,
+                           try flow.goesThrough(target, &resolver) { return false }
+                        set = true
+                        break
+                    }
                     if register <= 18 || register == 30 { return false }
                     continue
                 }

@@ -367,7 +367,7 @@ struct SCBuilding {
                 }
                 // Nor any of these: a jump with a whole target.
                 if !leaves {
-                    leaves = try leavesWithWholeTarget(site, program.body(index), result.uses.graph, flow.terms)
+                    leaves = try leavesWithWholeTarget(site, program.body(index), result.uses.graph, &flow)
                         && isClosedInside(index, start, next, silent, &flow)
                         && noWordLeadsInside(start, next, program, end, data)
                 }
@@ -675,6 +675,9 @@ struct SCBuilding {
     private mutating func isClosedInside(_ index: Int, _ start: UInt64, _ end: UInt64, _ silent: Set<UInt64>,
                                          _ flow: inout SCFlow) throws -> Bool {
         guard entriesReadable else { return false }
+        // A return address that becomes a value is asked only of a function with a `BR` form.
+        if flow.program.body(index).instructions.contains(where: { $0.effect?.kind == .branchRegister }),
+           try flow.program.returnBecomesValue(index, &resolver.work) { return false }
         var low = 0, high = stated.count
         while low < high {
             let middle = (low + high) / 2

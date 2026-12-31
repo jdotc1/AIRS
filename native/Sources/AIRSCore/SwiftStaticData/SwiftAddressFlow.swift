@@ -130,6 +130,7 @@ struct SDProgram {
     var symbols: [UInt64: String] = [:]
     /// What each pointer slot that resolves in the image resolves to.
     var slotTargets: [UInt64: UInt64] = [:]
+    let returnGivers = SDReturnGivers()
     /// The little-endian number of so many bytes at an address, nil where nothing is mapped (§4.4).
     var number: (UInt64, Int) -> UInt64? = { _, _ in nil }
     /// The stubs that lead to the initializer of a `String` from a literal, and where the strings are (§2).
@@ -638,6 +639,8 @@ struct SDAddressFlow {
             if !tables.contains(held[low]) { return true }
             low += 1
         }
+        // And so does the return address of one of its calls that becomes a value.
+        if try program.returnBecomesValue(current, &work) { return true }
         try work.add(probed.count)
         // The words of a callee that the walk goes through (§4.3) count like the function's own.
         for use in probed {
