@@ -523,7 +523,7 @@ class Flow(D.Flow):
         self.walk_at, self.walk_called = None, False
         self.chain: list = []  # the BLs of the walks that are open
         self.exits: dict = {}  # address of a return: what x0 and x1 hold there
-        self.framed: set = set()  # two-register loads whose base held a frame address
+        self.framed: set = set()  # loads of 8-byte registers whose base held a frame address
         self.block_first = 0  # the first word of the instruction block that the flow reads
         self.limit = None
         self.base_memo: dict = {}
@@ -813,9 +813,9 @@ class Flow(D.Flow):
         if eights and len(effect.registers) == 2:
             # §3, two-register loads: what an earlier run of this word read is another value.
             drop(state, ('load', 'isa', 'word'), place)
+        if eights:
             if regs.get(rn) is not None and regs[rn][0] in ('s', 'block'):
                 self.framed.add(place)
-        if eights:
             # §3, loaded words: an older result of this word is another value.
             if self.walking:
                 self.taken.add((self.home, place))
@@ -3472,13 +3472,16 @@ class Reader:
         return term is not None and term[0] == 'import' and term[1] in C_FUNCTIONS
 
     @staticmethod
-    def context_from(x):
+    def context_from(flow, x):
         """§5.4: where the function had the word in x20 from, or None."""
         if x is None:
             return None
+        if x[0] == 'word':  # a word that is reloaded from the frame is no loaded one
+            base = flow.ops[(x[1] - flow.base) // 4][1].rn
+            return None if base in (29, 31) or x[1] in flow.framed else 'loaded'
         if x[0] == 'arg':
             return 'ownContext' if x[1] == 20 else 'argument' if 0 <= x[1] <= 7 else None
-        return {'stackArg': 'argument', 'load': 'loaded', 'word': 'loaded', 'object': 'new'}.get(x[0])
+        return {'stackArg': 'argument', 'load': 'loaded', 'object': 'new'}.get(x[0])
 
     def saves(self, flow, number):
         """§5.4: the saves of x20 of a function."""
@@ -3578,7 +3581,7 @@ class Reader:
                         and any(self.takes_context(flow, h) for h in numbers):
                     found.update(call='swift', context='x20', contextBy='targets')
                     x = regs.get(20)
-                    source = None if self.siblings(flow, raw, x) else self.context_from(x)
+                    source = None if self.siblings(flow, raw, x) else self.context_from(flow, x)
                     if source:
                         found['contextFrom'] = source
         return found
