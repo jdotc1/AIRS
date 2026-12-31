@@ -28,9 +28,10 @@ It has two parts:
   functions and the paths their success and error returns take, within stated limits
   ([Swift error flow](docs/SWIFT_ERROR_FLOW.md)).
 - **Swift types.** A Swift image keeps a description of its own types, protocols and
-  conformances after it is stripped. The [`airs-entitlements`](docs/ENTITLEMENT_CLI.md)
-  command reads that description from one ARM64 slice and gives a reason for each
-  record it could not read
+  conformances after it is stripped. AIRS reads that description from one ARM64 slice,
+  shows it as declarations and as the structure of SwiftUI views, and gives a reason for
+  each record it could not read ([Swift Types](docs/NATIVE_SWIFT_TYPES.md)). The
+  [`airs-entitlements`](docs/ENTITLEMENT_CLI.md) command writes the same evidence
   ([reader contract](docs/swift/SWIFT_RUNTIME_METADATA_CONTRACT.md)). It also reads which
   functions the same tables name as methods, overrides, protocol witnesses and parts of
   async functions

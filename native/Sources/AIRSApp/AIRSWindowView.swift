@@ -11,15 +11,20 @@ struct AIRSWindowView: View {
     @Bindable var fileOpen: AIRSFileOpen
 
     @Environment(\.lumenPalette) private var palette
+    @State private var columns = NavigationSplitViewVisibility.all
 
     var body: some View {
         VStack(spacing: 0) {
-            NavigationSplitView {
+            NavigationSplitView(columnVisibility: $columns) {
                 AIRSSidebar(audit: audit, entitlements: entitlements, navigation: navigation, fileOpen: fileOpen)
                     .lumenSidebarColumn()
+                    .lumenSidebarToggle(columnVisibility: $columns)
             } detail: {
                 VStack(spacing: 0) {
-                    if navigation.showsSwiftFlow {
+                    if navigation.showsSwiftTypes {
+                        SwiftTypesView(workspace: navigation.swiftTypes,
+                            blocked: audit.isBusy || entitlements.isBusy)
+                    } else if navigation.showsSwiftFlow {
                         SwiftFlowView(workspace: navigation.swiftFlow, audit: audit)
                     } else if navigation.showsEntitlements {
                         EntitlementsView(workspace: entitlements,
@@ -33,7 +38,7 @@ struct AIRSWindowView: View {
                 .disabled(fileOpen.blocksActions)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle(navigation.showsSwiftFlow ? "Swift Error Flow" : (navigation.showsEntitlements ? "Entitlements" : "Unwind Analysis"))
+            .navigationTitle(windowTitle)
             .toolbar { AIRSWindowToolbar(audit: audit, entitlements: entitlements,
                                          navigation: navigation, fileOpen: fileOpen) }
             LumenStatusBar {
@@ -156,7 +161,7 @@ struct AIRSWindowView: View {
                 Button("OK",role:.cancel) {fileOpen.dismissDecodeInventoryError()}
             } message: {Text(fileOpen.decodeInventoryError ?? "")}
         .dropDestination(for: URL.self) { urls, _ in
-            guard !navigation.swiftFlow.isBusy, !urls.isEmpty, !fileOpen.blocksActions, !audit.blocksFileOpen, !entitlements.isBusy else { return false }
+            guard !navigation.isSwiftBusy, !urls.isEmpty, !fileOpen.blocksActions, !audit.blocksFileOpen, !entitlements.isBusy else { return false }
             fileOpen.open(urls, audit: audit, entitlements: entitlements, navigation: navigation)
             return true
         }
@@ -170,13 +175,20 @@ struct AIRSWindowView: View {
         return auditIDs.sorted{$0.uuidString<$1.uuidString}.map{.init(family:.audit,historyID:$0)}
             + entitlementIDs.sorted{$0.uuidString<$1.uuidString}.map{.init(family:.entitlements,historyID:$0)}
     }
+    private var windowTitle: String {
+        if navigation.showsSwiftTypes { return "Swift Types" }
+        if navigation.showsSwiftFlow { return "Swift Error Flow" }
+        return navigation.showsEntitlements ? "Entitlements" : "Unwind Analysis"
+    }
     private var isWorking: Bool {
-        navigation.swiftFlow.isBusy || fileOpen.isBusy || (navigation.showsEntitlements ? entitlements.isWorking : audit.isBusy)
+        navigation.isSwiftBusy || fileOpen.isBusy || (navigation.showsEntitlements ? entitlements.isWorking : audit.isBusy)
     }
     private var currentStatus: String {
+        navigation.showsSwiftTypes ? navigation.swiftTypes.status :
         navigation.showsSwiftFlow ? navigation.swiftFlow.status : fileOpen.isBusy ? fileOpen.status : (navigation.showsEntitlements ? entitlements.status : audit.status)
     }
     private var cancelAction: (() -> Void)? {
+        navigation.swiftTypes.isBusy ? (navigation.swiftTypes.canCancel ? navigation.swiftTypes.cancel : nil) :
         navigation.swiftFlow.isBusy ? navigation.swiftFlow.cancel : fileOpen.isBusy ? (fileOpen.canCancel ? fileOpen.cancel : nil) :
             (navigation.showsEntitlements ? (entitlements.canCancel ? entitlements.cancel : nil) :
                 (audit.isBusy && audit.canCancel ? audit.cancel : nil))
@@ -204,7 +216,7 @@ private struct AIRSSidebar: View {
                     ], shortcuts: false)
             }
             LumenSourceList(sections: navigation.workspace(audit: audit, entitlements: entitlements) == .unwind ? [
-                section("Swift", [.swiftFlow]),
+                section("Swift", [.swiftTypes, .swiftFlow]),
                 section("Unwind", [.audit, .auditBatch, .auditHistory, .auditLibrary])
             ] : [section("Entitlements", [.entitlements, .entitlementBatch, .entitlementHistory,
                                            .entitlementLibrary, .entitlementRecovery])], selection: Binding(
@@ -230,6 +242,7 @@ private struct AIRSSidebar: View {
 }
 
 private struct AIRSWindowToolbar: ToolbarContent {
+    @Environment(\.lumenResolvedChromeStyle) private var chromeStyle
     @ObservedObject var audit: AuditWorkspace
     @Bindable var entitlements: EntitlementsWorkspace
     @Bindable var navigation: AIRSNavigation
@@ -241,7 +254,10 @@ private struct AIRSWindowToolbar: ToolbarContent {
             HStack(spacing: Lumen.Space.s5) {
                 HStack(spacing: Lumen.Space.s5) {
                     Menu {
-                        if navigation.showsSwiftFlow {
+                        if navigation.showsSwiftTypes {
+                            Button("Binary or App…", action: navigation.swiftTypes.chooseInput)
+                            Button("Saved Swift Types Report…", action: navigation.swiftTypes.chooseSaved)
+                        } else if navigation.showsSwiftFlow {
                             Button("Binary or App…", action: navigation.swiftFlow.chooseInput)
                             Button("Saved Swift Report…", action: navigation.swiftFlow.openSaved)
                         } else if navigation.showsEntitlements {
@@ -264,7 +280,7 @@ private struct AIRSWindowToolbar: ToolbarContent {
                                 .disabled(audit.hasUnretainedBatchReports)
                         }
                     } label: { HStack(spacing: 5) { Image(systemName: "folder"); Text("Open") }.fixedSize() }
-                    .disabled(navigation.swiftFlow.isBusy || audit.isBusy || entitlements.isBusy || fileOpen.blocksActions || audit.hasUnsavedBatchHistory)
+                    .disabled(navigation.isSwiftBusy || audit.isBusy || entitlements.isBusy || fileOpen.blocksActions || audit.hasUnsavedBatchHistory)
                     Menu {
                         if navigation.showsEntitlements {
                             Button("Swap Previous and Current", action: entitlements.swap)
@@ -280,13 +296,21 @@ private struct AIRSWindowToolbar: ToolbarContent {
                             Button("Keep Current Report", action: audit.keepCurrentReport).disabled(audit.report == nil)
                         }
                     } label: { HStack(spacing: 5) { Image(systemName: "ellipsis.circle"); Text("Actions") }.fixedSize() }
-                    .disabled(navigation.swiftFlow.isBusy || audit.isBusy || entitlements.isBusy || fileOpen.blocksActions ||
+                    .disabled(navigation.isSwiftBusy || audit.isBusy || entitlements.isBusy || fileOpen.blocksActions ||
                               (navigation.showsEntitlements
                                ? navigation.destination(audit: audit, entitlements: entitlements) != .entitlements
                                : navigation.destination(audit: audit, entitlements: entitlements) != .audit))
                 }
                 LumenToolbarDivider()
-                if navigation.showsSwiftFlow {
+                if navigation.showsSwiftTypes {
+                    Menu {
+                        Button("Interface as Swift Text…") { navigation.swiftTypes.chooseExport(.interface) }
+                        Button("Evidence as JSON…") { navigation.swiftTypes.chooseExport(.evidence) }
+                    } label: {
+                        Label("Export", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(navigation.swiftTypes.isBusy || navigation.swiftTypes.content == nil || fileOpen.blocksActions)
+                } else if navigation.showsSwiftFlow {
                     Button("Export", systemImage: "square.and.arrow.up", action: navigation.swiftFlow.chooseExport)
                         .disabled(navigation.swiftFlow.isBusy || navigation.swiftFlow.report == nil || fileOpen.blocksActions)
                 } else if navigation.showsEntitlements {
@@ -308,5 +332,6 @@ private struct AIRSWindowToolbar: ToolbarContent {
             .labelStyle(.titleAndIcon)
             .controlSize(.regular)
         }
+        .lumenToolbarPlatter(chromeStyle)
     }
 }

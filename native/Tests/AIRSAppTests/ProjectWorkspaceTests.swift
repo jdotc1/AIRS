@@ -19,6 +19,23 @@ final class ProjectWorkspaceTests:XCTestCase {
         let manifestURL=store.storageRoot.appendingPathComponent("Projects/\(project.id.uuidString)/manifest.json")
         XCTAssertThrowsError(try audit.validateExportDestination(manifestURL,protectedInputs:[]))
         XCTAssertTrue(entitlements.protectedInputs.contains(store.storageRoot))
+        let navigation=AIRSNavigation(),repository=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        owner.protectProjects(on:navigation)
+        navigation.swiftTypes.open(repository.appendingPathComponent("fixtures/swift-runtime-metadata/images/names.macho"))
+        await navigation.swiftTypes.waitUntilSettled()
+        let image:[String:Any]=["architecture":"arm64","cpu_subtype":0,"preferred_base":"0x0","slice_sha256":String(repeating:"a",count:64),
+            "container_sha256":String(repeating:"b",count:64),"slice_offset":0,"slice_size":128]
+        let flow:[String:Any]=["schema_version":1,"report_kind":"airs.swift_error_flow","model_version":"swift-sync-error-edges-v37","image":image,
+            "word_scan_complete":true,"call_details_complete":true,"limitations":["Structural only"],"calls":[[String:Any]]()]
+        let flowReport=root.appendingPathComponent("flow.json")
+        try JSONSerialization.data(withJSONObject:flow).write(to:flowReport)
+        navigation.swiftFlow.importReport(flowReport)
+        await navigation.swiftFlow.waitUntilSettled()
+        XCTAssertNotNil(navigation.swiftTypes.content);XCTAssertNotNil(navigation.swiftFlow.report)
+        for refused in [manifestURL,source] {
+            XCTAssertThrowsError(try navigation.swiftTypes.export(.evidence,to:refused))
+            XCTAssertThrowsError(try navigation.swiftFlow.export(to:refused))
+        }
         let before=try Data(contentsOf:manifestURL)
         await owner.exportProjectEvidence(retained.id,to:manifestURL,audit:audit,entitlements:entitlements)?.value
         XCTAssertEqual(try Data(contentsOf:manifestURL),before)

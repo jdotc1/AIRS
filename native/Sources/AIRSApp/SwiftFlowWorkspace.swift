@@ -26,6 +26,8 @@ final class SwiftFlowWorkspace {
     private var task: Task<Void, Never>?
     private var revision = UUID()
     private var protectedInputs: [URL] = []
+    /// The project store and what was imported into it. An export never replaces these either.
+    var projectInputs: () -> [URL] = { [] }
     private var quitting = false
     private let execute: (@Sendable (URL, SwiftFlowOptions, EngineConfiguration) async throws -> Data)?
 
@@ -138,19 +140,9 @@ final class SwiftFlowWorkspace {
         }
     }
     private func validateExport(to url: URL) throws {
-        let dest = url.resolvingSymlinksInPath().standardizedFileURL
         // Protect the current selection as well as the retained report sources.
         // Selecting a new input or importing a historical report does not grant overwrite authority.
-        for source in protectedInputs + [input].compactMap({ $0 }) {
-            let src = source.resolvingSymlinksInPath().standardizedFileURL
-            let sourceAttributes = try? FileManager.default.attributesOfItem(atPath: src.path)
-            let destAttributes = try? FileManager.default.attributesOfItem(atPath: dest.path)
-            let sameInode = sourceAttributes?[.systemFileNumber] as? NSNumber == destAttributes?[.systemFileNumber] as? NSNumber && sourceAttributes?[.systemNumber] as? NSNumber == destAttributes?[.systemNumber] as? NSNumber && sourceAttributes != nil && destAttributes != nil
-            let aliased = PathContainment.isSameOrInside(url, source)
-            if dest == src || dest.path.hasPrefix(src.path + "/") || sameInode || aliased {
-                throw EngineError.configuration("Export cannot replace an input or write inside the selected app.")
-            }
-        }
+        try ExportDestination.validate(url, protecting: protectedInputs + [input].compactMap({ $0 }) + projectInputs())
     }
     func export(to url: URL) throws {
         guard let report, !isBusy, !quitting else { return }

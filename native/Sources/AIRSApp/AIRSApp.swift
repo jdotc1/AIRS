@@ -21,6 +21,8 @@ struct AIRSApp: App {
     }
 
     init() {
+        // Before any view reads a colour: the code listing needs Lumen's code pack.
+        LumenThemeStore.install(AIRSTheme.makeStore(), watchesThemesFolder: false)
         let review: SettingsReviewConfiguration?
         do {
             review = try SettingsReviewConfiguration.parse(environment: ProcessInfo.processInfo.environment,
@@ -45,8 +47,10 @@ struct AIRSApp: App {
         _normalFileOpen = State(initialValue: normalFileOpenValue)
         #if DEBUG
         // Process-local review only; never changes system appearance or saved preferences.
-        if ProcessInfo.processInfo.environment["AIRS_UI_REVIEW_APPEARANCE"] == "dark" {
-            NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        switch ProcessInfo.processInfo.environment["AIRS_UI_REVIEW_APPEARANCE"] {
+        case "dark": NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        case "light": NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        default: break
         }
         #endif
     }
@@ -62,15 +66,27 @@ struct AIRSApp: App {
                     applicationDelegate.configureFileOpening(audit: workspace, entitlements: entitlements,
                         navigation: navigation, fileOpen: fileOpen)
                     NSApplication.shared.setActivationPolicy(.regular)
+                    #if DEBUG
+                    // A review of the window can run without taking the keyboard from the app in front.
+                    let staysBehind = ProcessInfo.processInfo.environment["AIRS_UI_REVIEW_BACKGROUND"] == "1"
+                    if !staysBehind { NSApplication.shared.activate(ignoringOtherApps: true) }
+                    #else
                     NSApplication.shared.activate(ignoringOtherApps: true)
+                    #endif
                     workspace.refreshEngineAvailability()
                     #if DEBUG
+                    if let path = ProcessInfo.processInfo.environment["AIRS_SWIFT_TYPES_REVIEW_REPORT"] {
+                        navigation.show(.swiftTypes)
+                        let url = URL(fileURLWithPath: path)
+                        if url.pathExtension == "json" { navigation.swiftTypes.openSaved(url) } else { navigation.swiftTypes.open(url) }
+                    }
                     if let path = ProcessInfo.processInfo.environment["AIRS_SWIFT_FLOW_REVIEW_REPORT"] {
                         navigation.show(.swiftFlow)
                         navigation.swiftFlow.importReport(URL(fileURLWithPath: path))
                     }
                     #endif
                     fileOpen.configureProjectProtection(audit:workspace,entitlements:entitlements)
+                    fileOpen.protectProjects(on: navigation)
                 }
                 .alert("Open Report", isPresented: Binding(
                     get: { fileOpen.errorMessage != nil },
@@ -98,14 +114,14 @@ struct AIRSApp: App {
                 if settingsReview == nil {
                 Button("Open Binary or App…") { navigation.show(.unwind); workspace.chooseBinary() }
                     .keyboardShortcut("o")
-                    .disabled(navigation.swiftFlow.isBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Open Report…") {
                     fileOpen.chooseReport(audit: workspace, entitlements: entitlements, navigation: navigation)
                 }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
-                    .disabled(navigation.swiftFlow.isBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Open Audit Report…") { navigation.show(.unwind); workspace.chooseReport() }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
                 Menu("Open Recent Report") {
                     ForEach(workspace.recentReports, id: \.self) { url in
                         Button(url.lastPathComponent) { navigation.performAudit { workspace.importReport(url) } }
@@ -113,36 +129,36 @@ struct AIRSApp: App {
                     Divider()
                     Button("Clear Recent Reports", action: workspace.clearRecentReports)
                 }
-                .disabled(navigation.swiftFlow.isBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions || workspace.recentReports.isEmpty)
+                .disabled(navigation.isSwiftBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions || workspace.recentReports.isEmpty)
                 Button("Report Library") { navigation.performAudit { workspace.openLibrary() } }
                     .keyboardShortcut("l", modifiers: [.command, .shift])
-                    .disabled(navigation.swiftFlow.isBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Keep Current Report") { navigation.performAudit { workspace.keepCurrentReport() } }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.report == nil || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.report == nil || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Open Decoder Inventory…") {fileOpen.chooseDecodeInventory(audit:workspace,entitlements:entitlements)}
-                    .disabled(navigation.swiftFlow.isBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Review Unresolved Reasons…") { fileOpen.beginSavedReportTriage(audit: workspace, entitlements: entitlements) }
-                    .disabled(navigation.swiftFlow.isBusy || fileOpen.blocksActions || workspace.blocksFileOpen || entitlements.isBusy)
+                    .disabled(navigation.isSwiftBusy || fileOpen.blocksActions || workspace.blocksFileOpen || entitlements.isBusy)
                 Button("Open Coverage Inventory…") {fileOpen.chooseCoverage(audit:workspace,entitlements:entitlements)}
-                    .disabled(navigation.swiftFlow.isBusy || fileOpen.blocksActions || workspace.blocksFileOpen || entitlements.isBusy)
+                    .disabled(navigation.isSwiftBusy || fileOpen.blocksActions || workspace.blocksFileOpen || entitlements.isBusy)
                 Button("Review Owned Build Policy…") {fileOpen.choosePolicyReview(audit:workspace,entitlements:entitlements)}
-                    .disabled(navigation.swiftFlow.isBusy || fileOpen.blocksActions || workspace.blocksFileOpen || entitlements.isBusy)
+                    .disabled(navigation.isSwiftBusy || fileOpen.blocksActions || workspace.blocksFileOpen || entitlements.isBusy)
                 Button("Inspection Projects…") {fileOpen.openProjects(audit:workspace,entitlements:entitlements)}
-                    .disabled(navigation.swiftFlow.isBusy || fileOpen.blocksActions || workspace.blocksFileOpen || entitlements.isBusy)
+                    .disabled(navigation.isSwiftBusy || fileOpen.blocksActions || workspace.blocksFileOpen || entitlements.isBusy)
                 Button("Assess App Signature and Distribution…") {fileOpen.chooseAssessment(audit:workspace,entitlements:entitlements)}
-                    .disabled(navigation.swiftFlow.isBusy || fileOpen.blocksActions || workspace.blocksFileOpen || entitlements.isBusy)
+                    .disabled(navigation.isSwiftBusy || fileOpen.blocksActions || workspace.blocksFileOpen || entitlements.isBusy)
                 Button("Compare App Components…") { fileOpen.chooseComponentComparison(audit:workspace,entitlements:entitlements) }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Inventory App Components…") { fileOpen.chooseInventory(audit: workspace, entitlements: entitlements) }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Discover App Images…") { navigation.performAudit { workspace.chooseBundleDiscovery() } }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions || workspace.hasUnsavedBatchHistory)
+                    .disabled(navigation.isSwiftBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions || workspace.hasUnsavedBatchHistory)
                 Button("Analyze Selected Images…") { navigation.performAudit { workspace.chooseBatch() } }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions || workspace.hasUnretainedBatchReports)
+                    .disabled(navigation.isSwiftBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions || workspace.hasUnretainedBatchReports)
                 Button("Batch Results") { navigation.performAudit { workspace.showBatchResults() } }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.batchSnapshot == nil || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.batchSnapshot == nil || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Batch History") { navigation.performAudit { workspace.openBatchHistory() } }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions || workspace.hasUnsavedBatchHistory)
+                    .disabled(navigation.isSwiftBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions || workspace.hasUnsavedBatchHistory)
                 }
             }
             CommandMenu("Entitlements") {
@@ -170,7 +186,7 @@ struct AIRSApp: App {
                 Divider()
                 Button("Open Entitlement Report…") {
                     navigation.show(.entitlements); entitlements.chooseSavedReport()
-                }.disabled(navigation.swiftFlow.isBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
+                }.disabled(navigation.isSwiftBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Batch Entitlement Comparisons", action: entitlements.openBatch)
                     .disabled(!navigation.allowsEntitlementNavigation(audit: workspace, fileOpen: fileOpen) || entitlements.isBusy)
                 Button("Entitlement Batch History") { entitlements.openBatchHistory() }
@@ -180,39 +196,46 @@ struct AIRSApp: App {
                 Button("Keep Current Entitlement Report") { entitlements.keepCurrentReport() }
                     .disabled(!navigation.allowsEntitlementNavigation(audit: workspace, fileOpen: fileOpen) || entitlements.isBusy || entitlements.model.report == nil)
                 Button("Export Entitlement JSON…", action: entitlements.chooseExport)
-                    .disabled(navigation.swiftFlow.isBusy || entitlements.isBusy || fileOpen.blocksActions || entitlements.model.report == nil)
+                    .disabled(navigation.isSwiftBusy || entitlements.isBusy || fileOpen.blocksActions || entitlements.model.report == nil)
                 Button("Export Entitlement Text Summary…", action: entitlements.chooseTextExport)
-                    .disabled(navigation.swiftFlow.isBusy || entitlements.isBusy || fileOpen.blocksActions || entitlements.model.report == nil)
+                    .disabled(navigation.isSwiftBusy || entitlements.isBusy || fileOpen.blocksActions || entitlements.model.report == nil)
                 }
             }
             CommandMenu("Analysis") {
                 if settingsReview == nil {
+                Button("Swift Types") {
+                    navigation.select(.swiftTypes, audit: workspace, entitlements: entitlements, fileOpen: fileOpen)
+                }.disabled(!navigation.canSelectDestination(audit: workspace, entitlements: entitlements, fileOpen: fileOpen))
                 Button("Swift Error Flow") {
                     navigation.select(.swiftFlow, audit: workspace, entitlements: entitlements, fileOpen: fileOpen)
                 }.disabled(!navigation.canSelectDestination(audit: workspace, entitlements: entitlements, fileOpen: fileOpen))
                 Button("Attach dSYM…") { navigation.performAudit { workspace.chooseDSYM() } }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.report == nil || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.report == nil || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Export Audit JSON…") { navigation.performAudit { workspace.exportCurrentReport() } }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
-                    .disabled(navigation.swiftFlow.isBusy || workspace.report == nil || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.report == nil || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Compare Baseline…") { navigation.performAudit { workspace.chooseBaseline() } }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.report == nil || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.report == nil || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Import Consumer Acknowledgment…") { navigation.performAudit { workspace.chooseConsumerAcknowledgment() } }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Retain Bound Request Archive…") { navigation.performAudit { workspace.chooseBoundRequestArchive() } }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
                 Button("Review Consumer Acknowledgments") { navigation.performAudit { workspace.reviewConsumerAcknowledgments() } }
-                    .disabled(navigation.swiftFlow.isBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
+                    .disabled(navigation.isSwiftBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
                 if let finding = workspace.selectedFinding {
                     Button("Export Selected Bound Review…") { navigation.performAudit { workspace.exportBoundRequest(finding) } }
-                        .disabled(navigation.swiftFlow.isBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
+                        .disabled(navigation.isSwiftBusy || workspace.blocksFileOpen || entitlements.isBusy || fileOpen.blocksActions)
                     Button("Export Selected Handoff JSON…") { navigation.performAudit { workspace.exportHandoff(finding) } }
-                        .disabled(navigation.swiftFlow.isBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
+                        .disabled(navigation.isSwiftBusy || workspace.isBusy || entitlements.isBusy || fileOpen.blocksActions)
                 }
                 Divider()
-                Button("Cancel Operation") { if navigation.swiftFlow.isBusy { navigation.swiftFlow.cancel() } else { workspace.cancel() } }
+                Button("Cancel Operation") {
+                    if navigation.swiftTypes.isBusy { navigation.swiftTypes.cancel() }
+                    else if navigation.swiftFlow.isBusy { navigation.swiftFlow.cancel() }
+                    else { workspace.cancel() }
+                }
                     .keyboardShortcut(".")
-                    .disabled(!navigation.swiftFlow.isBusy && !workspace.canCancel)
+                    .disabled(!navigation.isSwiftBusy && !workspace.canCancel)
                 }
             }
         }
@@ -258,7 +281,7 @@ final class AIRSApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard navigation?.swiftFlow.isBusy == true || workspace?.requiresQuitSettlement == true || entitlements?.requiresQuitSettlement == true || fileOpen?.blocksActions == true else { return .terminateNow }
+        guard navigation?.isSwiftBusy == true || workspace?.requiresQuitSettlement == true || entitlements?.requiresQuitSettlement == true || fileOpen?.blocksActions == true else { return .terminateNow }
         if !awaitingTermination {
             awaitingTermination = true
             Task {
@@ -273,8 +296,14 @@ final class AIRSApplicationDelegate: NSObject, NSApplicationDelegate {
     /// Keep refusal visible even when a pending entitlement report is off-screen.
     func settleBeforeQuit() async -> Bool {
         _ = await navigation?.swiftFlow.finishBeforeQuit()
+        guard await navigation?.swiftTypes.finishBeforeQuit() ?? true else {
+            // An export that failed while quitting is explained only on its own page.
+            navigation?.show(.swiftTypes)
+            resumeSwiftAfterCancelledQuit()
+            return false
+        }
         let fileReady = await fileOpen?.finishBeforeQuit() ?? true
-        guard fileReady else { fileOpen?.resumeAfterCancelledQuit(); navigation?.swiftFlow.resumeAfterCancelledQuit(); return false }
+        guard fileReady else { fileOpen?.resumeAfterCancelledQuit(); resumeSwiftAfterCancelledQuit(); return false }
         let entitlementReady = await entitlements?.finishBeforeQuit() ?? true
         let shouldQuit: Bool
         if entitlementReady {
@@ -288,8 +317,23 @@ final class AIRSApplicationDelegate: NSObject, NSApplicationDelegate {
             navigation?.show(.entitlements)
             shouldQuit = false
         }
-        if !shouldQuit { fileOpen?.resumeAfterCancelledQuit(); navigation?.swiftFlow.resumeAfterCancelledQuit() }
+        if !shouldQuit { fileOpen?.resumeAfterCancelledQuit(); resumeSwiftAfterCancelledQuit() }
         return shouldQuit
     }
 
+    private func resumeSwiftAfterCancelledQuit() {
+        navigation?.swiftFlow.resumeAfterCancelledQuit()
+        navigation?.swiftTypes.resumeAfterCancelledQuit()
+    }
+
+}
+
+/// Lumen's shared roles and its code pack, with the built-in themes only: as the store Lumen uses
+/// when an app installs none, it reads no theme folder and saves no choice.
+enum AIRSTheme {
+    static func makeStore() -> LumenThemeStore {
+        let registry = LumenRegistry(packs: [.core, .code])
+        return LumenThemeStore(registry: registry, configuration: .init(appName: "AIRS"),
+                               themes: registry.galleryThemes, persistsSelection: false)
+    }
 }

@@ -17,11 +17,12 @@ enum AIRSOpenedReport: Sendable {
     case securityDelta(ComponentSecurityDeltaArchive, Data)
     case componentReview(ComponentReview)
     case assessments(AssessmentDocument)
+    case swiftMetadata(SwiftMetadataDocument)
 
     private struct Envelope: Decodable {
         enum Keys: String, CodingKey { case schema_version, report_kind, schemaVersion, tool, kind }
         let kind: Kind
-        enum Kind { case audit, entitlements, inspection, archive, inventory, signatureEvidence, securityDelta }
+        enum Kind { case audit, entitlements, inspection, archive, inventory, signatureEvidence, securityDelta, swiftMetadata }
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: Keys.self)
             let audit = fields.contains(.schema_version) || fields.contains(.report_kind)
@@ -31,7 +32,8 @@ enum AIRSOpenedReport: Sendable {
                 let name = try fields.decode(String.self, forKey: .kind)
                 guard !audit, !entitlements,
                       [InspectionDocument.kind, InspectionArchive.kind, ComponentInventoryDocumentCodec.kind,
-                       CodeSignatureEvidenceDocument.kind, ComponentSecurityDeltaReport.kind].contains(name) else {
+                       CodeSignatureEvidenceDocument.kind, ComponentSecurityDeltaReport.kind,
+                       SwiftMetadataDocument.kind].contains(name) else {
                     throw ReportError.invalidContents("Unrecognized or ambiguous inspection document.")
                 }
                 switch name {
@@ -39,6 +41,7 @@ enum AIRSOpenedReport: Sendable {
                 case ComponentInventoryDocumentCodec.kind: kind = .inventory
                 case CodeSignatureEvidenceDocument.kind: kind = .signatureEvidence
                 case ComponentSecurityDeltaReport.kind: kind = .securityDelta
+                case SwiftMetadataDocument.kind: kind = .swiftMetadata
                 default: kind = .inspection
                 }
                 return
@@ -72,6 +75,7 @@ enum AIRSOpenedReport: Sendable {
         case .inspection: return .inspection(try InspectionDocumentCodec.decode(data), data)
         case .audit: return .audit(try AuditReport.decode(data), data)
         case .entitlements: return .entitlements(try SavedReport.parse(data))
+        case .swiftMetadata: return .swiftMetadata(try SwiftMetadataDocument.decode(data))
         }
     }
 
@@ -192,11 +196,11 @@ final class AIRSFileOpen {
     var blocksActions: Bool { savedReportTriage != nil || decodeInventoryError != nil || decodeInventoryReview != nil || coverageReview != nil || policyReview != nil || intakeReview != nil || archiveReview != nil || inventoryReview != nil || signatureEvidenceReview != nil || componentReview != nil || assessmentReview != nil || projectReview != nil || componentPairReview != nil || isBusy || isPresentingPanel || isTerminating }
 
     func chooseReport(audit: AuditWorkspace, entitlements: EntitlementsWorkspace, navigation: AIRSNavigation) {
-        guard !navigation.swiftFlow.isBusy, !blocksActions, !audit.blocksFileOpen, !entitlements.isBusy, !hasModal() else { return }
+        guard !navigation.isSwiftBusy, !blocksActions, !audit.blocksFileOpen, !entitlements.isBusy, !hasModal() else { return }
         isPresentingPanel = true
         let panel = NSOpenPanel()
         panel.title = "Open Report"
-        panel.message = "Open an AIRS audit, entitlement comparison, inspection, signature evidence or review archive."
+        panel.message = "Open an AIRS audit, entitlement comparison, inspection, signature evidence, Swift types evidence or review archive."
         panel.allowedContentTypes = [.json, UTType(filenameExtension: "airsinspect") ?? .json, UTType(filenameExtension: "airsreview") ?? .json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -208,7 +212,7 @@ final class AIRSFileOpen {
     @discardableResult
     func open(_ urls: [URL], audit: AuditWorkspace, entitlements: EntitlementsWorkspace,
               navigation: AIRSNavigation) -> Task<Void, Never>? {
-        guard !navigation.swiftFlow.isBusy, !blocksActions, !audit.blocksFileOpen, !entitlements.isBusy, !hasModal() else {
+        guard !navigation.isSwiftBusy, !blocksActions, !audit.blocksFileOpen, !entitlements.isBusy, !hasModal() else {
             status = "File was not opened. Finish the current action, then open it again."
             return nil
         }
@@ -239,7 +243,7 @@ final class AIRSFileOpen {
             do {
                 let report = try await read(url)
                 try Task.checkCancellation()
-                guard !isTerminating, !audit.blocksFileOpen, !entitlements.isBusy,
+                guard !isTerminating, !audit.blocksFileOpen, !entitlements.isBusy, !navigation.isSwiftBusy,
                       audit.reportRevision == auditRevision,
                       entitlements.model.reportRevision == entitlementRevision else {
                     status = "Workspace changed; the report was not opened. Open it again when ready."
@@ -270,6 +274,9 @@ final class AIRSFileOpen {
                 case .entitlements(let report):
                     entitlements.reviewValidatedReport(report, from: url)
                     navigation.show(.entitlements)
+                case .swiftMetadata(let document):
+                    navigation.swiftTypes.adopt(document, from: url)
+                    navigation.show(.swiftTypes)
                 }
                 status = ""
             } catch {
@@ -326,7 +333,7 @@ final class AIRSFileOpen {
                     status = "Workspace changed; archive evidence was not opened."; return
                 }
                 switch report {
-                case .securityDelta: throw InspectionArchiveError.invalid
+                case .securityDelta, .swiftMetadata: throw InspectionArchiveError.invalid
                 case .audit(let value, let bytes):
                     archiveReview = nil
                     audit.openValidatedReport(value, data: bytes, from: review.sourceURL)
@@ -890,8 +897,14 @@ final class AIRSFileOpen {
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
         return support.appendingPathComponent("AIRS/InspectionProjects")
     }
+    /// Both Swift pages ask for the project inputs at each export.
+    func protectProjects(on navigation:AIRSNavigation) {
+        let inputs:()->[URL]={[weak self] in self?.projectInputs ?? []}
+        navigation.swiftTypes.projectInputs=inputs;navigation.swiftFlow.projectInputs=inputs
+    }
+    private var projectInputs:[URL] {[projectStore.storageRoot]+projectImports}
     func configureProjectProtection(audit:AuditWorkspace,entitlements:EntitlementsWorkspace) {
-        let protected=[projectStore.storageRoot]+projectImports
+        let protected=projectInputs
         audit.projectProtectedInputs=protected;entitlements.projectProtectedInputs=protected
         let generation=UUID();projectAssociationGeneration=generation;let store=projectStore
         Task {
@@ -1032,7 +1045,7 @@ final class AIRSFileOpen {
         case .signatureEvidence(let document, _):
             kind = CodeSignatureEvidenceDocument.kind
             componentIDs = [document.evidence.componentID]
-        case .assessments,.componentReview,.securityDelta: throw InspectionArchiveError.invalid
+        case .assessments,.componentReview,.securityDelta,.swiftMetadata: throw InspectionArchiveError.invalid
         }
         let digest=AssessmentDocument.digest(data),prefix=String(digest.prefix(32))
         // Fixed 8-4-4-4-rest grouping of the first 32 digest characters. Keep each group a

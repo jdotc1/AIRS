@@ -342,8 +342,9 @@ conformances. It gives no verdict, is not a profile, and changes no audit result
    [command](ENTITLEMENT_CLI.md)). The compiler's own output says what each compiled
    fixture must hold, and a second reader, written from the contract alone, gives the
    same bytes for every fixture, every hand-made case and 1,000 changed copies.
-2. The application: a page that shows the types as declarations, with what could not be
-   read.
+2. Done: the application. The Swift Types page shows each type and protocol as a
+   declaration, the body of a SwiftUI view as an outline, and what could not be read
+   ([workspace](NATIVE_SWIFT_TYPES.md)).
 3. Done: the function map. One `airs.swift-function-map` document says which functions the
    image's own tables name as methods, overrides, protocol witnesses, default
    implementations, metadata functions and parts of async functions

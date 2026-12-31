@@ -1,7 +1,7 @@
 import Observation
 
 /// The pages exclude one another, so one value names the page in front.
-enum AIRSPage: Sendable { case unwind, entitlements, swiftFlow }
+enum AIRSPage: Sendable { case unwind, entitlements, swiftTypes, swiftFlow }
 
 /// One AIRS window owns navigation for both workspaces and their commands.
 @Observable
@@ -9,17 +9,24 @@ enum AIRSPage: Sendable { case unwind, entitlements, swiftFlow }
 final class AIRSNavigation {
     private(set) var page: AIRSPage = .unwind
     var showsEntitlements: Bool { page == .entitlements }
+    var showsSwiftTypes: Bool { page == .swiftTypes }
     var showsSwiftFlow: Bool { page == .swiftFlow }
     func show(_ page: AIRSPage) { self.page = page }
+    let swiftTypes: SwiftTypesWorkspace
     let swiftFlow: SwiftFlowWorkspace
+    /// A job on either Swift page. It holds back the rest of the app.
+    var isSwiftBusy: Bool { swiftTypes.isBusy || swiftFlow.isBusy }
     private var rememberedUnwind: AIRSDestination = .audit
     private var rememberedEntitlements: AIRSDestination = .entitlements
-    init(swiftFlow: SwiftFlowWorkspace? = nil) { self.swiftFlow = swiftFlow ?? SwiftFlowWorkspace() }
+    init(swiftFlow: SwiftFlowWorkspace? = nil, swiftTypes: SwiftTypesWorkspace? = nil) {
+        self.swiftFlow = swiftFlow ?? SwiftFlowWorkspace()
+        self.swiftTypes = swiftTypes ?? SwiftTypesWorkspace()
+    }
     func allowsEntitlementNavigation(audit: AuditWorkspace, fileOpen: AIRSFileOpen) -> Bool {
-        showsEntitlements && !swiftFlow.isBusy && !audit.blocksFileOpen && !fileOpen.blocksActions && fileOpen.errorMessage == nil
+        showsEntitlements && !isSwiftBusy && !audit.blocksFileOpen && !fileOpen.blocksActions && fileOpen.errorMessage == nil
     }
     func performAudit(_ action: () -> Void) {
-        guard !swiftFlow.isBusy else { return }
+        guard !isSwiftBusy else { return }
         show(.unwind)
         action()
     }
@@ -28,12 +35,13 @@ final class AIRSNavigation {
 enum AIRSWorkspace: String, Sendable { case unwind, entitlements }
 
 enum AIRSDestination: String, Hashable, CaseIterable, Identifiable {
-    case swiftFlow
+    case swiftTypes, swiftFlow
     case audit, auditBatch, auditHistory, auditLibrary
     case entitlements, entitlementBatch, entitlementHistory, entitlementLibrary, entitlementRecovery
     var id: Self { self }
     var title: String {
         switch self {
+        case .swiftTypes: return "Swift Types"
         case .swiftFlow: return "Swift Error Flow"
         case .audit: return "Unwind Analysis"
         case .entitlements: return "Compare Entitlements"
@@ -46,6 +54,7 @@ enum AIRSDestination: String, Hashable, CaseIterable, Identifiable {
     }
     var symbol: String {
         switch self {
+        case .swiftTypes: return "curlybraces"
         case .swiftFlow: return "point.3.connected.trianglepath.dotted"
         case .audit: return AppDesign.Symbol.audit
         case .entitlements: return AppDesign.Symbol.entitlements
@@ -86,6 +95,7 @@ extension AIRSNavigation {
 
     func destination(audit: AuditWorkspace, entitlements: EntitlementsWorkspace) -> AIRSDestination {
         switch page {
+        case .swiftTypes: return .swiftTypes
         case .swiftFlow: return .swiftFlow
         case .entitlements:
             if entitlements.showingBatchRecovery { return .entitlementRecovery }
@@ -102,7 +112,7 @@ extension AIRSNavigation {
     }
 
     func canSelectDestination(audit: AuditWorkspace, entitlements: EntitlementsWorkspace, fileOpen: AIRSFileOpen) -> Bool {
-        !swiftFlow.isBusy && !audit.blocksWorkspaceNavigation && !entitlements.isBusy && entitlements.errorMessage == nil &&
+        !isSwiftBusy && !audit.blocksWorkspaceNavigation && !entitlements.isBusy && entitlements.errorMessage == nil &&
             !fileOpen.blocksActions && fileOpen.errorMessage == nil
     }
 
@@ -112,6 +122,7 @@ extension AIRSNavigation {
         // A failed checkpoint must retain a visible route to its settlement controls.
         guard !audit.hasUnsavedBatchHistory || destination == .auditBatch else { return }
         switch destination {
+        case .swiftTypes: show(.swiftTypes)
         case .swiftFlow: show(.swiftFlow)
         case .audit:
             show(.unwind)
