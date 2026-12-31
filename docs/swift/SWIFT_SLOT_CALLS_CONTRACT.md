@@ -112,7 +112,8 @@ A function is closed inside when nothing in the image states an address in it ot
 names one, no `ADR` gives one, and no function of the code has both an `ADRP` of a page and a 64-bit `ADD` of an unshifted immediate, in any order,
 whose sum is one. The anchors and the tables of the table jumps and the open switches of the function do not count.
 No function is closed inside, and none has a receiver (§5) or is a value witness (§5.1), when the `pointers` of the image in D's document (D §7) have `declined`, or any fixup chain of it has a format or a start that M §4.1 declines.
-Every rule reads pointers as S and D do: in an image without chained fixups those of its opcodes (M §4.2). A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
+Every rule reads pointers, and F, as S does: M and F with version 2 (M §4.2), so in an image without chained fixups those of its opcodes. Every declaration, method, override and async
+record of F in this contract is that of F read so, not that of F's own document or of the F that D reads (D §5.13). A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
 
 | Term | Meaning |
 | --- | --- |
@@ -232,7 +233,7 @@ each of its slots has an `offset`. Without one, only the first and the last part
   not a `code` term, or the reverse. A slot that holds no function of this image says nothing.
 - `discriminatorDisagrees`: on arm64e the branch authenticates with a modifier `blend(a, k)`, and the word at `o` of
   a stated table that is not `runtimeClass` holds an authenticated chained pointer with another diversity than
-  `k` or without address diversity, or a pointer that is not authenticated.
+  `k` or without address diversity, or a pointer that is not authenticated. No pointer of an image without chained fixups is authenticated.
 
 ## 5. The base type
 

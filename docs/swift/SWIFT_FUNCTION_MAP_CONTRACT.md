@@ -73,7 +73,8 @@ the entry holds is settled by the first of these that applies:
 
 The document of this contract reads the pointers of version 1 (M §4.1). A document that builds on it can name version 2. M is then read with version 2 as
 a whole, too, every "M §4.1" here is M §4.2, and a slot is empty only when, in addition, the opcodes state no fixup less than 8 bytes from its start: an
-image with opcodes keeps zeros in a slot that the loader binds. For an image with chained fixups both versions say the same.
+image with opcodes keeps zeros in a slot that the loader binds. The opcodes state a fixup only in an
+image without `LC_DYLD_CHAINED_FIXUPS`, and only where M §4.2 reads all four streams; when it declines every slot they state none. For an image with chained fixups both versions say the same.
 
 | Key | Value |
 | --- | --- |

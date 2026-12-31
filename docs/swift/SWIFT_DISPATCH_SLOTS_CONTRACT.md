@@ -20,7 +20,8 @@ AIRS finds the tables that the image holds and what stands in every word of them
 A *word* is eight bytes of a table at a multiple of 8. "Slot" here is a row of the document: a word of a
 table, or an entry of a table that only the runtime makes. "Pointer slot" is that of version 2, M §4.2, which is M §4.1 for an image with
 chained fixups. M and F are read with that version as a whole. A word or pointer slot is *empty* when it is eight mapped zero bytes and, in an image
-without chained fixups, the opcodes state no fixup less than 8 bytes from its start. u16 and u32 are unsigned little-endian integers.
+without chained fixups, the opcodes state no fixup less than 8 bytes from its start. The opcodes state a fixup only in an
+image without `LC_DYLD_CHAINED_FIXUPS`, and only where M §4.2 reads all four streams; when it declines every slot they state none. u16 and u32 are unsigned little-endian integers.
 
 ## 1. What a row means
 
@@ -64,7 +65,8 @@ candidates: the runtime builds its metadata.
 
 - `a` is a multiple of 8, and the 80 bytes at `a` are mapped as one range, not in `__TEXT`.
 - The pointer slot at `a` resolves.
-- The one at `a + 32` resolves to a local address of which bit 1 is set and bit 0 clear.
+- The one at `a + 32` resolves to a local address of which bit 1 is set and bit 0 clear; in an image without chained fixups, of which exactly one of
+  the two is set: a class for iOS before 12.2 is marked with bit 0.
 - With `z` the u32 at `a + 56` and `p` the u32 at `a + 60`: `p` is a multiple of 8 and at least 24, `z - p`
   is a multiple of 8 and at least 80, and the `z` bytes at `a - p` are mapped as one range.
 - `p` and `z - p` are 8 times the u32 at 24 and at 28 of the descriptor.
@@ -318,7 +320,7 @@ slot      table! tableKind! state! reason provisional offset role index declarin
 | Key | Value |
 | --- | --- |
 | `metadataModel`, `image` | as M writes `model` and `image`, but for `pointers`; `functionModel` is F's `model` |
-| `pointerModel` | `swift-metadata-pointer-v2` |
+| `pointerModel` | `swift-metadata-pointer-v2`, also for an image with chained fixups; `functionModel` stays `swift-function-map-v1` |
 | `pointers` of `image` | as the static data contract ([SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md) §7) writes them: the `encoding` can be `opcodes`, and `declined` says that no slot of the image was read, and why |
 | `sections` | M's objects for `__swift5_types`, `__swift5_types2`, `__swift5_protos` and `__swift5_proto`, so that a record which M declined is seen |
 | `types` | one object for each object of M's `types`, in its order; `metadata` lists the address points, ascending |
