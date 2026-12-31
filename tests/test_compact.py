@@ -117,6 +117,66 @@ class CompactTests(unittest.TestCase):
         self.assert_error("unwind_page_extent", change(blob, 58, "<H", 512))
         self.assert_error("unwind_empty_page", change(blob, 58, "<H", 0))
 
+    def test_exact_repeats_are_read_once_and_noted(self):
+        entries = ((0x1000, 0x04000000), (0x1008, 0x02000000), (0x1008, 0x02000000), (0x1008, 0x02000000),
+                   (0x1010, 0), (0x1010, 0))
+        plain = parse_compact_unwind(image_with(regular_unwind(tuple(dict.fromkeys(entries)), 0x1018)))
+        table = parse_compact_unwind(image_with(regular_unwind(entries, 0x1018)))
+        self.assertEqual([(e.start, e.end, e.encoding) for e in table.entries],
+                         [(e.start, e.end, e.encoding) for e in plain.entries])
+        # The first of the equal entries is the one that is kept.
+        self.assertEqual([e.source_offset - table.entries[0].source_offset for e in table.entries], [0, 8, 32])
+        noted = [issue for issue in table.issues if issue.code == "repeated_unwind_entries"]
+        self.assertEqual([issue.message for issue in noted],
+                         ["3 compact-unwind entries repeat the start and encoding of the entry before; "
+                          "each is read once (2 starts)"])
+        self.assertEqual(noted[0].offset, table.entries[1].source_offset + 8)
+        self.assertEqual([issue.code for issue in table.issues if issue not in noted],
+                         [issue.code for issue in plain.issues])
+        self.assertNotIn("repeated_unwind_entries", {issue.code for issue in plain.issues})
+
+    def test_compressed_repeats_go_by_the_resolved_encoding(self):
+        # Index 0 is the common encoding, 1 and 2 are local; 0 and 2 resolve to the same rule.
+        def table(*entries):
+            return compressed_unwind(entries, 0x1010, common=(0x04000001,), local=(0x02002000, 0x04000001))
+        for second in (0, 2):
+            with self.subTest(index=second):
+                read = parse_compact_unwind(image_with(table((0x1000, 0), (0x1000, second), (0x1008, 1))))
+                self.assertEqual([(e.start, e.end, e.encoding) for e in read.entries],
+                                 [(0x100001000, 0x100001008, 0x04000001), (0x100001008, 0x100001010, 0x02002000)])
+                self.assertEqual([issue.message for issue in read.issues if issue.code == "repeated_unwind_entries"],
+                                 ["1 compact-unwind entry repeats the start and encoding of the entry before; "
+                                  "each is read once (1 start)"])
+        self.assert_error("unwind_entry_order", table((0x1000, 0), (0x1000, 1), (0x1008, 1)))
+
+    def test_everything_but_an_exact_repeat_is_still_out_of_order(self):
+        frame, leaf = 0x04000000, 0x02000000
+        for entries in (((0x1000, frame), (0x1000, leaf)),
+                        ((0x1000, frame), (0x1000, 0)),
+                        ((0x1000, frame), (0x1008, leaf), (0x1000, frame)),
+                        ((0x1000, frame), (0x1008, leaf), (0x1008, leaf), (0x1004, leaf)),
+                        ((0x1000, frame), (0x1008, leaf), (0x1008, frame), (0x1008, leaf))):
+            with self.subTest(entries=entries):
+                self.assert_error("unwind_entry_order", regular_unwind(entries, 0x1010))
+        # The next page's first start is outside this page, also when the rule is the same.
+        pages = (struct.pack("<7I", 1, 0, 0, 0, 0, 28, 3)
+                 + struct.pack("<9I", 0x1000, 64, 0, 0x1008, 88, 0, 0x1010, 0, 0)
+                 + struct.pack("<IHHIIII", 2, 8, 2, 0x1000, frame, 0x1008, frame)
+                 + struct.pack("<IHHII", 2, 8, 1, 0x1008, frame))
+        self.assert_error("unwind_entry_order", pages)
+
+    def test_repeats_count_toward_the_entry_budget(self):
+        blob = regular_unwind(((0x1000, 0x04000000),) * 3, 0x1008)
+        self.assertEqual(len(parse_compact_unwind(image_with(blob), replace(Limits(), max_unwind_entries=3)).entries), 1)
+        self.assert_error("unwind_entry_limit", blob, limits=replace(Limits(), max_unwind_entries=2))
+        # Also those of an earlier page.
+        pages = (struct.pack("<7I", 1, 0, 0, 0, 0, 28, 3)
+                 + struct.pack("<9I", 0x1000, 64, 0, 0x1008, 88, 0, 0x1010, 0, 0)
+                 + struct.pack("<IHHIIII", 2, 8, 2, 0x1000, 0, 0x1000, 0)
+                 + struct.pack("<IHHII", 2, 8, 1, 0x1008, 0))
+        self.assertEqual(len(parse_compact_unwind(image_with(pages)).entries), 2)
+        self.assert_error("unwind_entry_limit", pages, limits=replace(Limits(), max_unwind_entries=2))
+
     def test_compressed_encoding_index_and_local_array_overlap_are_enforced(self):
         blob = compressed_unwind(((0x1000, 0),), 0x1008, common=(0x04000000,))
         self.assert_error("unwind_encoding_index", change(blob, 68, "<I", 0x01000000))

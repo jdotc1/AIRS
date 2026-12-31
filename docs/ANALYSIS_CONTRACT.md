@@ -411,6 +411,14 @@ Equal filenames or equal numeric addresses across builds do not establish
 identity. A UUID alone is not a replacement for an exact-byte match in handoff.
 
 All ranges are half open: `[start, end)`. The end does not belong to the range.
+Within a page of compact-unwind entries the starts increase. An entry with the start
+and the resolved encoding of the entry before it is a repeat: it is read once, adds no
+range, counts toward the entry limit, and the report names it with the issue
+`repeated_unwind_entries`. As with any other issue of the table, a function that spans
+several ranges then stays unresolved. An equal start with another encoding, and any
+start that goes back, refuse the image. The rule gives an image that was read before
+the same report, so the model identity stays.
+
 The sentinel supplies the final compact range endpoint. A finding ID includes
 schema/model identity, selected-slice digest, architecture and function range.
 It is stable for the same bytes, not a cross-build source-function identifier.
