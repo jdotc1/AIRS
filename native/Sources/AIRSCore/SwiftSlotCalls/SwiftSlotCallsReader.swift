@@ -249,12 +249,12 @@ struct SCBuilding {
 
         var reader = try SDCodeReader(&resolver)
         reader.symbols = symbols
-        for pointer in pointers { reader.slotTargets[pointer.slot] = pointer.target }
         reader.literalUses = false
         let program = reader.program()
         let end = reader.functionsEnd
         let data = try SCImage.data(image, &resolver.work)
-        // The facts of the static data contract, with the larger table.
+        // The facts of the static data contract, with the larger table. Pointer slots are not given: a slot that
+        // leads into a function would make the flow drop the uses that state addresses here.
         let code = try reader.read(&resolver)
         ownWords = try provenWords(pointers, symbols, pointerSlots)
         try findReceivers(program, end: end, data: data, uses: Array(code.uses), pointers: pointers,
