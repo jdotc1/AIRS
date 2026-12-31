@@ -157,7 +157,8 @@ behind it has the trait `resilientSuperclass`. `declaring` is `c` and `index` co
   u16 at `d + 56`.
 
 A word that several rules name has the first of: the fixed role, a method slot, `fieldOffset`,
-`genericArgument`. A word that none names has no `role` and only its content (§6). A role outside the extent
+`genericArgument`. A word that the first of these rules gives to two classes, and a word that none names, has
+no `role` and only its content (§6). A role outside the extent
 gives no slot.
 
 ## 4. Witness tables
@@ -267,7 +268,7 @@ A role can ask for more than the word says: a method slot (F §3, with the decla
 an operation of a value witness table (§5). There these rules decide what a local address is. An async
 declaration makes a function of an async record. What the rule refuses, an integer included, has the content
 `unknown` with the rule's reason; an integer in such a role is `slotNotAFixup`. A local address that a
-requirement accepts as data keeps `local`, with the keys of §4.
+requirement accepts as data keeps `local` and its `target`, with the keys of §4.
 
 A slot that is not a word (a runtime table, or without an offset) has the content of what it holds:
 `function`, `import`, `null` when empty, or `unknown` when declined.
@@ -289,7 +290,7 @@ slot      table! tableKind! state! reason offset role index declaring declaratio
 | --- | --- |
 | `metadataModel`, `pointerModel`, `image` | as M writes `model`, `pointerModel` and `image`; `functionModel` is F's `model` |
 | `types` | one object for each object of M's `types`, in its order; `metadata` lists the address points, ascending |
-| `state` of a table | `proven`, or `unknown` with `reason`. An `unknown` table has no other keys than `address`, `kind`, `state`, `reason`, and those of its identity |
+| `state` of a table | `proven`, or `unknown` with `reason`. An `unknown` table has no other keys than `address`, `kind`, `state`, `reason`, and those of its identity: `type` of a class table; `conformance` and those of the protocol and the type of a witness table |
 | `start` | of a table of the kind `class`, where the metadata begins. Any other table begins at `address` |
 | `end` | of the kinds `class`, `protocolWitness` and `valueWitness` |
 | `provisional` | true, or left out |
@@ -305,7 +306,7 @@ slot      table! tableKind! state! reason offset role index declaring declaratio
 | `target` | the local address, as resolved |
 | `empty` | true when the word or pointer slot is empty |
 | `counts.types` | an object from `metadata`, or the reason, to the number of types, for those that occur |
-| `counts.tables`, `counts.slots` | an object from each kind of table that the list has to an object with `proven` and `unknown`, both written also when 0 |
+| `counts.tables`, `counts.slots` | an object from each kind of table that `tables` has to an object with `proven` and `unknown`, both written also when 0 |
 
 `tables` are ordered by address, then kind, then `conformance`; `slots` by table and its kind, then offset as a
 number, those without one last, then `from`. An `unknown` table has no slots. Limits are those of M §3.1, where

@@ -445,9 +445,13 @@ def image_truth(build: Path, name: str) -> dict:
             value = words.get(offset, 0)
             return relative(value) if isinstance(value, tuple) else (None, None)
 
-        record = {"address": address, "methods": [], "overrides": [], "start": words[methods[0] - 8] if methods else None}
+        record = {"address": address, "methods": [], "overrides": [], "start": words[methods[0] - 8] if methods else None,
+                  "fields": (words.get(36, 0), words.get(40, 0))}
+        if words[0] & 0x80:  # generic: the key arguments, and the word of the first
+            record["arguments"] = (words.get(56, 0), words[28] - words[32])
         for position, offset in enumerate(methods):
-            record["methods"].append((words[methods[0] - 8] + position, address + offset, implementation(offset + 4)))
+            record["methods"].append((words[methods[0] - 8] + position, address + offset, implementation(offset + 4),
+                                      words.get(offset, 0), position))
         for offset in overrides:
             base = relative(words[offset])
             method = relative(words[offset + 4])
@@ -480,19 +484,56 @@ def image_truth(build: Path, name: str) -> dict:
             ancestors(parent, seen)
         return seen
 
+    def hexed(address: int | None) -> str | None:
+        return None if address is None else hex(address)
+
+    def field_vectors(descriptor: str) -> list:
+        """[class descriptor, number of fields, words to their offsets] for each class of the chain."""
+        return sorted([hex(classes[owner]["address"]), *classes[owner]["fields"]]
+                      for owner in ancestors(descriptor, set()))
+
+    def generic_vectors(descriptor: str) -> list:
+        """[class descriptor, key arguments, word of the first] for each generic class of the chain."""
+        return sorted([hex(classes[owner]["address"]), *classes[owner]["arguments"]]
+                      for owner in ancestors(descriptor, set()) if "arguments" in classes[owner])
+
+    def requirements(conformance: str) -> list:
+        """[address, flags] of each requirement of the local protocol of a conformance."""
+        reference = module.constant(conformance)[1][0][2]
+        target = reference[1][1] if isinstance(reference, tuple) and reference[0] == "diff" else None
+        if target not in module.globals or not target.endswith("Mp") or locate(target) is None:
+            return []
+        kind, fields = module.constant(target)
+        words = {offset: value for offset, _, value in fields}
+        tokens_of = Tokens(module.globals[target]["body"])
+        tokens_of.next("<{")
+        found, position = [], 0
+        while tokens_of.peek() != "}>":
+            name = tokens_of.peek()
+            module.type(tokens_of)
+            if tokens_of.peek() == ",":
+                tokens_of.next()
+            if name == "%swift.protocol_requirement":
+                offset = module.member_offset(kind, position)[0]
+                found.append([hex(locate(target) + offset), words.get(offset, 0)])
+            position += 1
+        return found
+
     def method_rows(descriptor: str):
         chain = ancestors(descriptor, set())
         rows = {}
         for owner in chain:
-            for index, at, implemented in classes[owner]["methods"]:
-                rows[at] = {"offset": 8 * index, "declaredBy": spelled(owner), "method": hex(at),
+            for index, at, implemented, flags, declared in classes[owner]["methods"]:
+                rows[at] = {"flags": flags, "index": declared, "implementationAddress": hexed(implemented[0]),
+                            "offset": 8 * index, "declaredBy": spelled(owner), "method": hex(at),
                             "methodSymbol": next((s for s in by_address[at] if s.endswith("Tq")), None),
                             "implementedBy": spelled(owner), "implementation": implemented[1]}
         # A nearer class has more ancestors, so this order lets the nearest override win.
         for owner in sorted(chain, key=lambda item: len(ancestors(item, set()))):
             for _, method, implemented in classes[owner]["overrides"]:
                 if method[0] in rows:
-                    rows[method[0]].update(implementedBy=spelled(owner), implementation=implemented[1])
+                    rows[method[0]].update(implementedBy=spelled(owner), implementation=implemented[1],
+                                           implementationAddress=hexed(implemented[0]))
                 else:
                     gaps["override of a method that was not found"].append(f"{owner} {method[1]}")
         return sorted(rows.values(), key=lambda row: row["offset"])
@@ -531,8 +572,19 @@ def image_truth(build: Path, name: str) -> dict:
             referenced_conformances.add(owner)
         descriptor = locate(owner)
         slots, pointer_words = [], set()
+        # Fields that are narrower than a word, and runs of zero words, give the words of metadata.
+        parts: dict[int, int] = {}
         for offset, width, value in fields:
             here = address + offset
+            if kind in ("classMetadata", "valueMetadata") and width != 8:
+                if isinstance(value, int) and width < 8:
+                    word = offset - offset % 8
+                    parts[word] = parts.get(word, 0) | (value & (1 << 8 * width) - 1) << 8 * (offset - word)
+                elif value == 0 and width % 8 == 0:
+                    slots += [[here + at - point, None, None, "zero"] for at in range(0, width, 8)]
+                else:
+                    gaps["metadata field that gives no word"].append(f"{symbol}+{offset}")
+                continue
             if isinstance(value, tuple) and value[0] == "diff":
                 target, target_symbol = relative(value)
                 slots.append([here - point, hex(target) if target else target_symbol, target_symbol, "relative word"])
@@ -556,13 +608,20 @@ def image_truth(build: Path, name: str) -> dict:
                     target_name = target_name[4:]
                 if target_name.endswith("WV") and target_name not in module.globals:
                     imported[target_name].append([spelled(symbol), here - point, value[0]])
+        for offset, value in parts.items():
+            slots.append([address + offset - point, None, None, f"integer {value}" if value else "zero"])
+        slots.sort(key=lambda slot: slot[0])
         for here in sorted(set(fixups) & set(range(address, address + size))):
             if here not in pointer_words:
                 gaps["fixup inside a table that is no IR pointer"].append(f"{symbol}+{here - address}")
         record = {"address": hex(address), "addressPoint": hex(point), "kind": kind, "symbol": spelled(symbol),
                   "owner": "_" + owner, "descriptor": None if descriptor is None else hex(descriptor),
                   "size": size, "slots": slots}
+        if kind in ("witnessTable", "witnessTablePattern"):
+            record["requirements"] = requirements(owner)
         if kind == "classMetadata" and owner in classes:
+            record["fieldVectors"] = field_vectors(owner)
+            record["genericVectors"] = generic_vectors(owner)
             record["methods"] = method_rows(owner)
             held = {slot[0]: slot for slot in slots}
             for row in record["methods"]:
@@ -631,7 +690,24 @@ def image_truth(build: Path, name: str) -> dict:
             gaps["symbol named like a table that is not listed"].append(row["symbol"])
         if row["symbol"].startswith("__MergedGlobals"):
             gaps["merged globals, which this script does not take apart"].append(row["symbol"])
-    return {"image": name, "tables": tables, "symbols": symbols,
+    # What an async function pointer and the mangled name of an associated conformance lead to.
+    records, conformances = [], []
+    for symbol, entry in module.globals.items():
+        asynchronous = entry["body"].startswith("%swift.async_func_pointer ")
+        if not asynchronous and not symbol.startswith("associated conformance "):
+            continue
+        address = locate(symbol)
+        if address is None:
+            continue  # The linker dropped it, so no slot of the image can lead to it.
+        _, fields = module.constant(symbol)
+        if asynchronous:
+            records.append([hex(address), hexed(relative(fields[0][2])[0]), fields[1][2]])
+        else:
+            conformances.append([hex(address), hexed(relative(fields[2][2])[0])])
+
+    code = [[hex(start), hex(start + size)] for start, size, segment, section in linked.sections
+            if (segment, section) == ("__TEXT", "__text")]
+    return {"image": name, "asyncRecords": sorted(records), "associatedConformances": sorted(conformances), "code": code, "tables": tables, "symbols": symbols,
             "gaps": [{"what": what, "count": len(found), "symbols": sorted(found)} for what, found in sorted(gaps.items())]}
 
 
