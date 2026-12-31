@@ -166,6 +166,12 @@ caller passes null to a callee that can throw, and only async functions, which a
 
 **The stack probe.** A call of an import stub that leads to `___chkstk_darwin`, and a `BLR` whose target term is that import, makes only `x9`, `x16`, `x17` and `x30` unknown. No stack slot is forgotten, and `low` stays.
 
+**Frame addresses that only serve as a base.** An `ADD` or `SUB` with a constant that writes a `frame(d)` to `Xa` does not lower `low` when `Xa` is written again in the same instruction block and every word between that reads `Xa` is a load or store with `Xa` as its base, without
+writeback and without `Xa` among the stored registers, or a `SUB` that makes a `block` with `Xa` as its first source. Such a store writes its slot as if it named the slot through `SP`. A call and a `BR` form read `x0` to `x8`, `x15` and `x20` and write `x9` to `x14`, `x16` and `x17`, which no
+callee takes an argument in; the stack probe reads `x9`. One call does not read `x8` but writes it: a `BLR` that is a **witness call**, whose target is `load(load(m, -8), o)` with the `o` of a function witness (S §5). No value witness takes or returns anything through `x8`. That form alone proves no
+such call. So, when the flow of a function has ended, each witness call by which an address did not lower `low` must have a row with a `convention`; if one has none, the flow of the function is done once more, in which every call reads `x8`. This is no circle: at the first call in a run
+of the function that would not be a value witness, all that the flow holds there comes from calls that were.
+
 **Arguments on the stack.** At the entry of the function the slot at each such `d` holds `stackArg(d)`. It is a slot as any other: a store there replaces the term, a store that cannot be placed, a word that the table of effects refuses and a call after an address at or below it was made
 forget it. An 8-byte load of a general register gives the term; a load of another size, or at another offset, gives nothing known. The area belongs to the function that is called, so its caller does not change it while the function runs. §5.1 and §5.2 say nothing about a `stackArg`: it
 is neither the context nor something that callers are asked for. For §5.3 it is a value like `arg(r)`.
