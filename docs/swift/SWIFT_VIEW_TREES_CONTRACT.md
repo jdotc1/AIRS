@@ -341,7 +341,9 @@ A `String` is proven from the two words in the register and the next one, or fro
 
 In every form the bytes are UTF-8 and agree with the ASCII flag. A word holds only when at most 64
 instructions form it, moves included, and the same ones on every path; a function with a `BR`, or with a block that no path reaches, gives
-none. A call keeps `x19` to `x28` and the frame, except what outlined code writes (§8.6). The `word:`
+none. The flow goes through the words of a short function as the static data contract does (its 4.3,
+rule 1, to the same depth), and so keeps what that function does not write. Any other call keeps
+`x19` to `x28` and the frame, except what outlined code writes (§8.6). The `word:`
 entries are the instructions that form the two words, moves included, ascending, then the address of
 the bytes for the large and initializer forms; for the initializer form they are those of `x0` and `x1`
 and the initializer's call, and later moves of its result are not listed.
@@ -403,7 +405,9 @@ at most 16 words, holding at most one call (a final `B` counts as one), ending i
 read through to depth 4; i is the listed initializer's call inside that chain. One row per (root,
 place). Each value of the row (8.3, titles, ids) is what the registers hold at i after the chain's
 words, equal on every path to c; else it is unknown. A tail that changes one of `x0` to `x3` gives no
-title. Values of different places are never joined. A function read through only as such a tail gets no
+title. `captures` are read by 8.4 at c, from the register that the chain's 64-bit moves bring to the
+context register of i; when it comes from no register, or a word of the chain writes memory, every
+value is unknown for `changedInTail`. Values of different places are never joined. A function read through only as such a tail gets no
 row of its own if every `B`, `BL`, conditional branch and address formation that names it is a recorded
 place or a link of one; any other reference keeps that row, with its values as in version 1. `evidence`
 has `call:` c and, when c ≠ i, `through:` i after it. 8.7 orders by (c, i).

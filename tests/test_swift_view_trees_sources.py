@@ -206,6 +206,13 @@ class PlaceTests(unittest.TestCase):
         self.assertEqual(tails, {call})
         self.assertEqual(code.moved(code.chains[BASE, call]), {5: 22})
 
+    def test_a_tail_that_writes_memory(self):
+        for word, stores in ((0xAA1603E5, False), (0xF9000825, True), (0xA9010825, True), (0xF9400825, False)):
+            code, _, call = self.only_tails([])  # MOV x5, x22; STR x5, [x1, #16]; STP; LDR
+            code.flow = C.D.Flow(BASE, [0x94000004, 0x94000003, 0xD503201F, 0xD503201F, word, 0x14000400],
+                                 [BASE, BASE + 16])
+            self.assertEqual(code.stores(code.chains[BASE, call]), stores, hex(word))
+
     def test_another_reference_keeps_the_row_of_the_tail(self):
         self.assertEqual(self.only_tails([0xB4000000 | 2 << 5])[1], set())  # CBZ x0 to the tail
         self.assertEqual(self.only_tails([0x10000000 | 2 << 5])[1], set())  # ADR x0 of the tail

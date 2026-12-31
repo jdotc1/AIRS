@@ -140,6 +140,13 @@ class Code:
                         held[register] = None
         return held
 
+    def stores(self, chain: list) -> bool:
+        """§8.8: whether a word of the chain writes memory: then what a box holds is not known."""
+        flow = self.flow
+        effects = (flow.ops[(at - flow.base) // 4][1] for start, call in chain
+                   for at, _ in self.words(start) if at < call)
+        return any(effect and effect.kind in ('store', 'update') for effect in effects)
+
     def only_tails(self) -> set:
         """§8.8: the initializer calls of tail blocks that nothing names but recorded places."""
         flow, named, formed = self.flow, {}, set()
@@ -382,6 +389,8 @@ def rows_from_code(data: bytes, walk, types, described=None) -> None:
             if 'box' in values:
                 context = table[name]['context']
                 context = moved.get(context, context)
+                if place != call and code.stores(code.chains[place, call]):
+                    context = None
                 values['captures'] = captured_values(captures, place, context, values) if context is not None else \
                     [{'type': one['type'], 'value': {'kind': 'unknown', 'reason': 'changedInTail'}}
                      for one in values['captures']]
