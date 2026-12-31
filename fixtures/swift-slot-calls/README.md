@@ -254,7 +254,7 @@ landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contex
 state their context by what their targets read, with `cases_v8.py` also `synthetic-restored` and
 `synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
-the context of a box destroyer, and `cases.json`. Each of the <!--cases-->697<!--/--> cases changes bytes of one of
+the context of a box destroyer, and `cases.json`. Each of the <!--cases-->702<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
 for each of the <!--images-->80<!--/--> images and each case, and for <!--copies-->1776<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.
