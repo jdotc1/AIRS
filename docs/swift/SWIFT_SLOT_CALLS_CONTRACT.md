@@ -532,13 +532,27 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
   the condition fails, when a path reaches the start of the function, or a block without a predecessor, first.
 - A *pair call* is the site, or a `BLR` form, or a `BR` form that is a tail call, whose target register is not
   `x20` and holds a term equal to `v`, while `x20` holds a term equal to `x`.
-- A *transparent call* is a `BL` (1) to a stub of `_swift_retain`, `_swift_release`, `_swift_retain_n`,
-  `_swift_release_n`, `_swift_bridgeObjectRetain`, `_swift_bridgeObjectRelease`, `_swift_unknownObjectRetain`,
+- A *transparent call* cannot be what `x20` was set for, because it takes nothing there. It is one of these:
+  1. a `BL` to a stub of a *C function* below, or a `BLR` form whose term is the `import` of one;
+  2. a `BL` to the start of a function of F all of whose words are accepted by the table and are no data, none of
+     which reads or writes `x20` or `w20`, none of which is a `BL`, a `BLR` form, a `BR` form or a branch out of
+     the function, and whose last word is `RET`;
+  3. a `BLR` form whose row has a `convention` (§5.3), whatever the `origin`: a function of a value witness table
+     has the C convention.
+- The *C functions* are `_swift_retain`, `_swift_release`, `_swift_retain_n`, `_swift_release_n`,
+  `_swift_bridgeObjectRetain`, `_swift_bridgeObjectRelease`, `_swift_unknownObjectRetain`,
   `_swift_unknownObjectRelease`, `_swift_errorRetain`, `_swift_errorRelease`, `_swift_allocObject`,
-  `_swift_beginAccess`, `_swift_endAccess`, `___chkstk_darwin` or `___stack_chk_fail`; or (2) to the start of a
-  function of F all of whose words are accepted by the table and are no data, none of which reads or writes
-  `x20` or `w20`, none of which is a `BL`, a `BLR` form, a `BR` form or a branch out of the function, and whose
-  last word is `RET`.
+  `_swift_deallocObject`, `_swift_deallocClassInstance`, `_swift_initStackObject`, `_swift_setDeallocating`,
+  `_swift_slowAlloc`, `_swift_slowDealloc`, `_swift_allocBox`, `_swift_projectBox`,
+  `_swift_isUniquelyReferenced_nonNull_native`, `_swift_beginAccess`, `_swift_endAccess`, `_swift_once`,
+  `_swift_getObjectType`, `_swift_getWitnessTable`, `_swift_getAssociatedTypeWitness`,
+  `_swift_getAssociatedConformanceWitness`, `_swift_checkMetadataState`, `_swift_getSingletonMetadata`,
+  `_swift_getGenericMetadata`, `_swift_getForeignTypeMetadata`, `_swift_getTypeByMangledNameInContext`,
+  `_swift_getTypeByMangledNameInContext2`, `_swift_getTypeByMangledNameInContextInMetadataState`,
+  `_swift_getTypeByMangledNameInContextInMetadataState2`, `_swift_arrayInitWithCopy`, `_swift_arrayDestroy`,
+  `_objc_retain`, `_objc_release`, `_objc_opt_self`, `_memcpy`, `_memmove`, `_memset`, `_bzero`,
+  `___chkstk_darwin` and `___stack_chk_fail`. The list is closed: `_swift_willThrow` takes `x20`, and so does a
+  retain or release that is named after that register.
 - A *user* of a write is a word that a path from the write reaches without passing another write (that other
   write included, when it also reads) and that either reads `x20` or `w20`, or is a `BL`, a `BLR` form, a `BR`
   form that is no table jump and no open switch, a `RET` form, or a `B` or conditional branch that leaves the
