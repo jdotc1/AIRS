@@ -1950,6 +1950,8 @@ def score_functions(document: dict, truth: dict) -> dict:
             wanted = "asyncReturn" if reason == "asyncReturn" else "asyncDirect"
             if kind != wanted:
                 bad(address, f"{reason} at a {kind}")
+            elif kind == "asyncDirect" and "target" not in record:
+                counts["untied"] += 1  # the truth of an older image does not name the target
             elif kind == "asyncDirect" and row.get("target") != record["target"]:
                 bad(address, "another target")
             else:

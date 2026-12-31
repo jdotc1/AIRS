@@ -203,22 +203,22 @@ the form of a value witness call; they are scored by themselves, never as proven
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
 | onone | protocolWitness | 20 | 0 | 23 | 0 | 19 | 0 | 0 |
-| onone | valueWitness | 66 | 0 | 100 | 0 | 2 | 0 | 0 |
+| onone | valueWitness | 70 | 0 | 100 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
-| onone | indicated | 67 | 0 | 0 | 0 | 0 | 0 | 4 |
+| onone | indicated | 68 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 13 | 0 | 28 | 0 | 12 | 0 | 0 |
 | o | protocolWitness | 20 | 0 | 25 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 230 | 0 | 281 | 0 | 0 | 0 | 0 |
+| o | valueWitness | 233 | 0 | 296 | 0 | 0 | 0 | 0 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| o | indicated | 70 | 0 | 0 | 0 | 0 | 0 | 0 |
+| o | indicated | 71 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 15 | 0 | 5 | 0 | 0 |
-| osize | valueWitness | 52 | 0 | 96 | 0 | 0 | 0 | 0 |
-| osize | jumpTable | 1 | 0 | 25 | 0 | 0 | 0 | 0 |
-| osize | indicated | 51 | 0 | 0 | 0 | 0 | 0 | 5 |
-| arm64e | class | 32 | 0 | 8 | 0 | 12 | 0 | 3 |
+| osize | valueWitness | 54 | 0 | 98 | 0 | 0 | 0 | 0 |
+| osize | jumpTable | 1 | 0 | 26 | 0 | 0 | 0 | 0 |
+| osize | indicated | 52 | 0 | 0 | 0 | 0 | 0 | 5 |
+| arm64e | class | 33 | 0 | 7 | 0 | 12 | 0 | 3 |
 | arm64e | protocolWitness | 20 | 0 | 26 | 0 | 19 | 0 | 0 |
-| arm64e | valueWitness | 515 | 0 | 14 | 0 | 0 | 0 | 0 |
+| arm64e | valueWitness | 534 | 0 | 14 | 0 | 0 | 0 | 0 |
 | arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 39 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 35 | 0 | 0 | 0 | 0 |
@@ -226,14 +226,15 @@ the form of a value witness call; they are scored by themselves, never as proven
 | library | indicated | 53 | 0 | 0 | 0 | 0 | 0 | 0 |
 | macos11 | class | 18 | 0 | 51 | 0 | 17 | 0 | 0 |
 | macos11 | protocolWitness | 38 | 0 | 29 | 0 | 37 | 0 | 0 |
-| macos11 | valueWitness | 238 | 0 | 276 | 0 | 0 | 0 | 0 |
+| macos11 | valueWitness | 240 | 0 | 277 | 0 | 0 | 0 | 1 |
 | macos11 | jumpTable | 4 | 0 | 1 | 0 | 0 | 0 | 0 |
-| macos11 | indicated | 74 | 0 | 0 | 0 | 0 | 0 | 27 |
+| macos11 | indicated | 74 | 0 | 0 | 0 | 0 | 0 | 30 |
 | opcodes | class | 9 | 0 | 24 | 0 | 9 | 0 | 0 |
 | opcodes | protocolWitness | 20 | 0 | 19 | 0 | 19 | 0 | 0 |
 | opcodes | valueWitness | 28 | 0 | 158 | 0 | 0 | 0 | 0 |
 | opcodes | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | opcodes | indicated | 16 | 0 | 0 | 0 | 0 | 0 | 0 |
+| nowmo | valueWitness | 3 | 0 | 1 | 0 | 0 | 0 | 0 |
 
 ## Hand-made cases
 
@@ -249,7 +250,7 @@ indicated calls and addresses of the frame that move, with `cases_v5.py` also
 uses in a callee that is walked through, the mangled name helper and witness
 jumps, with `cases_v6.py` also `synthetic-functions` and `synthetic-functions-arm64e`, for calls of function
 values, async returns and direct async calls, the check of the return address, values of an earlier run and
-landing pads, and `cases.json`. Each of the 453 cases changes bytes of one of them and states the
+landing pads, and `cases.json`. Each of the 477 cases changes bytes of one of them and states the
 rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
 for each image and case, and for 1296 copies of the images with a few bytes
 changed. A second reader must give the same.
@@ -272,8 +273,26 @@ reader does not state (`crowd` has 65). `truth.py` has `score_functions` for the
 which changes no number of the score of the slot calls. It takes a `constantTarget` row at a call of a function
 value (a closure that the reader knows as one address) as right only when the truth's set is closed and is exactly
 that one function, and counts such rows again as `constant`, so that they never look like rows of the state
-`function`. A branch whose source line gives IR calls that differ,
+`function`. Where the truth's set is open or unsettled and holds the target, the row is `untied`, never right. One
+site is such a row: `makerCallers` in `closures-o-nowmo` (`0x3cb0`). The callee returns its own argument, so the
+machine code settles the target, while the walk over the IR finds no caller of the callee and leaves the set open. A branch whose source line gives IR calls that differ,
 in kind or in set, is a gap, as is one of a body that serves functions with different calls.
+
+The rows of the closures and passing images score so. *Right* is in four columns that add up: function rows that
+are closed, function rows that are open, the jumps of async functions, and `constant`. *Unknown* and *untied* are
+never counted as right.
+
+| Image | Function, closed: right | Function, open: right | Jumps: right | Constant | Wider | Wrong | Untied | Unknown | Not found |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| closures-arm64e | 20 | 23 | 13 | 1 | 0 | 0 | 0 | 33 | 0 |
+| closures-o-macos11 | 19 | 23 | 13 | 1 | 0 | 0 | 0 | 31 | 0 |
+| closures-o-nowmo | 19 | 26 | 13 | 0 | 0 | 0 | 1 | 31 | 0 |
+| closures-o | 19 | 22 | 13 | 1 | 0 | 0 | 0 | 32 | 0 |
+| closures-onone | 6 | 8 | 11 | 0 | 0 | 0 | 0 | 85 | 0 |
+| closures-osize | 3 | 6 | 4 | 0 | 0 | 0 | 0 | 34 | 0 |
+| passing-arm64e | 21 | 9 | 11 | 0 | 0 | 0 | 0 | 10 | 0 |
+| passing-o | 21 | 9 | 13 | 0 | 0 | 0 | 0 | 8 | 0 |
+| passing-osize | 9 | 2 | 4 | 0 | 0 | 0 | 0 | 11 | 0 |
 
 Identical functions are folded (`thinThen` into `after`, `thinValue` with `cValue`), and the compiler removes the
 pair of functions that only call each other. The cases that need hand-made words are not in these images.

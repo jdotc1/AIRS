@@ -50,11 +50,17 @@ class FixtureTests(unittest.TestCase):
                         if key in call and (key != 'table' or call['state'] == 'proven'):
                             found[call[key]] = found.get(call[key], 0) + 1
                     self.assertEqual(counts.get(key, {}), found)
-                closed = [call['closed'] for call in calls if 'closed' in call]
+                closed = [call['closed'] for call in calls if call['state'] == 'proven']
                 self.assertEqual((counts['closed'], counts['open']), (closed.count(True), closed.count(False)))
+                values = [call for call in calls if call['state'] == 'function']
+                kinds = {kind: sum(call['call'] == kind for call in values) for kind in {call['call'] for call in values}}
+                self.assertEqual(counts.get('function', {}), kinds)
+                self.assertEqual((counts['functionClosed'], counts['functionOpen']),
+                                 tuple(sum(call.get('closed') is state for call in values) for state in (True, False)))
                 for call in calls:
-                    self.assertEqual('closed' in call, call['state'] == 'proven')
-                    self.assertEqual('targets' in call, call['state'] in ('proven', 'jumpTable'))
+                    stated = call['state'] == 'function' and 'closed' in call  # §5.4: the site is known
+                    self.assertEqual('closed' in call, call['state'] == 'proven' or stated)
+                    self.assertEqual('targets' in call, call['state'] in ('proven', 'jumpTable') or stated)
                     self.assertEqual('jumpTable' in call, call['state'] == 'jumpTable')
                     self.assertEqual('openReason' in call, call.get('closed') is False)
 
