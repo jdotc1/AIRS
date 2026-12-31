@@ -91,7 +91,14 @@ struct SDPlaces {
 struct SDLink {
     let offset: UInt64
     let role: String
-    let target: UInt64
+    /// nil when the reference names a symbol.
+    let target: UInt64?
+    var symbol: String?
+    var width = 4
+    var form = "relative"
+    var indirect = false
+    var tag: Int?
+    var slot: UInt64?
 }
 
 /// A record that §5 recognizes, before the records are compared.
@@ -100,6 +107,10 @@ struct SDCandidate {
     let end: UInt64
     let kind: String
     var links: [SDLink] = []
+    var components: [SwiftStaticData.Component] = []
+    /// The two counts of a generic environment.
+    var parameters: Int?
+    var requirements: Int?
 }
 
 /// Recognition of the records that the bytes alone decide.

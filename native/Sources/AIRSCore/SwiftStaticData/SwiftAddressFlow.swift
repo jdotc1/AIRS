@@ -1,4 +1,4 @@
-/// Address flow `swift-address-flow-v1`: the values that registers and stack slots hold (contract §4).
+/// Address flow `swift-address-flow-v2`: the values that registers and stack slots hold (contract §4).
 
 /// A known value, or nothing known. `bits` is an address, a stack offset or a register number.
 struct SDValue: Equatable, Sendable {
@@ -47,6 +47,8 @@ struct SDProgram {
     let starts: [UInt64]
     let body: (Int) -> SDBody
     let stubs: [UInt64: SDStubArguments]
+    /// The stubs that allocate with the metadata in x0.
+    var allocators = Set<UInt64>()
 
     func function(at address: UInt64) -> Int? {
         var low = 0, high = starts.count
@@ -159,6 +161,8 @@ struct SDAddressFlow {
     private var calls: [Call] = []
     /// Bit c * 8 + r: the function has the role (c, r).
     private var roles: [Int: UInt64] = [:]
+    /// Bit r: the function allocates with the metadata in r.
+    private var allocationRoles: [Int: UInt8] = [:]
     private var current = 0
     /// Only the last walk over each block records facts.
     private var records = false
@@ -525,6 +529,11 @@ struct SDAddressFlow {
                 found = SDValue(tag: .type, bits: name.bits)
             }
         }
+        if records, let target, program.allocators.contains(target) {
+            let metadata = state.registers[0]
+            if metadata.tag == .entry { allocationRoles[current, default: 0] |= 1 << UInt8(metadata.bits) }
+            if metadata.tag == .address { use(metadata.bits, .allocated, site, 0) }
+        }
         for register in 0...18 { state.registers[register] = .unknown }
         state.registers[30] = .unknown
         state.forgetSlotsAboveLow()
@@ -537,6 +546,41 @@ struct SDAddressFlow {
             if known.losesSlots { state.slots.removeAll() }
         }
         if let found { state.registers[0] = found }
+    }
+
+    // MARK: Allocations
+
+    /// Spreads the allocation functions over the calls, then reads the allocations from them.
+    private mutating func allocations(_ callers: [Int: [Int]], _ work: inout SMWork) throws {
+        var queue = allocationRoles.keys.sorted()
+        while let target = queue.popLast() {
+            try Task.checkCancellation()
+            for position in callers[target] ?? [] {
+                try work.add(64)
+                let call = calls[position]
+                var added: UInt8 = 0
+                var mask = allocationRoles[target]!
+                while mask != 0 {
+                    let argument = call.arguments[mask.trailingZeroBitCount]
+                    mask &= mask - 1
+                    if argument.tag == .entry { added |= 1 << UInt8(argument.bits) }
+                }
+                if added & ~(allocationRoles[call.caller] ?? 0) != 0 {
+                    allocationRoles[call.caller, default: 0] |= added
+                    queue.append(call.caller)
+                }
+            }
+        }
+        for call in calls {
+            try work.add(8)
+            var mask = allocationRoles[call.target] ?? 0
+            while mask != 0 {
+                let register = mask.trailingZeroBitCount
+                mask &= mask - 1
+                let argument = call.arguments[register]
+                if argument.tag == .address { use(argument.bits, .allocated, call.site, register) }
+            }
+        }
     }
 
     // MARK: Roles and lookups
@@ -567,6 +611,7 @@ struct SDAddressFlow {
         }
         code.lookupFunctions = roles.count
         records = true
+        try allocations(callers, &work)
         for call in calls {
             try work.add(8)
             var mask = roles[call.target] ?? 0

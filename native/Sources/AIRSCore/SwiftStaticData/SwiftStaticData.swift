@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftStaticData: Equatable, Sendable {
     public static let kind = "airs.swift-static-data"
     public static let schemaVersion = 1
-    public static let model = "swift-static-data-v1"
-    public static let flowModel = "swift-address-flow-v1"
+    public static let model = "swift-static-data-v2"
+    public static let flowModel = "swift-address-flow-v2"
 
     /// What was read of the code; only `declined` when it was not read.
     public struct Code: Equatable, Sendable {
@@ -105,6 +105,11 @@ public struct SwiftStaticData: Equatable, Sendable {
         public var captures: Int?
         public var sources: Int?
         public var bindings: Int?
+        public var addressPoint: UInt64?
+        public var firstCapture: Int?
+        public var components: [Component] = []
+        public var parameters: Int?
+        public var requirements: Int?
         public var name: SwiftMetadataTypeRef?
         public var text: String?
 
@@ -115,9 +120,25 @@ public struct SwiftStaticData: Equatable, Sendable {
             b.text("reason", reason); b.put("uses", .list(uses) { $0.json })
             b.list("provenBy", provenBy) { .string("0x" + String($0, radix: 16)) }
             b.address("lookup", lookup); b.number("captures", captures); b.number("sources", sources)
-            b.number("bindings", bindings)
+            b.number("bindings", bindings); b.address("addressPoint", addressPoint)
+            b.number("firstCapture", firstCapture); b.list("components", components) { $0.json }
+            b.number("parameters", parameters); b.number("requirements", requirements)
             if let name { b.put("name", name.json) }
             b.text("text", text)
+            return b.json
+        }
+    }
+
+    /// One component of a key path pattern, `offset` bytes into it.
+    public struct Component: Equatable, Sendable {
+        public var offset: UInt64
+        public var kind: String
+        public var header: UInt32
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.put("offset", .integer(offset)); b.put("kind", .string(kind))
+            b.put("header", .string("0x" + String(header, radix: 16)))
             return b.json
         }
     }
@@ -130,6 +151,7 @@ public struct SwiftStaticData: Equatable, Sendable {
         public var form = "relative"
         public var role: String
         public var indirect = false
+        public var tag: Int?
         public var control: Int?
         public var slot: UInt64?
         public var address: UInt64?
@@ -141,7 +163,7 @@ public struct SwiftStaticData: Equatable, Sendable {
             var b = SMBuilder()
             b.address("record", record); b.put("offset", .integer(offset)); b.number("width", width)
             b.put("form", .string(form)); b.put("role", .string(role)); b.flag("indirect", indirect)
-            b.number("control", control); b.address("slot", slot); b.address("address", address)
+            b.number("tag", tag); b.number("control", control); b.address("slot", slot); b.address("address", address)
             b.text("symbol", symbol); b.text("targetKind", targetKind); b.text("declined", declined)
             return b.json
         }

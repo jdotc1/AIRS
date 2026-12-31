@@ -29,6 +29,14 @@ private struct SDBuilding {
     private var sources: [UInt64: Set<UInt64>] = [:]
     /// The symbolic references of each type name.
     private var symbolics: [UInt64: (name: SwiftMetadataTypeRef, rows: [SwiftStaticData.Reference])] = [:]
+    /// The records that refer to each once token, argument witnesses and generic environment.
+    private var referrers: [UInt64: Set<UInt64>] = [:]
+    /// What a pattern referred to and was tried, by role: each address once.
+    private var tried: [String: Set<UInt64>] = [:]
+    /// The starts of the capture descriptors, and the calls that allocate with each address.
+    private var descriptors = Set<UInt64>()
+    private var allocated: [UInt64: Set<UInt64>] = [:]
+    private var boxes = Set<UInt64>()
     private var walkStart: UInt64 = 0
 
     init(resolver: SMResolver, info: SwiftMetadataImageInfo) {
@@ -66,8 +74,19 @@ private struct SDBuilding {
             try reach(target, .metadata, from: word)
             try refer(toName: target, from: word)
         }
+        descriptors = Set(candidates.filter { $0.kind == "captureDescriptor" }.map(\.address))
+        for use in code.uses where use.by == .allocated { allocated[use.address, default: []].insert(use.from) }
         while let address = pending.popLast() {
             if let candidate = try shapes.pair(at: address, &resolver) { try recognize(candidate) }
+            guard places.holding(address) != nil else { continue }
+            if let candidate = try shapes.keyPathPattern(at: address, &resolver) { try recognize(candidate) }
+            // A box is reached by its start and by its address point.
+            for start in [address, address &- 16] where start <= address && boxes.insert(start).inserted {
+                if let candidate = try shapes.box(at: start, descriptors: descriptors,
+                                                  allocated: allocated[start &+ 16] != nil, &resolver) {
+                    try recognize(candidate)
+                }
+            }
         }
         try cells(code.lookups)
         try rows(code.lookups)
@@ -125,15 +144,28 @@ private struct SDBuilding {
         candidates.append(candidate)
         try resolver.work.add(values: 1)
         for link in candidate.links {
-            try reach(link.target, .record, from: candidate.address)
-            if link.role == "metadataSource" {
-                if sources[link.target] == nil, let length = try shapes.sourceLength(link.target, &resolver) {
-                    candidates.append(.init(address: link.target, end: link.target + UInt64(length) + 1,
+            guard let target = link.target else { continue }
+            try reach(target, .record, from: candidate.address)
+            switch link.role {
+            case "name", "captureType", "sourceType", "rootType", "valueType", "componentType", "externalArgument",
+                 "requirementSubject", "requirementType":
+                try refer(toName: target, from: candidate.address)
+            case "metadataSource":
+                if sources[target] == nil, let length = try shapes.sourceLength(target, &resolver) {
+                    candidates.append(.init(address: target, end: target + UInt64(length) + 1,
                                             kind: "metadataSource"))
                 }
-                sources[link.target, default: []].insert(candidate.address)
-            } else {
-                try refer(toName: link.target, from: candidate.address)
+                sources[target, default: []].insert(candidate.address)
+            case "onceToken", "argumentWitnesses", "genericEnvironment":
+                referrers[target, default: []].insert(candidate.address)
+                guard tried[link.role, default: []].insert(target).inserted else { continue }
+                let found = switch link.role {
+                case "onceToken": shapes.onceToken(at: target)
+                case "argumentWitnesses": try shapes.argumentWitnesses(at: target, &resolver)
+                default: try shapes.genericEnvironment(at: target, &resolver)
+                }
+                if let found { try recognize(found) }
+            default: break
             }
         }
     }
@@ -226,7 +258,7 @@ private struct SDBuilding {
             row.uses = uses[index].sorted(by: SwiftStaticData.Use.precedes)
             switch candidate.kind {
             case "typeNameReference", "selfNamedTypeCell":
-                row.provenBy = [candidate.links[0].target]
+                row.provenBy = candidate.links.compactMap(\.target)
             case "typeNameCell":
                 let found = byCell[candidate.address]!
                 row.lookup = found[0].reference
@@ -241,6 +273,20 @@ private struct SDBuilding {
                 row.provenBy = names[candidate.address]!.sorted()
                 row.name = symbolics[candidate.address]?.name
                 result.references += symbolics[candidate.address]?.rows ?? []
+            case "keyPathPattern":
+                row.provenBy = Set(candidate.links.filter { $0.role == "rootType" || $0.role == "valueType" }
+                    .compactMap(\.target)).sorted()
+                row.components = candidate.components
+            case "keyPathOnceToken", "keyPathArgumentWitnesses", "genericEnvironment":
+                row.provenBy = referrers[candidate.address]!.sorted()
+                row.parameters = candidate.parameters
+                row.requirements = candidate.requirements
+            case "boxMetadata":
+                let point = candidate.address + 16
+                let descriptor = candidate.links.first { $0.role == "captureDescriptor" }?.target
+                row.provenBy = descriptor.map { [$0] } ?? (allocated[point] ?? []).sorted()
+                row.addressPoint = point
+                row.firstCapture = Int(try image.word(candidate.address + 24))
             default:
                 row.provenBy = sources[candidate.address]!.sorted()
                 let start = try image.offset(candidate.address, Int(candidate.end - candidate.address))
@@ -250,8 +296,22 @@ private struct SDBuilding {
             for link in candidate.links {
                 var reference = SwiftStaticData.Reference(record: candidate.address, offset: link.offset,
                                                           role: link.role)
+                reference.width = link.width
+                reference.form = link.form
+                reference.indirect = link.indirect
+                reference.tag = link.tag
+                reference.slot = link.slot
                 reference.address = link.target
-                reference.targetKind = "data"
+                reference.symbol = link.symbol
+                if candidate.kind == "keyPathArgumentWitnesses" {
+                    reference.targetKind = "code"
+                } else if let target = link.target {
+                    reference.targetKind = switch link.role {
+                    case "propertyDescriptor": link.role
+                    case "requirementProtocol": "protocolDescriptor"
+                    default: shapes.isCode(target) ? "code" : "data"
+                    }
+                }
                 result.references.append(reference)
             }
             result.counts.proven[candidate.kind, default: 0] += 1

@@ -16,6 +16,9 @@ struct SDCodeReader {
     /// One for each whole word of the code; empty without data-in-code entries.
     private var dataWords: [Bool] = []
     private var stubs: [UInt64: SDStubArguments] = [:]
+    /// The stubs that lead to a function that allocates an object with the metadata in x0.
+    private var allocators = Set<UInt64>()
+    private static let allocations: Set<String> = ["swift_allocObject", "swift_initStackObject"]
 
     init(_ resolver: inout SMResolver) throws {
         image = resolver.image
@@ -41,7 +44,7 @@ struct SDCodeReader {
             return SDBody(start: start, count: Int((end - start) / 4),
                           word: { image.u32(file: codeOffset + first + $0 * 4) },
                           isData: { !dataWords.isEmpty && dataWords[first / 4 + $0] })
-        }, stubs: stubs)
+        }, stubs: stubs, allocators: allocators)
         return try SDAddressFlow.read(program, &resolver.work)
     }
 
@@ -165,8 +168,9 @@ struct SDCodeReader {
             if earlier.contains(where: { address >= $0.address && address - $0.address < $0.size }) { continue }
             guard address % 4 == 0, let slot = stubSlot(region.offset + index * stride, address, stride) else { continue }
             do {
-                if case .symbol(let name) = try resolver.resolve(slot), let arguments = Self.lookups[name] {
-                    stubs[address] = arguments
+                if case .symbol(let name) = try resolver.resolve(slot) {
+                    if let arguments = Self.lookups[name] { stubs[address] = arguments }
+                    if Self.allocations.contains(name) { allocators.insert(address) }
                 }
             } catch is SMDeclined {
                 continue
