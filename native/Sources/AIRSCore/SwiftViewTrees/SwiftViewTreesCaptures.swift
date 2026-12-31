@@ -418,9 +418,7 @@ struct SwiftViewTreeCaptures {
             if rd != 31 { run.state.registers[rd] = value }
             return true
         }
-        if word & 0x9ff8_0400 == 0x0f00_0400 {  // MOVI, MVNI
-            let mode = word >> 12 & 15
-            guard mode != 15, mode >= 12 || mode & 1 == 0 else { return false }
+        if word & 0x9ff8_0400 == 0x0f00_0400 {  // a vector's modified immediate: only MOVI's zero is followed
             let zero = word >> 29 & 1 == 0 && word >> 12 & 15 == 14 && word & 0x0007_03e0 == 0 && word >> 11 & 1 == 0
             run.state.vectors[rd] = zero ? .bytes([UInt8](repeating: 0, count: 16)) : .unknown
             return true
