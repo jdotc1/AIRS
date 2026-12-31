@@ -5,8 +5,9 @@ The sources are compiled, linked and stripped, and are never executed or loaded.
 For each image the output folder receives the linked twin (NAME.full), the
 stripped copy (NAME.macho), the compiler IR (NAME.ll), the linker map
 (NAME.map), for an optimized image the module as it stands after the backend
-merges globals (NAME.merged.txt) and one manifest.json. With --install the
+merges globals (NAME.merged.txt), for the shapes the assembly (NAME.s), and one manifest.json. With --install the
 stripped copies and the manifest replace the committed ones beside this script.
+With --only as well, the other committed images and their records stay.
 
 The steps that are not particular to these images come from the build script of
 the metadata fixtures, which is loaded by path and not changed.
@@ -20,6 +21,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -57,7 +59,8 @@ class Image:
 ONONE = ("-Onone",)
 OPTIMIZED = ("-O", "-whole-module-optimization")
 SIZE = ("-Osize", "-whole-module-optimization")
-SOURCES = (("keypaths", "KeyPaths"), ("closures", "Closures"), ("typenames", "TypeNames"))
+SOURCES = (("keypaths", "KeyPaths"), ("closures", "Closures"), ("typenames", "TypeNames"), ("shapes", "Shapes"),
+           ("conformances", "Conformances"))
 IMAGES = tuple(
     Image(f"{stem}-{suffix}", f"{module}.swift", module, options)
     for stem, module in SOURCES
@@ -65,14 +68,24 @@ IMAGES = tuple(
 ) + (
     Image("closures-arm64e", "Closures.swift", "Closures", OPTIMIZED, ARM64E),
     Image("keypaths-library", "KeyPaths.swift", "KeyPaths", (*OPTIMIZED, "-enable-library-evolution")),
+    Image("shapes-library", "Shapes.swift", "Shapes", (*OPTIMIZED, "-enable-library-evolution")),
+    Image("conformances-library", "Conformances.swift", "Conformances", (*OPTIMIZED, "-enable-library-evolution")),
+    Image("conformances-arm64e", "Conformances.swift", "Conformances", OPTIMIZED, ARM64E),
 )
 BY_NAME = {image.name: image for image in IMAGES}
 
 
-def run(arguments: list[str]) -> subprocess.CompletedProcess:
-    result = subprocess.run(arguments, cwd=HERE, capture_output=True, text=True, errors="replace")
+def run(arguments: list[str], log: Path | None = None) -> subprocess.CompletedProcess:
+    """Run one command. With log, standard error goes to that file and not to a pipe."""
+    if log is None:
+        result = subprocess.run(arguments, cwd=HERE, capture_output=True, text=True, errors="replace")
+    else:
+        with log.open("wb") as stream:
+            result = subprocess.run(arguments, cwd=HERE, stdout=subprocess.PIPE, stderr=stream,
+                                    text=True, errors="replace")
     if result.returncode != 0:
-        raise BuildError(f"{' '.join(arguments[:3])} failed:\n{result.stderr[-6000:]}")
+        errors = result.stderr if log is None else log.read_text(errors="replace")
+        raise BuildError(f"{' '.join(arguments[:3])} failed:\n{errors[-6000:]}")
     return result
 
 
@@ -94,6 +107,20 @@ def published_flags(image: Image) -> list[str]:
     flags = [value.replace(str(HERE), "@FIXTURES@")
              for value in compile_arguments(image, Path("@OUTPUT@"))[1:]]
     return [*flags, "-emit-library", *link_arguments(image)]
+
+
+def first_function(ir: str) -> str:
+    """The first function that the module defines, by a name that the backend's filter accepts."""
+    for line in ir.splitlines():
+        if not line.startswith("define ") or "available_externally" in line:
+            continue
+        found = re.search(r'@(?:"([^"]*)"|([-$._A-Za-z0-9]+))\(', line)
+        if found:
+            name = found[1] or found[2]
+            # The filter takes a list parted by commas; an escaped name is not spelled as the backend has it.
+            if "," not in name and "\\" not in name:
+                return name
+    raise BuildError("the IR defines no function that can select the dump")
 
 
 def merged_module(text: str) -> str:
@@ -118,10 +145,20 @@ def build_one(image: Image, output: Path) -> None:
     run([*common, "-emit-ir", source, "-o", str(output / f"{image.name}.ll")])
     merged = ""
     if "-Onone" not in image.options:
-        dump = run([*common, "-c", source, "-o", str(work / "dump.o"), "-Xllvm", "-print-after=global-merge",
-                    "-Xllvm", "-print-module-scope"]).stderr
-        merged = merged_module(dump)
+        # The whole module is printed for each function that passes the filter, so one name prints it once.
+        name = first_function((output / f"{image.name}.ll").read_text())
+        dump = work / "dump.txt"
+        # The compiler skips code generation, and so the dump, when the object already holds the same module.
+        (work / "dump.o").unlink(missing_ok=True)
+        run([*common, "-c", source, "-o", str(work / "dump.o"), "-Xllvm", "-print-after=global-merge",
+             "-Xllvm", "-print-module-scope", "-Xllvm", f"-filter-print-funcs={name}"], log=dump)
+        merged = merged_module(dump.read_text(errors="replace"))
+        if not merged:
+            raise BuildError(f"{image.name}: the dump filtered to {name} holds no merged module; see {dump}")
     (output / f"{image.name}.merged.txt").write_text(merged)
+    if image.source == "Shapes.swift":
+        # The assembly alone says which symbol of the map an unnamed global of the IR became.
+        run([*common, "-emit-assembly", source, "-o", str(output / f"{image.name}.s")])
 
     full = output / f"{image.name}.full"
     stripped = output / f"{image.name}.macho"
@@ -151,8 +188,6 @@ def main() -> int:
     parser.add_argument("--only", action="append", choices=sorted(BY_NAME), help="build this image (repeatable)")
     parser.add_argument("--install", action="store_true", help="replace images/ and manifest.json beside this script")
     options = parser.parse_args()
-    if options.install and options.only:
-        parser.error("--install needs a build of every image")
     output = options.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
 
@@ -173,7 +208,11 @@ def main() -> int:
         (HERE / "images").mkdir(exist_ok=True)
         for image in wanted:
             shutil.copyfile(output / f"{image.name}.macho", HERE / "images" / f"{image.name}.macho")
-        shutil.copyfile(manifest, HERE / "manifest.json")
+        committed = HERE / "manifest.json"
+        kept = {record["name"]: record for record in json.loads(committed.read_text())["images"]} if options.only else {}
+        kept.update((record["name"], record) for record in records)
+        merged = [kept[image.name] for image in IMAGES if image.name in kept]
+        committed.write_text(json.dumps({"images": merged}, indent=1, sort_keys=True) + "\n")
     for record in records:
         print(f"{record['name']:18} {record['bytes']:8} {record['sha256']}")
     print(f"total {sum(record['bytes'] for record in records)} bytes")

@@ -4,7 +4,9 @@
 Every value comes from the compiler IR, the linker map, nm on the linked twin
 and swift-demangle. No image byte is decoded and no reader of the metadata is
 used. For an image whose globals the backend merged, the merged constant of the
-printed module gives the offset of each record inside it.
+printed module gives the offset of each record inside it. The uniquing cache of a
+shape has no name in the IR; the compiler's assembly (NAME.s) says which symbol
+of the map it is.
 
 A reference is [offset in the record, target]: the address of the symbol named
 by the IR, plus the addend the IR gives it (so a flag in the low bits of a
@@ -13,7 +15,7 @@ it. The script stops when the IR and the map disagree: a record larger than the
 space the map gives it, more than 15 bytes of padding, another section, or a
 relative word whose base is not the word itself.
 
-    python3 truth.py --build BUILD
+    python3 truth.py --build BUILD [--only NAME ...]
 
 BUILD is the output folder of build.py beside this script.
 """
@@ -305,8 +307,16 @@ def record_kind(name: str, section: str | None, body: str) -> str | None:
         return "typeNameCell"
     if bare.startswith("generic environment "):
         return "genericEnvironment"
+    if re.fullmatch(r"\$s.*Mc", bare):
+        return "conformanceDescriptor"
     if section and "__swift5_typeref" in section:
         return "typeName"
+    if re.fullmatch(r"\$s.*X[Gg]Mq", bare):
+        return "nonUniqueExistentialShape"
+    if re.fullmatch(r"\$s.*X[Gg]", bare):
+        return "existentialShape"
+    if bare.startswith("l_OBJC_PROTOCOL_SYMREF_$"):
+        return "objcProtocolReference"
     if section and "__swift5_capture" in section:
         return "captureDescriptor"
     if body.startswith("%swift.full_boxmetadata "):
@@ -319,7 +329,8 @@ def record_kind(name: str, section: str | None, body: str) -> str | None:
 
 
 MAP_RECORDS = re.compile(r"l_keypath(_once|_witnesses)?(\.\d+)?|l__swift5_reflection_descriptor(\.\d+)?|"
-                         r"l_metadata(\.\d+)?|_\$s.*M[RdD]|_?_generic environment .*|_symbolic .*|_get_witness_table .*")
+                         r"l_metadata(\.\d+)?|_\$s.*M[RdD]|_?_generic environment .*|_symbolic .*|_get_witness_table .*|"
+                         r"_\$s.*X[Gg](Mq)?|l_OBJC_PROTOCOL_SYMREF_\$.*|_\$s.*Mc")
 DEMANGLED = ("value witness table", "nominal type descriptor", "protocol conformance descriptor",
              "protocol descriptor", "lazy protocol witness table", "protocol witness table", "full type metadata",
              "type metadata accessor", "type metadata", "metaclass", "reflection metadata", "async function pointer",
@@ -350,14 +361,25 @@ def symbol_table(linked: Linked, records: dict[int, str]) -> list[dict]:
     return table
 
 
+def unnamed_caches(assembly: Path) -> dict[str, str]:
+    """The symbol that the first word of each non-unique shape refers to, when the IR left it unnamed."""
+    if not assembly.exists():
+        return {}
+    pattern = r'^"?_(\$s[^\s"]*X[Gg]Mq)"?:[^\n]*\n\s+\.long\s+(l___unnamed_\d+)-'
+    return dict(re.findall(pattern, assembly.read_text(errors="replace"), re.MULTILINE))
+
+
 def image_truth(build: Path, name: str) -> dict:
     linked = Linked(build / f"{name}.map", build / f"{name}.full")
     plain = Module((build / f"{name}.ll").read_text(errors="replace"))
     merged_text = (build / f"{name}.merged.txt").read_text(errors="replace")
     merged = Module(merged_text) if merged_text else None
     gaps: dict[tuple[str, str], list[str]] = defaultdict(list)
+    caches = unnamed_caches(build / f"{name}.s")
+    renamed: dict[str, str] = {}  # an unnamed global of the IR to its symbol in the map
 
     def resolve(module: Module, symbol: str, addend: int):
+        symbol = renamed.get(symbol, symbol)
         entry = module.globals.get(symbol) or plain.globals.get(symbol)
         if symbol.endswith(".ptrauth") and entry:
             _, fields = module.constant(symbol) if symbol in module.globals else plain.constant(symbol)
@@ -489,6 +511,21 @@ def image_truth(build: Path, name: str) -> dict:
         kind, fields = plain.constant(symbol)
         size, address = plain.layout(kind)[0], linked.names[found]
         agree(symbol, address, size, entry["section"])
+        if kind_name == "nonUniqueExistentialShape":
+            word = fields[0][2]
+            cache = word[1][1] if isinstance(word, tuple) and word[0] == "diff" else None
+            label = caches.get(symbol)
+            if cache is None or label not in linked.names:
+                gaps[("shape whose cache the map does not name", "existentialShapeCache")].append(symbol)
+            elif not re.fullmatch(r"\d+", cache) or plain.layout(plain.constant(cache)[0])[0] != 8 \
+                    or any(value != 0 for _, _, value in plain.constant(cache)[1]):
+                raise TruthError(f"{name}: the cache of {symbol} is not eight unnamed zero bytes")
+            else:
+                if renamed.setdefault(cache, "\x01" + label) != "\x01" + label:
+                    raise TruthError(f"{name}: two symbols for the cache {cache}")
+                agree(label, linked.names[label], 8, None)
+                records[(linked.names[label], "existentialShapeCache")] = {
+                    "address": hex(linked.names[label]), "kind": "existentialShapeCache", "size": 8, "references": []}
         add(plain, kind_name, address, size, symbol, 0, fields)
 
     # A cell belongs to the reference that an instruction passes with it.
@@ -500,6 +537,10 @@ def image_truth(build: Path, name: str) -> dict:
             references = [n for n in found if re.fullmatch(r"\$s.*MR", n)]
             if len(cells) == 1 and len(references) == 1:
                 pairs[cells[0]].add(references[0])
+            elif len(cells) == len(references) and [c[:-2] for c in cells] == [r[:-2] for r in references]:
+                # A call of a function for several types passes a cell and a reference of each, in turn.
+                for cell, reference in zip(cells, references):
+                    pairs[cell].add(reference)
     for symbol, entry in plain.globals.items():
         if record_kind(symbol, entry["section"], entry["body"]) != "typeNameCell":
             continue
@@ -546,12 +587,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--build", required=True, type=Path, help="output folder of build.py")
     parser.add_argument("--output", type=Path, default=HERE / "truth", help="folder that receives the truth files")
+    parser.add_argument("--only", action="append", help="write the truth of this image (repeatable)")
     options = parser.parse_args()
     manifest = json.loads((HERE / "manifest.json").read_text())
     options.output.mkdir(parents=True, exist_ok=True)
     try:
         for image in manifest["images"]:
             name = image["name"]
+            if options.only and name not in options.only:
+                continue
             document = image_truth(options.build.resolve(), name)
             text = render(document)
             if any(marker in text for marker in ("/Users", "/private", "/Volumes", "/var/folders")):

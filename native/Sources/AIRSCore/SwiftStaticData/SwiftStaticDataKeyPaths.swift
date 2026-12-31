@@ -7,7 +7,7 @@ extension SDShapes {
     }
 
     /// In the memory range of a segment, zero-fill included.
-    private func inSegment(_ address: UInt64) -> Bool {
+    func inSegment(_ address: UInt64) -> Bool {
         image.segments.contains { address >= $0.address && address - $0.address < $0.size }
     }
 
@@ -17,7 +17,7 @@ extension SDShapes {
     }
 
     /// The name that the tagged name at `field` leads to.
-    private mutating func taggedName(_ field: UInt64, _ resolver: inout SMResolver) throws -> UInt64? {
+    mutating func taggedName(_ field: UInt64, _ resolver: inout SMResolver) throws -> UInt64? {
         guard let word = try? image.word(field), word & 1 != 0,
               let target = try? SMImage.add(field, Int(Int32(bitPattern: word & ~1))),
               try nameLength(target, &resolver) != nil else { return nil }
@@ -25,7 +25,7 @@ extension SDShapes {
     }
 
     /// The reference of a pointer slot that an indirect reference at `offset` names.
-    private func indirectLink(_ offset: UInt64, _ role: String, slot: UInt64,
+    func indirectLink(_ offset: UInt64, _ role: String, slot: UInt64,
                               _ resolver: inout SMResolver) throws -> SDLink? {
         switch try slotTarget(slot, &resolver) {
         case .local(let target): SDLink(offset: offset, role: role, target: target, indirect: true, slot: slot)
@@ -36,7 +36,7 @@ extension SDShapes {
     }
 
     /// An indirectable reference (M §4.2) whose word is not zero.
-    private func indirectableLink(_ field: UInt64, _ offset: UInt64, _ role: String,
+    func indirectableLink(_ field: UInt64, _ offset: UInt64, _ role: String,
                                   _ resolver: inout SMResolver) throws -> SDLink? {
         guard let word = try? image.word(field), word != 0,
               let target = try? SMImage.add(field, Int(Int32(bitPattern: word & ~1))) else { return nil }

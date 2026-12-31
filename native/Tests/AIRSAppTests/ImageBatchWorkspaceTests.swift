@@ -40,7 +40,9 @@ private struct OwnedBatchFixture: Sendable {
         args = sys.argv[1:]
         source = pathlib.Path(args[-1])
         if source.name.startswith('02'):
-            (root / 'slow.pid').write_text(str(os.getpid()))
+            # Renamed into place, so that the file never stands without its number.
+            (root / 'slow.pid.new').write_text(str(os.getpid()))
+            os.replace(root / 'slow.pid.new', root / 'slow.pid')
             time.sleep(30)
         output = pathlib.Path(args[args.index('--output') + 1])
         output.write_bytes((root / 'saved.audit.json').read_bytes())

@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftStaticData: Equatable, Sendable {
     public static let kind = "airs.swift-static-data"
     public static let schemaVersion = 1
-    public static let model = "swift-static-data-v2"
+    public static let model = "swift-static-data-v3"
     public static let flowModel = "swift-address-flow-v2"
 
     /// What was read of the code; only `declined` when it was not read.
@@ -108,8 +108,14 @@ public struct SwiftStaticData: Equatable, Sendable {
         public var addressPoint: UInt64?
         public var firstCapture: Int?
         public var components: [Component] = []
+        public var flags: UInt32?
+        public var signatures: [Signature] = []
         public var parameters: Int?
         public var requirements: Int?
+        public var traits: [String] = []
+        public var packs: Int?
+        public var witnesses: Int?
+        public var instantiation: Instantiation?
         public var name: SwiftMetadataTypeRef?
         public var text: String?
 
@@ -122,7 +128,11 @@ public struct SwiftStaticData: Equatable, Sendable {
             b.address("lookup", lookup); b.number("captures", captures); b.number("sources", sources)
             b.number("bindings", bindings); b.address("addressPoint", addressPoint)
             b.number("firstCapture", firstCapture); b.list("components", components) { $0.json }
+            if let flags { b.put("flags", .string("0x" + String(flags, radix: 16))) }
+            b.list("signatures", signatures) { $0.json }
             b.number("parameters", parameters); b.number("requirements", requirements)
+            b.strings("traits", traits); b.number("packs", packs); b.number("witnesses", witnesses)
+            if let instantiation { b.put("instantiation", instantiation.json) }
             if let name { b.put("name", name.json) }
             b.text("text", text)
             return b.json
@@ -139,6 +149,32 @@ public struct SwiftStaticData: Equatable, Sendable {
             var b = SMBuilder()
             b.put("offset", .integer(offset)); b.put("kind", .string(kind))
             b.put("header", .string("0x" + String(header, radix: 16)))
+            return b.json
+        }
+    }
+
+    /// The counts of one signature of an existential type shape.
+    public struct Signature: Equatable, Sendable {
+        public var parameters: Int
+        public var requirements: Int
+        public var keyArguments: Int
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.number("parameters", parameters); b.number("requirements", requirements)
+            b.number("keyArguments", keyArguments)
+            return b.json
+        }
+    }
+
+    /// The witness table that the runtime builds for a conformance with a generic witness table.
+    public struct Instantiation: Equatable, Sendable {
+        public var words: Int
+        public var privateWords: Int
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.number("words", words); b.number("privateWords", privateWords)
             return b.json
         }
     }

@@ -1121,7 +1121,8 @@ class Machine:
             self.emit(Node('type', (*shown, '.Protocol' if value.proto else '.Type')))
         elif op == 'Xp':
             value = self.pop_type()
-            data = 'constrained' if value.data == 'constrained' else None
+            # A shape takes one metatype of a constrained existential, and no metatype of that.
+            data = 'constrainedMetatype' if value.data == 'constrained' else None
             self.emit(Node('type', (value, '.Type'), proto=True, data=data))
         elif op in ('Rs', 'Rt', 'RT'):
             self.requirement_on_parameter(op)
@@ -1769,7 +1770,7 @@ class Reader:
                 if references:
                     raise Declined('existentialShape')
                 node = Machine(code, work=self.work, shape=(count, None)).run()
-                if node.data != 'constrained':
+                if node.data not in ('constrained', 'constrainedMetatype'):
                     raise Declined('existentialShape')
             except Declined as error:
                 raise Declined('existentialShape') from error

@@ -35,7 +35,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v2'
+MODEL = 'swift-static-data-v3'
 FLOW_MODEL = 'swift-address-flow-v2'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
@@ -50,6 +50,7 @@ TYPE_LOOKUPS = {'swift_getTypeByMangledNameInContext': (0, 1),
 # §4.5: the metadata is in x0.
 ALLOCATIONS = ('swift_allocObject', 'swift_initStackObject')
 SHORT_WORDS, SHORT_DEPTH = 16, 4
+PAIR_WORK = 64  # of the work limit, for each resilient witness
 TARGET_KINDS = {'class': 'typeDescriptor', 'struct': 'typeDescriptor', 'enum': 'typeDescriptor',
                 'nominal': 'typeDescriptor', 'protocol': 'protocolDescriptor',
                 'opaqueType': 'opaqueTypeDescriptor', 'accessor': 'code'}
@@ -57,6 +58,10 @@ TARGET_KINDS = {'class': 'typeDescriptor', 'struct': 'typeDescriptor', 'enum': '
 OPTIONALS = ('optionalChain', 'optionalWrap', 'optionalForce')
 FIELDS = {1: 'struct', 3: 'class'}
 WITNESS_ROLES = ('destroy', 'copy', 'equals', 'hash')
+# §5.7, §5.8: the control bytes whose targets may be records, and the kinds of those.
+SHAPES = {10: 'existentialShape', 11: 'nonUniqueExistentialShape'}
+OBJC_REFERENCE = 12
+NAMED_TARGETS = (*SHAPES.values(), 'objcProtocolReference')
 
 
 # §3, §4 Instructions and address flow ------------------------------------------
@@ -548,6 +553,10 @@ class Reader:
         self.queue: list[int] = []
         self.candidates: dict = {}  # (address, kind): entry
         self.tried_environments: set[int] = set()  # tried as one
+        self.tries: list = []  # (control byte, target, name) of the symbolic references to try
+        self.shape_forms: dict = {}  # target: the control bytes of shapes that lead to it
+        self.linked = 0  # the rows of conformance descriptors: those of overlapping ones count each time
+        self.misfits: set = set()  # (address, kind) of a shape or reference that does not fit
 
     # §2 Places, and what §3 needs of the load commands.
     def commands(self):
@@ -833,11 +842,20 @@ class Reader:
                 slot = at + self.image.i32(at)
                 if 0 <= slot <= MASK:
                     row['slot'] = hexadecimal(slot)
+            if control in SHAPES or control == OBJC_REFERENCE:
+                value = self.image.i32(at)
+                # §6.2: M declines every 0x0a; here it leads to its target.
+                if control == 10 and value and 0 <= at + value <= MASK and self.image.mapped(at + value, 1):
+                    row.update(address=hexadecimal(at + value), declined=None, targetKind='data')
+                if value and (control != OBJC_REFERENCE or found.get('declined') is None):
+                    self.tries.append((control, at + value, address))
+            if control == 7 and self.image.i32(at) and self.in_code(at + self.image.i32(at)):
+                row.update(address=hexadecimal(at + self.image.i32(at)), declined=None, targetKind='code')
             if 'kind' in found:
                 row['targetKind'] = TARGET_KINDS.get(found['kind'], 'data')
             record['references'].append(row)
-            if found.get('address') is not None:
-                self.reach(int(found['address'], 16), 'record', address)
+            if row['address'] is not None:
+                self.reach(int(row['address'], 16), 'record', address)
 
     def walk(self):
         """§5.2: (records that fit, where the walk stopped or None)."""
@@ -1278,9 +1296,366 @@ class Reader:
             record['references'].extend(rows)
             self.follow(record)
 
+    # §5.7
+    def plain_name(self, at: int):
+        """(target, end) of a direct reference to a name without symbolic references, or None."""
+        found = self.named_word(at)
+        if found is None or self.m.scan(found[0])[1]:
+            return None
+        return found
+
+    def constant(self, address: int, size: int) -> bool:
+        place = self.place(address, size)
+        return (place is not None and place.segment == b'__TEXT' and place.name == b'__const'
+                and not address % 4 and self.image.mapped(address, size))
+
+    def shape_protocol(self, at: int, objc: bool):
+        """The row of the protocol of a shape's requirement, or None."""
+        value = self.image.i32(at)
+        if bool(value & 2) != objc:
+            return None
+        offset = value & ~3
+        if not offset:
+            return None
+        if value & 1:
+            slot = at + offset
+            found = self.resolved(slot) if 0 <= slot <= MASK else None
+            if found is None:
+                return None
+            row = dict(found, indirect=True, slot=hexadecimal(slot))
+        else:
+            target = at + offset
+            if not self.in_segment(target):
+                return None
+            row = {'address': hexadecimal(target)}
+        if 'address' in row:
+            row['targetKind'] = 'data' if objc else 'protocolDescriptor'
+        if objc:
+            row['tag'] = 2
+        return row
+
+    def existential_shape(self, control: int, address: int, source: int):
+        kind = SHAPES[control]
+        found = self.candidates.get((address, kind))
+        if found is not None:
+            found['provenBy'].add(source)
+            return
+        if (address, kind) in self.misfits:
+            return
+        read = self.shape(address, 4 if control == 11 else 0)
+        if read is None:
+            self.misfits.add((address, kind))
+            return
+        size, more, rows, names, cache = read
+        record, _ = self.candidate(address, kind, address + size, **more)
+        record['provenBy'].add(source)
+        record['references'].extend(rows)
+        self.follow(record)
+        if cache is not None:
+            self.candidate(cache, 'existentialShapeCache', cache + 8)[0]['provenBy'].add(address)
+        for target, end in names:
+            self.type_name_at(target, end, address)
+
+    def shape(self, address: int, b: int):
+        """(size, keys, rows, names, cache) of the shape at an address, or None."""
+        image = self.image
+        if not self.constant(address, b + 16):
+            return None
+        rows, names = [], []
+
+        def name(at, role, found):
+            if found is None:
+                return False
+            rows.append(self.direct_row(at - address, role, found[0]))
+            names.append(found)
+            return True
+
+        cache = None
+        if b:
+            cache = image.direct(address)
+            if cache is None or not self.cell_place(cache):
+                return None
+            rows.append(self.direct_row(0, 'uniqueCache', cache))
+        flags = image.u32(address + b)
+        special = flags & 0xFF
+        general, expressed = bool(flags & 0x100), bool(flags & 0x200)
+        if (special > 2 or flags & ~0x1BFF or expressed != (special == 2)
+                or flags & 0x1000 and not general):
+            return None
+        if not name(address + b + 4, 'existentialType', self.plain_name(address + b + 4)):
+            return None
+        head = b + 16 + 8 * general
+        fixed = head + 4 * expressed
+        if not self.constant(address, fixed):
+            return None
+        headers = [struct.unpack('<4H', image.read(address + b + 8 + 8 * i, 8)) for i in range(1 + general)]
+        if any(header[3] for header in headers):
+            return None
+        p = headers[0][0]
+        g = headers[1][0] if general else 0
+        if p != g + 1 or general and not g:
+            return None
+        if expressed:
+            found = self.plain_name(address + head)
+            if found is None:
+                return None
+            text = image.read(found[0], found[1] - 1 - found[0])
+            if len(text) < 2 or text != b'x' + b'm' * (len(text) - 1):
+                return None
+            name(address + head, 'typeExpression', found)
+        own = 0 if flags & 0x800 else p
+        outer = 0 if flags & 0x1000 or not general else g
+        first = M.align4(fixed + own + outer)
+        count = sum(header[1] for header in headers)
+        size = first + 12 * count
+        if not self.constant(address, size):
+            return None
+        descriptors = image.read(address + fixed, own + outer)
+        if any(d not in (0, 0x80) for d in descriptors) or any(image.read(address + fixed + own + outer,
+                                                                          first - fixed - own - outer)):
+            return None
+        counted = (p if flags & 0x800 else descriptors[:own].count(0x80),
+                   g if flags & 0x1000 else descriptors[own:].count(0x80))
+        at = address + first
+        for index, (parameters, requirements, keys, _) in enumerate(headers):
+            witnessed = 0
+            for _ in range(requirements):
+                word = image.u32(at)
+                if word not in (0x80, 0, 1, 2, 5, 0x1F):
+                    return None
+                if not name(at + 4, 'requirementSubject', self.named_word(at + 4)):
+                    return None
+                if word in (0x80, 0):
+                    row = self.shape_protocol(at + 8, not word)
+                    if row is None:
+                        return None
+                    rows.append(dict(row, offset=at + 8 - address, role='requirementProtocol'))
+                    witnessed += word == 0x80
+                elif word in (1, 2):
+                    if not name(at + 8, 'requirementType', self.named_word(at + 8)):
+                        return None
+                elif word == 5:
+                    which, suppressed = image.u16(at + 8), image.u16(at + 10)
+                    if not (which == 0xFFFF and suppressed in (0xFFFE, 0xFFFD)
+                            or which < parameters and 1 <= suppressed <= 3):
+                        return None
+                elif image.u32(at + 8):
+                    return None
+                at += 12
+            if keys != counted[index] + witnessed:
+                return None
+        signatures = [dict(parameters=h[0], requirements=h[1], keyArguments=h[2]) for h in headers]
+        return size, dict(flags=hexadecimal(flags), signatures=signatures), rows, names, cache
+
+    # §5.8
+    def objc_protocol_reference(self, address: int, source: int):
+        found = self.candidates.get((address, 'objcProtocolReference'))
+        if found is not None:
+            found['provenBy'].add(source)
+            return
+        if not self.constant(address, 8):
+            return
+        slot, name = self.image.direct(address), self.plain_name(address + 4)
+        if slot is None or name is None or not 0 <= slot <= MASK or slot % 8 or self.resolved(slot) is None:
+            return
+        record, _ = self.candidate(address, 'objcProtocolReference', address + 8)
+        record['provenBy'].add(source)
+        record['references'].append(self.direct_row(0, 'protocolSlot', slot))
+        self.reach(slot, 'record', address)
+        self.name_reference(record, address + 4, 'protocolName', *name)
+
+    # §5.9
+    def conformances(self):
+        at, size = self.image.record_sections.get('__swift5_proto', (0, 0))
+        listed = {int(entry['address'], 16): entry for entry in self.metadata['conformances']}
+        if at % 4 or not listed:
+            return
+        for word in range(at, at + size // 4 * 4, 4):
+            # A later word for the same descriptor is a duplicate: M reads no conformance there.
+            entry = listed.pop(self.image.direct(word), None)
+            if entry is not None:
+                address = int(entry['address'], 16)
+                self.reach(address, 'metadata', word)
+                self.conformance(address, entry, word)
+
+    def conformance(self, address: int, entry, source: int):
+        kind = 'conformanceDescriptor'
+        if (address, kind) in self.candidates:
+            self.candidates[address, kind]['provenBy'].add(source)
+            return
+        read = None if entry.get('unrecognizedFlags') else self.conformance_parts(address)
+        if read is None:
+            return
+        size, more, rows, names = read
+        self.linked += len(rows)
+        if self.linked > M.ITEM_LIMIT:
+            raise Refusal('workLimit')
+        record, _ = self.candidate(address, kind, address + size, traits=entry.get('traits', []), **more)
+        record['provenBy'].add(source)
+        record['references'].extend(rows)
+        self.follow(record)
+        for target, end in names:
+            self.type_name_at(target, end, address)
+
+    def conformance_parts(self, address: int):
+        """(size, keys, rows, names) of the descriptor at an address, or None."""
+        image = self.image
+        if not self.constant(address, 16):
+            return None
+        rows, names, more = [], [], {}
+        flags = image.u32(address + 12)
+        at = address
+
+        def add(role, row, target_kind=None):
+            if row is None:
+                return False
+            row = dict(row, offset=at - address, role=role)
+            if target_kind and 'address' in row:
+                row['targetKind'] = target_kind
+            rows.append(row)
+            return True
+
+        def direct(clear=0):
+            value = image.i32(at) & ~clear
+            target = at + value
+            if not value or not self.in_segment(target):
+                return None
+            return {'address': hexadecimal(target), 'targetKind': 'code' if self.in_code(target) else 'data'}
+
+        def name(role):
+            found = self.named_word(at)
+            if found is None:
+                return False
+            names.append(found)
+            return add(role, direct())
+
+        def requirement():
+            nonlocal at
+            word = image.u32(at)
+            kind = word & 0x1F
+            if word & ~(0xBF if not kind else 0x13F) or kind not in (0, 1, 2, 4, 5, 31):
+                return False
+            at += 4
+            if not name('requirementSubject'):
+                return False
+            at += 4
+            if not kind:
+                fits = add('requirementProtocol', self.shape_protocol(at, not word & 0x80))
+            elif kind == 5:
+                which, suppressed = image.u16(at), image.u16(at + 2)
+                fits = suppressed in ((0xFFFE, 0xFFFD) if which == 0xFFFF else (1, 2, 3))
+            elif kind == 31:
+                fits = not image.u32(at)
+            else:
+                fits = name('requirementType')
+            at += 4
+            return fits
+
+        if not add('protocol', self.indirectable(at), 'protocolDescriptor'):
+            return None
+        at += 4
+        form = flags >> 3 & 7
+        # A conformance of a protocol belongs to an extension.
+        described = 'contextDescriptor' if flags & 0x40000 else 'typeDescriptor'
+        if form == 1:
+            slot = image.direct(at)
+            found = self.resolved(slot) if slot is not None and 0 <= slot <= MASK else None
+            if not add('conformingType', found and dict(found, indirect=True, slot=hexadecimal(slot)), described):
+                return None
+        elif form in (0, 2):
+            if form:
+                try:
+                    if not self.m.c_string(image.direct(at) or 0):
+                        return None
+                except Declined:
+                    return None
+            if not add('conformingType', direct(), None if form else described):
+                return None
+        else:
+            return None
+        at += 4
+        generic = bool(flags & 0x20000)
+        if not add('witnessTable', direct(), 'witnessTable') and (image.u32(at) or not generic):
+            return None
+        at += 8
+        conditions, packs = flags >> 8 & 0xFF, flags >> 24
+        size = 16 + 4 * bool(flags & 0x40) + 12 * conditions + 8 * packs
+        if not self.constant(address, size):
+            return None
+        if flags & 0x40:
+            if not add('retroactiveContext', self.indirectable(at), 'contextDescriptor'):
+                return None
+            at += 4
+        for _ in range(conditions):
+            if not requirement():
+                return None
+        for _ in range(packs):
+            if image.u16(at) > 1 or image.u16(at + 6):
+                return None
+            at += 8
+        if flags & 0x10000:
+            if not self.constant(address, size + 4):
+                return None
+            count = image.u32(at)
+            size += 4 + 8 * count
+            if not count or not self.constant(address, size):
+                return None
+            more['witnesses'] = count
+            at += 4
+            for _ in range(count):
+                self.m.work(PAIR_WORK)
+                if not add('witnessRequirement', self.indirectable(at), 'protocolRequirement'):
+                    return None
+                at += 4
+                tagged = image.u32(at) & 1
+                row = direct(1)
+                if not add('witness', row and (dict(row, tag=1) if tagged else row)):
+                    return None
+                if tagged:
+                    target = int(row['address'], 16)
+                    end = self.name_end(target)
+                    if end is not None:
+                        names.append((target, end))
+                at += 4
+        size += 12 * generic + 8 * bool(flags & 0x80000)
+        if not self.constant(address, size):
+            return None
+        if generic:
+            private = image.u16(at + 2)
+            if not private & 1:
+                return None
+            more['instantiation'] = {'words': image.u16(at), 'privateWords': private >> 1}
+            at += 4
+            row = direct()
+            if image.u32(at) and (row is None or row['targetKind'] != 'code' or not add('instantiator', row)):
+                return None
+            at += 4
+            if image.u32(at) and not add('privateData', direct()):
+                return None
+            at += 4
+        if flags & 0x80000:
+            if not name('globalActor'):
+                return None
+            at += 4
+            if not add('globalActorConformance', self.indirectable(at), 'conformanceDescriptor'):
+                return None
+        if conditions:
+            more['requirements'] = conditions
+        if packs:
+            more['packs'] = packs
+        return size, more, rows, names
+
     def recognize(self, lookups_of):
         """The records that are tried at each reached address."""
-        while self.queue:
+        while self.queue or self.tries:
+            if self.tries:
+                control, target, source = self.tries.pop()
+                if control == OBJC_REFERENCE:
+                    self.objc_protocol_reference(target, source)
+                else:
+                    self.shape_forms.setdefault(target, set()).add(control)
+                    self.existential_shape(control, target, source)
+                continue
             address = self.queue.pop()
             if self.place(address) is None:
                 continue
@@ -1302,7 +1677,7 @@ class Reader:
                     record['provenBy'].add(reference)
 
     def proven(self):
-        """§5.7: (the proven records by address, addresses of those dropped)."""
+        """§5.10: (the proven records by address, addresses of those dropped)."""
         ordered = sorted(self.candidates.values(), key=lambda r: (r['address'], r['end']))
         kept, dropped = {}, set()
         cluster, limit = [], 0
@@ -1321,6 +1696,11 @@ class Reader:
             limit = max(limit, record['end']) if len(cluster) > 1 else record['end']
         if cluster:
             close()
+        # §5.7: an address that both forms of a shape lead to is two kinds.
+        for address, controls in self.shape_forms.items():
+            if len(controls) > 1 and kept.get(address, {}).get('kind') in SHAPES.values():
+                del kept[address]
+                dropped.add(address)
         # A cell needs its reference to be proven.
         for address, record in list(kept.items()):
             if record['kind'] == 'typeNameCell' and kept.get(record['lookup'], {}).get('kind') != 'typeNameReference':
@@ -1347,6 +1727,7 @@ class Reader:
         self.slots()
         captured, stopped = self.walk()
         self.metadata_names()
+        self.conformances()
         self.recognize(lookups_of)
         kept, dropped = self.proven()
 
@@ -1398,15 +1779,20 @@ class Reader:
                     entry['lookup'] = hexadecimal(found['lookup'])
                 if 'addressPoint' in found:
                     entry['addressPoint'] = hexadecimal(found['addressPoint'])
-                for key in ('captures', 'sources', 'bindings', 'firstCapture', 'components', 'parameters',
-                            'requirements', 'name', 'text'):
+                for key in ('captures', 'sources', 'bindings', 'firstCapture', 'components', 'flags',
+                            'signatures', 'parameters', 'requirements', 'traits', 'packs', 'witnesses',
+                            'instantiation', 'name', 'text'):
                     if key in found:
                         entry[key] = found[key]
                 counts['proven'][kind] = counts['proven'].get(kind, 0) + 1
                 for row in sorted(found['references'], key=lambda r: r['offset']):
                     row = dict({'width': 4, 'form': 'relative'}, record=hexadecimal(address), **row)
+                    if row['role'] == 'symbolic' and row.get('address') is not None:
+                        target = kept.get(int(row['address'], 16), {}).get('kind')
+                        if target in NAMED_TARGETS:
+                            row['targetKind'] = target
                     references.append(compact(row, ('record', 'offset', 'width', 'form', 'role', 'control')))
-            records.append(entry)
+            records.append(compact(entry, tuple(key for key in entry if key != 'traits')))
 
         unclaimed, unclaimed_bytes = [], 0
         index = 0

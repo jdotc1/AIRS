@@ -109,6 +109,8 @@ struct SDLink {
     var indirect = false
     var tag: Int?
     var slot: UInt64?
+    /// Set where the role alone states the kind of the target.
+    var targetKind: String?
 }
 
 /// A record that §5 recognizes, before the records are compared.
@@ -118,9 +120,17 @@ struct SDCandidate {
     let kind: String
     var links: [SDLink] = []
     var components: [SwiftStaticData.Component] = []
+    /// The flags of an existential type shape and the counts of its signatures.
+    var flags: UInt32?
+    var signatures: [SwiftStaticData.Signature] = []
     /// The two counts of a generic environment.
     var parameters: Int?
     var requirements: Int?
+    /// What the flags and the trailing parts of a conformance descriptor say.
+    var traits: [String] = []
+    var packs: Int?
+    var witnesses: Int?
+    var instantiation: SwiftStaticData.Instantiation?
 }
 
 /// Recognition of the records that the bytes alone decide.
@@ -128,6 +138,8 @@ struct SDShapes {
     let image: SMImage
     let places: SDPlaces
     private var nameLengths: [UInt64: Int?] = [:]
+    /// Whether a name without symbolic references starts at an address.
+    var plainNames: [UInt64: Bool] = [:]
 
     init(image: SMImage, places: SDPlaces) {
         self.image = image
