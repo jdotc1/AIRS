@@ -810,11 +810,12 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
 
     def value_tables() -> dict:
         """The value witnesses in the image of each struct and enum of this module: {type: {offset: symbol}}.
-        A type whose metadata points to a table of the runtime has none here."""
+        A type whose metadata points to a table of the runtime has none here, nor has one that comes from C: its
+        metadata is one record for all images, so its table can be that of another one."""
         text = (folder / f"{name}.ll").read_text()
         bodies = dict(re.findall(r'^@"(\$s[^"]+WV)" = [^{]*\{ (.*) \}, align \d+$', text, re.M))
         found = {}
-        for length, rest, table in re.findall(r'^@"\$s7Callers(\d+)([^"]+)Mf" = [^{]*<\{[^{}]*\}> <\{ ptr null, '
+        for length, rest, table in re.findall(r'^@"\$s(?:7Callers|12CallersFromC)(\d+)([^"]+)Mf" = [^{]*<\{[^{}]*\}> <\{ ptr null, '
                                               r'ptr @"?([^",]+)"?', text, re.M):
             if rest[int(length):] in ("V", "O") and table in bodies:
                 items = re.findall(r'(ptr|i\d+) (?:@"?([^",]+)"?|[^,]+)', bodies[table])

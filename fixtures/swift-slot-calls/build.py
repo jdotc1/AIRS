@@ -84,6 +84,10 @@ IMAGES = tuple(
     # An older target states pointers as rebase and bind opcodes. Concurrency is newer than it.
     Image("callers-macos11", "Callers.swift", "Callers", (*OPTIMIZED, "-Xfrontend", "-disable-availability-checking"),
           OLDER, executable=True),
+) + tuple(
+    # Types from C, through a module map beside the source.
+    Image(f"callers-c-{suffix}", "CallersFromC.swift", "CallersFromC", (*options, "-I", "sources/Plain"), executable=True)
+    for suffix, options in (("onone", ONONE), ("o", OPTIMIZED))
 )
 BY_NAME = {image.name: image for image in IMAGES}
 
