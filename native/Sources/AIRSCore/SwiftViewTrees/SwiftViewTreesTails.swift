@@ -12,6 +12,22 @@ enum SwiftViewTreeTails {
         let links: [Link]
     }
 
+    /// §8.8: the register at c whose value the chain's 64-bit moves bring to `register` at i; nil when it comes
+    /// from no register, or when a word of the chain writes memory.
+    static func origin(_ register: Int, _ links: [Link]) -> Int? {
+        var register = register
+        for link in links.reversed() {
+            for (position, instruction) in link.body.instructions.enumerated().reversed() where position != link.call {
+                guard let effect = instruction.effect, effect.kind != .store, effect.kind != .update else { return nil }
+                if position > link.call || effect.writes >> UInt32(register) & 1 == 0 { continue }
+                // MOV Xd, Xm
+                guard instruction.word & 0xffe0_ffe0 == 0xaa00_03e0, instruction.word >> 16 & 31 != 31 else { return nil }
+                register = Int(instruction.word >> 16 & 31)
+            }
+        }
+        return register
+    }
+
     /// The links from the function at `target` to the call at `inner`: each one straight block of at most 16
     /// words with one call, a final `B` counting as one, that ends in `RET` or a final `B`. Four at most.
     static func links(_ program: SDProgram, from target: UInt64, to inner: UInt64) -> [Link]? {

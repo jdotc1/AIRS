@@ -134,8 +134,12 @@ struct SwiftViewTreeCode {
             if let entry = initializers[symbol] {
                 try code.values(&row, call.registers[entry.function], call.registers[entry.context], &resolver)
                 if case .types(let types) = row.captures, let box = row.box {
-                    let values = try captures.values(function: call.function, site: place.inner, context: entry.context,
-                                                     metadata: box, types: types.map(\.type), &resolver.work)
+                    // §8.8: at a tail they are read at c, from the register that reaches i's context register.
+                    let context = SwiftViewTreeTails.origin(entry.context, through)
+                    let values = try context.map {
+                        try captures.values(function: call.function, site: site, context: $0, metadata: box,
+                                            types: types.map(\.type), &resolver.work)
+                    } ?? types.map { _ in SwiftViewTreeCaptures.unknown("changedInTail") }
                     row.captures = .types(zip(types, values).map {
                         SwiftViewTrees.Captures.Capture(type: $0.type, value: $1)
                     })

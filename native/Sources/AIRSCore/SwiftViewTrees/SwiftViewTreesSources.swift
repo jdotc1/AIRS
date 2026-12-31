@@ -492,27 +492,11 @@ struct SwiftViewTreeSources {
 
     // MARK: Calls
 
-    /// The words of the function at `target` when the address flow goes through it: at most 16, straight, with
-    /// at most one call, ending in `RET` or a `B` that leaves.
+    /// The words of the function at `target` when the address flow goes through it.
     private func short(_ target: UInt64) -> SDBody? {
         guard let index = program.function(at: target) else { return nil }
         let body = program.body(index)
-        guard !body.instructions.isEmpty, body.instructions.count <= 16 else { return nil }
-        var calls = 0
-        for (position, instruction) in body.instructions.enumerated() {
-            guard !instruction.isData, let kind = instruction.effect?.kind else { return nil }
-            let last = position == body.instructions.count - 1
-            switch kind {
-            case .call, .callRegister: calls += 1
-            case .return: if !last { return nil }
-            case .branch:
-                let inside = instruction.effect?.target.flatMap { body.index(of: $0) }
-                if !last || inside.map({ $0 != 0 }) == true { return nil }
-            case .branchIf, .branchRegister, .trap: return nil
-            default: if last { return nil }
-            }
-        }
-        return calls <= 1 ? body : nil
+        return SDAddressFlow.isShort(body) ? body : nil
     }
 
     /// What a call leaves: nothing known in x0 to x18 and x30, the cells that the address flow keeps, and in x0

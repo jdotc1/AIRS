@@ -123,6 +123,48 @@ final class SwiftViewTreeSourcesTests: XCTestCase {
         XCTAssertEqual(try proven([ldrsw(8, 19, 16), add(8, 26, 8), 0xf940_0104, 0xf940_0345]), "notALoad")
     }
 
+    /// §8.5: a short function is gone through, so what it does not write is kept; a key of §8.6 is not.
+    func testLiteralsKeepWhatAShortFunctionDoesNotWrite() throws {
+        let key = SwiftViewTreeLiterals.key
+        let symbols: [UInt64: String] = [0x5000: key, 0x6000: "button"]
+        let image = try SMImage(Array(try Data(contentsOf: Self.folder.appendingPathComponent("images/stored-o.macho"))))
+        /// movz x8, #0xe200, lsl #48; bl the short function; mov x1, x8; bl the key; bl the short one; bl the button.
+        func given(_ short: [UInt32]) throws -> [SwiftViewTreeLiterals.Call] {
+            let functions: [(UInt64, [UInt32])] = [
+                (0x1000, [0xd2fc_4008, bl(0x1004, 0x2000), 0xaa08_03e1, bl(0x100c, 0x5000), bl(0x1010, 0x2000),
+                          bl(0x1014, 0x6000), ret]),
+                (0x2000, short),
+            ]
+            let program = SDProgram(starts: functions.map(\.0), body: { index in
+                let (start, words) = functions[index]
+                return SDBody(start: start, count: words.count, word: { words[$0] }, isData: { _ in false })
+            }, stubs: [:])
+            var literals = SwiftViewTreeLiterals(program: program, image: image, symbols: symbols)
+            var work = SMWork()
+            return try literals.calls(0x1000, wanted: [key: [0]], &work)
+        }
+        // movz x0, #0x6948; ret
+        let kept = try given([0xd28d_2900, ret])
+        XCTAssertEqual(kept.map { $0.strings[0]?.value }, ["Hi", nil])
+        XCTAssertNil(kept.last?.keyCall)
+        // The same, and x8 is written: movz x8, #0.
+        XCTAssertNil(try given([0xd28d_2900, 0xd280_0008, ret]).first?.strings[0])
+    }
+
+    /// §8.8: the register at c that a tail's 64-bit moves bring to a register of i.
+    func testTheRegisterThatATailBringsAlong() {
+        func origin(_ words: [UInt32]) -> Int? {
+            let body = SDBody(start: 0x2000, count: words.count, word: { words[$0] }, isData: { _ in false })
+            return SwiftViewTreeTails.origin(5, [.init(body: body, call: words.count - 1)])
+        }
+        let branch: UInt32 = 0x1400_0100
+        XCTAssertEqual(origin([branch]), 5)
+        XCTAssertEqual(origin([0xaa14_03e9, 0xaa09_03e5, branch]), 20)  // mov x9, x20; mov x5, x9
+        XCTAssertNil(origin([0xd280_0005, branch]))  // mov x5, #0
+        XCTAssertNil(origin([0x2a14_03e5, branch]))  // mov w5, w20
+        XCTAssertNil(origin([0xf900_03e0, branch]))  // str x0, [sp]
+    }
+
     // MARK: The programs
 
     func testSourcesAreNeverWrong() throws {
