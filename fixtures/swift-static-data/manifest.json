@@ -595,6 +595,104 @@
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },
   {
+   "bytes": 81920,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Strings",
+    "-Onone",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/strings-onone"
+   ],
+   "name": "strings-onone",
+   "sdk": "27.3",
+   "sha256": "4de1a538e0ad987f644282cae81df4747d5f59fbf178211744e3500e39aec1a0",
+   "sources": [
+    "sources/Strings.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 80784,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Strings",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/strings-o"
+   ],
+   "name": "strings-o",
+   "sdk": "27.3",
+   "sha256": "e5e969896a40b2727696d761cacbf609b5902c61336b36e32e5f94877f29f033",
+   "sources": [
+    "sources/Strings.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 80752,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Strings",
+    "-Osize",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/strings-osize"
+   ],
+   "name": "strings-osize",
+   "sdk": "27.3",
+   "sha256": "3d1955a618d62066259274ec4f39ff8bcd88604118de4d24d18c5ee36ce8d0a2",
+   "sources": [
+    "sources/Strings.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
    "bytes": 75816,
    "flags": [
     "swiftc",
@@ -794,6 +892,39 @@
    "sha256": "a98b93a8911e828b4c791f9f14806afe8e7a7628fc43135a7a3922108b6ae8b1",
    "sources": [
     "sources/Jumps.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 80792,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Strings",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/strings-arm64e"
+   ],
+   "name": "strings-arm64e",
+   "sdk": "27.3",
+   "sha256": "769b927c5958126ed41f8c0f416a63d1ff88f3c686244d98727915e61580176c",
+   "sources": [
+    "sources/Strings.swift"
    ],
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },
@@ -1402,6 +1533,41 @@
    "sha256": "8383b4a8b825a6209f5024a6f7e783481c924bec2c439f500049777718ca1639",
    "sources": [
     "sources/TypeLayouts.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 84152,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos11.0",
+    "-parse-as-library",
+    "-module-name",
+    "Strings",
+    "-O",
+    "-whole-module-optimization",
+    "-Xfrontend",
+    "-disable-availability-checking",
+    "-module-cache-path",
+    "@OUTPUT@/module-cache",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/strings-macos11"
+   ],
+   "name": "strings-macos11",
+   "sdk": "27.3",
+   "sha256": "7ce5b074767b8e015093385dea6f72f95fe668d193282b2bad1aafc266400852",
+   "sources": [
+    "sources/Strings.swift"
    ],
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },

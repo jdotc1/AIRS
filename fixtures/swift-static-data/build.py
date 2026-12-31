@@ -64,7 +64,7 @@ OPTIMIZED = ("-O", "-whole-module-optimization")
 SIZE = ("-Osize", "-whole-module-optimization")
 SOURCES = (("keypaths", "KeyPaths"), ("closures", "Closures"), ("typenames", "TypeNames"), ("shapes", "Shapes"),
            ("conformances", "Conformances"),
-           ("jumps", "Jumps"))
+           ("jumps", "Jumps"), ("strings", "Strings"))
 IMAGES = tuple(
     Image(f"{stem}-{suffix}", f"{module}.swift", module, options)
     for stem, module in SOURCES
@@ -76,6 +76,7 @@ IMAGES = tuple(
     Image("conformances-library", "Conformances.swift", "Conformances", (*OPTIMIZED, "-enable-library-evolution")),
     Image("conformances-arm64e", "Conformances.swift", "Conformances", OPTIMIZED, ARM64E),
     Image("jumps-arm64e", "Jumps.swift", "Jumps", OPTIMIZED, ARM64E),
+    Image("strings-arm64e", "Strings.swift", "Strings", OPTIMIZED, ARM64E),
 ) + tuple(
     image
     for stem, module in (("arrays", "StaticArrays"), ("layouts", "TypeLayouts"))
@@ -103,6 +104,7 @@ IMAGES += tuple(
                          ("layouts", "TypeLayouts"))
 ) + (
     # Without the async part, which needs a newer system.
+    older("strings-macos11", "Strings.swift", "Strings", OPTIMIZED),
     older("jumps-macos11", "Jumps.swift", "Jumps", (*OPTIMIZED, "-D", "NO_ASYNC")),
     older("closures-macos11-onone", "Closures.swift", "Closures", ONONE),
     older("closures-macos11-osize", "Closures.swift", "Closures", SIZE),
@@ -214,12 +216,12 @@ def build_one(image: Image, output: Path, toolchain: str) -> None:
                 raise BuildError(f"{image.name}: the dump filtered to {name} holds no merged module; see {dump}")
             printed.write_text(merged)
             key.write_text(made_of)
-    if image.source in ("Shapes.swift", "Jumps.swift"):
+    if image.source in ("Shapes.swift", "Jumps.swift", "Strings.swift"):
         # The assembly alone says which symbol of the map an unnamed global of the IR became,
         # and what the tables of jumps hold.
         run([*common, "-emit-assembly", source, "-o", str(output / f"{image.name}.s")])
 
-    if "-Onone" not in image.options:
+    if "-Onone" not in image.options or image.source == "Strings.swift":
         # The SIL names the type of each object that the compiler lays out, also where the IR does not.
         run([*common, "-emit-sil", source, "-o", str(output / f"{image.name}.sil")])
 

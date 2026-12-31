@@ -16,8 +16,8 @@ Each record of the truth whose kind the model recognizes gets one answer:
 
 A proven record that starts where the truth has no record of a recognized kind
 is wrong, too. A record with another end than the truth's is wrong, also when
-what it holds agrees. Tables of jumps and pointers to async functions are
-scored only against a truth file that states them (`covers`); elsewhere their
+what it holds agrees. Tables of jumps, pointers to async functions and large
+string literals are scored only against a truth file that states them (`covers`); elsewhere their
 proven records are counted in `elsewhere`. A pointer to a coroutine stands in
 the truth under a kind of its own, so one taken for an async function is wrong. An unknown record at any other address is right to be unknown:
 `elsewhere` counts those.
@@ -42,14 +42,14 @@ KINDS = ("typeNameReference", "typeNameCell", "captureDescriptor", "boxMetadata"
          "keyPathOnceToken", "keyPathArgumentWitnesses", "genericEnvironment", "typeName", "metadataSource",
          "existentialShape", "nonUniqueExistentialShape", "existentialShapeCache", "objcProtocolReference",
          "conformanceDescriptor", "staticArray", "staticArrayHeader", "staticObjectHeader", "typeLayout",
-         "jumpTable", "asyncFunctionPointer")
+         "jumpTable", "asyncFunctionPointer", "stringLiteral")
 # Kinds that an older truth file does not state.
-COVERED = ("jumpTable", "asyncFunctionPointer")
+COVERED = ("jumpTable", "asyncFunctionPointer", "stringLiteral")
 # What a truth record, and the third member of one of its references, can say besides targets and counts.
 RECORD_FIELDS = ("components", "parameters", "requirements", "addressPoint", "firstCapture", "count", "stride",
-                 "element", "flags", "extraInhabitants", "anchor", "shift", "signed", "clamped", "contextSize")
+                 "element", "flags", "extraInhabitants", "anchor", "shift", "signed", "clamped", "contextSize", "ascii")
 # Fields that a document writes only when true, so one that the truth leaves out must be absent.
-FLAGS = ("signed", "clamped")
+FLAGS = ("signed", "clamped", "ascii")
 REFERENCE_FIELDS = ("targetKind", "tag", "declined", "role", "form", "width")
 # The roles whose word has bit 0 set when it leads to a pointer slot. The truth keeps the bit, and bit 1,
 # which a `requirementProtocol` sets for an Objective-C protocol (`tag` 2, or 3 through a slot).
@@ -86,12 +86,15 @@ def wanted(truth: dict) -> dict[int, dict]:
         # With -Osize a record can stand inside a symbol for several merged ones.
         index = bisect.bisect_right(symbols, address, key=lambda item: item[0]) - 1
         # The symbols are those of the data: what lies before them is a table in the code.
-        section = symbols[index][1] if index >= 0 else "__TEXT,__text"
-        found[address] = {"kind": kind, "end": address + entry["size"], "section": section,
+        # A string literal has no symbol of the data, so the truth says its section.
+        section = entry.get("section") or (symbols[index][1] if index >= 0 else "__TEXT,__text")
+        found[address] = {"kind": kind, "end": address + entry["size"] + (kind == "stringLiteral"), "section": section,
                           "references": {offset: target for offset, target, *_ in entry["references"]},
                           "details": {offset: more[0] for offset, _, *more in entry["references"] if more},
                           # `size` of a truth record is its length; a type layout states a size of its own.
-                          "fields": {**{key: entry[key] for key in RECORD_FIELDS if key in entry},
+                          "notReachedBy": entry.get("notReachedBy"),
+                          "fields": {**({"size": entry["size"]} if kind == "stringLiteral" else {}),
+                                     **{key: entry[key] for key in RECORD_FIELDS if key in entry},
                                      **({"size": entry["layoutSize"]} if "layoutSize" in entry else {})},
                           "lookup": entry.get("reference"), "counts": entry.get("counts")}
     return found
@@ -127,7 +130,7 @@ def differences(record: dict, references: dict[int, dict], want: dict, slots: di
     for key, value in want["fields"].items():
         if record.get(key) != value:
             found.append(f"{key} is {record.get(key)}, not {value}")
-    if want["kind"] == "jumpTable":
+    if want["kind"] in ("jumpTable", "stringLiteral"):
         found += [f"{key} is {record[key]}, and the truth does not say so" for key in FLAGS
                   if key in record and key not in want["fields"]]
     for offset, detail in want["details"].items():
@@ -159,7 +162,7 @@ def score(document: dict, truth: dict) -> dict:
     for item in document["references"]:
         references.setdefault(item["record"], {})[item["offset"]] = item
     counts = {kind: Counter() for kind in KINDS}
-    wrong, elsewhere = [], Counter()
+    wrong, elsewhere, not_reached = [], Counter(), Counter()
     seen = set()
     for record in document["records"]:
         address = int(record["address"], 16)
@@ -184,7 +187,9 @@ def score(document: dict, truth: dict) -> dict:
     for address, entry in want.items():
         if address not in seen:
             counts[entry["kind"]]["unreached"] += 1
-    return {"counts": counts, "wrong": wrong, "elsewhere": elsewhere}
+            if entry["kind"] == "stringLiteral":
+                not_reached[entry["notReachedBy"] or "other"] += 1
+    return {"counts": counts, "wrong": wrong, "elsewhere": elsewhere, "notReached": not_reached}
 
 
 def setting_of(name: str) -> str:
@@ -245,6 +250,8 @@ def standing(address: int, section: str, symbols: list[tuple[int, dict]]) -> str
         return "data of a linked library"
     names = {name for symbol in same for form, name in NAMED if form.search(symbol["symbol"])}
     kinds = names or {symbol["kind"] for symbol in same} - {"other", "other swift symbol"}
+    if not kinds and any(symbol["symbol"] == "__MergedGlobals" for symbol in same):
+        kinds = {"merged globals"}  # one without a number
     if len(kinds) != 1:
         raise ValueError(f"{address:#x}: {[symbol['symbol'] for symbol in same]}")
     return kinds.pop() + (", inside" if address != start else "")
@@ -260,7 +267,10 @@ def unknown_table(names: list[str]) -> str:
         setting = setting_of(name)
         for record in document["records"]:
             if record["state"] == "unknown":
-                found.setdefault(standing(int(record["address"], 16), record["section"], symbols), Counter())[setting] += 1
+                # The truth names no symbol in __cstring: an unknown row there is a string that fails §5.15.
+                what = "string that is no literal" if record["section"] == "__TEXT,__cstring" else \
+                    standing(int(record["address"], 16), record["section"], symbols)
+                found.setdefault(what, Counter())[setting] += 1
     # The column of an older target stands only where such an image is among the named ones.
     titles = [title for title, end in SETTINGS
               if end not in ("-macos14", OLDER) or any(setting_of(name) == title for name in names)]
@@ -283,4 +293,6 @@ if __name__ == "__main__":
         result = score(json.loads((EXPECTED / f"{chosen_name}.json").read_text()), load_truth(chosen_name))
         for text in result["wrong"]:
             print(chosen_name, text)
+        if result["notReached"]:
+            print(chosen_name, "string literals not reached:", dict(result["notReached"].most_common()))
         print(chosen_name, "unknown elsewhere:", dict(result["elsewhere"].most_common()))

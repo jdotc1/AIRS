@@ -1,11 +1,12 @@
-/// Address flow `swift-address-flow-v4`: the values that registers and stack slots hold (contract §4).
+/// Address flow `swift-address-flow-v5`: the values that registers and stack slots hold (contract §4).
 
 /// A known value, or nothing known. `bits` is an address (for `size` the one the four bytes are read at), a
 /// stack offset, a register number, a number, or
-/// for `bound` and `result` the position in a table of distinct ones.
+/// for `bound`, `result` and `either` the position in a table of distinct ones.
 struct SDValue: Equatable, Sendable {
     enum Tag: UInt8, Sendable {
-        case unknown, page, address, stack, entry, word, name, length, type, constant, bound, result, size, signed
+        case unknown, page, address, stack, entry, word, name, length, type, constant, bound, result, size, signed,
+            large, either
     }
     var tag: Tag
     var bits: UInt64
@@ -128,6 +129,10 @@ struct SDProgram {
     var taskAllocations = Set<UInt64>()
     /// The pointer slots that resolve to a symbol.
     var symbols: [UInt64: String] = [:]
+    /// The stubs that lead to the initializer of a `String` from a literal, and where the strings are (§2).
+    var literalUses = false
+    var literalStubs = Set<UInt64>()
+    var strings: Range<UInt64> = 0..<0
 
     func function(at address: UInt64) -> Int? {
         var low = 0, high = starts.count
@@ -241,6 +246,8 @@ struct SDAddressFlow {
     private let program: SDProgram
     private var bounds = SDTable<SDBound>()
     private var results = SDTable<SDResult>()
+    /// The sets of addresses of `either`, each ascending.
+    private var choices = SDTable<[UInt64]>()
     private var initializations = Set<Initialization>()
     private var callees: [Int: Callee] = [:]
     private var calls: [Call] = []
@@ -601,7 +608,10 @@ struct SDAddressFlow {
                 case .page, .address:
                     let sum = base.bits &+ immediate
                     results.add(Int(rd), SDValue(tag: .address, bits: sum))
-                    use(sum, base.tag == .page ? .formed : .moved, address, Int(rd))
+                    // `SUB` of the unshifted immediate 32 from a string is the first step of an object word.
+                    let objectWord = base.tag == .address && word & 0xffff_fc00 == 0xd100_8000
+                        && program.strings.contains(base.bits)
+                    if !objectWord { use(sum, base.tag == .page ? .formed : .moved, address, Int(rd)) }
                 case .stack: results.add(Int(rd), SDValue(tag: .stack, bits: base.bits &+ immediate))
                 case .bound:
                     let bound = bounds.values[Int(base.bits)]
@@ -617,6 +627,11 @@ struct SDAddressFlow {
                 }
             }
         case .compute:
+            // 64-bit CSEL.
+            if word & 0xffe0_0c00 == 0x9a80_0000, word & 31 != 31,
+               let value = choice(general(Int(word >> 5 & 31)), general(Int(word >> 16 & 31))) {
+                results.add(Int(word & 31), value)
+            }
             // PACDA signs the address that its register holds.
             if word & 0xffff_fc00 == 0xdac1_0800, word & 31 != 31 {
                 let source = state.registers[Int(word & 31)]
@@ -630,6 +645,11 @@ struct SDAddressFlow {
             if effect.operation == .orr, effect.value == 1, let rd = effect.rd, let rn = effect.rn {
                 let source = general(Int(rn))
                 if source.tag == .type { results.add(Int(rd), source) }
+            }
+            // 64-bit ORR of the immediate 0x8000000000000000; register 31 as Xd is the stack pointer.
+            if program.literalUses, effect.operation == .orr, effect.value == 1 << 63, word & 0xff80_0000 == 0xb200_0000,
+               let rd = effect.rd, rd != 31, let rn = effect.rn {
+                largeString(general(Int(rn)), Int(rd), address, &results)
             }
         case .load, .store, .update:
             memory(effect, word, address, &state, &results)
@@ -652,6 +672,34 @@ struct SDAddressFlow {
             if value.tag == .stack, register < 31, register != 29 {
                 state.low = min(state.low, Int64(bitPattern: value.bits))
             }
+        }
+    }
+
+    /// The addresses that one of two operands holds; nil when either holds none or there are more than 8.
+    private mutating func choice(_ first: SDValue, _ second: SDValue) -> SDValue? {
+        var found: [UInt64] = []
+        for value in [first, second] {
+            switch value.tag {
+            case .address: found.append(value.bits)
+            case .either: found += choices.values[Int(value.bits)]
+            default: return nil
+            }
+        }
+        found = Set(found).sorted()
+        if found.count == 1 { return SDValue(tag: .address, bits: found[0]) }
+        return found.count <= 8 ? SDValue(tag: .either, bits: choices.position(found)) : nil
+    }
+
+    /// The object word of a literal (§5.15): its address is 32 less than that of the text.
+    private mutating func largeString(_ source: SDValue, _ register: Int, _ from: UInt64, _ results: inout Results) {
+        switch source.tag {
+        case .address:
+            results.add(register, SDValue(tag: .large, bits: source.bits))
+            use(source.bits &+ 32, .largeString, from, register)
+        case .either:
+            for value in choices.values[Int(source.bits)] { use(value &+ 32, .largeString, from, register) }
+        default:
+            break
         }
     }
 
@@ -835,6 +883,13 @@ struct SDAddressFlow {
             if name.tag == .name, length.tag == .length, name.bits == length.bits {
                 found = SDValue(tag: .type, bits: name.bits)
             }
+        }
+        if records, let target, program.literalStubs.contains(target), state.registers[0].tag == .address {
+            let text = state.registers[0].bits, count = state.registers[1], ascii = state.registers[2]
+            use(text, .literalCall, site, 0)
+            code.literals.insert(.init(
+                address: text, count: count.tag == .constant ? count.bits : nil,
+                ascii: ascii.tag == .constant && ascii.bits <= 1 ? ascii.bits == 1 : nil))
         }
         if records, let target, program.allocators.contains(target) {
             let metadata = state.registers[0]

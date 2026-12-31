@@ -55,9 +55,7 @@ final class SwiftStaticDataTests: XCTestCase {
             XCTAssertEqual(document.references.count, document.counts.references, name)
             XCTAssertEqual(document.unclaimed.count, document.counts.unclaimed, name)
             // Proven records and unclaimed ranges together cover every data place exactly once.
-            // A table in the code lies in no data place.
-            var spans = proven.filter { $0.section != "__TEXT,__text" }.map { ($0.address, $0.end ?? 0) }
-                + document.unclaimed.map { ($0.address, $0.end) }
+            var spans = Self.spans(document)
             spans.sort { $0.0 < $1.0 }
             var work = SMWork()
             let places = try SDPlaces(SMImage(Self.image(name)), &work).all.sorted { $0.address < $1.address }
@@ -160,6 +158,25 @@ final class SwiftStaticDataTests: XCTestCase {
         put(UInt64(Int64.max), Int(start - segment.address + segment.offset) + 24)
         put(UInt64(Int64.max) << 1, Int(start - segment.address + segment.offset) + 32)
         XCTAssertEqual(try arrays().count, before.count - 1)
+    }
+
+    /// A literal slot lies in its data place with all eight bytes: a data section that ends four bytes into one
+    /// leaves its text without a use, and so without a row.
+    func testLiteralSlotPastTheEndOfItsPlace() throws {
+        let bytes = try Self.image("strings-o")
+        func text(_ bytes: [UInt8]) throws -> [String] {
+            try SwiftStaticDataReader().read(bytes).records.filter { $0.address == 0x2e00 }.map(\.state)
+        }
+        XCTAssertEqual(try text(bytes), ["proven"])
+        XCTAssertEqual(try text(SwiftTables.changed(bytes, [.init(offset: 1576, hex: "2c00")])), [])
+    }
+
+    /// The proven records that lie in a data place, and the unclaimed ranges.
+    /// A table in the code and a string literal lie in no data place.
+    static func spans(_ document: SwiftStaticData) -> [(UInt64, UInt64)] {
+        document.records.filter {
+            $0.state == "proven" && $0.section != "__TEXT,__text" && $0.section != "__TEXT,__cstring"
+        }.map { ($0.address, $0.end ?? 0) } + document.unclaimed.map { ($0.address, $0.end) }
     }
 
     private static func object(_ data: Data) throws -> [String: Any] {
