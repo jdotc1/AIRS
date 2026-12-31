@@ -375,7 +375,12 @@ conformances. It gives no verdict, is not a profile, and changes no audit result
    model reads the references, cells and strings that name types, and capture descriptors.
    Next: key path patterns, and the metadata of boxes and closure contexts.
 
-Items 3, 5 and 6 are document kinds of their own, each with its own contract, owned fixtures
+7. Started: SwiftUI view trees. One `airs.swift-view-trees` document says which types stand
+   where in the static type of each `body`, with the actions and scene closures that code
+   proves ([contract](swift/SWIFT_VIEW_TREES_CONTRACT.md), [command](ENTITLEMENT_CLI.md)).
+   It is the types' tree, not the screen.
+
+Items 3, 5, 6 and 7 are document kinds of their own, each with its own contract, owned fixtures
 and two readers.
 
 ## 5. Not planned

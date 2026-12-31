@@ -81,4 +81,33 @@ final class SwiftTypeTextTests: XCTestCase {
             XCTAssertNil(SwiftOpaqueFunctionName.parse(symbol), symbol)
         }
     }
+
+    /// Each container level can carry its own run of `?`. The finished type stays as shallow as the parser.
+    func testOptionalRunsOfNestedTypesStayShallow() {
+        var nested = String(repeating: "[", count: 20) + "A"
+        for level in stride(from: 20, through: 1, by: -1) { nested += String(repeating: "?", count: 199 - level) + "]" }
+        let fits = "Swift.Int" + String(repeating: "?", count: 200)
+        let over = "[Swift.Int" + String(repeating: "?", count: 199) + "]?"
+        let finished = expectation(description: "every text is read")
+        let thread = Thread { [nested] in
+            func height(_ type: SwiftTypeText) -> Int {
+                switch type {
+                case .optional(let wrapped, _): 1 + height(wrapped)
+                case .array(let element): 1 + height(element)
+                default: 0
+                }
+            }
+            for text in [nested, fits, over] {
+                let parsed = SwiftTypeText.parsed(text)
+                XCTAssertEqual(parsed.type.text, text)
+                XCTAssertLessThanOrEqual(height(parsed.type), 200)
+                XCTAssertEqual(parsed.tooDeep.isEmpty, text == fits)
+            }
+            XCTAssertEqual(SwiftTypeText(over), .other(over))
+            finished.fulfill()
+        }
+        thread.stackSize = 512 * 1024
+        thread.start()
+        wait(for: [finished], timeout: 20)
+    }
 }

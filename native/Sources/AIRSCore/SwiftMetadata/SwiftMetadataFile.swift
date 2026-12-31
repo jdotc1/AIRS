@@ -89,6 +89,12 @@ public enum SwiftMetadataFile {
         return (try SwiftDispatchSlotsReader().read(loaded.bytes), loaded.slice, loaded.image)
     }
 
+    /// The view tree document of one ARM64 slice.
+    public static func readViewTrees(_ url: URL, architecture: String? = nil) throws -> (trees: SwiftViewTrees, slice: SwiftMetadataSlice, image: URL) {
+        let loaded = try load(url, architecture: architecture, afterReading: {})
+        return (try SwiftViewTreesReader().read(loaded.bytes), loaded.slice, loaded.image)
+    }
+
     /// The slot call document of one ARM64 slice.
     public static func readSlotCalls(_ url: URL, architecture: String? = nil) throws -> (calls: SwiftSlotCalls, slice: SwiftMetadataSlice, image: URL) {
         let loaded = try load(url, architecture: architecture, afterReading: {})

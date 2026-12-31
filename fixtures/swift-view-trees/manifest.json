@@ -1,0 +1,287 @@
+{
+  "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+  "images": [
+    {
+      "name": "views-onone",
+      "source": "sources/Views.swift",
+      "module": "Views",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 101664,
+      "sha256": "6e73b58128db478ab87652558cad01e3b3015bd9d02de3a0dfe6b7161fe098d9"
+    },
+    {
+      "name": "views-o",
+      "source": "sources/Views.swift",
+      "module": "Views",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 81264,
+      "sha256": "060d0b9e172b6fd6544c9a82305816abdfbbaa779d2fca19c98f9b07c33ad000"
+    },
+    {
+      "name": "views-osize",
+      "source": "sources/Views.swift",
+      "module": "Views",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 81344,
+      "sha256": "c31d4a369a5e0cf1a1435688c214315d7cc8f9cd5975e8b575ae4e4c0dfd0e2a"
+    },
+    {
+      "name": "views-arm64e",
+      "source": "sources/Views.swift",
+      "module": "Views",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 81168,
+      "sha256": "b0ad4bcb0bfcc229681629a0687bcf2f8112820b3e46598b1fc828606d18ab8f"
+    },
+    {
+      "name": "shelf-onone",
+      "source": "sources/Shelf.swift",
+      "module": "Shelf",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 80848,
+      "sha256": "b0c6404e791bbdd0c792834bbb69c1e7ccdd0b29d9fd8ef7f2a711176b35705e"
+    },
+    {
+      "name": "shelf-o",
+      "source": "sources/Shelf.swift",
+      "module": "Shelf",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 61184,
+      "sha256": "37c2b3097b14051e3c050bf9b4651abcea16c7348c0d959c4c75c25a7886946a"
+    },
+    {
+      "name": "shelf-osize",
+      "source": "sources/Shelf.swift",
+      "module": "Shelf",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 61264,
+      "sha256": "99964f3731e93fbca8f3b6ff15792c73f9947c6f787c8afab7ed22c001ca2299"
+    },
+    {
+      "name": "shelf-arm64e",
+      "source": "sources/Shelf.swift",
+      "module": "Shelf",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 61088,
+      "sha256": "4aed604453a9ed6339403073c688c9080389012d24fd61a5d4e56de3e5cde339"
+    },
+    {
+      "name": "words-onone",
+      "source": "sources/Words.swift",
+      "module": "Words",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 57072,
+      "sha256": "7bb67fdb0624a7dbee2f39b7f8641bf8e88588d59c1da605d2baa716429af719"
+    },
+    {
+      "name": "words-o",
+      "source": "sources/Words.swift",
+      "module": "Words",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 55824,
+      "sha256": "191a15ffcd6f88d892079d0f0cc2a30f6f25869fef15e22f03072ce76f16fb3c"
+    },
+    {
+      "name": "words-osize",
+      "source": "sources/Words.swift",
+      "module": "Words",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 55840,
+      "sha256": "67c4ad3830fa28bae6b37325a02d60acec12376643de397f0033d12eb7176a34"
+    },
+    {
+      "name": "words-arm64e",
+      "source": "sources/Words.swift",
+      "module": "Words",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 55776,
+      "sha256": "229f495522f04c81b6974b32c9e685a31e65193fc52ba114462293e50254836e"
+    },
+    {
+      "name": "forms-onone",
+      "source": "sources/Forms.swift",
+      "module": "Forms",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 127424,
+      "sha256": "9648d25941cb5d6267be51438715940c401f15f0d4646a70812becc5077281bd"
+    },
+    {
+      "name": "forms-o",
+      "source": "sources/Forms.swift",
+      "module": "Forms",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 90672,
+      "sha256": "7352e6be171e73149cee5ece66daa2d4702f1668cc012d3dba5a322b19edf897"
+    },
+    {
+      "name": "forms-osize",
+      "source": "sources/Forms.swift",
+      "module": "Forms",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 90720,
+      "sha256": "a7abf82bc30a4f250420d3981d7c5430b14cb42df48162e35b14f9424258aeff"
+    },
+    {
+      "name": "forms-arm64e",
+      "source": "sources/Forms.swift",
+      "module": "Forms",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 90592,
+      "sha256": "d6a2085fc4f0b688692fd1b63b97355171167e5d57cc29e83e85ce68e165a69a"
+    },
+    {
+      "name": "kept-onone",
+      "source": "sources/Kept.swift",
+      "module": "Kept",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 76256,
+      "sha256": "a705b4719a1bb3337f74e578c8ad1ad2d87e9446e5693d2044d4ace859580d4a"
+    },
+    {
+      "name": "kept-o",
+      "source": "sources/Kept.swift",
+      "module": "Kept",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 57472,
+      "sha256": "ada4d777d5a56ba19e423ef97a1b2427664959645012bc30e46fdea2c30b3034"
+    },
+    {
+      "name": "kept-osize",
+      "source": "sources/Kept.swift",
+      "module": "Kept",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 57504,
+      "sha256": "1e2f661d8841b02e96dad46dc743d857072f1491c20f8ea2d1c01381e9f8e3b4"
+    },
+    {
+      "name": "kept-arm64e",
+      "source": "sources/Kept.swift",
+      "module": "Kept",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 73936,
+      "sha256": "0d2493cfed0f02812bdfc7d63e5d2db4a8015364d0d74376bd96555bb2aee42f"
+    },
+    {
+      "name": "paths-onone",
+      "source": "sources/Paths.swift",
+      "module": "Paths",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Onone"
+      ],
+      "size": 92720,
+      "sha256": "a794d92d4d4fe38194489461bad5a4ffbaad617ccb9881811c036e54e5c51687"
+    },
+    {
+      "name": "paths-o",
+      "source": "sources/Paths.swift",
+      "module": "Paths",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 74624,
+      "sha256": "8e93f771e0e3e57b17ff63c0d1cded58f15014b8c7898fa3ef0ee06fd8a80c5a"
+    },
+    {
+      "name": "paths-osize",
+      "source": "sources/Paths.swift",
+      "module": "Paths",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-Osize",
+        "-whole-module-optimization"
+      ],
+      "size": 74688,
+      "sha256": "a584b3d1ca37016d465a3232b469d18f60fb333ad56ead38b9311780fe7f206c"
+    },
+    {
+      "name": "paths-arm64e",
+      "source": "sources/Paths.swift",
+      "module": "Paths",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 74592,
+      "sha256": "c1bc6e7889ee5e8368df346aabed6b104d3b7edb5c8ed810e58bb8bd6a573ed4"
+    }
+  ]
+}

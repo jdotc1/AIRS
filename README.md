@@ -40,7 +40,10 @@ It has two parts:
   records that code reaches by address, such as cached type names and capture layouts
   ([static data contract](docs/swift/SWIFT_STATIC_DATA_CONTRACT.md)), and lists the types,
   fields and conformances that differ between two builds
-  ([comparison contract](docs/swift/SWIFT_METADATA_COMPARISON_CONTRACT.md)).
+  ([comparison contract](docs/swift/SWIFT_METADATA_COMPARISON_CONTRACT.md)). For a SwiftUI
+  app it also reads which types stand where in the static type of each `body`, and the
+  actions and content closures that code proves
+  ([view tree contract](docs/swift/SWIFT_VIEW_TREES_CONTRACT.md)).
 - **Saved reports.** Results are saved as files that can be reopened, summarised and
   compared across builds ([examples](docs/SAVED_REPORT_COMMAND_EXAMPLES.md)).
 

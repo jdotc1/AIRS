@@ -1,0 +1,222 @@
+{
+ "model": "swift-view-trees-v1",
+ "image": "words-arm64e",
+ "module": "Words",
+ "app": {
+  "type": "Words.WordsApp",
+  "witness": "0x1000019f8",
+  "body": null,
+  "scenes": [
+   {
+    "index": 0,
+    "kind": "WindowGroup",
+    "title": null,
+    "id": null,
+    "closure": "0x1000019ec",
+    "modifiers": [],
+    "content": [
+     {
+      "kind": "view",
+      "name": "Words",
+      "literals": [
+       "true"
+      ],
+      "labels": {
+       "flag": "true"
+      },
+      "captures": [],
+      "modifiers": [],
+      "type": "Words",
+      "passes": []
+     }
+    ],
+    "passes": []
+   }
+  ],
+  "dropped": []
+ },
+ "views": [
+  {
+   "type": "Words.Words",
+   "witness": "0x100001994",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100000e70",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        ""
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         ""
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "fifteen bytes!!"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "fifteen bytes!!"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "sixteen bytes!!!"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "sixteen bytes!!!"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "\u0141\u00f3d\u017a caf\u00e9"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "\u0141\u00f3d\u017a caf\u00e9"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "na\u00efve fa\u00e7ade \u00fcber cr\u00e8me br\u00fbl\u00e9e"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "na\u00efve fa\u00e7ade \u00fcber cr\u00e8me br\u00fbl\u00e9e"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Label",
+       "literals": [
+        "quill and ink",
+        "pencil"
+       ],
+       "labels": {
+        "systemImage": "pencil"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "Label",
+       "passes": [
+        [
+         "Label",
+         "",
+         "quill and ink"
+        ],
+        [
+         "Label",
+         "systemImage",
+         "pencil"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Toggle",
+       "literals": [
+        "Keep the lamp lit overnight",
+        "true"
+       ],
+       "labels": {
+        "isOn": "true"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "Toggle",
+       "passes": [
+        [
+         "Toggle",
+         "",
+         "Keep the lamp lit overnight"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "left hand side",
+        "right hand side"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "left hand side"
+        ],
+        [
+         "Text",
+         "",
+         "right hand side"
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "unplaced": []
+}
