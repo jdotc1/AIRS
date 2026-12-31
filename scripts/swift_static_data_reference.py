@@ -344,10 +344,10 @@ class Facts:
     table branches (table, branch, entries or None, clamped, width, signed, shift,
     anchor) and uses as string literals (address, by, from, register, count or
     None, ASCII or None)."""
-    __slots__ = ('uses', 'roles', 'calls', 'initializations', 'layouts', 'imported', 'tables', 'literals', 'stubbed', 'paths')
+    __slots__ = ('uses', 'roles', 'calls', 'initializations', 'layouts', 'imported', 'tables', 'literals', 'stubbed', 'paths', 'anchors')
 
     def __init__(self):
-        self.uses, self.roles, self.calls, self.paths = [], [], [], []
+        self.uses, self.roles, self.calls, self.paths, self.anchors = [], [], [], [], []
         self.initializations, self.layouts, self.imported = [], [], []
         self.tables, self.literals, self.stubbed = [], [], []
 
@@ -355,6 +355,8 @@ class Facts:
 class Flow:
     """The flow over the words of the code. `symbol_of` names what a stub leads to,
     `bound_of` the symbol that a pointer slot resolves to."""
+
+    pointed, read = frozenset(), staticmethod(lambda address, width: None)
 
     def __init__(self, base: int, words, starts, data=frozenset(), symbol_of=lambda target: None,
                  bound_of=lambda slot: None):
@@ -807,6 +809,7 @@ class Flow:
             clamp = count is not None
             if not clamp:
                 count = self.checked(block, load, first, leaders, order, targets)
+            found.anchors.append((add, anchor_register, block))
             found.uses.append((table[1], 'table', self.base + 4 * load, register))
             found.tables.append((table[1], self.base + 4 * (limit - 1), count, clamp, width, signed,
                                  self.words[add] >> 10 & 63, anchor[1]))
@@ -845,7 +848,83 @@ class Flow:
                    for op in self.ops[block:limit])
 
     def run(self, number: int) -> list[Facts]:
-        """The facts of each block of one function, from the states that stand at the end."""
+        """The facts of each block of one function. With a `BR`, a table that is read leads to
+        its entries, and a function into which a `BR` can go by another way carries nothing."""
+        first, end = self.starts[number], self.ends[number]
+        if not any(self.ops[index][0] == BR for index in range(first, end)):
+            return self.follow(number)
+        low, high = self.base + 4 * first, self.base + 4 * end
+        edges: dict = {}  # the index of a `BR`: the indexes to which the entries of its table lead
+        # The tables are first looked for while a block that nothing reaches leaves the others
+        # alone, then read again with all that such blocks pass on. Only the second answer is used.
+        for first_look in (True, False):
+            while True:
+                found = self.follow(number, edges, first_look=first_look)
+                grown = False
+                tables = [table for facts in found for table in facts.tables]
+                starts = sorted({table[0] for table in tables})
+                for table in tables:
+                    branch = (table[1] - self.base) // 4
+                    after = next((start for start in starts if start > table[0]), None)
+                    targets = self.table_targets(table, low, high, after)
+                    if not targets <= edges.get(branch, set()):
+                        edges[branch] = edges.get(branch, set()) | targets
+                        grown = True
+                if not grown:
+                    break
+        # §4.4: an address inside the function that a slot holds, or that code forms and does not
+        # use up as the anchor of a table that was read, says that a `BR` can go to unknown words.
+        used_up = {self.base + 4 * word for facts in found for anchor in facts.anchors
+                   if (word := self.anchor_word(*anchor)) is not None}
+        # A table in the code holds no instruction, so its own address is none to go to.
+        tables = {table[0] for facts in found for table in facts.tables}
+        if (any(low < address < high for address in self.pointed)
+                or any(low < use[0] < high and use[1] in ('formed', 'moved') and use[2] not in used_up
+                       and use[0] not in tables
+                       for facts in found for use in facts.uses)):
+            return self.follow(number, alone=True)
+        return found
+
+    def anchor_word(self, add, register, block):
+        """§4.4: the index of the word that forms the anchor of the `ADD` of a table jump, when
+        that address serves nothing else: no word up to the `ADD` reads it, and the `ADD` writes
+        its register, or it is an `ADR` of its own place."""
+        word = self.last_write(register, add, block)
+        if word is None:
+            return None
+        for index in range(word + 1, add):
+            between = self.words[index]
+            if (self.ops[index][0] == REFUSED or self.ops[index][0] in BRANCHES or self.ops[index][0] == DATA
+                    or any(between >> shift & 31 == register for shift in (0, 5, 10, 16))):
+                return None
+        own = self.words[word] & 0xFFFFFFE0 == 0x10000000  # `ADR Xd, .`
+        return word if own or self.words[add] & 31 == register else None
+
+    def table_targets(self, table, low, high, after):
+        """The word indexes to which the entries of a table that was read lead, inside the function.
+        Without a count, the entries end before `after`, where another table of the function begins,
+        and before the first that leads out of the function."""
+        address, _, count, _, width, signed, shift, anchor = table[:8]
+        found = set()
+        most = (high - low) // 4
+        if count is None and after is not None:
+            most = min(most, (after - address) // width)
+        for number in range(count if count is not None else most):
+            entry = self.read(address + number * width, width)
+            if entry is None:
+                break
+            target = (anchor + (int.from_bytes(entry, 'little', signed=signed) << shift)) & MASK
+            if low <= target < high and not target % 4:
+                found.add((target - self.base) // 4)
+            elif count is None:  # an entry that leads out of the function ends an unbounded table
+                break
+        return found
+
+    def follow(self, number: int, edges=None, alone=False, first_look=False) -> list[Facts]:
+        """The facts from the states that stand at the end. `edges` lead from a `BR` to words,
+        where blocks begin, too; `alone` says that nothing passes from one word to the next.
+        `first_look` keeps what a block that nothing reaches passes on from those reached before."""
+        edges = edges or {}
         first, end = self.starts[number], self.ends[number]
         if first == end:
             return []
@@ -859,6 +938,7 @@ class Flow:
                 if (what == B or what == COND) and low_address <= ops[index][3] < high_address:
                     leaders.add((ops[index][3] - base) // 4)
                     targets.add((ops[index][3] - base) // 4)
+        leaders.update(range(first, end) if alone else set().union(*edges.values()))
         leaders.discard(end)
         order = sorted(leaders)
         limits = dict(zip(order, order[1:] + [end]))
@@ -892,6 +972,10 @@ class Flow:
                         passed.append((target - base) // 4)
                 if what not in NO_PASS and limit < end:
                     passed.append(limit)
+                if what == BR:
+                    passed = sorted(edges.get(limit - 1, ()))
+                if alone:
+                    passed = []
                 for successor in passed:
                     if successor in shared:
                         incoming.setdefault(successor, {})[block] = state.copy()
@@ -916,7 +1000,8 @@ class Flow:
                             self.walk(state.copy(), block, limits[block], (low_address, high_address), found)
                             facts[block].paths.extend(found.calls)
                 return [facts[block] for block in order]
-            closed.update(fresh)
+            if first_look:
+                closed.update(fresh)
             block = order[unreached]
             states[block] = State()
             pending, queued, fresh = [block], {block}, [block]
@@ -2760,11 +2845,30 @@ class Reader:
                 del kept[address]
         return kept, dropped
 
+    def code_pointers(self):
+        """§4.4: the addresses in the code that pointer slots hold."""
+        found = set()
+        if not self.code:
+            return found
+        start, end = self.code[0], self.code[0] + self.code[1]
+        for slot in self.every_slot():
+            try:
+                _, target = self.fixups.resolve(slot)
+            except Declined:
+                continue
+            if isinstance(target, int) and start <= target < end:
+                found.add(target)
+        return found
+
+    def read_mapped(self, address: int, width: int):
+        return self.image.read(address, width) if self.image.mapped(address, width) else None
+
     # §6, §7 Document
     def document(self) -> dict:
         declined, words, starts, data = self.functions()
         flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol, self.bound_symbol)
         flow.strings = self.strings
+        flow.pointed, flow.read = self.code_pointers(), self.read_mapped
         flow.selector_stub = self.selector_stub
         used, roles, lookups, self.allocated = flow.facts()
         self.initializations, self.layouts = flow.initializations, flow.layouts

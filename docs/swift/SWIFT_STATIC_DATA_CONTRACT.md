@@ -20,6 +20,8 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   safe from a later store or call (§4.2).
   Version 9 recognizes no further kind: the flow reads the signed forms of `BLR`, `BR` and `RET` as those words (§4.2), which arm64e
   code is made of. It also finds the lookups that the paths into one shared call make, each with its own cell and reference (§4.5).
+  And it no longer drops what a block that nothing reaches passes on, which gave a cell a reference that another path contradicts
+  (§4.4); version 8 did that.
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -243,7 +245,10 @@ conditional branch inside the function and after every branch, return, trap and 
 before the next one begins, and at the end of the function.
 
 A block passes its state on to the target of the `B` or conditional branch at its end, and to the next
-block unless it ends in a `B`, `BR`, return, trap or data word. A `B` to the function's start is a call
+block unless it ends in a `B`, `BR`, return, trap or data word. A block that ends in the `BR Xt` of a table that is read (§4.6) passes
+its state on to the words to which the entries of the table lead inside the function, and blocks begin at those words, too. When the
+number of entries is not known, they end before the next table that the function reads and before the first entry that leads out of
+the function. A `B` to the function's start is a call
 only and passes nothing on; a conditional branch to it is an ordinary one. A branch that leaves the
 function is a call (§4.3); of a conditional one,
 the state passed to the next block is the one before that call.
@@ -253,9 +258,26 @@ lowest address is always taken next. The first state that reaches a block is cop
 with what the block holds: a value stays only if both agree, and `low` is the lower, or below every slot when an address moves between the two (§4.2). A block that is
 copied into, or whose state changes by a meet, becomes pending.
 
-Blocks that nothing reaches, such as the targets of a jump table, are read afterwards: the lowest one
-that has no state starts with nothing known and is worked off in the same way, but no state is passed
-on to a block that had one when this round began. This is repeated until every block has a state.
+Blocks that nothing reaches, such as the targets of a `BR` and the code that catches an error, are read afterwards: the lowest one
+that has no state starts with nothing known and is worked off in the same way, and what it passes on is met with every block, whether
+that one had a state or not. This is repeated until every block has a state. Such a block can run, so what it brings holds as much as
+what any other block brings.
+
+**The tables of a function** are looked for first as if a state that comes from a block that nothing reaches were not passed on to a
+block that had a state when its round began, and then again with every state passed on, along the entries found the first time and
+those found since. Only the second reading gives facts.
+
+**A `BR` that can go anywhere.** In a function with a `BR`, signed or not, nothing is carried when an address strictly inside the
+function is held by a pointer slot, or is formed by a word of it (`formed` or `moved`, §4.5): then every word is a block of its own,
+which starts with nothing known and passes nothing on, no lookup is looked for by one path, and no table is read. Left out are:
+
+- the address at which a table that is read begins: a table in the code holds no instruction;
+- the word that forms the anchor of a table that is read (§4.6), when the `ADD` of its `BR` writes the register of that word, or the
+  word is an `ADR` of its own address, and in both cases no word between it and the `ADD` has the number of that register in bits
+  0 to 4, 5 to 9, 10 to 14 or 16 to 20, is refused, is data or is a branch or a call. Only the word is left out: the same address
+  counts when a slot holds it or another word forms it.
+
+A function without such an address has no other way into it than the entries of its tables, so its other `BR`s leave it.
 
 ### 4.5 Facts
 

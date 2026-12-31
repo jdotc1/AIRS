@@ -17,7 +17,7 @@ inspected as data. Nothing here is loaded or executed.
 | `jumps-onone`, `-o`, `-osize`, `jumps-arm64e`, `jumps-macos11` | `Jumps.swift` | Switches that become tables of jumps, with entries of 1, 2 and 4 bytes: checked, clamped and neither, one behind a check that is wider than the table; and async functions, closures and methods, with coroutine accessors. The image for macOS 11 is built without the async part |
 | `strings-onone`, `-o`, `-osize`, `strings-arm64e`, `strings-macos11` | `Strings.swift` | String literals in code and in constant data: returned, passed, chosen by a condition, interpolated, static, not ASCII, with a zero byte, of equal or tail-sharing text, of more than 4095 bytes; short literals and other strings beside them; and an address of a global, minus 32 with the top bit set, that is no literal |
 | `references-onone`, `-o`, `-osize`, `references-arm64e`, `references-macos11` | `References.swift`, and into `references-o` also `ReferencesSupport.m` | Slots of Objective-C selectors, classes and protocols; Clang adds what Swift does not write, a metaclass in `__objc_superrefs` among it |
-| `synthetic-*` | `cases.py`, `pattern_cases.py`, `shape_cases.py`, `object_cases.py`, `pointer_cases.py`, `table_cases.py`, `string_cases.py`, `objc_cases.py`, `moved_cases.py`, `signed_cases.py`, `path_cases.py` (assembled, no compiler) | Base images for the cases of `cases.json` |
+| `synthetic-*` | `cases.py`, `pattern_cases.py`, `shape_cases.py`, `object_cases.py`, `pointer_cases.py`, `table_cases.py`, `string_cases.py`, `objc_cases.py`, `moved_cases.py`, `signed_cases.py`, `path_cases.py`, `computed_cases.py` (assembled, no compiler) | Base images for the cases of `cases.json` |
 
 `manifest.json` records each compiled image's source, flags, size, SHA-256 and toolchain.
 
@@ -89,7 +89,7 @@ unclaimed ranges.
 | vector literal | 0 | 22 | 24 | 18 | 14 | 7 | 28 |
 | once token of a global variable | 25 | 13 | 6 | 13 | 6 | 15 | 22 |
 | field offset | 16 | 16 | 16 | 9 | 11 | 2 | 18 |
-| jump table | 0 | 3 | 74 | 0 | 0 | 0 | 3 |
+| jump table | 0 | 3 | 68 | 0 | 0 | 0 | 3 |
 | full type metadata | 54 | 0 | 0 | 0 | 0 | 0 | 19 |
 | async function pointer | 14 | 12 | 7 | 12 | 0 | 0 | 27 |
 | metaclass | 10 | 10 | 10 | 7 | 8 | 1 | 15 |
@@ -116,7 +116,7 @@ unclaimed ranges.
 | protocol witness table, inside | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
 | string that is no literal | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | asyncFunctionPointer | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| all | 541 | 466 | 536 | 358 | 328 | 57 | 1045 |
+| all | 541 | 466 | 530 | 358 | 328 | 57 | 1045 |
 
 ## Regenerate
 
