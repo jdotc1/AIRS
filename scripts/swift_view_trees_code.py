@@ -408,6 +408,8 @@ def rows_from_code(data: bytes, walk, types, described=None) -> None:
                      for one in values['captures']]
             if sources and value is not None and 'function' not in values:  # §8.9
                 stated = sources.of(place, call, table[name]['function'], table[name]['context'])
+                if stated.get('sourceUnknown') in S.STEPS:  # which one failed is for the reader itself
+                    stated['sourceUnknown'] = 'notProven'
                 evidence += stated.pop('evidence', [])
                 values.update(stated)
             row = walk.add(kind, root['id'], kind, evidence=evidence, **values)

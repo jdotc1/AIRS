@@ -412,14 +412,14 @@ def compare(name: str, version2: bool = False) -> Compared:
 # Version 2, at -Onone, -O, -Osize and arm64e: the actions of the source found and all of them, the rows
 # with a right `source`, the reasons for the others, and (right, not checked) of the `literal` rows.
 VERSION_2 = {
-    "slots-onone": (36, 81, 0, {"notALoad": 2}, (37, 1)),
-    "slots-o": (32, 81, 0, {"notALoad": 2}, (40, 1)),
-    "slots-osize": (32, 81, 0, {"notALoad": 2}, (8, 2)),
-    "slots-arm64e": (0, 81, 0, {"notALoad": 35}, (9, 32)),
-    "stored-onone": (10, 45, 0, {"notALoad": 13, "offsetNotFromMetadata": 2}, (18, 3)),
-    "stored-o": (10, 45, 6, {"notALoad": 1, "offsetNotFromMetadata": 2, "metadataNotProven": 4}, (12, 12)),
-    "stored-osize": (10, 45, 6, {"notALoad": 1, "offsetNotFromMetadata": 2, "metadataNotProven": 4}, (12, 2)),
-    "stored-arm64e": (0, 45, 5, {"notALoad": 12, "offsetNotFromMetadata": 2, "metadataNotProven": 4, "notAFunctionField": 1}, (3, 21)),
+    "slots-onone": (36, 81, 0, {"notProven": 2}, (37, 1)),
+    "slots-o": (32, 81, 0, {"notProven": 2}, (40, 1)),
+    "slots-osize": (32, 81, 0, {"notProven": 2}, (8, 2)),
+    "slots-arm64e": (0, 81, 0, {"notProven": 35}, (9, 32)),
+    "stored-onone": (10, 45, 0, {"notProven": 15}, (18, 3)),
+    "stored-o": (10, 45, 6, {"notProven": 7}, (12, 12)),
+    "stored-osize": (10, 45, 6, {"notProven": 7}, (12, 2)),
+    "stored-arm64e": (0, 45, 5, {"notProven": 18, "notAFunctionField": 1}, (3, 21)),
 }
 # Images in which two rows that a tail reaches differ in this key.
 PLACED_SOURCE, PLACED_FUNCTION = ("stored-osize", "source", True), ("stored-osize", "function", True)

@@ -25,6 +25,7 @@ STACK_ARGUMENTS = 8
 RECEIVED = (0, 1, 2, 3, 4, 5, 6, 7, 8, 20)
 REASONS = ('functionNotRead', 'flowLimit', 'resultNotFollowed', 'usedByCall', 'writtenOver',
            'severalElements', 'unlikeOnPaths', 'notATupleElement')
+LOSSES = REASONS[2:]  # a row says `notProven` for these
 # Callees on a list: runtime functions of a fixed C signature and one initializer of SwiftUI, with the number
 # of registers they take.
 RUNTIME = {
@@ -768,6 +769,8 @@ def add_slots(data: bytes, rows: list, reader, types: list) -> None:
         if function not in flows:
             flows[function] = FunctionFlow(image, function, places[function])
         keys, evidence = flows[function].outcome(place)
+        if keys.get('slotUnknown') in LOSSES:  # which loss comes first is for the reader itself
+            keys = {'slotUnknown': 'notProven'}
         row.update(keys)
         if evidence:
             entries = row['evidence']

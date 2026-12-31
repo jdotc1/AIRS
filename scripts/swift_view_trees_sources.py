@@ -13,10 +13,14 @@ A value here is a tuple whose first item starts with `x`:
 
 - ('xm', type, constant, calls): metadata of `type`, and a constant added to it;
 - ('xo', type, k, calls, loads): the 32-bit word at metadata + k, sign-extended; `type` None, not proven;
-- ('xp', bases, type, k, calls, loads, constant): a base plus such an offset, plus a constant;
-- ('xf', bases, type, k, calls, loads, constant, places): the 8 bytes loaded at such an address;
-- ('xl', place): 8 bytes loaded from anywhere else; ('xb', place): a base that has no other name;
-- ('x?',): the paths to here disagree about one of the facts above.
+- ('xp', base, type, k, calls, loads, constant): a base plus such an offset, plus a constant;
+- ('xf', base, type, k, calls, loads, constant, places): the 8 bytes loaded at such an address;
+- ('xl', place): 8 bytes loaded from anywhere else;
+- ('x?', offset): the paths to here disagree about one of the facts above; `offset` when one of them
+  has an 'xo' here.
+
+A base is named by the word that adds the offset to it, and by nothing else: paths that bring different
+bases into one addition read the same property.
 """
 from __future__ import annotations
 
@@ -28,12 +32,13 @@ import swift_view_trees_literals as L  # noqa: E402
 
 D = L.D
 FACTS = ('xm', 'xo', 'xp', 'xf', 'x?')
-UNLIKE = ('x?',)
+UNLIKE = ('x?', False)
 WORD_LIMIT = 16_384  # of one function
 VISIT_LIMIT = 16     # of one block
 # §8.9: each condition is one method of `Sources`, and `REASONS` is the order of the reasons.
 REASONS = ('functionNotRead', 'flowLimit', 'unlikeOnPaths', 'notALoad', 'offsetNotFromMetadata',
            'metadataNotProven', 'notAFunctionField')
+STEPS = REASONS[2:6]  # a row says `notProven` for these
 
 
 def join(one, two):
@@ -41,7 +46,13 @@ def join(one, two):
     with the same loads, metadata call, offset load and address. None when nothing is known."""
     if one == two:
         return one
-    return UNLIKE if any(value and value[0] in FACTS for value in (one, two)) else None
+    if not any(value and value[0] in FACTS for value in (one, two)):
+        return None
+    return 'x?', any(value and (value[0] == 'xo' or value == ('x?', True)) for value in (one, two))
+
+
+def unlike(value) -> bool:
+    return bool(value) and value[0] == 'x?'
 
 
 class State(D.State):
@@ -85,20 +96,16 @@ class SourceFlow(L.ConstantFlow):
         """A word that names a value again ends what was named by it before."""
         for held in (state.regs, state.slots):
             for key, value in list(held.items()):
-                if value == ('xb', place) or value[0] in ('xp', 'xf') and ('xb', place) in value[1]:
+                if value[0] in ('xp', 'xf') and value[1] == place:
                     del held[key]
 
-    def _base(self, state, register, place):
-        """The names of the value in a register that an offset is added to."""
-        value = state.regs.get(register)
-        if value and value[0] == 's':
-            return frozenset((value,))
-        if value and value[0] == 'xb':
-            return frozenset((value,))
+    def _base(self, state, other, place):
+        """The name of the base that the word at `place` adds an offset to, or None when `other`, the
+        operand beside the offset, may be an offset too."""
+        if other == ('x?', True):
+            return None
         self._forget(state, place)
-        if register != 31:
-            state.set(register, ('xb', place))
-        return frozenset((('xb', place),))
+        return place
 
     def step(self, state, op, place, facts):
         word = self.words[(place - self.base) // 4]
@@ -129,8 +136,8 @@ class SourceFlow(L.ConstantFlow):
         else:
             return None
         base = state.regs.get(rn)
-        if base and base[0] == 'x?':
-            return {rt: UNLIKE}
+        if unlike(base):
+            return {rt: ('x?', True)}
         if base and base[0] == 'xm':
             return {rt: ('xo', base[1], base[2] + constant, base[3], frozenset((place,)))}
         return {rt: ('xo', None, constant, frozenset(), frozenset((place,)))}
@@ -145,13 +152,12 @@ class SourceFlow(L.ConstantFlow):
             if extended and word >> 13 & 7 == 6 and values[0] and values[0][0] == 'xo':
                 return None  # SXTW widens the other operand: the sum is not B + o
             offsets = [value for value in values if value and value[0] == 'xo']
-            if UNLIKE in values:
-                return {rd: UNLIKE}
             if len(offsets) != 1:
-                return None
+                return {rd: UNLIKE} if any(map(unlike, values)) else None
             offset = offsets[0]
-            bases = self._base(state, rn if offset is values[1] else rm, place)
-            return {rd: ('xp', bases, offset[1], offset[2], offset[3], offset[4], 0)}
+            base = self._base(state, values[0] if offset is values[1] else values[1], place)
+            return {rd: UNLIKE if base is None else
+                    ('xp', base, offset[1], offset[2], offset[3], offset[4], 0)}
         if word & 0xFF800000 == 0x91000000:  # ADD of an immediate, 64 bits
             source = state.regs.get(rn) if rn != 31 else None
             number = (word >> 10 & 0xFFF) << (12 if word >> 22 & 1 else 0)
@@ -159,7 +165,7 @@ class SourceFlow(L.ConstantFlow):
                 return {rd: source[:6] + (source[6] + number,)}
             if source and source[0] == 'xm':
                 return {rd: ('xm', source[1], source[2] + number, source[3])}
-            if source == UNLIKE:
+            if unlike(source):
                 return {rd: UNLIKE}
         return None
 
@@ -202,15 +208,17 @@ class SourceFlow(L.ConstantFlow):
             pair = [value for value in (base, other) if value and value[0] == 'xo']
             if word >> 13 & 7 == 6 and base and base[0] == 'xo':
                 pair = []  # SXTW widens the index, which must then be the offset
-            if UNLIKE in (base, other):
-                return {r: (UNLIKE, True) for r in registers}
+            name = None
             if plain and len(pair) == 1:
                 offset = pair[0]
-                bases = self._base(state, rn if offset is other else index, place)
-                address = ('xp', bases, offset[1], offset[2], offset[3], offset[4], 0)
+                name = self._base(state, base if offset is other else other, place)
+            if name is not None:
+                address = ('xp', name, offset[1], offset[2], offset[3], offset[4], 0)
+            elif unlike(base) or unlike(other):
+                return {r: (UNLIKE, True) for r in registers}
         elif base and base[0] == 'xp':
             address = base
-        elif base == UNLIKE:
+        elif unlike(base):
             return {r: (UNLIKE, True) for r in registers}
         elif base and base[0] == 's':
             return {}  # a frame cell: the flow has it or nothing
@@ -307,7 +315,7 @@ class Sources(L.Literals):
     # The conditions, each in its own place. Each gives a reason, or None where it holds.
     @staticmethod
     def alike(one, two):
-        return 'unlikeOnPaths' if UNLIKE in (one, two) else None
+        return 'unlikeOnPaths' if unlike(one) or unlike(two) else None
 
     @staticmethod
     def loaded(one, two):

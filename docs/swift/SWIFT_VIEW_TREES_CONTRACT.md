@@ -430,7 +430,7 @@ exactly as that flow keeps them, over calls too), proves on every path to c:
 2. P = B + o, B any value, o the offset added last: a 32-bit word loaded by `LDRSW` from M + k
    (k constant), and by nothing else. An earlier offset stays part of B; no other split of the sum is
    tried. The two operands of the addition may stand in either order; when both are `LDRSW` words,
-   neither is taken (`offsetNotFromMetadata`);
+   neither is taken;
 3. M is type metadata of a struct T: the result `x0` of a call of the accessor that T's descriptor
    names, or of a concrete-type-from-mangled-name call whose name reads as T; it may pass through
    registers and frame cells;
@@ -438,8 +438,8 @@ exactly as that flow keeps them, over calls too), proves on every path to c:
 5. field i's recorded type is a function type, or `Optional` of one.
 
 "On every path" means the same facts: the same two loads, the same metadata call, the same offset load
-and the same last addition. Two call sites of one accessor, two loads of one field or two additions are
-`unlikeOnPaths`: the row's evidence names one word of each kind. Paths that bring different values of B
+and the same last addition. Two call sites of one accessor, two loads of one field or two additions prove
+nothing: the row's evidence names one word of each kind. Paths that bring different values of B
 into one addition are not told apart: the property is the same, and which value of T is not stated.
 
 Then `source: {type, descriptor, field, optional}`: `type` is T's name without generic arguments,
@@ -448,9 +448,9 @@ value of T, and no function. Its `evidence` entries, appended: `metadata:` (the 
 32-bit load), `field:` (the load of the function word). Otherwise `sourceUnknown`, the first that
 applies: `functionNotRead` (the function that holds the call has an indirect branch, or a block that no
 path reaches holds the call, or the flow does not reach the call for another reason), `flowLimit`,
-`unlikeOnPaths` (paths give different T or i, or one gives none), `notALoad`, `offsetNotFromMetadata`
-(constant offset included), `metadataNotProven` (metadata that is an argument, say),
-`notAFunctionField` (class, nested field, other type, bad index).
+`notProven` (one of conditions 1 to 3 does not hold on every path; which one can depend on the way
+that a reader takes, and is not stated), `notAFunctionField` (class, nested field, other type, bad
+index).
 
 ### 8.10 The slot flow: `slot` and `result`
 
@@ -643,9 +643,10 @@ they are on screen or adjacent, and nothing across different `instance`s.
 `path`: `result: {function, path}`. The function's result **starts with** the value, in the same weak
 sense. A value returned in registers is not stated.
 
-**`slotUnknown`** otherwise. `sharedTail`, then the reason that declines F, and else the first that was
-noted: `resultNotFollowed`, `usedByCall`, `writtenOver`, `unlikeOnPaths`, or else `notATupleElement`;
-`severalElements` is given when the consumptions differ in M, j or `path`.
+**`slotUnknown`** otherwise: `sharedTail`, then the reason that declines F (`functionNotRead`,
+`flowLimit`), and else `notProven`. The names in brackets above (`usedByCall`, `writtenOver`,
+`unlikeOnPaths`, `resultNotFollowed`) say how a value is lost; which loss comes first can depend on the
+way that a reader takes, so no row states it.
 
 **Evidence**, appended to the row's, before `sharedFunction`: `slot:` the word that last moved the value,
 and for `slot` with j > 0, `offset:` the lowest 32-bit load of (M, 0x20 + 16·j) in F.
@@ -659,7 +660,7 @@ No other row changes. `slot` adds no rows and changes no id; keys are written in
 public method of `View` in the SDK's interfaces on a generic view, in a library that is compiled at
 `-Onone` and `-O` and never run, and lists the symbols whose calls all have the view in `x20` and the
 result's address in `x8`. A method that the script cannot call, or whose call is inlined, is not listed,
-and a value given to it is `usedByCall`.
+and a value given to it is lost.
 
 ## 9. Checks
 

@@ -109,6 +109,25 @@ class WordTests(unittest.TestCase):
         other = 0x8B000000 | 8 << 16 | 19 << 5 | 8
         self.assert_unknown(read([("a", 0), offset, *self.two_paths([ADD], [other]), LDP]), "unlikeOnPaths")
 
+    def test_two_bases_in_one_addition(self):
+        run, other = ldrsw(8, 0, FIELD["run"]), ldrsw(9, 0, FIELD["maybe"])
+        given, inner = 0xAA0103F4, 0x8B000000 | 9 << 16 | 19 << 5 | 20  # MOV x20, x1; ADD x20, x19, x9
+        # A nested struct on one path, and an argument on the other: the property is the same.
+        self.assert_source(read([("a", 0), *self.two_paths([given], [other, inner]), run, ADD, LDP]), "M.T0", "run")
+        # On one path the base is itself an offset, and then neither operand is taken there.
+        self.assert_unknown(read([("a", 0), *self.two_paths([given], [ldrsw(20, 0, FIELD["maybe"])]), run, ADD,
+                                  LDP]), "unlikeOnPaths")
+
+    def test_an_addition_that_runs_again_names_another_address(self):
+        # A loop: the first round loads the function, a later one only the context, of another base.
+        words = [("a", 0), ldrsw(10, 0, FIELD["run"]),
+                 0x8B000000 | 10 << 16 | 20 << 5 | 8,  # ADD x8, x20, x10
+                 0xB5000000 | 2 << 5 | 22,             # CBNZ x22 over the load of the function
+                 0xF9400000 | 8 << 5 | 4, 0xF9400000 | 1 << 10 | 8 << 5 | 5,
+                 0xAA1503F4,                           # MOV x20, x21
+                 0xB5000000 | (-5 & 0x7FFFF) << 5 | 23]
+        self.assert_unknown(read(words), "unlikeOnPaths")
+
     def test_the_operands_of_the_last_addition(self):
         head = [("a", 0), ldrsw(8, 0, FIELD["run"])]
         self.assert_source(read(head + [0x8B000000 | 20 << 16 | 8 << 5 | 8, LDP]), "M.T0", "run")  # o + B
