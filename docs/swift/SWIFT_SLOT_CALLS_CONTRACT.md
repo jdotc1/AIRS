@@ -179,7 +179,11 @@ is neither the context nor something that callers are asked for. For §5.3 it is
 
 **Stack blocks.** Code makes room for a value of a size that is known only at run time below everything that its frame holds so far. A **block word** is a 64-bit `SUB` or `SUBS` with a register, shifted or extended, for which all of this holds: its first source holds what `SP` holds at this word,
 or a `block`; its second source is no constant; and its result is written to `SP` in the same instruction block, by the word itself or by the first `MOV SP, Xb` or `ADD SP, Xb, #0` behind it, with no write of `Xb` and no other write of `SP` between. Its result is the term `block`, and so is what `SP` holds then.
-Any other `SUB` with a register from an address in the frame gives nothing known and lowers `low` to that address and to 0: it is how code counts back in an array, and its result can lie in any slot.
+Any other `SUB` with a register from an address in the frame gives nothing known and is an address that moves (next).
+
+**Addresses that move.** Code can go back in an array from an address that it made in the middle or at the end, so an address says nothing about the slots below it once it moves by an amount that the flow does not know. `low` goes below every slot, so that a store which cannot be placed and a call forget
+all of them, at each of these: an `ADD` or `SUB` with a register, shifted or extended, one source of which holds a `frame(d)`, unless it is a block word; a store with a register offset whose base holds a `frame(d)`, which also forgets every slot at once; and a place where paths meet and a register other than `x29` and `SP`, or a slot,
+holds two different `frame(d)` on them.
 A constant added to a `block` is `block`. A block lies below every slot of the frame as it was before: a store at a `block` changes no slot, a load from it is `unknown`, and passing or storing a `block` does not lower `low`.
 Slots stay named by their distance from `SP` at the entry of the function; `x29`, and a register to which the function copied `SP` before the block, keep their `frame(d)`, and `MOV SP, Xa` from one of them gives `SP` its `frame(d)` back.
 `MOV Xa, SP` for a block does not lower `low` when all of these hold in its instruction block: the first later word that reads `Xa` is a block word with `Xa` as its first source; and `Xa` is written again, by it or by a later word whose effect names `Xa`, with no other read of `Xa` between. A call, a `BR` form and a
@@ -521,4 +525,5 @@ Limits are those of M §3.1, an item being an element of any list.
 - An own metadata rests on the ABI of the value witness table and the checks of §5.1, not on a proof of every caller.
 - A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
 - An open set says nothing about how large the true set is.
+- That a pointer which is an address of the frame on one path and something else on another does not go back below the lowest address made in the frame is what compilers write; it is not shown. Nor is that a callee stays above an address in the middle of an array that it is given.
 - That the amount of a stack block is no negative number, and that code stays inside its block, is what compilers write; it is not shown.
