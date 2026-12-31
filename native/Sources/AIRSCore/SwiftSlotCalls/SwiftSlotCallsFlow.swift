@@ -547,20 +547,20 @@ struct SCFlow {
         return (words, open)
     }
 
-    private func pointerJump(_ body: SDBody, _ site: Int, _ leader: [Bool], _ resolver: inout SMResolver) throws -> Bool {
+    private func pointerJump(_ body: SDBody, _ site: Int, _ leader: [Bool], _ resolver: inout SMResolver) throws -> UInt64? {
         var register = Int(body.instructions[site].word >> 5 & 31)
         var position = site
         while register != 31, !leader[position] {
             position -= 1
             try resolver.work.add(1)
             if checks.contains(position) {
-                if register == 16 { return false }
+                if register == 16 { return nil }
                 continue
             }
             let instruction = body.instructions[position]
             // A data word, a refused word and a call write every register, and none of them leads on.
             guard !instruction.isData, let effect = instruction.effect,
-                  effect.kind != .call, effect.kind != .callRegister else { return false }
+                  effect.kind != .call, effect.kind != .callRegister else { return nil }
             let word = instruction.word, operation = word >> 10 & 63
             let pointerWord = word >> 16 == 0xdac1 && operation <= 17 && (operation < 8 || word >> 5 & 31 == 31)
             if pointerWord && Int(word & 31) == register { continue }
@@ -573,10 +573,10 @@ struct SCFlow {
             guard effect.kind == .load, !effect.vector, effect.width == 8, effect.registerCount <= 2,
                   let base = effect.rn, base != 29, base != 31,
                   (0..<Int(effect.registerCount)).contains(where: { effect.register($0) == register })
-            else { return false }
-            return !(Self.writesBase(word) && Int(base) == register)
+            else { return nil }
+            return Self.writesBase(word) && Int(base) == register ? nil : body.address(position)
         }
-        return false
+        return nil
     }
 
     private mutating func walk(_ body: SDBody, _ range: Range<Int>, _ state: inout State, _ leader: [Bool],
@@ -600,10 +600,12 @@ struct SCFlow {
                 site.x20 = state.registers[20].term
                 site.x20Marked = state.registers[20].marks != SIMD8<Int32>()
                 site.x21 = state.registers[21].term
-                if site.isJump { site.pointerJump = try pointerJump(body, position, behind, &resolver) }
+                if site.isJump { site.pointerLoad = try pointerJump(body, position, behind, &resolver) }
                 if site.isJump {
                     try resolver.work.add(range.count)
                     site.released = SCStack.released(body, position, checks, &resolver)
+                    if case .stack(0) = terms[state.registers[31].term] { site.stackAtStart = true }
+                    site.inAsync = returnsAsync
                     site.asyncReturn = returnsAsync && site.released
                         && SCStack.asyncReturn(body, position, behind, checks, arm64e: arm64e)
                 }

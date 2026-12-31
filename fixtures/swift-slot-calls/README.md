@@ -203,19 +203,19 @@ the form of a value witness call; they are scored by themselves, never as proven
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
 | onone | protocolWitness | 20 | 0 | 23 | 0 | 19 | 0 | 0 |
-| onone | valueWitness | 72 | 0 | 88 | 0 | 2 | 0 | 0 |
+| onone | valueWitness | 72 | 0 | 92 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
-| onone | indicated | 78 | 0 | 0 | 0 | 0 | 0 | 4 |
+| onone | indicated | 74 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 13 | 0 | 28 | 0 | 12 | 0 | 0 |
 | o | protocolWitness | 20 | 0 | 29 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 250 | 0 | 359 | 0 | 0 | 0 | 0 |
+| o | valueWitness | 250 | 0 | 362 | 0 | 0 | 0 | 0 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| o | indicated | 81 | 0 | 0 | 0 | 0 | 0 | 0 |
+| o | indicated | 78 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 16 | 0 | 5 | 0 | 0 |
-| osize | valueWitness | 62 | 0 | 113 | 0 | 0 | 0 | 2 |
+| osize | valueWitness | 60 | 0 | 113 | 0 | 0 | 0 | 2 |
 | osize | jumpTable | 1 | 0 | 29 | 0 | 0 | 0 | 0 |
-| osize | indicated | 59 | 0 | 0 | 0 | 0 | 0 | 6 |
+| osize | indicated | 61 | 0 | 0 | 0 | 0 | 0 | 6 |
 | arm64e | class | 33 | 0 | 7 | 0 | 12 | 0 | 3 |
 | arm64e | protocolWitness | 20 | 0 | 30 | 0 | 19 | 0 | 0 |
 | arm64e | valueWitness | 623 | 0 | 15 | 0 | 0 | 0 | 0 |
@@ -226,14 +226,14 @@ the form of a value witness call; they are scored by themselves, never as proven
 | library | indicated | 49 | 0 | 0 | 0 | 0 | 0 | 0 |
 | macos11 | class | 18 | 0 | 51 | 0 | 17 | 0 | 0 |
 | macos11 | protocolWitness | 38 | 0 | 29 | 0 | 37 | 0 | 0 |
-| macos11 | valueWitness | 244 | 0 | 281 | 0 | 0 | 0 | 1 |
+| macos11 | valueWitness | 244 | 0 | 283 | 0 | 0 | 0 | 1 |
 | macos11 | jumpTable | 4 | 0 | 1 | 0 | 0 | 0 | 0 |
-| macos11 | indicated | 66 | 0 | 0 | 0 | 0 | 0 | 30 |
+| macos11 | indicated | 64 | 0 | 0 | 0 | 0 | 0 | 43 |
 | opcodes | class | 9 | 0 | 24 | 0 | 9 | 0 | 0 |
 | opcodes | protocolWitness | 20 | 0 | 19 | 0 | 19 | 0 | 0 |
-| opcodes | valueWitness | 30 | 0 | 158 | 0 | 0 | 0 | 0 |
+| opcodes | valueWitness | 30 | 0 | 160 | 0 | 0 | 0 | 0 |
 | opcodes | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| opcodes | indicated | 14 | 0 | 0 | 0 | 0 | 0 | 0 |
+| opcodes | indicated | 12 | 0 | 0 | 0 | 0 | 0 | 0 |
 | nowmo | valueWitness | 3 | 0 | 1 | 0 | 0 | 0 | 0 |
 
 ## Hand-made cases
@@ -254,9 +254,9 @@ landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contex
 state their context by what their targets read, with `cases_v8.py` also `synthetic-restored` and
 `synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
-the context of a box destroyer, and `cases.json`. Each of the <!--cases-->667<!--/--> cases changes bytes of one of
+the context of a box destroyer, and `cases.json`. Each of the <!--cases-->723<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->79<!--/--> images and each case, and for <!--copies-->1896<!--/--> copies of the images with a few bytes
+for each of the <!--images-->80<!--/--> images and each case, and for <!--copies-->1920<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.
 
 ## Closures images
@@ -282,23 +282,24 @@ site is such a row: `makerCallers` in `closures-o-nowmo` (`0x3cb0`). The callee 
 machine code settles the target, while the walk over the IR finds no caller of the callee and leaves the set open. A branch whose source line gives IR calls that differ,
 in kind or in set, is a gap, as is one of a body that serves functions with different calls.
 
-The rows of the closures, passing and restored images score so. *Right* is in five columns that add up: function rows that
-are closed and are no context rows, context rows, function rows that are open, the jumps of async functions, and
+The rows of the closures, passing and restored images score so. *Right* is in six columns that add up: function rows that
+are closed and are no context rows, context rows, function rows that are complete (they name imports, so they
+are neither closed nor open), function rows that are open, the jumps of async functions, and
 `constant`. *Unknown* and *untied* are never counted as right.
 
-| Image | Function, closed: right | Context rows: right | Function, open: right | Jumps: right | Constant | Wider | Wrong | Untied | Unknown | Not found |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| closures-arm64e | 14 | 6 | 23 | 13 | 1 | 0 | 0 | 0 | 33 | 0 |
-| closures-o | 14 | 5 | 22 | 13 | 1 | 0 | 0 | 0 | 32 | 0 |
-| closures-o-macos11 | 13 | 6 | 23 | 13 | 1 | 0 | 0 | 0 | 31 | 0 |
-| closures-o-nowmo | 15 | 4 | 24 | 13 | 0 | 0 | 0 | 1 | 33 | 0 |
-| closures-onone | 4 | 2 | 8 | 11 | 0 | 0 | 0 | 0 | 85 | 0 |
-| closures-osize | 3 | 0 | 6 | 4 | 0 | 0 | 0 | 0 | 34 | 0 |
-| passing-arm64e | 8 | 13 | 7 | 11 | 0 | 0 | 0 | 0 | 12 | 0 |
-| passing-o | 8 | 13 | 7 | 13 | 0 | 0 | 0 | 0 | 10 | 0 |
-| passing-osize | 3 | 6 | 2 | 4 | 0 | 0 | 0 | 0 | 11 | 0 |
-| restored-arm64e | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
-| restored-o | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
+| Image | Function, closed: right | Context rows: right | Function, complete: right | Function, open: right | Jumps: right | Constant | Wider | Wrong | Untied | Unknown | Not found |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| closures-arm64e | 14 | 6 | 0 | 23 | 13 | 1 | 0 | 0 | 0 | 33 | 0 |
+| closures-o | 14 | 5 | 0 | 22 | 13 | 1 | 0 | 0 | 0 | 32 | 0 |
+| closures-o-macos11 | 13 | 6 | 0 | 23 | 13 | 1 | 0 | 0 | 0 | 31 | 0 |
+| closures-o-nowmo | 15 | 4 | 0 | 24 | 13 | 0 | 0 | 0 | 1 | 33 | 0 |
+| closures-onone | 4 | 2 | 1 | 8 | 11 | 0 | 0 | 0 | 0 | 84 | 0 |
+| closures-osize | 3 | 0 | 0 | 6 | 4 | 0 | 0 | 0 | 0 | 34 | 0 |
+| passing-arm64e | 8 | 13 | 0 | 7 | 11 | 0 | 0 | 0 | 0 | 12 | 0 |
+| passing-o | 8 | 13 | 0 | 7 | 13 | 0 | 0 | 0 | 0 | 10 | 0 |
+| passing-osize | 3 | 6 | 0 | 2 | 4 | 0 | 0 | 0 | 0 | 11 | 0 |
+| restored-arm64e | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
+| restored-o | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
 
 A context row (contract, §5.4) is always closed: it states `context` `x20` because a function in `targets` reads
 it, and has `contextBy` and no `pair`. Its `contextFrom` is held against that of the truth, where `argument`

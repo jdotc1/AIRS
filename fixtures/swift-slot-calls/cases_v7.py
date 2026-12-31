@@ -176,7 +176,8 @@ def build(G):
     member("v7-read-behind-willthrow", "swift_willThrow is not in the list", "unstated",
            [bl("stub.willThrow"), mov(0, 20), RET])
     member("v7-read-behind-a-refused-word", "the way ends at the word", "unstated", [REFUSED, mov(0, 20), RET])
-    member("v7-read-behind-a-br", "the way ends at a BR form", "unstated", [site(br(1), "br", other_entry()), mov(0, 20), RET])
+    member("v7-read-behind-a-br", "the way ends at a BR form", "unstated", [site(br(1), "br", {"state": "unknown", "reason": "noTable", "tailCall": True}), mov(0, 20),
+                                                                        RET])
     member("v7-read-behind-a-trap", "the way ends at a trap", "none", [BRK, mov(0, 20), RET])
     member("v7-read-behind-a-branch-to-a-stub", "a branch that leaves the function ends the way", "unstated",
            [b("stub.ext"), mov(0, 20), RET])
@@ -304,8 +305,8 @@ def build(G):
              probe=called(members("unstated", ("reads",)), *RECEIVER), **{function: READ})
     # cmp x0, #1; csel x0, x0, xzr, ls; then the entry of `jt` behind the anchor.
     switch = [0xF100001F | 1 << 10, 0x9A800000 | 31 << 16 | 9 << 12, adr(9, "anchor"), adrp(8, "jt"),
-              lo(8, 8, "jt"), 0xB8A07800 | 8 << 5 | 10, G["add"](10, 9, 10),
-              site(br(10), "br", {"state": "jumpTable", "jumpTable": "jt", "targets": ["anchor", "c1"]}),
+              lo(8, 8, "jt"), 0xB8A07800 | 8 << 5 | 10, G["add"](9, 9, 10),
+              site(br(9), "br", {"state": "jumpTable", "jumpTable": "jt", "targets": ["anchor", "c1"]}),
               At("anchor", RET), At("c1", mov(0, 20)), RET]
     member("v7-read-in-a-case-of-a-table-jump", "the edges of a table jump are followed", "context", switch)
     member("v7-read-behind-the-stack-check-that-fails", "___stack_chk_fail does not return", "unstated",

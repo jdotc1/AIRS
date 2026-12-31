@@ -1,4 +1,4 @@
-/// Address flow `swift-address-flow-v6`: the values that registers and stack slots hold (contract §4).
+/// Address flow `swift-address-flow-v7`: the values that registers and stack slots hold (contract §4).
 
 /// A known value, or nothing known. `bits` is an address (for `size` the one the four bytes are read at), a
 /// stack offset, a register number, a number, or
@@ -71,12 +71,11 @@ struct SDBody {
     let start: UInt64
     let instructions: [Instruction]
 
-    /// `extended` adds the authenticated branches and returns of the slot calls contract (§2).
-    init(start: UInt64, count: Int, word: (Int) -> UInt32, isData: (Int) -> Bool, extended: Bool = false) {
+    init(start: UInt64, count: Int, word: (Int) -> UInt32, isData: (Int) -> Bool) {
         self.start = start
         instructions = (0..<count).map { index in
             let value = word(index), data = isData(index)
-            let effect = data ? nil : (extended ? Self.authenticated(value) : nil) ?? Self.pointerSigning(value)
+            let effect = data ? nil : Self.authenticated(value) ?? Self.pointerSigning(value)
                 ?? ARM64Effect.decode(value, at: start &+ UInt64(index) &* 4)
             return Instruction(word: value, effect: effect, isData: data)
         }
@@ -88,7 +87,7 @@ struct SDBody {
         return ARM64Effect(kind: .compute, writes: (1 << (word & 31)) & 0x7fff_ffff)
     }
 
-    /// BLRAA to BRABZ, RETAA and RETAB.
+    /// BLRAA to BRABZ, RETAA and RETAB, which the effects table refuses: they count as BLR, BR and RET.
     private static func authenticated(_ word: UInt32) -> ARM64Effect? {
         if word == 0xd65f_0bff || word == 0xd65f_0fff { return ARM64Effect(kind: .return) }
         let register = UInt8(word >> 5 & 31)
@@ -129,6 +128,10 @@ struct SDProgram {
     var taskAllocations = Set<UInt64>()
     /// The pointer slots that resolve to a symbol.
     var symbols: [UInt64: String] = [:]
+    /// What each pointer slot that resolves in the image resolves to.
+    var slotTargets: [UInt64: UInt64] = [:]
+    /// The little-endian number of so many bytes at an address, nil where nothing is mapped (§4.4).
+    var number: (UInt64, Int) -> UInt64? = { _, _ in nil }
     /// The stubs that lead to the initializer of a `String` from a literal, and where the strings are (§2).
     var literalUses = false
     var literalStubs = Set<UInt64>()
@@ -266,6 +269,12 @@ struct SDAddressFlow {
     private var initializations = Set<Initialization>()
     private var callees: [Int: Callee] = [:]
     private var calls: [Call] = []
+    /// The calls that one path into a shared block makes (§4.5): they give lookups and nothing else.
+    private var pathCalls: [Call] = []
+    /// A block is gone through for one path only: its calls go to `pathCalls` and no other fact is kept.
+    private var onePath = false
+    /// The most blocks that pass on to a block whose paths are looked at one by one.
+    private static let pathLimit = 8
     /// Bit c * 8 + r: the function has the role (c, r).
     private var roles: [Int: UInt64] = [:]
     /// Bit r: the function allocates with the metadata in r.
@@ -275,18 +284,78 @@ struct SDAddressFlow {
     private var targets: Set<Int>?
     /// Only the last walk over each block records facts.
     private var records = false
+    /// A walk looks for the tables that are read, and records nothing.
+    private var seeking = false
+    private var seen: [Seen] = []
+    /// The addresses of the tables that any function reads, as far as known, ascending.
+    private var readTables: [UInt64] = []
+    /// What the functions have read in this run, and each table without a count with the next one used.
+    private var tablesSeen = Set<UInt64>()
+    private var ends: [UInt64: UInt64] = [:]
+    /// A walk collects the uses it would record, and records nothing.
+    private var probing = false
+    private var probed: [SDCode.Use] = []
+    /// The targets of the pointer slots, ascending.
+    private lazy var held: [UInt64] = program.slotTargets.values.sorted()
     private var code = SDCode()
+
+    /// A table that a walk reads, with the `ADD` of its `BR` and the register of its anchor.
+    private struct Seen: Hashable {
+        let table: SDCode.TableBranch
+        let add, anchorRegister: Int
+        let load, baseRegister: Int
+    }
+
+    /// Where the entries of the tables lead (§4.4).
+    private struct Ways: Equatable {
+        /// By the position of the `BR` of a table with a known count: the words it passes its state on to.
+        var passed: [Int: Set<Int>] = [:]
+        /// The words that the entries of a table without a count lead to: entries with nothing known.
+        var entered = Set<Int>()
+        /// Every word that an entry leads to, where a block begins.
+        var begun = Set<Int>()
+    }
+
+    /// The blocks of one reading of a function and the states they start with (§4.4).
+    private struct Reading {
+        var starts: [Int] = []
+        var states: [State?] = []
+        /// For the blocks that hold a call by name: the state that each block last passed on to them; nil when
+        /// more than `pathLimit` do.
+        var paths = [Int: [Int: State]?]()
+    }
 
     private init(_ program: SDProgram) { self.program = program }
 
     static func read(_ program: SDProgram, _ work: inout SMWork) throws -> SDCode {
-        var flow = SDAddressFlow(program)
-        for index in program.starts.indices {
-            try Task.checkCancellation()
-            try flow.function(index, &work)
+        var known = Set<UInt64>()
+        while true {
+            var flow = SDAddressFlow(program)
+            flow.readTables = known.sorted()
+            for index in program.starts.indices {
+                try Task.checkCancellation()
+                try flow.function(index, &work)
+            }
+            // §4.4: a table without a count ends before the next table that any function reads. All is read
+            // again when a table that was found since ends one of them sooner.
+            known.formUnion(flow.tablesSeen)
+            let addresses = known.sorted()
+            try work.add(flow.ends.count)
+            if flow.ends.allSatisfy({ Self.next(addresses, after: $0.key) == $0.value }) {
+                try flow.spreadRoles(&work)
+                return flow.code
+            }
         }
-        try flow.spreadRoles(&work)
-        return flow.code
+    }
+
+    /// The first of the ascending `addresses` above `table`, or the largest number.
+    private static func next(_ addresses: [UInt64], after table: UInt64) -> UInt64 {
+        var low = 0, high = addresses.count
+        while low < high {
+            let middle = (low + high) / 2
+            if addresses[middle] <= table { low = middle + 1 } else { high = middle }
+        }
+        return low < addresses.count ? addresses[low] : .max
     }
 
     // MARK: One function and the order of its blocks
@@ -304,6 +373,92 @@ struct SDAddressFlow {
         let count = body.instructions.count
         if count == 0 { return }
 
+        var jumps = false, tables = false
+        for instruction in body.instructions where !instruction.isData && instruction.effect?.kind == .branchRegister {
+            jumps = true
+            if instruction.word & 0xffff_fc1f == 0xd61f_0000 { tables = true }
+        }
+        var found: [Seen] = []
+        var known = Set<Seen>()
+        var ways = Ways()
+        var uncounted = Set<Int>()
+        var reading = Reading()
+        // §4.4: the tables are looked for first with what unreached blocks bring held back, then with all of
+        // it passed on. Each is repeated until the entries of the tables found give no new way.
+        if tables {
+            for holdingBack in [true, false] {
+                var settled = false
+                while !settled {
+                    try Task.checkCancellation()
+                    reading = try read(body, ways, seeded: !holdingBack, holdingBack: holdingBack, &work)
+                    seeking = true
+                    seen = []
+                    for at in 0..<(reading.starts.count - 1) {
+                        let range = reading.starts[at]..<reading.starts[at + 1]
+                        guard body.instructions[range.upperBound - 1].effect?.kind == .branchRegister else { continue }
+                        var state = reading.states[at]!
+                        try walk(body, range, &state, &work)
+                    }
+                    seeking = false
+                    for table in seen {
+                        tablesSeen.insert(table.table.table)
+                        if table.table.entries == nil, let at = body.index(of: table.table.branch) { uncounted.insert(at) }
+                        if known.insert(table).inserted { found.append(table) }
+                    }
+                    let next = try entries(body, found, uncounted: uncounted, &work)
+                    settled = next == ways
+                    ways = next
+                }
+            }
+        }
+        // The last reading again, with every way that was found.
+        reading = try read(body, ways, seeded: true, holdingBack: false, &work)
+        let starts = reading.starts, states = reading.states, paths = reading.paths
+        let blocks = starts.count - 1
+        if jumps, try goesAnywhere(body, reading, &work) {
+            // Every word is a block of its own, which starts with nothing known and passes nothing on.
+            records = true
+            for position in 0..<count {
+                var state = State()
+                try walk(body, position..<(position + 1), &state, &work)
+            }
+            records = false
+            // A table that an earlier reading saw stays a row without a count.
+            records = true
+            for seen in found {
+                let table = seen.table
+                use(table.table, .table, body.address(seen.load), seen.baseRegister)
+                try work.add(32)
+                code.tables.insert(.init(
+                    table: table.table, branch: table.branch, anchor: table.anchor, width: table.width,
+                    signed: table.signed, shift: table.shift, entries: nil, clamped: false,
+                    function: table.function, functionEnd: table.functionEnd, lost: true))
+            }
+            records = false
+            return
+        }
+        records = true
+        for at in 0..<blocks {
+            var state = states[at]!
+            try walk(body, starts[at]..<starts[at + 1], &state, &work)
+        }
+        records = false
+        onePath = true
+        for at in paths.keys.sorted() {
+            guard let held = paths[at] ?? nil, held.count > 1 else { continue }
+            for pred in held.keys.sorted() {
+                var state = held[pred]!
+                try walk(body, starts[at]..<starts[at + 1], &state, &work)
+            }
+        }
+        onePath = false
+    }
+
+    /// One reading of the blocks, to its end, along the ways that the entries of the tables give. `seeded`
+    /// gives the words behind a table without a count a state with nothing known at the start.
+    private mutating func read(_ body: SDBody, _ ways: Ways, seeded: Bool, holdingBack: Bool,
+                               _ work: inout SMWork) throws -> Reading {
+        let count = body.instructions.count
         var leader = [Bool](repeating: false, count: count + 1)
         leader[0] = true
         for (position, instruction) in body.instructions.enumerated() {
@@ -317,6 +472,7 @@ struct SDAddressFlow {
             default: break
             }
         }
+        for at in ways.begun { leader[at] = true }
         var starts: [Int] = []
         var block = [Int](repeating: 0, count: count)
         for position in 0..<count {
@@ -334,12 +490,20 @@ struct SDAddressFlow {
             pending[at / 64] |= 1 << UInt64(at % 64)
             first = min(first, at / 64)
         }
-        records = false
         states[0] = .entry
         mark(0)
+        if seeded {
+            for position in ways.entered {
+                let at = block[position]
+                if at == 0 { _ = states[0]!.meet(State()) } else { states[at] = State() }
+                mark(at)
+            }
+        }
         var frozen = [Bool](repeating: false, count: blocks)
         var fresh = [0]
         var unreached = 1
+        var paths = [Int: [Int: State]?]()
+        for at in 0..<blocks where Self.callsByName(body, starts[at]..<starts[at + 1]) { paths[at] = .some([:]) }
         while true {
             while first < pending.count {
                 if pending[first] == 0 { first += 1; continue }
@@ -347,9 +511,19 @@ struct SDAddressFlow {
                 pending[first] &= pending[first] - 1
                 var state = states[at]!
                 try walk(body, starts[at]..<starts[at + 1], &state, &work)
-                for next in successors(body, starts[at + 1] - 1) {
+                var after = successors(body, starts[at + 1] - 1)
+                if let targets = ways.passed[starts[at + 1] - 1] { after = targets.sorted() }
+                for next in after {
                     let to = block[next]
-                    if frozen[to] { continue }
+                    if let held = paths[to] ?? nil {
+                        try work.add(32 + state.slots.count)
+                        if held[at] == nil && held.count == Self.pathLimit {
+                            paths.updateValue(nil, forKey: to)
+                        } else {
+                            paths[to]!![at] = state
+                        }
+                    }
+                    if holdingBack && frozen[to] { continue }
                     try work.add(32 + state.slots.count)
                     if states[to] == nil {
                         states[to] = state
@@ -368,10 +542,137 @@ struct SDAddressFlow {
             states[unreached] = State()
             mark(unreached)
         }
-        records = true
-        for at in 0..<blocks {
-            var state = states[at]!
-            try walk(body, starts[at]..<starts[at + 1], &state, &work)
+        return Reading(starts: starts, states: states, paths: paths)
+    }
+
+    /// Where the entries of the tables lead inside the function (§4.4). When the number of entries is not known,
+    /// they end before the next table that any function reads and before the first entry that leads out of
+    /// the function.
+    private mutating func entries(_ body: SDBody, _ found: [Seen], uncounted: Set<Int>,
+                                  _ work: inout SMWork) throws -> Ways {
+        var result = Ways()
+        var addresses = Set(found.map(\.table.table))
+        addresses.formUnion(readTables)
+        let sorted = addresses.sorted()
+        for seen in found {
+            let branch = seen.table
+            guard let position = body.index(of: branch.branch) else { continue }
+            let width = UInt64(branch.width)
+            var count = 4096
+            if let known = branch.entries {
+                count = min(max(known, 0), 4096)
+            } else {
+                let next = Self.next(sorted, after: branch.table)
+                ends[branch.table] = next
+                if next != .max { count = Int(min((next - branch.table) / width, 4096)) }
+            }
+            for index in 0..<count {
+                try work.add(1)
+                guard var value = program.number(branch.table &+ UInt64(index) &* width, branch.width) else { break }
+                if branch.signed {
+                    let spare = UInt64(64 - 8 * branch.width)
+                    value = UInt64(bitPattern: Int64(bitPattern: value << spare) >> Int64(spare))
+                }
+                if let at = body.index(of: branch.anchor &+ value << UInt64(branch.shift)) {
+                    if body.instructions[at].isData { continue }
+                    result.begun.insert(at)
+                    if uncounted.contains(position) {
+                        result.entered.insert(at)
+                    } else {
+                        result.passed[position, default: []].insert(at)
+                    }
+                } else if branch.entries == nil {
+                    break
+                }
+            }
+        }
+        return result
+    }
+
+    /// §4.4, a `BR` that can go anywhere: a pointer slot holds an address inside the function, a word of it
+    /// forms one or gives its start as a value. The starts of the tables that are read and the words that form
+    /// their anchors for their jumps are left out.
+    private mutating func goesAnywhere(_ body: SDBody, _ reading: Reading, _ work: inout SMWork) throws -> Bool {
+        let start = body.start, end = body.address(body.instructions.count)
+        probing = true
+        seeking = true
+        probed = []
+        seen = []
+        defer {
+            probing = false
+            seeking = false
+            probed = []
+        }
+        for at in 0..<(reading.starts.count - 1) {
+            var state = reading.states[at]!
+            try walk(body, reading.starts[at]..<reading.starts[at + 1], &state, &work)
+        }
+        // The tables that this reading reads.
+        var tables = Set<UInt64>()
+        var anchors: [UInt64: UInt64] = [:]
+        for seen in seen {
+            tables.insert(seen.table.table)
+            if let at = Self.anchorWord(body, seen.add, seen.anchorRegister) {
+                anchors[body.address(at)] = seen.table.anchor
+            }
+        }
+        var low = 0, high = held.count
+        while low < high {
+            let middle = (low + high) / 2
+            if held[middle] <= start { low = middle + 1 } else { high = middle }
+        }
+        while low < held.count, held[low] < end {
+            try work.add(1)
+            if !tables.contains(held[low]) { return true }
+            low += 1
+        }
+        try work.add(probed.count)
+        for use in probed where use.from >= start && use.from < end {
+            switch use.by {
+            case .formed, .moved:
+                if use.address >= start && use.address < end && !tables.contains(use.address)
+                    && anchors[use.from] != use.address { return true }
+            case .accessed:
+                if program.slotTargets[use.address] == start, let at = body.index(of: use.from),
+                   body.instructions[at].effect?.kind == .load { return true }
+            default: break
+            }
+        }
+        return false
+    }
+
+    /// The word that forms the anchor for the jump alone: the `ADD` of the `BR` writes its register, or it is
+    /// an `ADR` of its own address, and no word between them mentions the register.
+    private static func anchorWord(_ body: SDBody, _ add: Int, _ register: Int) -> Int? {
+        var at = add - 1
+        while at >= 0 {
+            let instruction = body.instructions[at]
+            guard !instruction.isData, let effect = instruction.effect else { return nil }
+            switch effect.kind {
+            case .call, .callRegister, .branch, .branchIf, .branchRegister, .return, .trap: return nil
+            default: break
+            }
+            if writes(instruction, register) {
+                let own = instruction.word & 0x9f00_0000 == 0x1000_0000 && effect.value == body.address(at)
+                return Int(body.instructions[add].word & 31) == register || own ? at : nil
+            }
+            let value = instruction.word
+            for shift in [0, 5, 10, 16] as [UInt32] where Int(value >> shift & 31) == register { return nil }
+            at -= 1
+        }
+        return nil
+    }
+
+    /// Whether the words hold a `BL` or a `B` that is a call.
+    private static func callsByName(_ body: SDBody, _ range: Range<Int>) -> Bool {
+        range.contains { position in
+            let instruction = body.instructions[position]
+            guard !instruction.isData, let effect = instruction.effect else { return false }
+            switch effect.kind {
+            case .call: return true
+            case .branch: return effect.target.flatMap { body.index(of: $0) }.map { $0 == 0 } ?? true
+            default: return false
+            }
         }
     }
 
@@ -393,7 +694,7 @@ struct SDAddressFlow {
     private mutating func walk(_ body: SDBody, _ range: Range<Int>, _ state: inout State,
                                _ work: inout SMWork) throws {
         try work.add(range.count + state.slots.count)
-        var shapes = records ? try tableShapes(body, range, &work) : []
+        var shapes = records || seeking ? try tableShapes(body, range, &work) : []
         for position in range {
             let instruction = body.instructions[position]
             if instruction.isData { continue }
@@ -409,13 +710,13 @@ struct SDAddressFlow {
             case .call, .callRegister:
                 try call(effect.target, site: address, depth: 0, &state, &work)
             case .branch:
-                if records, let target = effect.target, body.index(of: target).map({ $0 == 0 }) ?? true {
+                if records || onePath, let target = effect.target, body.index(of: target).map({ $0 == 0 }) ?? true {
                     var copy = state
                     try call(target, site: address, depth: 0, &copy, &work)
                 }
             case .branchIf:
                 // The state that goes on is the one before this call.
-                if records, let target = effect.target, body.index(of: target) == nil {
+                if records || onePath, let target = effect.target, body.index(of: target) == nil {
                     var copy = state
                     try call(target, site: address, depth: 0, &copy, &work)
                 }
@@ -427,11 +728,14 @@ struct SDAddressFlow {
             let load = body.address(found.load)
             use(found.table.bits, .table, load, found.baseRegister)
             try work.add(32)
-            code.tables.insert(.init(
+            let table = SDCode.TableBranch(
                 table: found.table.bits, branch: body.address(range.upperBound - 1), anchor: found.anchor.bits,
                 width: found.width, signed: found.signed, shift: found.shift, entries: found.entries,
                 clamped: found.clamped, function: body.start,
-                functionEnd: body.address(body.instructions.count)))
+                functionEnd: body.address(body.instructions.count))
+            if records { code.tables.insert(table) }
+            if seeking { seen.append(Seen(table: table, add: found.add, anchorRegister: found.anchorRegister,
+                                          load: found.load, baseRegister: found.baseRegister)) }
         }
     }
 
@@ -474,7 +778,9 @@ struct SDAddressFlow {
 
     private mutating func tableShapes(_ body: SDBody, _ range: Range<Int>, _ work: inout SMWork) throws -> [TableShape] {
         let branch = range.upperBound - 1
+        // No table stands behind a signed branch: a sum of an anchor and an entry has no signature (§4.6).
         guard let effect = body.instructions[branch].effect, effect.kind == .branchRegister,
+              body.instructions[branch].word & 0xffff_fc1f == 0xd61f_0000,
               let target = effect.rn.map(Int.init), target != 31 else { return [] }
         try work.add(8 * range.count)
         guard let add = Self.lastWrite(body, target, before: branch, from: range.lowerBound),
@@ -586,6 +892,7 @@ struct SDAddressFlow {
 
     private mutating func use(_ address: UInt64, _ by: SDUse, _ from: UInt64, _ register: Int?) {
         if records { code.uses.insert(.init(address: address, by: by, from: from, register: register.map { UInt8($0) })) }
+        if probing { probed.append(.init(address: address, by: by, from: from, register: register.map { UInt8($0) })) }
     }
 
     private mutating func step(_ instruction: SDBody.Instruction, _ address: UInt64, _ state: inout State) {
@@ -909,7 +1216,7 @@ struct SDAddressFlow {
         let index = target.flatMap { program.function(at: $0) }
         var known: Callee?
         if let index {
-            if records {
+            if records || onePath {
                 var arguments = InlineArray<8, SDValue>(repeating: .unknown)
                 var any = false
                 for register in 0..<8 {
@@ -919,7 +1226,8 @@ struct SDAddressFlow {
                 }
                 if any {
                     try work.add(32)
-                    calls.append(Call(caller: current, target: index, site: site, arguments: arguments))
+                    let call = Call(caller: current, target: index, site: site, arguments: arguments)
+                    if onePath { pathCalls.append(call) } else { calls.append(call) }
                 }
             }
             known = try callee(index, &work)
@@ -1107,7 +1415,7 @@ struct SDAddressFlow {
         records = true
         try allocations(callers, &work)
         try objects(&work)
-        for call in calls {
+        for call in [calls, pathCalls].joined() {
             try work.add(8)
             var mask = roles[call.target] ?? 0
             while mask != 0 {

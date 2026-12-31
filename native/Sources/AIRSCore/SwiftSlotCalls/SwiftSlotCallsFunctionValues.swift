@@ -87,6 +87,43 @@ extension SCBuilding {
         return all
     }
 
+    // MARK: Every caller states the pointer
+
+    /// The imports and functions that the callers of the function at `start` pass in `register`, over the
+    /// callers that hand on an argument of their own; nil when one of them states nothing.
+    private func statedByCallers(_ register: Int, _ start: UInt64,
+                                 _ flow: SCFlow) -> (symbols: Set<String>, functions: Set<UInt64>)? {
+        var symbols = Set<String>(), functions = Set<UInt64>()
+        var seen = Set<SCArgument>()
+        var waiting: [SCArgument] = []
+        func ask(_ start: UInt64, _ register: Int) -> Bool {
+            guard internalStarts.contains(start), SCCall.registers.contains(register) else { return false }
+            let argument = SCArgument(function: start, register: register)
+            if seen.insert(argument).inserted { waiting.append(argument) }
+            return true
+        }
+        guard ask(start, register) else { return nil }
+        while let next = waiting.popLast() {
+            guard let position = SCCall.registers.firstIndex(of: next.register),
+                  let calls = passingCalls[next.function] else { return nil }
+            for item in calls {
+                var terms = [item.call.terms[position]]
+                var asked = Set<Int32>()
+                while let term = terms.popLast() {
+                    guard asked.insert(term).inserted else { continue }
+                    switch flow.terms[term] {
+                    case .either(_, _, let first, let second): terms += [first, second]
+                    case .imported(let symbol) where metadataImports.fixed.contains(symbol): symbols.insert(symbol)
+                    case .address(let address) where functionAddresses.contains(address): functions.insert(address)
+                    case .arg(let own): if !ask(item.caller, own) { return nil }
+                    default: return nil
+                    }
+                }
+            }
+        }
+        return (symbols, functions)
+    }
+
     // MARK: Siblings
 
     /// The name of the line of the table by which `v` and `x` are two words of one value, no name for two arms
@@ -479,6 +516,20 @@ extension SCBuilding {
         }
         let found = held ? solved(v, start, flow) : nil
         let closed = found.map { !$0.isEmpty && $0.count <= 64 } ?? false
+        // Every caller states the pointer, one of them an import: what the row would leave open is listed.
+        if !block && !pair && !closed, site.form == "blr" || site.form == "br",
+           site.target.marks == SIMD8<Int32>(), case .arg(let register) = flow.terms[v],
+           let stated = statedByCallers(register, start, flow), !stated.symbols.isEmpty,
+           stated.functions.count + stated.symbols.count <= 64 {
+            call.state = "function"
+            call.reason = nil
+            call.call = "unstated"
+            call.basis = "arguments"
+            call.targets = stated.functions.sorted().map { "0x" + String($0, radix: 16) }
+            call.symbols = stated.symbols.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+            call.complete = true
+            return true
+        }
         guard block || pair || closed else { return false }
         call.state = "function"
         call.reason = nil

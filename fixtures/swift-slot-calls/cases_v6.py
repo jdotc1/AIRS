@@ -72,7 +72,9 @@ def build(G):
         unwind.u32(0, 0, 52, 0x100000, 0, 60)
         unwind.label("handled").u32(0, 0)
         got = section("__DATA_CONST", "__got", 8)
-        section("__DATA", "__data", 8).label("plain.word").u64(0)
+        data = section("__DATA", "__data", 8)
+        data.label("plain.word").u64(0)
+        data.label("writable").bind("_swift_getDynamicType")
         for name in ORDER:
             text.label(name)
             text.raw(encoded(name, BODIES.get(name, TAKE if name == "take" else [RET]), at.get(name, 0), at))
@@ -232,7 +234,7 @@ def build(G):
     made("check-before-a-pointer-jump", "the load is in the block behind the four words", "3 the return address",
          image=SIGNED, probe=[ldr(1, 9), *checked, site(br(1), "br", loose)])
     made("no-pointer-jump-over-four-words-in-arm64", "the block starts behind the BRK", "3 the return address",
-         probe=[ldr(1, 9), *checked, site(br(1), "br", other_entry())])
+         probe=[G["subi"](31, 31, 16), ldr(1, 9), *checked, site(br(1), "br", other_entry())])
 
     witnessed = {
         "state": "proven", "table": "valueWitness", "basis": "metadata", "offset": 8, "targets": [],
@@ -352,6 +354,11 @@ def build(G):
          c2=[adr(5, "take")])
     made("taker-named-by-a-relative-word", "condition 3", rows=takes(opened("notInternal", 3)), c1=passes(),
          edits=[a.rel("relative", "take")])
+    made("v11-taker-named-from-a-stated-address", "a table read relative to where it starts, as a C++ vtable",
+         rows=takes(opened("notInternal", 3)), c1=passes(), c2=[adr(5, "relative")],
+         edits=[a.u32(("relative", 4), a.va("take") - a.va("relative"))])
+    made("v11-word-behind-no-stated-address", "the same word where nothing states the table", rows=takes(closed("g1")),
+         c1=passes(), edits=[a.u32(("relative", 4), a.va("take") - a.va("relative"))])
     made("function-value-caller-with-another-entry", "condition 5", rows={**takes(opened("notInternal", 5)),
                                                          "c2": other_entry()},
          c1=passes(), c2=[b("take"), site(br(3), "br", other_entry())])
@@ -372,6 +379,35 @@ def build(G):
     made("sixty-four-functions", "the limit holds them", rows=takes(closed(*FILLERS[:64])), many=many(64))
     made("sixty-five-functions", "over the limit nothing is known", rows=takes(opened("callerUnknown")),
          many=many(65))
+
+    # ------------------------------------------------------------------ version 11: every caller states the pointer
+
+    def taken(row):
+        """A taker with no second argument in x20, so that no convention of §3.4 applies."""
+        return {"rows": {}, "take": [site(blr(0), "blr", row), RET]}
+
+    def stated(*targets, symbols=("other",)):
+        return taken({"state": "function", "call": "unstated", "complete": True, "targets": list(targets),
+                      "symbols": list(symbols), "basis": "arguments", "loads": []})
+
+    def word(register, name="ext"):
+        return [adrp(8, f"slot.{name}"), G["ldr_lo"](register, 8, f"slot.{name}")]
+
+    importing = [*word(0), b("take")]
+    made("v11-callers-that-pass-an-import-and-a-function", "both are stated", c1=passes(), c2=importing,
+         **stated("g1"))
+    made("v11-import-handed-on", "through a second internal function", c1=[*word(0), b("c2")], c2=[b("take")],
+         **stated())
+    made("v11-import-and-either-of-two-functions", "a select of two addresses is stated", c1=importing,
+         c2=[adr(8, "g1"), adr(9, "g2"), CMP, csel(0, 8, 9), b("take")], **stated("g1", "g2"))
+    made("v11-import-that-the-caller-signs", "PACIZA drops the mark: the word states the import",
+         c1=[*word(16), 0xDAC123F0, mov(0, 16), b("take")], **stated())
+    open_row = taken(unknown("noTable"))
+    made("v11-one-caller-passes-a-field", "a loaded word is not stated", c1=importing, c2=[ldr(0, 1, 8), b("take")],
+         **open_row)
+    made("v11-import-that-a-writable-slot-binds", "the word that was read can have been written",
+         c1=[*word(0, "dyn"), b("take")], **open_row)
+    made("v11-stated-over-the-limit", "64 functions and one symbol", c1=importing, many=many(64), **open_row)
 
     # ------------------------------------------------------------------ landing pads
 
@@ -431,7 +467,8 @@ def build(G):
          maker=full("maker", [cbz(0, "second"), adr(0, "g1"), b("done"), At("second", adr(0, "g2")),
                               At("done", RET)]))
     made("maker-with-a-br", "a BR form", probe=makes(unmade()),
-         maker=full("maker", [adr(0, "g1"), cbz(1, "out"), NOP, site(br(3), "br", other_entry()), At("out", RET)]))
+         maker=full("maker", [adr(0, "g1"), cbz(1, "out"), NOP,
+                              site(br(3), "br", {"state": "unknown", "reason": "noTable", "tailCall": True}), At("out", RET)]))
     made("maker-that-tail-calls-an-import", "one exit leaves for a stub", probe=makes(unmade()),
          maker=full("maker", [adr(0, "g1"), cbz(1, "out"), b("stub.ext"), At("out", RET)]))
     made("maker-that-returns-nil-on-one-path", "zero is no function", probe=makes(unmade()),

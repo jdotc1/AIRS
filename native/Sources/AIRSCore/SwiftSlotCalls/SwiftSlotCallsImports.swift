@@ -3,6 +3,8 @@
 
 /// The fixed symbols of the image whose names state metadata.
 struct SCMetadataImports {
+    /// Every symbol that no slot binds which can be written after the image is loaded.
+    var fixed = Set<String>()
     var addressPoints = Set<String>()
     /// Those that name the start of a full record: the type stands 8 bytes behind it.
     var fullRecords = Set<String>()
@@ -26,6 +28,7 @@ struct SCMetadataImports {
         }
         for name in Set(bound.values) where !open.contains(name) {
             try work.add(values: 1 + name.utf8.count)
+            fixed.insert(name)
             if Self.isFullRecord(name) {
                 fullRecords.insert(name)
             } else if Self.isAddressPoint(name) {

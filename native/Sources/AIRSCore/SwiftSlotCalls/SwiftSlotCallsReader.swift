@@ -85,6 +85,8 @@ struct SCBuilding {
     var metadataImports = SCMetadataImports()
     /// Each box destroyer with the offsets in its object of the metadata words of every record that names it.
     var destroyers: [UInt64: Set<Int64>] = [:]
+    /// Each method with a receiver object with the offsets in its class metadata that hold generic arguments.
+    var selfArguments: [UInt64: Set<Int64>] = [:]
     var tableJumps: [UInt64: SCTableJump] = [:]
     /// The table branches of D and where D's records start, ascending.
     var branches: Set<SDCode.TableBranch> = []
@@ -112,6 +114,11 @@ struct SCBuilding {
     var passingCalls: [UInt64: [(caller: UInt64, call: SCCall)]] = [:]
     /// Every address that a pointer slot, a use, an ADR or an ADRP and ADD states, ascending.
     private var stated: [SCStated] = []
+    /// The pointer slots, ascending, and what signed words outside the code lead to in the functions, once asked.
+    var sortedSlots: [UInt64] = []
+    var wordTargets: [UInt64]?
+    /// §3: the registers that can hold a frame address before each word of the function that was asked last.
+    var bases: (function: UInt64, masks: [UInt32])?
     /// False when some pointer slots cannot be listed, so that no function is closed inside, and none has
     /// a receiver or is a value witness.
     private var entriesReadable = false
@@ -213,6 +220,8 @@ struct SCBuilding {
         var symbols: [UInt64: String] = [:]
         var pointers: [(slot: UInt64, target: UInt64)] = []
         let pointerSlots = try resolver.pointers.slots(&resolver.work)
+        try resolver.work.add(values: pointerSlots.count)
+        sortedSlots = pointerSlots.sorted()
         for slot in pointerSlots {
             try resolver.work.add(values: 1)
             do {
@@ -232,7 +241,7 @@ struct SCBuilding {
 
         var reader = try SDCodeReader(&resolver)
         reader.symbols = symbols
-        reader.extendedTable = true
+        for pointer in pointers { reader.slotTargets[pointer.slot] = pointer.target }
         reader.literalUses = false
         let program = reader.program()
         let end = reader.functionsEnd
@@ -325,15 +334,20 @@ struct SCBuilding {
                     result.tails.insert(site.address)
                     continue
                 }
-                var leaves = false, loaded = site.pointerJump
+                var leaves = false
+                /// The address of the load that a loaded term is out of.
+                var taken: UInt64?
                 switch flow.terms[site.target.term] {
                 case .imported: leaves = true
                 case .address(let address): leaves = address < start || address >= next
-                case .load: loaded = true
-                case .code(let term): if case .load = flow.terms[term] { loaded = true }
+                case .load(_, _, let at): taken = at
+                case .code(let term): if case .load(_, _, let at) = flow.terms[term] { taken = at }
                 default: break
                 }
-                if !leaves && loaded { leaves = try isClosedInside(start, next, silent) }
+                if !leaves, site.stackAtStart, let load = taken ?? site.pointerLoad {
+                    leaves = try isUnframed(load, program.body(index), result.uses.graph)
+                        && isClosedInside(start, next, silent)
+                }
                 // What neither case makes a tail call can be a witness jump, which only its row proves.
                 if !leaves, isWitnessJump(site, flow) {
                     // The whole row, in which what callers pass proves nothing.
@@ -341,6 +355,12 @@ struct SCBuilding {
                     passed = [:]
                     defer { passed = held }
                     leaves = try row(site, start, open: false, result.uses, jump: true, &flow).convention != nil
+                }
+                // Nor any of these: a jump with a whole target.
+                if !leaves {
+                    leaves = try leavesWithWholeTarget(site, program.body(index), result.uses.graph, flow.terms)
+                        && isClosedInside(start, next, silent)
+                        && noWordLeadsInside(start, next, program, end, data)
                 }
                 if leaves { result.tails.insert(site.address) } else { result.entered = true }
             }
@@ -446,6 +466,7 @@ struct SCBuilding {
                 // Ends a document that is too large before its rows are all made.
                 items += 1 + result.calls[result.calls.count - 1].loads.count
                     + result.calls[result.calls.count - 1].targets.count
+                    + result.calls[result.calls.count - 1].symbols.count
                 try SMBudget.require(items <= SMBudget.items)
             }
         }
@@ -503,7 +524,9 @@ struct SCBuilding {
     private func genericAccessors(_ accessors: [UInt64: SCType?]) -> [UInt64: Int] {
         var result: [UInt64: Int] = [:]
         for type in metadata.types {
-            guard let accessor = type.accessor, accessors[accessor] != nil, let context = type.generic,
+            // The arguments of §5.1 are those of a struct or an enum.
+            guard type.kind == "struct" || type.kind == "enum",
+                  let accessor = type.accessor, accessors[accessor] != nil, let context = type.generic,
                   !type.declined.contains(where: { $0.hasPrefix("generic:") }),
                   context.parameters.allSatisfy({ $0.kind == "type" }),
                   context.requirements.allSatisfy({
@@ -851,7 +874,13 @@ struct SCBuilding {
                 open.append(f)
             }
         }
-        for f in try worded(Set(open), program, end, data) { notInternal[f] = 3 }
+        // Condition 3 also counts a word from the last address that the image states before it.
+        var relative = Set(stated.map(\.address))
+        if let exports { relative.formUnion(exports.keys) }
+        relative.formUnion(try symbolValues())
+        try resolver.work.add(values: relative.count)
+        let tableStarts = relative.sorted()
+        for f in try worded(Set(open), program, end, data, named: tableStarts) { notInternal[f] = 3 }
         if !entriesReadable { for f in open where notInternal[f] == nil { notInternal[f] = 4 } }
 
         guard let exports, entriesReadable else { return }
@@ -860,6 +889,7 @@ struct SCBuilding {
                   !taken.contains(f), !pointed.contains(f), exports[f] ?? 0 <= 1 else { continue }
             receivers[f] = receiver
         }
+        try findSelfArguments(program, end, data, pointerSlots: pointerSlots)
         let free = witnessed.filter {
             declared[$0] == nil && !other.contains($0) && !taken.contains($0) && !pointedBesides.contains($0)
                 && exports[$0] ?? 0 <= 1
@@ -875,7 +905,7 @@ struct SCBuilding {
                   exports[f] == nil, !entries.contains(f), let found = targeted[f], !found.outside else { continue }
             candidates[f] = found.within
         }
-        for f in try worded(Set(candidates.keys), program, end, data) { candidates[f] = nil }
+        for f in try worded(Set(candidates.keys), program, end, data, named: tableStarts) { candidates[f] = nil }
         callers = candidates
 
         // §5.3, box destroyers: named by box records, and entered from nowhere that the image shows.
@@ -905,15 +935,37 @@ struct SCBuilding {
         }
     }
 
-    /// The addresses of the entries that the `LC_MAIN`s state; nil with an `LC_UNIXTHREAD` or an
-    /// `LC_ROUTINES_64`.
+    /// The values of the symbols of `LC_SYMTAB` that are in a section.
+    private mutating func symbolValues() throws -> [UInt64] {
+        var offset = 32
+        var values: [UInt64] = []
+        for _ in 0..<Int(image.u32(file: 16)) {
+            let command = image.u32(file: offset), size = Int(image.u32(file: offset + 4))
+            if command == 0x2, size >= 24 {
+                let table = Int(image.u32(file: offset + 8)), count = Int(image.u32(file: offset + 12))
+                if table <= image.bytes.count, count <= (image.bytes.count - table) / 16 {
+                    try resolver.work.add(count)
+                    for index in 0..<count {
+                        let at = table + 16 * index
+                        let type = image.bytes[at + 4]
+                        if type & 0xe0 == 0 && type & 0x0e == 0x0e { values.append(image.u64(file: at + 8)) }
+                    }
+                }
+            }
+            offset += size
+        }
+        return values
+    }
+
+    /// The addresses of the entries that the `LC_MAIN`s state; nil with an `LC_UNIXTHREAD`, an
+    /// `LC_ROUTINES_64` or a table of function variants, which names entries that no export says.
     private func entryPoints() -> Set<UInt64>? {
         var offset = 32
         var entries = Set<UInt64>()
         for _ in 0..<Int(image.u32(file: 16)) {
             let command = image.u32(file: offset), size = Int(image.u32(file: offset + 4))
             // LC_UNIXTHREAD and LC_ROUTINES_64 name code that is run without a branch.
-            if command == 0x5 || command == 0x1a { return nil }
+            if command == 0x5 || command == 0x1a || command == 0x37 || command == 0x38 { return nil }
             if command == 0x8000_0028, size >= 16 { entries.insert(image.imageBase &+ image.u64(file: offset + 8)) }
             offset += size
         }
@@ -921,11 +973,24 @@ struct SCBuilding {
     }
 
     /// The functions that a signed 32-bit word outside the code words leads to, from its own address or from
-    /// `imageBase`.
-    private mutating func worded(_ candidates: Set<UInt64>, _ program: SDProgram, _ end: UInt64,
-                                 _ data: [(start: UInt64, end: UInt64)],
-                                 but slots: [UInt64] = []) throws -> Set<UInt64> {
+    /// `imageBase`, and from the last of `named`, ascending, that stands at or before the word in its section.
+    /// A word that holds a byte of one of `slots`, or stands at one of `left`, is not asked.
+    mutating func worded(_ candidates: Set<UInt64>, _ program: SDProgram, _ end: UInt64,
+                         _ data: [(start: UInt64, end: UInt64)],
+                         but slots: [UInt64] = [], except left: Set<UInt64> = [],
+                         named: [UInt64] = []) throws -> Set<UInt64> {
         var found = Set<UInt64>()
+        if candidates.isEmpty { return found }
+        try signedWords(data, but: slots, named: named) { at, target in
+            if candidates.contains(target) && !left.contains(at) { found.insert(target) }
+        }
+        return found
+    }
+
+    /// Every signed 32-bit word outside the code words, but those that hold a byte of one of `slots`, with what
+    /// it leads to from its own address and from `imageBase`.
+    mutating func signedWords(_ data: [(start: UInt64, end: UInt64)], but slots: [UInt64], named: [UInt64] = [],
+                              _ found: (_ at: UInt64, _ target: UInt64) -> Void) throws {
         /// Whether the four bytes hold a byte of a pointer slot.
         func isPointer(_ address: UInt64) -> Bool {
             var low = 0, high = slots.count
@@ -935,7 +1000,6 @@ struct SCBuilding {
             }
             return low < slots.count && (slots[low] <= address || slots[low] - address < 4)
         }
-        if candidates.isEmpty { return found }
         let typeref = Array("__swift5_typeref".utf8)
         // What the unwinder is told about the functions leads to none of them.
         let text = Array("__TEXT".utf8), unwinder = [Array("__unwind_info".utf8), Array("__eh_frame".utf8)]
@@ -946,17 +1010,22 @@ struct SCBuilding {
             guard section.size >= 4, let region = image.region(section.address) else { continue }
             let length = Int(min(section.size, UInt64(region.available)))
             if length < 4 { continue }
-            try resolver.work.add(length)
+            try resolver.work.add(named.isEmpty ? length : 2 * length)
             let first = everywhere ? 0 : Int((4 - section.address % 4) % 4)
             for position in stride(from: first, through: length - 4, by: everywhere ? 1 : 4) {
                 let value = UInt64(bitPattern: Int64(Int32(bitPattern: image.u32(file: region.offset + position))))
-                for target in [section.address &+ UInt64(position) &+ value, image.imageBase &+ value]
-                where candidates.contains(target) && !isPointer(section.address &+ UInt64(position)) {
-                    found.insert(target)
+                let at = section.address &+ UInt64(position)
+                for target in [at &+ value, image.imageBase &+ value] where !isPointer(at) {
+                    found(at, target)
                 }
+                var low = 0, high = named.count
+                while low < high {
+                    let middle = (low + high) / 2
+                    if named[middle] <= at { low = middle + 1 } else { high = middle }
+                }
+                if low > 0, named[low - 1] >= section.address, !isPointer(at) { found(at, named[low - 1] &+ value) }
             }
         }
-        return found
     }
 
     /// §5.1: of the functions that pass the other conditions, those whose slots are all of one role.
@@ -1016,6 +1085,7 @@ struct SCBuilding {
                 }
                 if call.closed == true { result.counts.functionClosed += 1 }
                 if call.closed == false { result.counts.functionOpen += 1 }
+                if call.complete == true { result.counts.functionComplete += 1 }
             } else if let closed = call.closed {
                 if closed { result.counts.closed += 1 } else { result.counts.open += 1 }
             }

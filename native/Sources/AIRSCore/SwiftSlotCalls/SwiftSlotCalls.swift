@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v9"
+    public static let model = "swift-slot-calls-v11"
     public static let flowModel = "swift-slot-flow-v7"
 
     public struct Load: Equatable, Sendable {
@@ -101,7 +101,10 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var loads: [Load] = []
         public var jumpTable: UInt64?
         public var targets: [String] = []
+        /// The fixed imports of a `function` row whose pointer every caller states.
+        public var symbols: [String] = []
         public var closed: Bool?
+        public var complete: Bool?
         public var openReason: String?
         /// An address for every reason but `notInternal`, which has the number of a condition.
         public var openDetail: UInt64?
@@ -127,8 +130,12 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             if let exact { b.put("exact", .bool(exact)) }
             b.list("loads", loads) { $0.json }
             b.address("jumpTable", jumpTable)
-            if state == "proven" || state == "jumpTable" || closed != nil { b.put("targets", .list(targets) { .string($0) }) }
+            if state == "proven" || state == "jumpTable" || closed != nil || complete != nil {
+                b.put("targets", .list(targets) { .string($0) })
+            }
+            b.list("symbols", symbols) { .string($0) }
             if let closed { b.put("closed", .bool(closed)) }
+            if let complete { b.put("complete", .bool(complete)) }
             b.text("openReason", openReason)
             if let openDetail {
                 if openReason == "notInternal" { b.put("openDetail", .integer(openDetail)) }
@@ -153,6 +160,7 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var function: [String: Int] = [:]
         public var functionClosed = 0
         public var functionOpen = 0
+        public var functionComplete = 0
 
         var json: SMJSON {
             func map(_ values: [String: Int]) -> SMJSON { .object(values.mapValues { .integer(UInt64($0)) }) }
@@ -160,7 +168,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
                             "state": map(state), "reason": map(reason), "table": map(table),
                             "closed": .integer(UInt64(closed)), "open": .integer(UInt64(open)),
                             "function": map(function), "functionClosed": .integer(UInt64(functionClosed)),
-                            "functionOpen": .integer(UInt64(functionOpen))])
+                            "functionOpen": .integer(UInt64(functionOpen)),
+                            "functionComplete": .integer(UInt64(functionComplete))])
         }
     }
 

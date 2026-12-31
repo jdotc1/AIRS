@@ -49,6 +49,8 @@ struct SDCode: Equatable, Sendable {
         let clamped: Bool
         /// The function that holds the branch.
         let function, functionEnd: UInt64
+        /// The function carries nothing, and an earlier reading of it saw the table (§4.4).
+        var lost = false
     }
 
     var tables = Set<TableBranch>()
@@ -76,9 +78,11 @@ struct SDCode: Equatable, Sendable {
     var declined: String?
 
     /// Reads every function of the image. The resolver gives the image, its pointer slots and the work limit.
-    static func read(_ resolver: inout SMResolver, symbols: [UInt64: String]) throws -> SDCode {
+    static func read(_ resolver: inout SMResolver, symbols: [UInt64: String],
+                     slotTargets: [UInt64: UInt64]) throws -> SDCode {
         var reader = try SDCodeReader(&resolver)
         reader.symbols = symbols
+        reader.slotTargets = slotTargets
         return try reader.read(&resolver)
     }
 }

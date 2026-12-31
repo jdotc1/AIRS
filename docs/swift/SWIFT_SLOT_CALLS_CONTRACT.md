@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v9`, flow `swift-slot-flow-v7`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v11`, flow `swift-slot-flow-v7`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -31,7 +31,9 @@ and `RETAB` are no sites. A *term* is what the flow of §3 knows about a registe
    from it.
 4. `closed` true says: `targets` holds every function that this site can reach, as long as the program
    changes no table, no isa and no signed pointer at run time. `closed` false says that `targets`, empty or
-   not, can be incomplete. A list without `closed` true is never complete.
+   not, can be incomplete. `closed` admits calls inside the image only. A row with `symbols` has members outside it: it
+   has no `closed` and says `complete` true, which claims that every pointer that reaches the call is one of `targets`
+   or `symbols`. No other list without `closed` true is complete.
 5. `indicated` says that the call has the form that the compiler gives to a call through this kind of table, and that code of another origin could have it too. It is no proof, has no
    targets, and counts apart from `proven` everywhere.
 6. `function` says that the call goes through a function value and no table (§5.4): how the call is made, which functions it can reach, or both. It counts apart from `proven`.
@@ -41,7 +43,8 @@ and `RETAB` are no sites. A *term* is what the flow of §3 knows about a registe
 ## 2. Instructions
 
 The words and their effects are those of D §3, with these added, which D's table refuses. `d`, `n`, `m` are
-register numbers; the word is the base value with `n` × 32, `m` or `n` × 65536, and `d` added.
+register numbers; the word is the base value with `n` × 32, `m` or `n` × 65536, and `d` added. From `swift-static-data-v9` D reads the
+`BLR`, `BR` and `RET` forms among them itself (D §4.2), with the same effect as here.
 
 | Words | Base value |
 | --- | --- |
@@ -99,18 +102,20 @@ state at the `BR` passes to each of them, in ascending order, as to the target o
 Its possible cases begin blocks and take the state as those of a table jump do. The real cases are among them, since no other object starts inside the table. Its row is `unknown`, `tableExtent`.
 Each possible entry is one unit of work (M §3.1).
 
-**Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in five cases:
+**Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in six cases:
 
 - its term is `import`, or `address(a)` with `a` outside the function;
-- its term is `load` or `code` of a `load`, or it is a *pointer jump*, and its function is *closed inside*;
+- its term is `load` or `code` of a `load`, or it is a *pointer jump*, its function is *closed inside*, the stack pointer
+  holds at the `BR` what it held at the start, and the base of that load holds no frame address (below);
 - it is a **witness jump** (below);
 - it is an **async return** (below);
-- it is a **direct async call** (below).
+- it is a **direct async call** (below);
+- none of these, and it is a **jump with a whole target** (below).
 
 A pointer jump takes a pointer that was loaded as a whole. It is looked for backwards from the `BR` in its block, with the last write of D §4.6,
 beginning with the target register: a 64-bit register move leads on to its source; a `PAC`, `AUT` or `XPAC` word leads on to the last write of
 the same register before it; a load of 8-byte general registers, one or two, in any form with a base register that is
-neither `x29` nor the stack pointer, ends the search and makes it a pointer jump, unless the register is the base that a pre- or
+neither `x29` nor the stack pointer and holds no frame address, ends the search and makes it a pointer jump, unless the register is the base that a pre- or
 post-indexed form writes back. Everything else, and the start of the block, ends it without one.
 
 **The check of the return address.** In an arm64e image the compiler puts the four words `D50323FF CA1E07D0 B6F00050 D4388E20` (`AUTIBSP`, `EOR X16, X30, X30, LSL #1`, `TBZ X16, #62` over the next word, `BRK #0xC471`) before the word that leaves a function. Every rule of this contract that looks backwards from a `BR` form in its block, or that
@@ -152,6 +157,41 @@ form is `br`.
 Row (before the lines of §4): `state` `notSlot`, `reason` `constantTarget`, `target` the function of the record,
 `record` `async`, `tailCall` true. No other entry from it.
 
+**Jumps with a whole target.** A `BR` form that no other case accepts is a tail call when (1), (2) and (3) hold. Its row is as
+that of any tail call, and the jump gives its function no other entry.
+
+(1) The target was taken whole. Either
+- its term is `arg(r)`, `stackArg(d)`, `returned(p, i)`, or `load(...)` whose base holds no frame address; or `word(p, i)` of a load whose base holds no
+  frame address; or `code(t)` with `t` one of these (the record that a caller or a load gives, as `code(load)`); or
+- nothing is known of it, and on every path back from the `BR` over direct branches, fall-through and the cases of table
+  jumps and open switches the register is last set by an 8-byte load of a general register whose base holds no frame
+  address, without writeback into it; by a `BL` or `BLR`, for `x0` and `x1`; or by nothing, for `x0`-`x8`, `x20` and `x22`
+  at the start of the function. 64-bit register moves and `PAC`, `AUT` and `XPAC` words are followed. Any other writer
+  fails it, a refused or data word too, and so does a path that ends in a word that nothing leads to.
+
+**A base that holds a frame address.** `SP` does, and `x29` does at the start. Over the direct branches, fall-through,
+table jumps and open switches of the function, from its start and from every word that nothing leads to, a register can
+hold one after a word that writes it when the word is an `ADD` or `SUB` (immediate or extended register) of `SP`; or is
+no load, store or call and has such a register, not 31, in one of the fields at bits 5, 10 and 16; or is a load of the frame
+word, named by its base (`SP` or `x29`) and offset, that some path last stored such a register to. Any other write ends it, and so does a `BL` or `BLR` for
+`x0`-`x17` and `x30`. Writeback keeps it. A base can be any register, so this is asked of the base, not of its number.
+
+A word of the frame whose slot the flow does not know can be a sum that was spilled, so (1) takes none.
+
+(2) No address inside the function can be such a value: the function is closed inside (below), and no signed 32-bit word
+outside the code and the pointer slots leads into it behind its start, read as in condition 3 of §5.2 (the sum of the
+word and its address, or of the word and `imageBase`).
+
+(3) It leaves as a tail call does. The stack pointer holds what it held at the start. For `x29`, `x30` and each of
+`x19`-`x28` that a word of the function stores with `SP` or `x29` as base, on every path back from the `BR` the last word
+that writes the register is a load with such a base, or there is none. For `x30` a `BL` or `BLR` on such a path, with no
+load of `x30` behind it, fails. Passed over: `PACIASP`, `PACIBSP`, `AUTIASP`, `AUTIBSP` and `XPACLRI` for `x30`, an
+`AND x29, x29, #imm` for `x29`. In a function that is async (below) `x22` is the context and is not looked at.
+
+The paths of (1) and (3) take only the branches that are seen. That is sound because every such `BR` of the function
+must pass: on any run, the first way behind the start by one of them has a target that was judged on a path the run
+really took. A `BR` that fails gives the function another entry.
+
 A function is closed inside when nothing in the image states an address in it other than its start: no pointer slot resolves to one, no use of D §4.5
 names one, no `ADR` gives one, and no function of the code has both an `ADRP` of a page and a 64-bit `ADD` of an unshifted immediate, in any order,
 whose sum is one. What is left out is a word, never an address: the `ADR`, or the `ADD` behind an `ADRP`, in the block of the
@@ -168,7 +208,8 @@ statement of an address counts. An `ADR` of itself is what clang and swiftc writ
 Nor is a function closed inside when a word of its own gives its start as a value: an `ADR`, an `ADRP` with an `ADD`, or a
 use of D §4.5 of the start or of a pointer slot that resolves to it, a word that is left out as above excepted. A `B` or
 `BL` gives no value, and another function's words do not count here: every function pointer states a start. What is not seen is an
-address that another function computes inside this one, or one that is kept with a constant added.
+address that another function computes inside this one, one that is kept with a constant added, or one that the function
+makes by adding to its own start an offset that came from outside (`s->code + off`).
 No function is closed inside, and none has a receiver (§5) or is a value witness (§5.1), when the `pointers` of the image in D's document (D §7) have `declined`, or any fixup chain of it has a format or a start that M §4.1 declines.
 Every rule reads pointers, and F, as S does: M and F with version 2 (M §4.2), so in an image without chained fixups those of its opcodes. Every declaration, method, override and async
 record of F in this contract is that of F read so, not that of F's own document or of the F that D reads (D §5.13). A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
@@ -473,8 +514,14 @@ A generic argument has no base.
 A function `f` is **internal** when the image shows every way into it, so that all of these hold:
 
 1. No declaration of F has `function` `f`, no pointer slot resolves to `f` or to a record of `f`, and no code gives the address of `f` or of a record of it (condition 3 of a receiver, without its first part).
-2. There is an export trie that is not declined, with no name at `f`. `f` is not at `imageBase` plus the entry offset of an `LC_MAIN` (`0x80000028`, u64 at 8), and there is no `LC_UNIXTHREAD` (`0x5`) and no `LC_ROUTINES_64` (`0x1A`).
+2. There is an export trie that is not declined, with no name at `f`. `f` is not at `imageBase` plus the entry offset of an `LC_MAIN` (`0x80000028`, u64 at 8), and there is no `LC_UNIXTHREAD` (`0x5`), no `LC_ROUTINES_64` (`0x1A`), no `LC_FUNCTION_VARIANTS`
+   (`0x37`) and no `LC_FUNCTION_VARIANT_FIXUPS` (`0x38`): such a table names further entries, which no export says.
 3. No signed 32-bit word outside the code words leads to `f`, from its own address or from `imageBase`: each word at a multiple of 4 in each section that holds no code, and each at any address in a section named `__swift5_typeref`, as far as it is mapped.
+   Each such word is also added to the last address at or before it, in the same section, that the image states: an `ADR`,
+   an `ADRP` with an `ADD` of one function, a use of D §4.5, a pointer slot that resolves in the image, an export, or a
+   symbol of `LC_SYMTAB` that is in a section. A table can be read relative to where it starts, as a relative C++ vtable is.
+   What stays open: when the image also states an address between the start of such a table and the word, the sum is taken
+   from the wrong start.
    The sections `__unwind_info` and `__eh_frame` of `__TEXT` are left out: they say where functions start and end for the unwinder, which calls none of these starts, and the linker gives them to every image.
 4. D's `pointers` are not declined, and no fixup chain has a format or a start that M §4.1 declines; the pointer slots of this section are those that D reads, as in §3.
 5. At least one `B`, `BL` or conditional branch in a code word leads to `f`, and each of them is in a function without another entry (§3). These are its **calls**.
@@ -499,7 +546,7 @@ in the flow of the function that holds the branch and never in that of a walk th
 | `witness`, and a generic argument that is a witness table | `witness` |
 | `metadata(T)` of this image | `types({T, exact})` |
 | any other `metadata`, and a generic argument that is metadata | `types({other})` |
-| imported metadata (§5.3); a metadata word of the context in a box destroyer | `types({other})` |
+| imported metadata (§5.3); a metadata word of the context in a box destroyer; a generic argument of the receiver | `types({other})` |
 | `object(T)` | `objects({T, exact})` |
 | `arg(x20)` in a function that has a receiver of the class `K` | `objects({K})` for a receiver object, `types({K})` for a receiver type |
 | `arg(q)` that is the own metadata of a value witness | `types({T, exact})`, or `types({other})` without a `T` |
@@ -533,9 +580,10 @@ A row has the key `convention` when all of this holds at the site, in the state 
 | `stackSize` | the metadata in front of which a table stands whose size word the function uses as the size of a stack block (§3): the amount is `load(t, 64)`, plus 15 and with the low four bits cleared, and `t` is the table of (b). Only a value witness table has the size of a value there |
 | `importedSymbol` | imported metadata (below): the type that the name of an imported symbol states |
 | `captureDescriptor` | a metadata word of the context of a box destroyer (below) |
+| `selfArgument` | a generic argument read from the class metadata of the receiver object (below) |
 | `signedTable` | in an arm64e image, a term in front of which a table stands that the function authenticated as the basis `pointerAuth` says. Only the pointer in metadata to its value witness table is signed so, with its own address, and the program ends when a word in front of anything else is authenticated |
 
-For `typeParameter`, `stackSize` and `signedTable`, terms are the same when they are the same value: the same argument, in a register or on the stack; the same `word(p, i)`, or the same `load(t, o, p)` with the same `p`, of a load that is once; or loads with the same offsets from the same value out of metadata or a witness table, whose words do not change. What a call gave is the same value only when it is the result of the same one call, by its place: the call word itself, and for a call in a callee that is walked through also the `BL` in this function that begins the walk and each `BL` on the way, and an address only when it is the same address: two calls that give the term `metadata` can give two types, and so can two calls of one accessor. This holds for a word loaded from there as well. A term counts as metadata here only when the table above gives it an origin at this site other than `signedTable`, for `typeParameter` and `stackSize` with the uses below; that the function uses it as metadata on some path is not enough. Two loads of one place that is neither are two values, since a store between them can change it. A register whose term has itself a mark of a signature shows no use and holds no `m`; a mark of a term that it was loaded through does not matter. A `word`, or a `load` out of anything else than metadata or a witness table, of a load that is not once has none of these origins; imported metadata and the metadata words of a box destroyer are one value without that.
+For `typeParameter`, `stackSize` and `signedTable`, terms are the same when they are the same value: the same argument, in a register or on the stack; the same `word(p, i)`, or the same `load(t, o, p)` with the same `p`, of a load that is once; or loads with the same offsets from the same value out of metadata or a witness table, whose words do not change. What a call gave is the same value only when it is the result of the same one call, by its place: the call word itself, and for a call in a callee that is walked through also the `BL` in this function that begins the walk and each `BL` on the way, and an address only when it is the same address: two calls that give the term `metadata` can give two types, and so can two calls of one accessor. This holds for a word loaded from there as well. A term counts as metadata here only when the table above gives it an origin at this site other than `signedTable`, for `typeParameter` and `stackSize` with the uses below; that the function uses it as metadata on some path is not enough. Two loads of one place that is neither are two values, since a store between them can change it. A register whose term has itself a mark of a signature shows no use and holds no `m`; a mark of a term that it was loaded through does not matter. A `word`, or a `load` out of anything else than metadata or a witness table, of a load that is not once has none of these origins; imported metadata, the metadata words of a box destroyer and the generic arguments of a receiver are one value without that.
 
 **Imported metadata.** A *full record symbol* is `$sytN`, `$sypN`, `$syXlN`, or `$sB` followed by letters, digits
 and `_` and ending in `N`: it names the start of the full record, and the type stands 8 bytes behind it. An *address
@@ -573,6 +621,24 @@ receiver); no signed 32-bit word outside the code and the pointer slots leads to
 `f` is not the entry of the image, and the pointers are all read (conditions 2 and 4 of §5.2). In a box destroyer
 `load(arg(x20), d, p)` is metadata when `d` is a metadata word of **every** box record that names `f`. All such loads
 with one `d` are one value: a binding is written once, before the context is used.
+
+**The arguments of self.** A class `A` of the image with a generic context has *readable arguments* when none of its
+parameters is a pack, no requirement of its context is declined (an `objcProtocolReference` adds no word and stays
+readable), and the number `g` = 8 × (metadataPositiveSizeInWords − numImmediateMembers), the u32 at +28 and at +32 of
+its descriptor, is at least 16 and at most 8 × 2^20. The word `g + 8 i` of class metadata holds the `i`-th key parameter of `A`, and the key
+witness tables follow them. In a function with a receiver object of a class `K` (§5), `K` and the classes of the chain
+above `K` are *its classes*; `a` is an *argument word* when one of them with readable arguments has a key parameter of
+the kind `type` at `a` and none has another of its words there. Each offset comes from the descriptor of its class; the
+chain ends in front of a class outside the image, and the classes above its end add no argument words. A resilient
+ancestor there is told by `resilientSuperclass` on the class itself. No offset is an argument word of `K` when one of its
+classes is no class of S or has `resilientSuperclass` or `negativeImmediateMembers` among its traits. No load is metadata
+in a method that a signed 32-bit word outside the code and the pointer slots leads to (as condition 3 of §5.2), other
+than the implementation words of the method and override entries of the class descriptors.
+`load(c, a)` is metadata when `c` is `load(arg(x20), 0)` or `isa(arg(x20))`, with no mark but that of an isa, and `a` is
+an argument word. It is one value: the arguments of a class do not change, and the two forms of `c` are the same class, also
+when the pointer comes through one and the register that the witness takes through the other. For `metadataFrom`, `isa` is a load at 0.
+A final method has no entry in a vtable, so a function has a receiver only as the vtable or override table of a class
+descriptor names it.
 
 **Uses.** The words that show `typeParameter` or `stackSize` are *uses* of `m`: the `BL` or `BLR` that takes the term as metadata, and the block word. A use on one path says nothing about a word that is something else on another. So one of these must hold in the graph of the function:
 
@@ -759,9 +825,21 @@ is nothing known, and `candidateUnknown` when there is no such leaf:
   `context` `none`: what `x20` holds does not matter for this call. Else, when at least one takes a context and the form is not `blraaz`, `blrabz`, `braaz` or
   `brabz`, `call` is `swift`, `context` `x20` and `contextBy` `targets`, with no `pair`; such a row is a
   **context row**. Else `call` is `unstated` and there is no `context`.
-- Neither applies and the row would be open: the row stays as §4 and §3.1 say (`untracked`, `noTable`).
+- Neither applies, the row would be open, the form is `blr` or `br`, `v` is an `arg(q)` without a mark and **every caller
+  states the pointer** (below): `state` `function`, `call` `unstated`, `complete` true, `basis` `arguments`, `targets`
+  and `symbols`, no `closed` and no `context`.
+- Neither applies and the row would be open otherwise: the row stays as §4 and §3.1 say (`untracked`, `noTable`).
 
-`basis` is `arguments` when `closed` is true and a leaf of `v` is `arg`, `returned` when `closed` is true and
+Every caller states the pointer of `arg(q)` of `g` when `g` is internal, `q` is a register of §5.2, and each call of
+`g` has in `q` a term that is, or is an `either` whose arms are all: an `import(s)` with `s` fixed (§5.3); the address
+of a function of F that is no stub and no data word; or `arg(q')` of the caller, for which the same holds. A term with
+a mark or a `word` in it states nothing, nor does anything else. A mark is that of an `AUT` word (§3): a pointer that a
+caller signs has none, since a `PAC` word drops it, and states what it was signed from. A circle of callers adds nothing of its own.
+`symbols` lists the `s`, ascending, at least one, and `targets` the functions; the two together hold at most 64.
+Without a symbol the row is that of the sets above. A row with `symbols` says nothing about `x20`: what an import
+reads of it is not known here.
+
+`basis` is `arguments` when `closed` or `complete` is true and a leaf of `v` is `arg`, `returned` when `closed` is true and
 none is; else left out. `function` rows stand after the lines of §4 that prove a table kind, and before
 `indicated` and `unknown`. A `convention` row stays.
 
@@ -840,12 +918,12 @@ Neither error key says that the callee throws.
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
 call      address! function! form! state! tailCall reason pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
-          jumpTable targets closed openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target
+          jumpTable targets symbols closed complete openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target
 convention  role! origin! stackSize register! metadataFrom! kept!
 metadataFrom  root! register slot symbol function address loads!
 kept      value! slot! stores! load!
 load      address! kind! offset!
-counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen!
+counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete!
 ```
 
 | Key | Value |
@@ -853,6 +931,8 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `calls` | one object for each site, ascending by `address` |
 | `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one; the loads of `mask` and of `half` are not listed. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
 | `table`, `basis`, `offset`, `targets`, `closed` | of a `proven` row; the first three also of an `indicated` one, the last three also of a `function` row (§5.4). `targets` is written also when empty. The base keys of §5 are of a `proven` row, too |
+| `symbols` | of a `function` row where every caller states the pointer and one states an import (§5.4): the names, as `symbol` writes them |
+| `complete` | true, and no `closed`, in a row with `symbols`: every pointer that reaches the call is one of `targets` or `symbols`. A weak import can be missing at run time; the pointer is then zero |
 | `tailCall` | true for a `BR` form that is a tail call (§3), in every state but `otherEntry` rows |
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
@@ -870,6 +950,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `counts.closed`, `counts.open` | `proven` rows with `closed` true and false |
 | `counts.function` | from each `call` that occurs to its number of `function` rows, except that a context row counts under `swiftContext` and not under `swift` |
 | `counts.functionClosed`, `counts.functionOpen` | `function` rows with `closed` true and false |
+| `counts.functionComplete` | `function` rows with `complete`, which are in neither of the two |
 
 A row has the error keys in every state but `jumpTable`, and a row with `otherEntry` has only `address`, `function`, `form`,
 `state` and `reason`. Lines are as in S §7, with `row` `image` and `call`.
@@ -894,7 +975,7 @@ Limits are those of M §3.1, an item being an element of any list.
    row is `unknown` is *unknown*, one without a row *not found*. A proven row at a gap is *untied* and counts for
    nothing. The fixtures' README states these numbers by setting and table kind, and apart from them
    the closed rows, right and wrong. A wrong row fails the tests.
-   A `function` row is right when the truth's call at its branch is one of a function value with the same `call` and `context`, and, with `closed` true, the truth's set is closed and `targets` holds all of it. A target more than that counts apart, as *wider*, and only a fixture that declares it may have one.
+   A `function` row is right when the truth's call at its branch is one of a function value with the same `call` and `context`, and, with `closed` true, the truth's set is closed and `targets` holds all of it. A target more than that counts apart, as *wider*, and only a fixture that declares it may have one. With `complete`, `targets` holds all of the truth's set, which may be open only because of a function of another image; such rows are counted in their own column.
    A context row is scored as any other `function` row. Where the row and the truth both have `contextFrom`, the two are the same, else the row is wrong. The README counts context rows apart.
    A `convention` is right when the truth's value witness call at its branch has the same role, register and source of the metadata; any other is a wrong row.
 4. **Two readers** give the same bytes for every fixture, every case and a table of changed copies.
@@ -941,6 +1022,8 @@ Limits are those of M §3.1, an item being an element of any list.
   Swift; no other image is read.
 - That a box destroyer is entered by the runtime alone, with the object of its own heap metadata in `x20`, and that a
   binding of a context is written once, rest on the Swift runtime and on what compilers write.
+- That the class of a receiver object is the receiver's class or a subclass of it that the compiler or the Swift runtime
+  made rests on the same; an object of a class that the Objective-C runtime made has no Swift part behind its isa.
 - That a store through an address other than `SP` and `x29` does not reach below the `SP` that a function has at its
   entry, so that the registers it saved there are the ones that it reloads (§3).
 - That a function which a walked function reaches by `BL`, `BLR` or `B` returns with `SP` as it was at the call and
