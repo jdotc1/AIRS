@@ -14,8 +14,8 @@ struct SCFlow {
         var slots: [Slot] = []
         /// The largest number stands for none.
         var low = Int64.max
-        /// `low` when it is below every slot, after an address in the frame moved.
-        static var belowEverySlot: Int64 { -(1 << 62) }
+        /// `low` below every slot.
+        static let below = Int64.min / 2
         /// Bit n: the slot at 8 n still holds the argument that it held at the entry, and is not in `slots`.
         var arguments: UInt64 = 0
 
@@ -55,19 +55,24 @@ struct SCFlow {
             if arguments != 0 { forgetArguments { $0 > first } }
         }
 
+        /// An address of the frame that moves between the two states (§3).
+        private func moves(to other: State, _ terms: SCTerms) -> Bool {
+            func differ(_ mine: SCValue, _ theirs: SCValue) -> Bool {
+                guard mine.term != theirs.term, case .stack = terms[mine.term], case .stack = terms[theirs.term] else {
+                    return false
+                }
+                return true
+            }
+            return (0..<31).contains { $0 != 29 && differ(registers[$0], other.registers[$0]) }
+                || slots.contains { differ($0.value, other.slot($0.offset)?.value ?? SCValue()) }
+        }
+
         /// Keeps what both states say. True when this state changed.
         mutating func meet(_ other: State, _ reloads: inout SCReloads, _ terms: SCTerms) -> Bool {
             var changed = false
-            /// Whether both are addresses in the frame and not the same one.
-            func moves(_ first: Int32, _ second: Int32) -> Bool {
-                if first != second, case .stack = terms[first], case .stack = terms[second] { return true }
-                return false
-            }
-            var moved = false
+            if low != Self.below, moves(to: other, terms) { low = Self.below; changed = true }
             for register in 0..<32 where registers[register].term != 0 && registers[register] != other.registers[register] {
                 if registers[register].term != other.registers[register].term {
-                    if register != 29 && register != 31
-                        && moves(registers[register].term, other.registers[register].term) { moved = true }
                     registers[register] = SCValue()
                     changed = true
                 } else if registers[register].meet(other.registers[register], &reloads) {
@@ -85,11 +90,7 @@ struct SCFlow {
                     } else if other.arguments & Self.argument(slot.offset) != 0 {
                         match = Self.entry(slot.offset)
                     }
-                    guard let match, match.value.term == slot.value.term else {
-                        if let match, moves(slot.value.term, match.value.term) { moved = true }
-                        changed = true
-                        continue
-                    }
+                    guard let match, match.value.term == slot.value.term else { changed = true; continue }
                     if slot.value.meet(match.value, &reloads) { changed = true }
                     if slot.stores != match.stores {
                         let joined = Set(slot.stores).union(match.stores).sorted()
@@ -117,7 +118,6 @@ struct SCFlow {
                 }
             }
             if other.low < low { low = other.low; changed = true }
-            if moved && low > Self.belowEverySlot { low = Self.belowEverySlot; changed = true }
             return changed
         }
 
@@ -642,13 +642,13 @@ struct SCFlow {
             break
         }
 
-        // ADD and SUB with a register, shifted or extended: a block word, or else an address that moves.
+        // ADD and SUB with a register, shifted or extended, that are a block word.
+        var isBlock = false
         let extended = word & 0x1fe0_0000 == 0x0b20_0000
         if extended || word & 0x1f20_0000 == 0x0b00_0000 {
             // Register 31 is SP as the first source of the extended form only.
             let first = rn != 31 || extended ? state.registers[rn].term : 0
             let second = rm != 31 ? state.registers[rm].term : 0
-            var isBlock = false
             if blockWords.contains(address), rm != 31, first != 0 {
                 switch terms[first] {
                 case .block: isBlock = true
@@ -667,10 +667,14 @@ struct SCFlow {
                    extended ? word & 0xfc00 == 0x6000 : word & 0x00c0_fc00 == 0 {
                     sized.append(table)
                 }
-            } else {
-                for source in [first, second] {
-                    if case .stack = terms[source] { state.low = State.belowEverySlot }
-                }
+            }
+        }
+        // Any other word that computes from an address in the frame moves it (§3).
+        if !isBlock {
+            var sources = Self.computes(word)
+            while sources != 0 {
+                if case .stack = terms[state.registers[sources.trailingZeroBitCount].term] { state.low = State.below }
+                sources &= sources - 1
             }
         }
         // A constant, which only the two rules above and that of `x21` ask for.
@@ -812,13 +816,14 @@ struct SCFlow {
         var stack: Int64?
         if case .stack(let value) = terms[base.term] { stack = value }
 
+        if stack != nil, writes && effect.offset == nil || effect.step == nil && Self.writesBase(word) {
+            state.low = State.below
+        }
+
         if case .block = terms[base.term] {
             // A block lies below every slot: a store at it changes none, and a load from it is unknown.
         } else if writes {
-            if stack != nil, word & 0x3b20_0c00 == 0x3820_0800 {
-                state.forgetSlots()
-                state.low = State.belowEverySlot
-            } else if let stack, let displacement = effect.offset {
+            if let stack, let displacement = effect.offset {
                 let offset = stack &+ Int64(displacement)
                 state.forget(from: offset, bytes: Int(effect.size))
                 if effect.kind == .store, single {
@@ -873,6 +878,23 @@ struct SCFlow {
             value = sum(base, UInt64(bitPattern: Int64(change)))
         }
         results.add(rn, value)
+    }
+
+    /// §3, addresses that move: the sources of a 64-bit word that computes another value from registers, as bits.
+    private static func computes(_ word: UInt32) -> UInt32 {
+        guard word >> 31 != 0, word & 31 != 31 else { return 0 }
+        func bit(_ shift: UInt32, _ counts31: Bool = false) -> UInt32 {
+            let register = word >> shift & 31
+            return register != 31 || counts31 ? 1 << register : 0
+        }
+        if word >> 23 & 63 == 0x24 { return bit(5) }  // a logical word with an immediate
+        let form = word >> 21 & 0xff
+        guard word >> 25 & 7 == 5, word >> 16 != 0xdac1, form != 0xd2 else { return 0 }
+        if word & 0xffe0_ffe0 == 0xaa00_03e0 { return 0 }  // MOV of a register
+        var sources = bit(5, form == 0x59)  // ADD and SUB with an extended register: 31 is SP
+        if form != 0xd6 || word >> 30 & 1 == 0 { sources |= bit(16) }
+        if word >> 24 & 31 == 0x1b { sources |= bit(10) }  // MADD, MSUB and their like
+        return sources
     }
 
     /// A pre-index or post-index form.
