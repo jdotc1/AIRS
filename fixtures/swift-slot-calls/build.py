@@ -134,6 +134,19 @@ IMAGES += tuple(
         ("osize", SIZE, TARGET),
     )
 )
+# Calls through function values, async returns and direct async calls. `nowmo` keeps the functions that
+# were specialized away.
+IMAGES += tuple(
+    Image(f"closures-{suffix}", "Closures.swift", "Closures", options, target)
+    for suffix, options, target in (
+        ("o", OPTIMIZED, TARGET),
+        ("osize", SIZE, TARGET),
+        ("onone", ONONE, TARGET),
+        ("arm64e", OPTIMIZED, ARM64E),
+        ("o-macos11", (*OPTIMIZED, "-Xfrontend", "-disable-availability-checking"), OLDER),
+        ("o-nowmo", ("-O",), TARGET),
+    )
+)
 BY_NAME = {image.name: image for image in IMAGES}
 
 
