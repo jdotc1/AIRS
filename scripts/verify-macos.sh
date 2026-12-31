@@ -9,7 +9,7 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
     cat <<'USAGE'
 Usage: AIRS_PYTHON=/absolute/path/to/python3 scripts/verify-macos.sh
 
-On macOS 27.4+, verify Python 3.11+, compile and test the native package,
+On macOS 27+, verify Python 3.11+, compile and test the native package,
 run the Python suite, and assemble a temporary local .app to inspect its layout.
 No app or inspected binary is launched. The temporary package is removed on exit.
 USAGE
@@ -20,15 +20,13 @@ if [ "$#" -ne 0 ]; then
     exit 2
 fi
 if [ "$(uname -s)" != "Darwin" ]; then
-    printf '%s\n' 'Native verification requires macOS 27.4+ and an Apple SDK; it cannot run on Linux.' >&2
+    printf '%s\n' 'Native verification requires macOS 27+ and an Apple SDK; it cannot run on Linux.' >&2
     exit 2
 fi
 
-MACOS_VERSION="$(/usr/bin/sw_vers -productVersion)"
-MACOS_MAJOR="${MACOS_VERSION%%.*}"
-MACOS_MINOR="$(printf '%s.0\n' "$MACOS_VERSION" | cut -d. -f2)"
-if [ "$MACOS_MAJOR" -lt 27 ] || { [ "$MACOS_MAJOR" -eq 27 ] && [ "$MACOS_MINOR" -lt 4 ]; }; then
-    printf '%s\n' 'Native tests require macOS 27.4 or newer.' >&2
+MACOS_MAJOR="$(/usr/bin/sw_vers -productVersion | cut -d. -f1)"
+if [ "$MACOS_MAJOR" -lt 27 ]; then
+    printf '%s\n' 'Native tests require macOS 27 or newer.' >&2
     exit 2
 fi
 if ! command -v swift >/dev/null 2>&1; then

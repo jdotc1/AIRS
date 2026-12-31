@@ -80,8 +80,7 @@ profile ([release record](docs/RELEASE_0_4_0_BUILD33.md)).
 
 ## Requirements
 
-- Current source: macOS 27.4 or later on Apple silicon.
-- The released AIRS 0.4.0 runs on macOS 27.0 or later.
+- AIRS 0.4.0 and later: macOS 27 or later on Apple silicon.
 - AIRS 0.3.4 build 32 is the last release for macOS 14 to 26. It declares macOS 14 as
   its minimum and was never tested on it.
 - Intel Macs are not supported.
@@ -90,7 +89,7 @@ The application includes its own Python runtime. Nothing else needs to be instal
 
 ## Build from source
 
-Building requires macOS 27.4, Xcode 27.3 or later, and Python 3.11 or later.
+Building requires macOS 27, Xcode 27.3 or later, and Python 3.11 or later.
 
 ```
 swift build --package-path native --configuration release --product AIRSApp
@@ -137,7 +136,7 @@ Owned regression fixtures and public schemas are included. `SOURCE_FILES.txt`,
 source import and are kept as records of it.
 
 AIRS and Lumen are licensed under the [MIT License](LICENSE). AIRS uses the
-public Lumen 2.1.0 release pinned in `native/Package.resolved`; the older
+public Lumen 2.1.1 release pinned in `native/Package.resolved`; the older
 vendored snapshot remains for historical provenance and is not linked.
 EntitlementDiff keeps its MIT license, and Python's licenses accompany the
 packaged runtime. See [third-party notices](THIRD_PARTY_NOTICES.md).

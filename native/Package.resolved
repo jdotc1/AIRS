@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/jdotc1/Lumen.git",
       "state" : {
-        "revision" : "c59fdcb828bcedac5e702dba4c08d67257e3696a",
-        "version" : "2.1.0"
+        "revision" : "238d146fdd987ace1d4cc1bf7a6e974657299c52",
+        "version" : "2.1.1"
       }
     }
   ],

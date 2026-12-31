@@ -122,8 +122,7 @@ a user of the released application sees first. It received no work after build 3
    maintainer decision of 2026-11-12). The declared target was macOS 14, which no test
    ever ran on. With one floor, the development host, the hosted runner and the
    declared minimum are the same major system, and the minimum-system gate can be
-   closed with evidence. The source now needs macOS 27.4, which Lumen 2 requires; the
-   hosted runner is on macOS 27.0.
+   closed with evidence.
 5. **A machine makes the check where a machine can.** Release acceptance on a freshly
    provisioned hosted runner replaces the wait for a spare Mac. The decode oracle runs
    in CI. Registries kept by hand in two languages are generated from one source.

@@ -74,7 +74,7 @@ is authoritative for versions, matrices and skip allowances; this summary can la
   test_saved_observed_metadata_pair_without_runtime_access, and uploads the receipt.
 - native job: macOS 27 arm64 (the hosted `xcode-27` image), Xcode 27.3 or newer, Python 3.15.0. It records the host and
   toolchain, builds the release AIRSApp and airs-entitlements products, runs
-  the AIRSCoreTests bundle with AIRS_PYTHON set (the app and entitlements tests are only compiled: the runner is older than macOS 27.4), and writes native-scope.json
+  `swift test --package-path native` with AIRS_PYTHON set, and writes native-scope.json
   with the raw skip lines plus a step summary. Two skips are anticipated:
   PrivatePythonTests.testActualPrivateChildUsesIsolatedNoSiteNoBytecodeAndCancellationSettles
   (the private runtime is not prepared in CI) and
@@ -115,7 +115,7 @@ swift test --package-path native --filter <TestClass>
   into a failure. build/ is untracked. A single module is selected with `-p`
   (docs/swift/BROAD_DECLARATIONS.md), and `-k` narrows to a class or test
   (docs/swift/BROAD_PACKAGING.md).
-- Native requirements: macOS 27.4 or newer on Apple silicon, Xcode 27.3 or newer, and
+- Native requirements: macOS 27 or newer on Apple silicon, Xcode 27.3 or newer, and
   Python 3.11 or newer for the engine (README.md). Set AIRS_PYTHON to the absolute path
   of a Python 3.11+ executable before `swift test`, as CI and scripts/verify-macos.sh
   do. A filtered run is described in docs/NATIVE_BROAD_RESULTS.md.
