@@ -26,7 +26,8 @@ def build(G):
     SYMBOLS = {"retain": "_swift_retain", "errRelease": "_swift_errorRelease", "block": "__Block_copy",
                "ext": "_other", "dyn": "_swift_getDynamicType", "create": "_swift_task_create",
                "chkstk": "___chkstk_darwin", "willThrow": "_swift_willThrow", "releaseX20": "_swift_release_x20",
-               "accessor": "_$s4Main5ThingVMa"}
+               "accessor": "_$s4Main5ThingVMa",
+               "tuple": "_swift_getTupleTypeMetadata2", "stackFail": "___stack_chk_fail"}
 
     def ldp(t, u, n, offset=0):
         return 0xA9400000 | offset // 8 << 15 | u << 10 | n << 5 | t
@@ -344,7 +345,7 @@ def build(G):
     made("functions-that-hand-on-to-themselves", "with a caller from outside", rows=takes(closed("g1")),
          c1=[adr(0, "g1"), b("c2")], c2=[cbz(5, "out"), b("c2"), At("out", b("take"))])
     made("functions-that-only-hand-on", "no path from outside: no answer, nothing known",
-         rows=takes(opened("callerUnknown")), c2=[cbz(5, "out"), b("c2"), At("out", b("take"))])
+         rows=takes(opened("callerUnknown", at("c2", 2))), c2=[cbz(5, "out"), b("c2"), At("out", b("take"))])
     made("taker-that-is-exported", "condition 2", rows=takes(opened("notInternal", 2)), c1=passes(),
          edits=a.trie(trie([("_take", export(a.offset("take")))])))
     made("taker-whose-address-is-made", "condition 1", rows=takes(opened("notInternal", 1)), c1=passes(),
@@ -504,8 +505,12 @@ def build(G):
              [cbz(0, "back"), bl("maker"), At("back", mov(0, 20)), RET], lost),
             ("callee-that-jumps-to-a-reader", "a tail branch", [b("other")], [mov(0, 20), RET], lost),
             ("callee-that-jumps-to-no-reader", "a tail branch", [b("other")], [RET], kept),
-            ("callee-that-ends-in-a-call", "the end of the function is no RET, B or trap",
-             full("maker", [bl("stub.ext")], bl("stub.chkstk")), None, lost)):
+            ("callee-that-ends-in-a-stack-check", "a BL as the last word is judged as the call that it is",
+             Full([cbz(0, "last"), RET, *[NOP] * 21, At("last", bl("stub.stackFail"))]), None, kept),
+            ("callee-that-ends-in-a-throw", "swift_willThrow takes x20",
+             Full([cbz(0, "last"), RET, *[NOP] * 21, At("last", bl("stub.willThrow"))]), None, lost),
+            ("callee-that-ends-in-an-unknown-stub", "an import that is not in the list",
+             Full([cbz(0, "last"), RET, *[NOP] * 21, At("last", bl("stub.ext"))]), None, lost)):
         bodies = {"probe": around(row), "maker": callee}
         if other is not None:
             bodies["other"] = other
@@ -520,3 +525,15 @@ def build(G):
          maker=full("maker", [adr(0, "g1"), RET]))
     made("unstated-target-with-context", "the target reads x20", probe=value_of(("c2", {})),
          maker=full("maker", [adr(0, "c2"), RET]), c2=[mov(0, 20)])
+
+    # ------------------------------------------------------------------ loads out of a result
+
+    field_loads = [("v", "load", -8), ("s", "slot", 8)]
+    of_field = {
+        "state": "convention", "table": "valueWitness", "offset": 8, "loads": field_loads,
+        "convention": {"role": "destroy", "origin": "typeParameter", "register": 1, "kept": [],
+                       "metadataFrom": {"root": "word", "address": at("probe", 1), "index": 0, "loads": []}}}
+    made("field-of-a-returned-object-as-metadata", "a load out of a result is a word, which a use proves",
+         "3 loads out of a result", maker=full("maker", [adr(0, "g1"), RET]),
+         probe=[bl("maker"), ldr(19, 0, 16), mov(1, 19), mov(2, 19), bl("stub.tuple"), At("v", ldur(8, 19, -8)),
+                At("s", ldr(9, 8, 8)), mov(1, 19), site(blr(9), "blr", of_field), RET])

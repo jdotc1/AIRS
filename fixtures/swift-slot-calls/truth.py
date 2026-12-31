@@ -1838,7 +1838,8 @@ def score_functions(document: dict, truth: dict) -> dict:
     that lacks a member as wrong. A row whose set the truth leaves unsettled is `untied` when closed. A
     `constantTarget` row at a call of a function value is right only when the truth's set is closed and is
     exactly that one target; `constant` counts these rows again under their own name, so that they never look
-    like rows of the state `function`."""
+    like rows of the state `function`. Where the truth's set is open or unsettled and holds the target, the row
+    is `untied`, never right."""
     counts = dict.fromkeys(("right", "wider", "wrong", "unknown", "notFound", "untied", "constant"), 0)
     wrong, wider = [], []
     rows = {row["address"]: row for row in document["calls"]}
@@ -1861,6 +1862,8 @@ def score_functions(document: dict, truth: dict) -> dict:
             if record["set"] == "closed" and record["targets"] == [row.get("target")]:
                 counts["right"] += 1
                 counts["constant"] += 1
+            elif record["set"] != "closed" and row.get("target") in record["targets"]:
+                counts["untied"] += 1
             else:
                 bad(address, "a constant target that the truth's set does not equal")
         elif state == "notSlot" and reason in ("asyncReturn", "constantTarget"):

@@ -729,6 +729,11 @@ class Flow(D.Flow):
         """§3, the load of one 8-byte general register at `base` + `a`."""
         reader = self.reader
         tag = base[0]
+        # §3, loads out of a result: what a function returned is an object like any other, so a load out of it
+        # gives a word; the block's load at 16 out of `_Block_copy` is the one that is followed.
+        if unsettled(base) and not (tag == 'returned' and base[2] == 0 and a == 16
+                                    and self.symbol_of(self.ops[(base[1] - self.base) // 4][3]) == BLOCK_COPY):
+            return None
         if tag in ('p', 'a'):
             v = base[1]
             symbol = reader.binding((v + a) & MASK)
@@ -795,7 +800,7 @@ class Flow(D.Flow):
                             results.append((r, state.slots.get(base[1] + offset + 8 * i)))
                         else:
                             results.append((r, self.loaded(base, offset + 8 * i, place)))
-                elif effect.width == 4 and offset == 0:
+                elif effect.width == 4 and offset == 0 and not unsettled(base):
                     # LDRSW and LDURSW give offset(t). The other loads that extend a sign
                     # (LDPSW, LDTRSW, LDAPURSW) give nothing.
                     named = (word & 0xFF800000 in (0xB9800000, 0xB8800000)
@@ -3362,8 +3367,8 @@ class Reader:
                 pass
             elif (effect.vector or 20 in read_registers(flow.words[i], effect)) and i not in saves:
                 return None
-            if i == end - 1 and what not in (D.B, D.BR, D.RET, D.TRAP):
-                return None  # the end of the function
+            if i == end - 1 and what not in (D.B, D.BL, D.BR, D.RET, D.TRAP):
+                return None  # a way runs past the last word; a call there does not return
             if what not in (D.BL, D.BLR) and 20 in written and not effect.vector:
                 continue
             pending += [j for j in after[i] if j is not None]
@@ -3432,7 +3437,7 @@ class Reader:
                 for source, caller in self.internal[function]:
                     given = self.contribution(self.passed_term(
                         flow, flow.calls[source].get(leaf[1]), flow.base + 4 * flow.starts[caller]), self.values)
-                    if given is not None and given[0] != 'functions':
+                    if given is None or given[0] != 'functions':  # no answer at the end is nothing known
                         wrong.append(source)
                 if wrong and leaf[1] in PASSED_REGISTERS:
                     found['openDetail'] = hexadecimal(min(wrong))
