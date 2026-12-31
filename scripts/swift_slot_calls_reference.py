@@ -1650,6 +1650,7 @@ class Reader:
         self.case_names: dict = {}  # table: its targets as the rows state them
         # number of a function that is not closed inside: an address in it, or None for unread pointers
         self.open_functions: dict = {}
+        self.anchors_formed = None
         self.tails: set = set()  # word indices of the tail calls
         self.data = data
         self.records = early  # address of an async function pointer record: its function
@@ -1831,6 +1832,60 @@ class Reader:
 
     # §5 The base type ----------------------------------------------------------
 
+    def anchor_words(self, flow):
+        """§3: the words that form the anchor or the table of a table jump or open switch for that jump
+        alone: an ADR, or the ADD behind an ADRP, whose register the jump's ADD (the anchor) or table load
+        (the table) writes over, with nothing between that reads it. An ADR that gives its own address as
+        the anchor, as arm64e code does, need not be written over: no label of the source stands there."""
+        found = self.anchors_formed
+        if found is not None:
+            return found
+        found = self.anchors_formed = set()
+        self.tables_read = set()  # the loads whose use of the table is that of their own jump alone
+        for index, (table, _, anchor) in self.edges.items():
+            number = bisect_right(flow.starts, index) - 1
+            first = flow.starts[number]
+            block = index
+            while block > first and block not in self.leaders and flow.ops[block - 1][0] not in D.ENDS:
+                block -= 1
+            self.m.work(index - block + 1)
+            add = self.written(flow, branch_form(flow.words[index])[1], index, block)
+            if add is None or flow.words[add] & 0xFFE00000 != 0x8B000000:
+                continue
+            operands = (flow.words[add] >> 5 & 31, flow.words[add] >> 16 & 31)
+            for entry in operands:
+                load = self.written(flow, entry, add, block)
+                if load is None or flow.ops[load][0] != D.MEMORY or flow.ops[load][1].rn is None:
+                    continue
+                # The other operand is the anchor, the base of the load is the table.
+                for register, value, consumer in ((operands[operands[0] == entry], anchor, add),
+                                                  (flow.ops[load][1].rn, table, load)):
+                    formed = self.written(flow, register, consumer, block)
+                    if formed is None:
+                        continue
+                    word, address = flow.words[formed], flow.base + 4 * formed
+                    own = consumer == add and value == address and word & 0x9F000000 == 0x10000000
+                    if flow.words[consumer] & 31 != register and not own:
+                        continue
+                    if not (word & 0x9F000000 == 0x10000000 and A.decode_effect(word, address).value == value
+                            or word & 0xFFC00000 == 0x91000000 and word >> 10 & 0xFFF == value & 0xFFF):
+                        continue
+                    if not any(self.may_read(flow, i, register) for i in range(formed + 1, consumer)):
+                        found.add(formed)
+                        if consumer == load:
+                            self.tables_read.add(load)
+        return found
+
+    def may_read(self, flow, index, register):
+        """§3: whether a word between the forming word and its use can give the register away."""
+        what, word = flow.ops[index][0], flow.words[index]
+        # An atomic can store a register that no field names: CASP its second ones.
+        if what == D.MEMORY and flow.ops[index][1].kind == 'update':
+            return True
+        return (what in (D.B, D.COND, D.BR, D.RET, D.TRAP, D.BL, D.BLR, D.REFUSED, D.DATA)
+                or index in self.leaders
+                or any(word >> at & 31 == register for at in (0, 5, 10, 16)))
+
     def prepare_receivers(self, flow):
         mapped = self.s.map
         methods: dict = {}  # function: [(class, element)]
@@ -1908,15 +1963,20 @@ class Reader:
 
         entered = self.branch_targets(flow)
         given: set = set()  # functions whose address, or that of a record, code gives
-        # §3, §5: an ADR of any code word, in a function or not, states and gives its address.
+        # §3, §5: an ADR of any code word, in a function or not, states and gives its address. One that
+        # forms an anchor gives it too, and states it only for its jump.
+        anchors = {flow.base + 4 * index for index in self.anchor_words(flow)}
         for address, word in self.code_words():
             if word & 0x9F000000 == 0x10000000:
                 value = A.decode_effect(word, address).value
-                stated.add(value)
+                if address not in anchors:
+                    stated.add(value)
                 given.update(leads_to(value))
+        # §3: the words that form the anchor of a table jump for that jump state nothing for "closed inside".
+        forming = self.anchor_words(flow)
         for number, start in enumerate(flow.starts):
             end = flow.ends[number]
-            pages, immediates = set(), set()
+            pages, immediates, counted = set(), set(), set()
             self.m.work(end - start)
             for index in range(start, end):
                 op = flow.ops[index]
@@ -1927,37 +1987,38 @@ class Reader:
                     pages.add(A.decode_effect(word, flow.base + 4 * index).value)
                 elif word & 0xFFC00000 == 0x91000000:
                     immediates.add((word >> 10) & 0xFFF)
+                    if index not in forming:
+                        counted.add((word >> 10) & 0xFFF)
                 elif word & 0x9F000000 == 0x10000000:
                     value = A.decode_effect(word, flow.base + 4 * index).value
-                    stated.add(value)
+                    if index not in forming:
+                        stated.add(value)
                     given.update(leads_to(value))
             self.m.work(len(pages) * len(immediates))
             for page in pages:
                 for immediate in immediates:
-                    stated.add((page + immediate) & MASK)
+                    if immediate in counted:
+                        stated.add((page + immediate) & MASK)
                     given.update(leads_to((page + immediate) & MASK))
         uses = DataFlow(flow.base, flow.words, [flow.base + 4 * start for start in flow.starts], flow.data,
                         self.stubs.stub_symbol, self.bound_symbol).facts()[0]
+        for use in uses:
+            index = (use[2] - flow.base) // 4
+            if not (index in forming or use[1] == 'table' and index in self.tables_read):
+                stated.add(use[0])
         for address in {use[0] for use in uses}:
-            stated.add(address)
             given.update(leads_to(address))
         self.declared = declared | set(methods)
         for key in ('asyncEntries', 'asyncContinuations', 'asyncReturns'):
             self.declared.update(int(e['function'], 16) for e in mapped.get(key, ()) if 'function' in e)
         self.pointed, self.given = led_all, given
         ordered = sorted(stated)
-        # §3: the anchor and the table of a function's own table jumps do not count.
         starts = [flow.base + 4 * start for start in flow.starts]
-        own: dict = {}  # number: addresses
-        for index, (table, _, anchor) in self.edges.items():
-            own.setdefault(bisect_right(starts, flow.base + 4 * index) - 1, set()).update((table, anchor))
         unread = self.unread = self.pointers_unread()
         self.m.work(len(ordered) + len(flow.starts) + len(self.edges))
         for number, start in enumerate(starts):
-            end, excluded = flow.base + 4 * flow.ends[number], own.get(number, ())
+            end = flow.base + 4 * flow.ends[number]
             index = bisect_right(ordered, start)
-            while index < len(ordered) and ordered[index] < end and ordered[index] in excluded:
-                index += 1
             if unread or index < len(ordered) and ordered[index] < end:
                 self.open_functions[number] = None if unread else ordered[index]
 

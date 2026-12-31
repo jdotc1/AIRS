@@ -386,7 +386,7 @@ struct SCFlow {
             blockWords.insert(body.address(position))
         }
         try resolver.work.add(count)
-        quiet = SCStack.quiet(body, plain)
+        quiet = SCStack.quiet(body)
         var direct = Set<UInt64>()
         if !everyCallReadsX8 {
             for instruction in body.instructions where !instruction.isData {
