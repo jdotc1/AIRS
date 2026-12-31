@@ -525,7 +525,8 @@ point symbol* is one of `$sSJN`, `$sSSN`, `$sSWN`, `$sSbN`, `$sSdN`, `$sSfN`, `$
 `CN`. No other symbol states metadata. A symbol `s` is *fixed* when no pointer slot of the image that binds it can be
 written after the image is loaded: each is in a section named `__got` or `__auth_got`, or in a segment whose initial
 protection lacks the write bit or whose flags have `0x10` (the `writable` of D is false). One slot elsewhere that
-binds `s` and `s` states nothing, wherever the term came from: a term does not say from which slot it was loaded.
+binds `s` and `s` states nothing, wherever the term came from: a term does not say from which slot it was loaded. No
+symbol is fixed when the pointers are not all read (condition 4 of §5.2).
 **Imported metadata** is `import(s)` with `s` a fixed address point symbol, or `plus(import(s), 8)` with `s` a fixed
 full record symbol. For a full record symbol the flow holds the table as `load(import(s), 0)`, which is `load(m, −8)`
 of `m` = `plus(import(s), 8)`; on arm64e the address in its modifier is that of the slot, `m − 8`. Imported metadata is
