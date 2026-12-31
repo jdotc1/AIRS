@@ -265,6 +265,12 @@ struct SDAddressFlow {
     private var initializations = Set<Initialization>()
     private var callees: [Int: Callee] = [:]
     private var calls: [Call] = []
+    /// The calls that one path into a shared block makes (§4.5): they give lookups and nothing else.
+    private var pathCalls: [Call] = []
+    /// A block is gone through for one path only: its calls go to `pathCalls` and no other fact is kept.
+    private var onePath = false
+    /// The most blocks that pass on to a block whose paths are looked at one by one.
+    private static let pathLimit = 8
     /// Bit c * 8 + r: the function has the role (c, r).
     private var roles: [Int: UInt64] = [:]
     /// Bit r: the function allocates with the metadata in r.
@@ -339,6 +345,10 @@ struct SDAddressFlow {
         var frozen = [Bool](repeating: false, count: blocks)
         var fresh = [0]
         var unreached = 1
+        // For the blocks that hold a call by name: the state that each block last passed on to them; nil when
+        // more than `pathLimit` do.
+        var paths = [Int: [Int: State]?]()
+        for at in 0..<blocks where Self.callsByName(body, starts[at]..<starts[at + 1]) { paths[at] = .some([:]) }
         while true {
             while first < pending.count {
                 if pending[first] == 0 { first += 1; continue }
@@ -348,6 +358,14 @@ struct SDAddressFlow {
                 try walk(body, starts[at]..<starts[at + 1], &state, &work)
                 for next in successors(body, starts[at + 1] - 1) {
                     let to = block[next]
+                    if let held = paths[to] ?? nil {
+                        try work.add(32 + state.slots.count)
+                        if held[at] == nil && held.count == Self.pathLimit {
+                            paths.updateValue(nil, forKey: to)
+                        } else {
+                            paths[to]!![at] = state
+                        }
+                    }
                     if frozen[to] { continue }
                     try work.add(32 + state.slots.count)
                     if states[to] == nil {
@@ -371,6 +389,29 @@ struct SDAddressFlow {
         for at in 0..<blocks {
             var state = states[at]!
             try walk(body, starts[at]..<starts[at + 1], &state, &work)
+        }
+        records = false
+        onePath = true
+        for at in paths.keys.sorted() {
+            guard let held = paths[at] ?? nil, held.count > 1 else { continue }
+            for pred in held.keys.sorted() {
+                var state = held[pred]!
+                try walk(body, starts[at]..<starts[at + 1], &state, &work)
+            }
+        }
+        onePath = false
+    }
+
+    /// Whether the words hold a `BL` or a `B` that is a call.
+    private static func callsByName(_ body: SDBody, _ range: Range<Int>) -> Bool {
+        range.contains { position in
+            let instruction = body.instructions[position]
+            guard !instruction.isData, let effect = instruction.effect else { return false }
+            switch effect.kind {
+            case .call: return true
+            case .branch: return effect.target.flatMap { body.index(of: $0) }.map { $0 == 0 } ?? true
+            default: return false
+            }
         }
     }
 
@@ -408,13 +449,13 @@ struct SDAddressFlow {
             case .call, .callRegister:
                 try call(effect.target, site: address, depth: 0, &state, &work)
             case .branch:
-                if records, let target = effect.target, body.index(of: target).map({ $0 == 0 }) ?? true {
+                if records || onePath, let target = effect.target, body.index(of: target).map({ $0 == 0 }) ?? true {
                     var copy = state
                     try call(target, site: address, depth: 0, &copy, &work)
                 }
             case .branchIf:
                 // The state that goes on is the one before this call.
-                if records, let target = effect.target, body.index(of: target) == nil {
+                if records || onePath, let target = effect.target, body.index(of: target) == nil {
                     var copy = state
                     try call(target, site: address, depth: 0, &copy, &work)
                 }
@@ -910,7 +951,7 @@ struct SDAddressFlow {
         let index = target.flatMap { program.function(at: $0) }
         var known: Callee?
         if let index {
-            if records {
+            if records || onePath {
                 var arguments = InlineArray<8, SDValue>(repeating: .unknown)
                 var any = false
                 for register in 0..<8 {
@@ -920,7 +961,8 @@ struct SDAddressFlow {
                 }
                 if any {
                     try work.add(32)
-                    calls.append(Call(caller: current, target: index, site: site, arguments: arguments))
+                    let call = Call(caller: current, target: index, site: site, arguments: arguments)
+                    if onePath { pathCalls.append(call) } else { calls.append(call) }
                 }
             }
             known = try callee(index, &work)
@@ -1108,7 +1150,7 @@ struct SDAddressFlow {
         records = true
         try allocations(callers, &work)
         try objects(&work)
-        for call in calls {
+        for call in [calls, pathCalls].joined() {
             try work.add(8)
             var mask = roles[call.target] ?? 0
             while mask != 0 {
