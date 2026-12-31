@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftStaticData: Equatable, Sendable {
     public static let kind = "airs.swift-static-data"
     public static let schemaVersion = 1
-    public static let model = "swift-static-data-v3"
-    public static let flowModel = "swift-address-flow-v2"
+    public static let model = "swift-static-data-v4"
+    public static let flowModel = "swift-address-flow-v3"
 
     /// What was read of the code; only `declined` when it was not read.
     public struct Code: Equatable, Sendable {
@@ -116,6 +116,11 @@ public struct SwiftStaticData: Equatable, Sendable {
         public var packs: Int?
         public var witnesses: Int?
         public var instantiation: Instantiation?
+        public var count: Int?
+        public var stride: UInt64?
+        public var element: String?
+        public var size: UInt64?
+        public var extraInhabitants: Int?
         public var name: SwiftMetadataTypeRef?
         public var text: String?
 
@@ -133,6 +138,11 @@ public struct SwiftStaticData: Equatable, Sendable {
             b.number("parameters", parameters); b.number("requirements", requirements)
             b.strings("traits", traits); b.number("packs", packs); b.number("witnesses", witnesses)
             if let instantiation { b.put("instantiation", instantiation.json) }
+            b.number("count", count)
+            if let stride { b.put("stride", .integer(stride)) }
+            b.text("element", element)
+            if let size { b.put("size", .integer(size)) }
+            b.number("extraInhabitants", extraInhabitants)
             if let name { b.put("name", name.json) }
             b.text("text", text)
             return b.json
@@ -222,6 +232,22 @@ public struct SwiftStaticData: Equatable, Sendable {
         }
     }
 
+    /// A layout that a call takes from a value witness table of the runtime, `offset` bytes into it.
+    public struct ImportedLayout: Equatable, Sendable {
+        public var from: UInt64
+        public var register: Int
+        public var slot: UInt64
+        public var symbol: String
+        public var offset: UInt64 = 64
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.address("from", from); b.number("register", register); b.address("slot", slot)
+            b.put("symbol", .string(symbol)); b.put("offset", .integer(offset))
+            return b.json
+        }
+    }
+
     /// Where a descriptor or a witness table starts. Its end is not stated.
     public struct Start: Hashable, Sendable {
         public var address: UInt64
@@ -242,10 +268,11 @@ public struct SwiftStaticData: Equatable, Sendable {
     public var records: [Record] = []
     public var references: [Reference] = []
     public var unclaimed: [Range] = []
+    public var importedLayouts: [ImportedLayout] = []
 
     init(image: SwiftMetadataImageInfo) { self.image = image }
 
-    /// Every key of the document but the three lists.
+    /// Every key of the document but the four lists.
     private var head: [(key: String, value: SMJSON)] {
         [("kind", .string(Self.kind)), ("schemaVersion", .integer(UInt64(Self.schemaVersion))),
          ("model", .string(Self.model)), ("flowModel", .string(Self.flowModel)),
@@ -255,8 +282,11 @@ public struct SwiftStaticData: Equatable, Sendable {
     }
 
     var json: SMJSON {
-        .fields(head + [("records", .list(records) { $0.json }), ("references", .list(references) { $0.json }),
-                        ("unclaimed", .list(unclaimed) { $0.json })])
+        var lists: [(key: String, value: SMJSON)] = [
+            ("records", .list(records) { $0.json }), ("references", .list(references) { $0.json }),
+            ("unclaimed", .list(unclaimed) { $0.json })]
+        if !importedLayouts.isEmpty { lists.append(("importedLayouts", .list(importedLayouts) { $0.json })) }
+        return .fields(head + lists)
     }
 
     public func canonicalData() -> Data {
@@ -266,7 +296,7 @@ public struct SwiftStaticData: Equatable, Sendable {
         return Data(output)
     }
 
-    /// The document as JSON lines: one for the image, then one for each record, reference and range.
+    /// The document as JSON lines: one for the image, then one for each record, reference, range and imported layout.
     public func lines() -> Data {
         var output: [UInt8] = []
         func line(_ fields: [(key: String, value: SMJSON)]) {
@@ -283,6 +313,7 @@ public struct SwiftStaticData: Equatable, Sendable {
         for record in records { row("record", record.json) }
         for reference in references { row("reference", reference.json) }
         for range in unclaimed { row("range", range.json) }
+        for layout in importedLayouts { row("importedLayout", layout.json) }
         return Data(output)
     }
 

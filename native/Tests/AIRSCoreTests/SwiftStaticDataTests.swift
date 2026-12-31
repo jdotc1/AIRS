@@ -39,7 +39,8 @@ final class SwiftStaticDataTests: XCTestCase {
             let name = String(file.dropLast(5))
             XCTAssertTrue(try Self.document(Self.image(name)) == Data(contentsOf: expected.appendingPathComponent(file)), name)
         }
-        for name in ["closures-o", "keypaths-o"] {
+        let tables = try FileManager.default.contentsOfDirectory(atPath: Self.folder.appendingPathComponent("lines").path)
+        for name in tables.filter({ $0.hasSuffix(".jsonl") }).map({ String($0.dropLast(6)) }) {
             let lines = try Data(contentsOf: Self.folder.appendingPathComponent("lines/\(name).jsonl"))
             XCTAssertTrue(try SwiftStaticDataReader().read(Self.image(name)).lines() == lines, name)
         }
@@ -69,7 +70,8 @@ final class SwiftStaticDataTests: XCTestCase {
             }
             XCTAssertEqual(next, spans.count, name)
             XCTAssertEqual(document.lines().split(separator: 10).count,
-                           1 + document.records.count + document.references.count + document.unclaimed.count, name)
+                           1 + document.records.count + document.references.count + document.unclaimed.count
+                               + document.importedLayouts.count, name)
         }
     }
 
@@ -81,7 +83,10 @@ final class SwiftStaticDataTests: XCTestCase {
             let name = try XCTUnwrap(entry["name"] as? String), image = try XCTUnwrap(entry["image"] as? String)
             var stated = try XCTUnwrap(images[image])
             for (key, value) in try XCTUnwrap(entry["differs"] as? [String: Any]) {
-                guard key == "records" || key == "references" else { stated[key] = value; continue }
+                guard key == "records" || key == "references" else {
+                    stated[key] = value is NSNull ? nil : value
+                    continue
+                }
                 func address(_ row: [String: Any]) -> String {
                     key == "records" ? row["address"] as! String : "\(row["record"]!)+\(row["offset"]!)"
                 }

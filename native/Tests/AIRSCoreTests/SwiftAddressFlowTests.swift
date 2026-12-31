@@ -39,13 +39,16 @@ final class SwiftAddressFlowTests: XCTestCase {
     /// A use of whatever address the register holds, as `moved` or `formed`.
     private func probe(_ register: Int) -> UInt32 { add(9, register, 0) }
 
+    private func movz(_ rd: Int, _ value: Int) -> UInt32 { 0xd280_0000 | UInt32(value) << 5 | UInt32(rd) }
+
     private func read(_ functions: [(UInt64, [UInt32])], stub: SDStubArguments = .init(name: 0, length: 1),
-                      data: Set<UInt64> = []) throws -> SDCode {
+                      data: Set<UInt64> = [], initializers: Set<UInt64> = [],
+                      layouts: [UInt64: SDLayoutArguments] = [:], symbols: [UInt64: String] = [:]) throws -> SDCode {
         let program = SDProgram(starts: functions.map(\.0), body: { index in
             let (start, words) = functions[index]
             return SDBody(start: start, count: words.count, word: { words[$0] },
                           isData: { data.contains(start + UInt64($0 * 4)) })
-        }, stubs: [Self.stub: stub])
+        }, stubs: [Self.stub: stub], initializers: initializers, layouts: layouts, symbols: symbols)
         var work = SMWork()
         return try SDAddressFlow.read(program, &work)
     }
@@ -102,6 +105,69 @@ final class SwiftAddressFlowTests: XCTestCase {
         XCTAssertEqual(used(code, 12), [0x1100])
         XCTAssertEqual(used(code, 16), [])
         XCTAssertEqual(used(code, 20), [])
+    }
+
+    func testPointerSigningLosesOnlyItsRegister() throws {
+        let code = try read([(0x1000, [
+            adr(8, 0x100), adr(10, 0x200), 0xdac1_23e8, probe(8), probe(10), ret, // 0: PACIZA x8
+        ])])
+        XCTAssertEqual(used(code, 3), [])
+        XCTAssertEqual(used(code, 4), [0x1204])
+        XCTAssertEqual(code.refused, 0)
+    }
+
+    // MARK: Layouts
+
+    func testLayoutsInRegisters() throws {
+        let code = try read([(0x1000, [
+            adr(1, 0x100), adrp(8, 1), ldr(2, 8, 8), add(2, 2, 64), bl(0x1010, 0x9100), ret, // 0
+            adrp(8, 1), ldr(1, 8, 8), add(1, 1, 56), ldr(2, 8, 16), add(2, 2, 64), bl(0x102c, 0x9100), ret, // 6
+        ])], layouts: [0x9100: .registers(1...2)], symbols: [0x2008: "$sytWV", 0x2010: "$sSiN"])
+        XCTAssertTrue(code.uses.contains(.init(address: 0x1100, by: .layout, from: 0x1010, register: 1)))
+        XCTAssertEqual(code.imported, [.init(from: 0x1010, register: 2, slot: 0x2008)])
+    }
+
+    func testLayoutArray() throws {
+        func call(_ count: UInt32, _ target: UInt64, at: UInt64) -> [UInt32] {
+            [sub(31, 31, 32), adr(8, 0x100), adr(9, 0x200), adr(10, 0x300), pair(0xa900_0000, 8, 9, 31, 0),
+             str(10, 31, 16), add(3, 31, 0), count, bl(at + 0x20, target), ret]
+        }
+        // MOVZ x2 and ORR w2, wzr, #2: two elements of three slots.
+        let code = try read([(0x1000, call(movz(2, 2), 0x9100, at: 0x1000)),
+                             (0x2000, call(0x321f_03e2, 0x9100, at: 0x2000)),
+                             // The low 16 bits of 0x10001 say one.
+                             (0x3000, call(0x3200_83e2, 0x9200, at: 0x3000))],
+                            layouts: [0x9100: .array(low: false), 0x9200: .array(low: true)])
+        func layouts(_ from: UInt64) -> [UInt64] { code.uses.filter { $0.from == from && $0.by == .layout }.map(\.address).sorted() }
+        XCTAssertEqual(layouts(0x1020), [0x1104, 0x1208])
+        XCTAssertEqual(layouts(0x2020), [0x2104, 0x2208])
+        XCTAssertEqual(layouts(0x3020), [0x3104])
+    }
+
+    // MARK: Static objects
+
+    func testInitializationThroughAHelperAboveAndBelow() throws {
+        // The lookup function keeps the type of the reference in x1 at the cell in x0.
+        let looks: [UInt32] = [mov(19, 0), ldr(8, 1), length(2, 8), addName(1, 1, 8), bl(0x3010, Self.stub),
+                               setBit(0, 0), str(0, 19), bl(0x301c, 0x9200), ret] // two calls: not gone through
+        // Gone through by its callers: it initializes what they put in x1 with their x0.
+        func helper(_ at: UInt64) -> [UInt32] { [bl(at, 0x9100), ret] }
+        func caller(_ at: UInt64, _ reference: Int, _ object: Int, _ target: UInt64) -> [UInt32] {
+            [adr(0, 0x100), adr(1, reference), bl(at + 8, 0x3000), adr(1, object), bl(at + 16, target), ret]
+        }
+        let code = try read([
+            (0x800, helper(0x800)), (0x1000, caller(0x1000, 0x200, 0x300, 0x800)), (0x3000, looks),
+            (0x4000, caller(0x4000, 0x200, 0x300, 0x8000)),
+            // The same object with two references has none.
+            (0x5000, caller(0x5000, 0x200, 0x500, 0x800)), (0x6000, caller(0x6000, 0x800, 0x500 - 0x1000, 0x8000)),
+            // Without a lookup there is a use and no reference.
+            (0x7000, [adr(1, 0x100), bl(0x7004, 0x9100), ret]), (0x8000, helper(0x8000)),
+        ], stub: .init(name: 1, length: 2), initializers: [0x9100])
+        XCTAssertEqual(code.references, [0x130c: 0x1204, 0x430c: 0x4204])
+        XCTAssertTrue(code.uses.contains(.init(address: 0x130c, by: .initialized, from: 0x800, register: 1)))
+        XCTAssertTrue(code.uses.contains(.init(address: 0x430c, by: .initialized, from: 0x8000, register: 1)))
+        XCTAssertTrue(code.uses.contains(.init(address: 0x550c, by: .initialized, from: 0x800, register: 1)))
+        XCTAssertTrue(code.uses.contains(.init(address: 0x7100, by: .initialized, from: 0x7004, register: 1)))
     }
 
     // MARK: Order

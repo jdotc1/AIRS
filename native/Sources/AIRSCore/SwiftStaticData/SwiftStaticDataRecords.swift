@@ -111,6 +111,8 @@ struct SDLink {
     var slot: UInt64?
     /// Set where the role alone states the kind of the target.
     var targetKind: String?
+    /// Why the pointer slot does not resolve.
+    var declined: String?
 }
 
 /// A record that §5 recognizes, before the records are compared.
@@ -131,6 +133,14 @@ struct SDCandidate {
     var packs: Int?
     var witnesses: Int?
     var instantiation: SwiftStaticData.Instantiation?
+    /// For a static object or a type layout, which its recognition states in full.
+    var provenBy: [UInt64] = []
+    var addressPoint: UInt64?
+    var count: Int?
+    var stride: UInt64?
+    var element: String?
+    var size: UInt64?
+    var extraInhabitants: Int?
 }
 
 /// Recognition of the records that the bytes alone decide.

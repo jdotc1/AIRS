@@ -9,8 +9,11 @@ public struct SwiftStaticDataReader: Sendable {
         var reading = SMReading(try SMImage(image))
         let metadata = try reading.document()
         let info = metadata.image
-        let code = try SDCode.read(&reading.resolver)
-        var building = try SDBuilding(resolver: reading.resolver, info: info)
+        let slots = try SDSlot.all(&reading.resolver)
+        var symbols: [UInt64: String] = [:]
+        for slot in slots { if case .symbol(let name)? = slot.target { symbols[slot.address] = name } }
+        let code = try SDCode.read(&reading.resolver, symbols: symbols)
+        var building = try SDBuilding(resolver: reading.resolver, info: info, slots: slots, symbols: symbols)
         return try building.document(code, placed: SDMetadata.placed(metadata),
                                      conformances: metadata.conformances)
     }
@@ -47,8 +50,14 @@ private struct SDBuilding {
     private var symbolicTargets: [(address: UInt64, control: UInt8)] = []
     private var triedSymbolic: [UInt8: Set<UInt64>] = [:]
 
-    init(resolver: SMResolver, info: SwiftMetadataImageInfo) throws {
+    /// Every pointer slot of the image, by address, and those that resolve to a symbol.
+    private let slots: [SDSlot]
+    private let symbols: [UInt64: String]
+
+    init(resolver: SMResolver, info: SwiftMetadataImageInfo, slots: [SDSlot], symbols: [UInt64: String]) throws {
         self.resolver = resolver
+        self.slots = slots
+        self.symbols = symbols
         result = SwiftStaticData(image: info)
         places = try SDPlaces(resolver.image, &self.resolver.work)
         shapes = SDShapes(image: resolver.image, places: places)
@@ -72,11 +81,11 @@ private struct SDBuilding {
         result.code = .init(functions: code.functions, words: code.words, refused: code.refused, data: code.data,
                             lookupFunctions: code.lookupFunctions, declined: code.declined)
         for use in code.uses { try reach(use.address, use.by, from: use.from, register: use.register) }
-        for slot in try resolver.pointers.chained(&resolver.work) {
-            do {
-                if case .local(let target) = try resolver.resolve(slot) { try reach(target, .pointer, from: slot) }
-            } catch is SMDeclined {}
+        for slot in slots {
+            if case .local(let target)? = slot.target { try reach(target, .pointer, from: slot.address) }
         }
+        try staticObjects(code)
+        try typeLayouts(code)
         try walk()
         for word in try SDMetadata.nameWords(image, &resolver.work) {
             guard let target = shapes.direct(word), try shapes.nameLength(target, &resolver) != nil else { continue }
@@ -107,7 +116,7 @@ private struct SDBuilding {
             }
         }
         try cells(code.lookups)
-        try rows(code.lookups)
+        try rows(code)
         // Both lists are ordered by address.
         var next = 0
         for index in result.unclaimed.indices {
@@ -121,6 +130,32 @@ private struct SDBuilding {
         result.json.measure(items: &items, strings: &strings)
         try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
         return result
+    }
+
+    /// The complete arrays at the slots of their metadata, and the objects that code initializes (§5.10).
+    private mutating func staticObjects(_ code: SDCode) throws {
+        for slot in slots where slot.target == .symbol("$ss20__StaticArrayStorageCN") {
+            try resolver.work.add(values: 1)
+            if let found = shapes.completeArray(at: slot.address, symbols: symbols) { try recognize(found) }
+        }
+        var calls: [UInt64: Set<UInt64>] = [:]
+        for use in code.uses where use.by == .initialized { calls[use.address, default: []].insert(use.from) }
+        for (object, sites) in calls.sorted(by: { $0.key < $1.key }) {
+            try resolver.work.add(values: 1)
+            if let found = try shapes.initializedObject(at: object, reference: code.references[object],
+                                                        calls: sites, slots: slots, symbols: symbols, &resolver) {
+                try recognize(found)
+            }
+        }
+    }
+
+    private mutating func typeLayouts(_ code: SDCode) throws {
+        var calls: [UInt64: Set<UInt64>] = [:]
+        for use in code.uses where use.by == .layout { calls[use.address, default: []].insert(use.from) }
+        for (address, sites) in calls.sorted(by: { $0.key < $1.key }) {
+            try resolver.work.add(values: 1)
+            if let found = shapes.typeLayout(at: address, calls: sites) { try recognize(found) }
+        }
     }
 
     /// Reaches and tries the descriptor of each word of `__swift5_proto` at which M reads one (§5.9). M reads
@@ -284,7 +319,8 @@ private struct SDBuilding {
         }
     }
 
-    private mutating func rows(_ lookups: Set<SDCode.Lookup>) throws {
+    private mutating func rows(_ code: SDCode) throws {
+        let lookups = code.lookups
         candidates.sort { ($0.address, $0.kind) < ($1.address, $1.kind) }
         var dropped = SDOverlap.overlapping(candidates)
         // An address that both control bytes of a shape lead to is two kinds, whichever of them fits.
@@ -314,7 +350,7 @@ private struct SDBuilding {
                 uses[low - 1] += found.map { var use = $0; use.offset = offset; return use }
             } else if places.holding(address) != nil {
                 unknown.append(address)
-            } else if let code = places.code, address >= code.address, address < code.end {
+            } else if let text = places.code, address >= text.address, address < text.end {
                 result.elsewhere.code += 1
             } else {
                 result.elsewhere.other += 1
@@ -381,6 +417,15 @@ private struct SDBuilding {
                 row.provenBy = descriptor.map { [$0] } ?? (allocated[point] ?? []).sorted()
                 row.addressPoint = point
                 row.firstCapture = Int(try image.word(candidate.address + 24))
+            case "staticArray", "staticArrayHeader", "staticObjectHeader", "typeLayout":
+                row.provenBy = candidate.provenBy
+                row.addressPoint = candidate.addressPoint
+                row.count = candidate.count
+                row.stride = candidate.stride
+                row.element = candidate.element
+                row.size = candidate.size
+                row.flags = candidate.flags
+                row.extraInhabitants = candidate.extraInhabitants
             default:
                 row.provenBy = sources[candidate.address]!.sorted()
                 let start = try image.offset(candidate.address, Int(candidate.end - candidate.address))
@@ -397,6 +442,7 @@ private struct SDBuilding {
                 reference.slot = link.slot
                 reference.address = link.target
                 reference.symbol = link.symbol
+                reference.declined = link.declined
                 if candidate.kind == "keyPathArgumentWitnesses" {
                     reference.targetKind = "code"
                 } else if let target = link.target {
@@ -445,6 +491,8 @@ private struct SDBuilding {
             }
             gap(to: place.end)
         }
+        result.importedLayouts = code.imported.sorted { ($0.from, $0.register, $0.slot) < ($1.from, $1.register, $1.slot) }
+            .map { .init(from: $0.from, register: $0.register, slot: $0.slot, symbol: symbols[$0.slot]!) }
         result.counts.references = result.references.count
         result.counts.unclaimed = result.unclaimed.count
     }
