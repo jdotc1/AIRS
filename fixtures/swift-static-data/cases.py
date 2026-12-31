@@ -579,7 +579,8 @@ def rows(model):
             if offset:
                 use["offset"] = offset
             uses.append(use)
-        if uses:
+        # A complete array is tried at its slot, so it stands also when nothing reaches it.
+        if uses or found and proven[found[2]]["kind"] == "staticArrayHeader":
             row["uses"] = uses
         if found:
             entry = proven[found[2]]
@@ -605,7 +606,7 @@ def rows(model):
             at = max(at, last)
     for row in records:
         if row["state"] == "proven":
-            assert row.get("uses"), row
+            assert row.get("uses") or row["kind"] == "staticArrayHeader", row
             if row["kind"] in ("typeName", "metadataSource"):
                 assert row.get("provenBy"), row
     captured = {**model["captures"], "proven": sum(e["kind"] == "captureDescriptor" for e in proven.values())}
@@ -668,6 +669,9 @@ def case(name, rule, edits=(), change=None):
     for key in ("code", "captures", "elsewhere", "counts", "unclaimed"):
         if before[key] != after[key]:
             difference[key] = after[key]
+    # §6.4: the whole list, or null for a document that has none.
+    if before.get("importedLayouts") != after.get("importedLayouts"):
+        difference["importedLayouts"] = after.get("importedLayouts")
     for key, of in (("records", lambda r: r["address"]), ("references", lambda r: f"{r['record']}+{r['offset']}")):
         old, new = {of(r): r for r in before[key]}, {of(r): r for r in after[key]}
         changed = {k: new.get(k) for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)}
@@ -980,18 +984,23 @@ def shapes():
     return load("swift_static_shape_cases", HERE / "shape_cases.py")
 
 
+def objects():
+    """The image and cases of object_cases.py, which takes its helpers the same way."""
+    return load("swift_static_object_case_table", HERE / "object_cases.py")
+
+
 def files():
-    second, others = patterns(), shapes()
+    second, others, third = patterns(), shapes(), objects()
     images = {NAME: document(BASE), second.NAME: second.document(),
-              **{name: made() for name, _, made in others.IMAGES}}
+              **{name: made() for name, _, made in [*others.IMAGES, *third.IMAGES]}}
     lines = ['{"kind":"airs.swift-static-data-cases","schemaVersion":1,', '"images":{']
     lines += [f"{json.dumps(name)}:{json.dumps(made, sort_keys=True, separators=(',', ':'))}," for name, made in images.items()]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"cases":[')
-    lines += [json.dumps(case_, sort_keys=True, separators=(",", ":")) + "," for case_ in CASES + second.CASES + others.CASES]
+    lines += [json.dumps(case_, sort_keys=True, separators=(",", ":")) + "," for case_ in CASES + second.CASES + others.CASES + third.CASES]
     lines[-1] = lines[-1][:-1] + "]}"
     return {f"images/{NAME}.macho": DATA, f"images/{second.NAME}.macho": second.DATA,
-            **{f"images/{name}.macho": data for name, data, _ in others.IMAGES},
+            **{f"images/{name}.macho": data for name, data, _ in [*others.IMAGES, *third.IMAGES]},
             "cases.json": ("\n".join(lines) + "\n").encode()}
 
 
@@ -1034,7 +1043,7 @@ def digests():
     lines += [f"{json.dumps(name)}:{json.dumps(M.outcome(reader, images[name])[0])}," for name in names]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"cases":{')
-    for case_ in CASES + patterns().CASES + shapes().CASES:
+    for case_ in CASES + patterns().CASES + shapes().CASES + objects().CASES:
         result = M.outcome(reader, M.changed(images[case_["image"]], case_["edits"]))[0]
         lines.append(f"{json.dumps(case_['name'])}:{json.dumps(result)},")
     lines[-1] = lines[-1][:-1] + "},"

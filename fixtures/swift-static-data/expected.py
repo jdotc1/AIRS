@@ -39,7 +39,7 @@ def files() -> dict[str, bytes]:
     for entry in json.loads((HERE / "manifest.json").read_text())["images"]:
         data = (HERE / "images" / f"{entry['name']}.macho").read_bytes()
         written[f"expected/{entry['name']}.json"] = reader.canonical(reader.read_static_data(data))
-    for name in ("closures-o", "keypaths-o", "shapes-o", "conformances-o"):
+    for name in ("closures-o", "keypaths-o", "shapes-o", "conformances-o", "arrays-macos14", "layouts-o"):
         data = (HERE / f"images/{name}.macho").read_bytes()
         written[f"lines/{name}.jsonl"] = reader.lines(reader.read_static_data(data))
     written["digests.json"] = load("swift_static_data_cases", HERE / "cases.py").digests()
