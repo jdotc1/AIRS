@@ -192,6 +192,13 @@ class PointersOutsideTheModel(unittest.TestCase):
         self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'])
 
 
+class CopyToNoAddress(unittest.TestCase):
+    def test_it_is_a_call_on_no_list(self):
+        # the source is given away with an unknown destination
+        body = PAIR + SECOND + built(19) + built(21) + witness(0x10, 10, 19)
+        self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'])
+
+
 class Fixtures(unittest.TestCase):
     """Where a slot is stated, the element index and the shared instances agree with the source."""
 

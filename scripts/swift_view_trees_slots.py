@@ -663,7 +663,7 @@ class FunctionFlow:
                             del state.live[at]
                     state.spent |= {x0}
             self.clobber(state)
-        elif slot in (0x10, 0x18, 0x20, 0x28):
+        elif slot in (0x10, 0x18, 0x20, 0x28) and x0 and x0[0] == 'a':
             value, whole = None, False
             if x1 and x1[0] == 'a':
                 if x1 in state.tuples and x2 and x2[0] == 'meta':

@@ -617,7 +617,8 @@ The cases, the first that applies:
 
 - s = 0x8 (destroy): the value at `x0` is lost. When `x0` is a tuple base of M and `x1` is M, all its
   elements are lost and the base is spent. Destroy is never a consumption.
-- s = 0x10 or 0x18 (copy), 0x20 or 0x28 (take), with destination `x0`, source `x1` and metadata `x2`.
+- s = 0x10 or 0x18 (copy), 0x20 or 0x28 (take), with destination `x0`, source `x1` and metadata `x2`,
+  **when `x0` holds an address**; a copy or take whose `x0` holds none is a callee on no list.
   When `x1` is a tuple base of N and `x2` is N, or reads `SwiftUI.TupleView<N>` for the name of N, the
   tuple is **consumed** and no element moves. Otherwise the value at exactly `x1` arrives at `x0`; a take
   removes it from `x1` and spends `x1` if that is a tuple base. When no value arrives, what stood at
