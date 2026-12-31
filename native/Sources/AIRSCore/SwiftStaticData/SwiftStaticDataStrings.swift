@@ -1,8 +1,11 @@
 /// String literals (contract §5.15).
 extension SMImage {
     /// The strings: the first `__cstring` of `__TEXT`, when it holds zero-terminated strings and all of it is mapped.
-    var literalStrings: (range: Range<UInt64>, segment: Int)? {
-        guard let section = textSection("__cstring"), section.flags & 0xff == 2,
+    var literalStrings: (range: Range<UInt64>, segment: Int)? { zeroTerminatedStrings("__cstring") }
+
+    /// The first section of this name in `__TEXT`, under the conditions of the strings.
+    func zeroTerminatedStrings(_ name: String) -> (range: Range<UInt64>, segment: Int)? {
+        guard let section = textSection(name), section.flags & 0xff == 2,
               section.size <= UInt64(bytes.count), section.size <= .max - section.address,
               isMapped(section.address, Int(section.size)) else { return nil }
         return (section.address..<(section.address + section.size), section.segment)

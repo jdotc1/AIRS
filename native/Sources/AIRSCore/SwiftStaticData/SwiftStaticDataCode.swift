@@ -3,7 +3,7 @@ import Foundation
 /// How an address is reached (contract §4.5 and §6.1). The raw value is what the document writes.
 enum SDUse: String, CaseIterable, Sendable {
     case accessed, allocated, asyncFunction, cell, declaration, formed, initialized, largeString, layout, literalCall,
-        literalSlot, metadata, moved, pointer, record, reference, section, table
+        literalSlot, metadata, moved, pointer, record, reference, section, selectorStub, table
 }
 
 /// What the code of an image says about its addresses. A fact holds on at least one path.

@@ -172,10 +172,12 @@ final class SwiftStaticDataTests: XCTestCase {
     }
 
     /// The proven records that lie in a data place, and the unclaimed ranges.
-    /// A table in the code and a string literal lie in no data place.
+    /// A table in the code, a string literal and an Objective-C reference lie in no data place.
     static func spans(_ document: SwiftStaticData) -> [(UInt64, UInt64)] {
-        document.records.filter {
+        let outside = ["selectorReference", "classReference", "protocolReference"]
+        return document.records.filter {
             $0.state == "proven" && $0.section != "__TEXT,__text" && $0.section != "__TEXT,__cstring"
+                && !outside.contains($0.kind ?? "")
         }.map { ($0.address, $0.end ?? 0) } + document.unclaimed.map { ($0.address, $0.end) }
     }
 

@@ -120,6 +120,7 @@ private struct SDBuilding {
             try refer(toName: target, from: word)
         }
         try conformanceRecords(conformances)
+        var objc = places.references.isEmpty ? nil : try SDObjCReferences(image, slots: slots, &resolver.work)
         descriptors = Set(candidates.filter { $0.kind == "captureDescriptor" }.map(\.address))
         for use in code.uses where use.by == .allocated { allocated[use.address, default: []].insert(use.from) }
         while !pending.isEmpty || !symbolicTargets.isEmpty {
@@ -131,6 +132,13 @@ private struct SDBuilding {
                 continue
             }
             let address = pending.removeLast()
+            // Nothing but §5.16 is tried in a reference place.
+            if let place = places.reference(holding: address) {
+                if let found = try objc?.record(at: address, in: place, slots: slots, &resolver) {
+                    try recognize(found)
+                }
+                continue
+            }
             if let candidate = try shapes.pair(at: address, &resolver) { try recognize(candidate) }
             guard places.holding(address) != nil else { continue }
             if let candidate = try shapes.keyPathPattern(at: address, &resolver) { try recognize(candidate) }
@@ -257,8 +265,8 @@ private struct SDBuilding {
                     && $0.anchor == first.anchor && $0.function == first.function
             }
             var candidate: SDCandidate?
-            if places.strings?.range.contains(table) == true {
-                // No table lies in the strings; the reason is for one that is tried as a literal.
+            if places.strings?.range.contains(table) == true || places.reference(holding: table) != nil {
+                // No table lies in the strings or a reference place; the reason is for a row there.
                 tableReasons[table] = found.contains { $0.entries == nil } ? "tableExtent" : "tableUse"
                 continue
             }
@@ -619,6 +627,8 @@ private struct SDBuilding {
                 uses[low - 1] += found.map { var use = $0; use.offset = offset; return use }
             } else if places.holding(address) != nil {
                 unknown.append(address)
+            } else if let place = places.reference(holding: address) {
+                if place.section == .offsets { result.elsewhere.other += 1 } else { unknown.append(address) }
             } else if let text = places.code, address >= text.address, address < text.end {
                 result.elsewhere.code += 1
             } else {
@@ -638,7 +648,7 @@ private struct SDBuilding {
 
         for (index, candidate) in proven.enumerated() {
             // Only a jump table can lie in the code.
-            let place = places.holding(candidate.address)
+            let place = places.holding(candidate.address) ?? places.reference(holding: candidate.address)?.place
             let strings = candidate.kind == "stringLiteral" ? places.strings : nil
             var row = SwiftStaticData.Record(
                 address: candidate.address, state: "proven", end: candidate.end, kind: candidate.kind,
@@ -690,6 +700,9 @@ private struct SDBuilding {
                 row.provenBy = descriptor.map { [$0] } ?? (allocated[point] ?? []).sorted()
                 row.addressPoint = point
                 row.firstCapture = Int(try image.word(candidate.address + 24))
+            case "selectorReference", "classReference", "protocolReference":
+                row.provenBy = candidate.provenBy
+                row.selector = candidate.selector
             case "stringLiteral":
                 let by = Set([SDUse.largeString, .literalCall, .literalSlot].map(\.rawValue))
                 row.provenBy = Set(row.uses.filter { by.contains($0.by) }.map(\.from)).sorted()
@@ -752,7 +765,7 @@ private struct SDBuilding {
             if let strings = places.strings, strings.range.contains(address) {
                 row = (SDPlaces.stringsName, strings.writable)
             } else {
-                let place = places.holding(address)!
+                let place = (places.holding(address) ?? places.reference(holding: address)?.place)!
                 row = (place.name, place.writable)
             }
             var record = SwiftStaticData.Record(address: address, state: "unknown", section: row.section,

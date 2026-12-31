@@ -56,13 +56,16 @@ class FixtureTests(unittest.TestCase):
                 texts = [span for span in spans if reader.in_strings(span[0])]  # string literals
                 self.assertEqual(texts, [(int(r['address'], 16), int(r['end'], 16)) for r in proven
                                          if r['kind'] == 'stringLiteral'])
+                slots = [span for span in spans if reader.reference_place(span[0]) is not None]  # §5.16
+                self.assertEqual(slots, [(int(r['address'], 16), int(r['end'], 16)) for r in proven
+                                         if r['kind'] in ('selectorReference', 'classReference', 'protocolReference')])
                 in_code = [span for span in spans
-                           if reader.place(span[0]) is None and span not in texts]  # jump tables
+                           if reader.place(span[0]) is None and span not in texts + slots]  # jump tables
                 self.assertEqual(in_code, [(int(r['address'], 16), int(r['end'], 16)) for r in proven
                                            if r['section'] == '__TEXT,__text' and r['kind'] == 'jumpTable'])
                 gaps = [(int(r['address'], 16), int(r['end'], 16)) for r in document['unclaimed']]
                 self.assertEqual(counts['unclaimedBytes'], sum(end - start for start, end in gaps))
-                covered = sorted([span for span in spans if span not in in_code + texts] + gaps)
+                covered = sorted([span for span in spans if span not in in_code + texts + slots] + gaps)
                 for place in reader.ordered:
                     inside = [(start, end) for start, end in covered if place.address <= start < place.end]
                     position = place.address
@@ -77,6 +80,9 @@ class FixtureTests(unittest.TestCase):
                 for address in reader.uses:
                     if reader.in_strings(address):  # §2: only the start of a row of the strings is not elsewhere
                         outside += address not in starts
+                    elif reader.reference_place(address) is not None:  # §2: in `__got` only a record has a row
+                        outside += (reader.reference_place(address).name == b'__got'
+                                    and not any(start <= address < end for start, end in slots))
                     elif reader.place(address) is None:
                         outside += not any(s <= address < e for s, e in in_code)
                     else:

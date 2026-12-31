@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftStaticData: Equatable, Sendable {
     public static let kind = "airs.swift-static-data"
     public static let schemaVersion = 1
-    public static let model = "swift-static-data-v6"
+    public static let model = "swift-static-data-v7"
     public static let flowModel = "swift-address-flow-v5"
     public static let pointerModel = "swift-metadata-pointer-v2"
 
@@ -131,6 +131,7 @@ public struct SwiftStaticData: Equatable, Sendable {
         public var ascii = false
         public var name: SwiftMetadataTypeRef?
         public var text: String?
+        public var selector: String?
 
         var json: SMJSON {
             var b = SMBuilder()
@@ -156,6 +157,7 @@ public struct SwiftStaticData: Equatable, Sendable {
             b.flag("ascii", ascii)
             if let name { b.put("name", name.json) }
             b.text("text", text)
+            b.text("selector", selector)
             return b.json
         }
     }

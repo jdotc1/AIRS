@@ -39,7 +39,8 @@ struct SDCodeReader {
     private(set) var stubSymbols: [UInt64: String] = [:]
     /// The larger instruction table of the slot calls contract.
     var extendedTable = false
-    /// String literals (static data contract §5.15). The slot calls read the flow without them.
+    /// String literals and selector stubs (static data contract §5.15 and §5.16). The slot calls read the flow
+    /// without them.
     var literalUses = true
     /// The stubs that lead to a function that allocates an object with the metadata in x0.
     private var allocators = Set<UInt64>()
@@ -65,7 +66,9 @@ struct SDCodeReader {
             code.declined = declined
             return code
         }
-        var code = try SDAddressFlow.read(program(), &resolver.work)
+        var program = program()
+        if literalUses { program.selectorStubs = try selectorStubs(&resolver.work) }
+        var code = try SDAddressFlow.read(program, &resolver.work)
         code.starts = starts
         code.codeAddress = codeAddress
         code.codeOffset = codeOffset
@@ -178,6 +181,61 @@ struct SDCodeReader {
             try work.add(last - first + 1)
             for word in first..<max(first, min(last + 1, words)) { dataWords[word] = true }
         }
+    }
+
+    // MARK: Selector stubs
+
+    /// The entries of `__objc_stubs` that send `objc_msgSend`, each with the slot that X1 is loaded from.
+    private func selectorStubs(_ work: inout SMWork) throws -> [UInt64: UInt64] {
+        guard let section = image.textSection("__objc_stubs"), section.size <= UInt64(image.bytes.count),
+              section.size <= .max - section.address, image.isMapped(section.address, Int(section.size)),
+              section.size >= 12 else { return [:] }
+        let first = try image.offset(section.address, Int(section.size))
+        var found: [UInt64: UInt64] = [:]
+        for size in [12, 32] {
+            for start in stride(from: 0, through: Int(section.size) - size, by: size) {
+                try work.add(size)
+                let address = section.address + UInt64(start)
+                if let slot = selectorSlot(first + start, address, size) { found[address] = slot }
+            }
+        }
+        return found
+    }
+
+    /// The slot of the selector when the `size` bytes at `at` are a selector stub.
+    private func selectorSlot(_ at: Int, _ address: UInt64, _ size: Int) -> UInt64? {
+        func word(_ index: Int) -> UInt32 { image.u32(file: at + 4 * index) }
+        /// The page that an `ADRP` of this register gives.
+        func page(_ index: Int, _ register: UInt32) -> UInt64? {
+            let value = word(index)
+            guard value & 0x9f00_001f == 0x9000_0000 | register else { return nil }
+            return ARM64Effect.decode(value, at: address &+ UInt64(4 * index))?.value
+        }
+        /// The offset of an 8-byte `LDR` with an unsigned offset between these registers.
+        func load(_ index: Int, _ target: UInt32, _ base: UInt32) -> UInt64? {
+            let value = word(index)
+            guard value & 0xffc0_03ff == 0xf940_0000 | base << 5 | target else { return nil }
+            return UInt64(value >> 10 & 0xfff) * 8
+        }
+        guard let selectors = page(0, 1), let offset = load(1, 1, 1) else { return nil }
+        let selector = selectors &+ offset
+        if size == 12 {
+            let branch = word(2)
+            guard branch & 0xfc00_0000 == 0x1400_0000 else { return nil }
+            let target = address &+ 8 &+ UInt64(bitPattern: Int64(Int32(bitPattern: branch << 6) >> 6) * 4)
+            return stubSymbols[target] == "objc_msgSend" ? selector : nil
+        }
+        let slot: UInt64
+        if let messages = page(2, 16), let offset = load(3, 16, 16), word(4) == 0xd61f_0200,
+           (5..<8).allSatisfy({ word($0) == 0xd420_0020 }) {
+            slot = messages &+ offset
+        } else if let messages = page(2, 17), word(3) & 0xffc0_03ff == 0x9100_0231, word(4) == 0xf940_0230,
+                  word(5) == 0xd71f_0a11, word(6) == 0xd420_0020, word(7) == 0xd420_0020 {
+            slot = messages &+ UInt64(word(3) >> 10 & 0xfff)
+        } else {
+            return nil
+        }
+        return symbols[slot] == "objc_msgSend" ? selector : nil
     }
 
     // MARK: Import stubs

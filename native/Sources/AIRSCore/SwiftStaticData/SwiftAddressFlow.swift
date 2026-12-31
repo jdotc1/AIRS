@@ -132,6 +132,8 @@ struct SDProgram {
     /// The stubs that lead to the initializer of a `String` from a literal, and where the strings are (§2).
     var literalUses = false
     var literalStubs = Set<UInt64>()
+    /// The pointer slot of the selector of each selector stub, by the start of the stub (§5.16).
+    var selectorStubs: [UInt64: UInt64] = [:]
     var strings: Range<UInt64> = 0..<0
 
     func function(at address: UInt64) -> Int? {
@@ -856,6 +858,8 @@ struct SDAddressFlow {
             }
             known = try callee(index, &work)
         }
+        // A stub that lies in the code can be a short function, too, so this comes before the flow goes through it.
+        if records, let target, let selector = program.selectorStubs[target] { use(selector, .selectorStub, site, 1) }
         if depth < 4, let body = known?.short {
             try work.add(body.instructions.count)
             for (position, instruction) in body.instructions.enumerated() {
