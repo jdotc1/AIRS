@@ -40,8 +40,23 @@ extension SCBuilding {
         return nil
     }
 
+    /// §5.1: whether `term` is a generic argument, and then whether it is that of a parameter (metadata)
+    /// and not that of a requirement (a witness table).
+    private func genericArgument(_ term: Int32, _ own: SCWitness?, _ flow: SCFlow) -> Bool? {
+        guard case .load(let metadata, let offset, _) = flow.terms[term], offset >= 16, offset % 8 == 0 else {
+            return nil
+        }
+        var type: UInt64?
+        if case .metadata(.local(let found)) = flow.terms[metadata] { type = found }
+        else if let own, flow.terms[metadata] == .arg(own.register) { type = own.type }
+        guard let type, let held = arguments[type] else { return nil }
+        let index = (offset - 16) / 8
+        guard index < Int64(held.parameters + held.witnesses) else { return nil }
+        return index < Int64(held.parameters)
+    }
+
     private func proof(_ t: Int32, _ mark: Int32, _ baseMark: Int32, _ receiver: SCReceiver?,
-                       _ flow: inout SCFlow) -> Proof? {
+                       _ own: SCWitness?, _ flow: inout SCFlow) -> Proof? {
         if let found = classProof(t, mark, receiver, flow) { return found }
         if case .load(let base, -8, _) = flow.terms[t] {
             if case .metadata(let type) = flow.terms[base] {
@@ -49,6 +64,12 @@ extension SCBuilding {
             }
             if classProof(base, baseMark, receiver, flow) != nil {
                 return Proof(table: "valueWitness", basis: "metadata")
+            }
+            if let own, flow.terms[base] == .arg(own.register) {
+                return Proof(table: "valueWitness", basis: "ownMetadata", type: own.type.map { .local($0) })
+            }
+            if genericArgument(base, own, flow) == true {
+                return Proof(table: "valueWitness", basis: "genericArgument")
             }
             if mark != 0, flow.marks[Int(mark)].key == 2,
                case .blend(let of, 0x2e3f) = flow.terms[flow.marks[Int(mark)].modifier] {
@@ -60,6 +81,9 @@ extension SCBuilding {
             return Proof(table: "protocolWitness", basis: "address")
         }
         if flow.terms[t] == .witness { return Proof(table: "protocolWitness", basis: "runtime") }
+        if genericArgument(t, own, flow) == false {
+            return Proof(table: "protocolWitness", basis: "genericArgument")
+        }
         return nil
     }
 
@@ -144,7 +168,7 @@ extension SCBuilding {
             offset = o
             let receiver = receivers[start]
             let mark = site.target.marks[steps]
-            proven = proof(t, mark, site.target.marks[steps + 1], receiver, &flow)
+            proven = proof(t, mark, site.target.marks[steps + 1], receiver, valueWitnesses[start], &flow)
             if proven == nil {
                 var own = flow.terms[t] == .arg(20)
                 if case .load(let inner, 0, _) = flow.terms[t], flow.terms[inner] == .arg(20) { own = true }

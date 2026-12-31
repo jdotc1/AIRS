@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v1`, flow `swift-slot-flow-v1`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v2`, flow `swift-slot-flow-v2`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -24,7 +24,7 @@ and `RETAB` are no sites. A *term* is what the flow of §3 knows about a registe
 
 ## 1. What a row means
 
-1. Every site has exactly one row. Its `state` is `proven`, `notSlot` or `unknown`.
+1. Every site has exactly one row. Its `state` is `proven`, `notSlot`, `jumpTable` or `unknown`.
 2. `proven` says: the target of this branch was loaded from a table of this `table` kind at `offset`. It does
    not say that the site is reached, or that a listed target is ever called.
 3. `base` says that the object or type at the site is that type, or with `exact` false a type that descends
@@ -56,7 +56,7 @@ Each `PAC`, `AUT` and `XPAC` word writes `Xd` only. A `BLR` form is a call, a `B
 in the flow, for the short functions and for the words of a callee (D §4.3), and for the ends of blocks (D §4.4). `AUTIA` and the other words without `Z` and the `BLRA` and
 `BRA` forms take the modifier from the register named; register 31 there is the stack pointer.
 
-## 3. Flow (`swift-slot-flow-v1`)
+## 3. Flow (`swift-slot-flow-v2`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
 one difference: a block that nothing reaches starts with nothing known and then passes its state on like any
@@ -67,8 +67,7 @@ same kind with equal parts, the addresses of their loads included.
 **Other entries.** The flow knows only the direct branches of a function. A function can be entered in another
 way, at any word, when one of these holds:
 
-- it has a `BR` form whose term is none of `import`, `load`, `code` of a `load`, and `address(a)` with `a`
-  outside the function: it can be a jump through a table;
+- it has a `BR` form that is neither a table jump nor a tail call: it can be a jump through a table that nothing proves;
 - a `B`, `BL` or conditional branch of another function leads into it, but not to its start;
 - the unwind data names a handler table for it, whose landing pads the unwinder enters. These are the functions
   that hold a function offset of the handler index of the first `__TEXT,__unwind_info`: the entries of 8 bytes,
@@ -80,6 +79,28 @@ way, at any word, when one of these holds:
 
 Every site of such a function is `unknown`, `otherEntry`, whatever its term: a switch can join its cases in a
 block that the flow reaches from one of them only.
+
+**Table jumps.** A plain `BR` is a *table jump* when a proven `jumpTable` record of D has it in `provenBy`. D's document of the same image,
+with D's own instruction table, decides that. Every address that a `case` of the record leads to begins a block, and the
+state at the `BR` passes to each of them, in ascending order, as to the target of a conditional branch. `otherEntry` comes first: a table jump of a function with another entry is `unknown`, `otherEntry`.
+
+**Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in two cases:
+
+- its term is `import`, or `address(a)` with `a` outside the function;
+- its term is `load` or `code` of a `load`, or it is a *pointer jump*, and its function is *closed inside*.
+
+A pointer jump takes a pointer that was loaded as a whole. It is looked for backwards from the `BR` in its block, with the last write of D §4.6,
+beginning with the target register: a 64-bit register move leads on to its source; a `PAC`, `AUT` or `XPAC` word leads on to the last write of
+the same register before it; a load of 8-byte general registers, one or two, in any form with a base register that is
+neither `x29` nor the stack pointer, ends the search and makes it a pointer jump, unless the register is the base that a pre- or
+post-indexed form writes back. Everything else, and the start of the block, ends it without one.
+
+A function is closed inside when nothing in the image states an address in it other than its start: no pointer slot resolves to one, no use of D §4.5
+names one, no `ADR` gives one, and no function of the code has both an `ADRP` of a page and a 64-bit `ADD` of an unshifted immediate, in any order,
+whose sum is one. The address of the anchor and that of the table of a proven `jumpTable` record of D that has a table jump of the function in `provenBy` do not count.
+No function is closed inside, and none has a receiver (§5) or is a value witness (§5.1), when the `pointers` of the image in D's document (D §7) have `declined`, or any fixup chain of it has a format or a start that M §4.1 declines.
+Where this section, §5 and §5.1 say that a pointer slot resolves to an address, the slots are those that D reads: in an image without chained fixups those of its opcodes (M §4.2). Every other rule reads pointers as S does,
+and S reads no table through opcodes. A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
 
 | Term | Meaning |
 | --- | --- |
@@ -169,12 +190,15 @@ modifier `blend(u, 0x6AE1)`. The rows `allocation`, `receiver` and `isaMask` do 
 | `class` | `isaAuth` | `t` is `load(u, 0)` or `isa(u)` with an isa mark |
 | `class` | `isaMask` | `t` is `isa(u)` |
 | `valueWitness` | `metadata` | `t` is `load(m, -8)`, where `m` is `metadata`, or a term that a rule above proves to be class metadata |
+| `valueWitness` | `ownMetadata` | `t` is `load(m, -8)`, where `m` is the own metadata of a value witness (§5.1) |
+| `valueWitness` | `genericArgument` | `t` is `load(m, -8)`, where `m` is a generic argument that is metadata (§5.1) |
 | `valueWitness` | `pointerAuth` | `t` is `load(u, -8)`, with a mark of the key `DA` and the modifier `blend(plus(u, -8), 0x2E3F)` |
 | `protocolWitness` | `address` | `t` is `address(w)` and S has a proven table of the kind `protocolWitness` at `w` |
 | `protocolWitness` | `runtime` | `t` is `witness` |
+| `protocolWitness` | `genericArgument` | `t` is a generic argument that is a witness table (§5.1) |
 
 Otherwise the row is `unknown`: `receiverNotProven` when `t` is `load(arg(x20), 0)` or `arg(x20)`, else
-`untypedTable`. A witness table taken from an existential container or from a generic argument is thus
+`untypedTable`. A witness table taken from an existential container or from an argument of a generic function is thus
 `untypedTable` in this model. So is self kept in the frame of an async function.
 
 `offset` is `o`. Three checks can still turn the row `unknown`. The *stated table* is that of the base (§5): its
@@ -214,10 +238,37 @@ method only the entry function has a receiver.
 | `basis` | `base` | `exact` |
 | --- | --- | --- |
 | `receiver`, `receiverType` | `K` | false |
-| `allocation`, `address`, and `metadata` with a `T` | `T` | true |
+| `allocation`, `address`, and `metadata` or `ownMetadata` with a `T` | `T` | true |
 | any other | left out, `baseReason` `notStated` | left out |
 
 `base` is the address of the descriptor. A `T` of another image gives `baseSymbol`, the accessor's symbol.
+
+### 5.1 Value witnesses and generic arguments
+
+The functions of a value witness table have parameters that the ABI fixes, and the last one is the metadata of the value's type. A function
+`f` is a **value witness** when all of these hold:
+
+1. at least one slot of S has `function` `f`, and every such slot is `proven`, of `tableKind` `valueWitness`, and has the same `role`, one of the table below;
+2. no declaration of F (methods, overrides, witnesses, resilient witnesses, defaults, completion and accessor functions) has `function` `f`, and
+   every pointer slot that resolves to `f`, or to a record of `f`, is a word of a `valueWitness` table of S;
+3. the conditions 3 and 4 of a receiver hold for `f`.
+
+Its *own metadata* is the term `arg(r)` with the register of its role:
+
+| `role` | `r` |
+| --- | --- |
+| `destroy`, `getEnumTag`, `destructiveProjectEnumData` | `x1` |
+| `initializeBufferWithCopyOfBuffer`, `initializeWithCopy`, `assignWithCopy`, `initializeWithTake`, `assignWithTake`, `getEnumTagSinglePayload`, `destructiveInjectEnumTag` | `x2` |
+| `storeEnumTagSinglePayload` | `x3` |
+
+It is metadata of `T` when every table with a slot of `f` has `T` as the one element of its `types`, else metadata of no type.
+
+Metadata of a generic struct or enum holds the arguments of the type from byte 16 on, one word each: those of the key parameters in the order of the descriptor, then a witness table for
+each key requirement that is a conformance to a Swift protocol, in the order of the descriptor. The term `load(m, 16 + 8 i, p)`, where `m` is metadata of
+`T` of this image, from `metadata(T)` or as own metadata, is a **generic argument** when M reads `T`'s generic context, `T` is a struct or an enum, all its parameters
+are of the kind `type`, and `i` is below the number of these arguments. A requirement that M declines as `objcProtocolReference` has no argument; a `T` with one
+that M declines for any other reason has no generic argument. It is metadata of no type for a parameter, and a witness table for a requirement.
+A generic argument has no base.
 
 ## 6. Targets, closed and open
 
@@ -275,8 +326,8 @@ Neither error key says that the callee throws.
 
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
-call      address! function! form! state! reason table basis offset base baseSymbol baseReason exact loads
-          targets closed openReason record self errorCleared errorTested discriminator symbol target
+call      address! function! form! state! tailCall reason table basis offset base baseSymbol baseReason exact loads
+          jumpTable targets closed openReason record self errorCleared errorTested discriminator symbol target
 load      address! kind! offset!
 counts    sites! outsideFunctions! state! reason! table! closed! open!
 ```
@@ -286,15 +337,17 @@ counts    sites! outsideFunctions! state! reason! table! closed! open!
 | `calls` | one object for each site, ascending by `address` |
 | `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one; the loads of `mask` and of `half` are not listed. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
 | `table`, `basis`, `offset`, `targets`, `closed` | of a `proven` row only. `targets` is written also when empty. The base keys of §5 are of a `proven` row, too |
+| `tailCall` | true for a `BR` form that is a tail call (§3), in every state but `otherEntry` rows |
+| `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
-| `reason` | of a row that is not `proven` |
+| `reason` | of a row that is neither `proven` nor `jumpTable` |
 | `discriminator` | of a row whose branch takes its modifier from a register: the constant `k` of a modifier `blend(a, k)` of the branch |
 | `counts.sites` | the number of rows |
 | `counts.outsideFunctions` | indirect branches among the code words (§5) that are in no function |
 | `counts.state`, `counts.reason`, `counts.table` | objects from each value that occurs to its number of rows |
 | `counts.closed`, `counts.open` | `proven` rows with `closed` true and false |
 
-A row has the error keys in every state, but a row with `otherEntry` has only `address`, `function`, `form`,
+A row has the error keys in every state but `jumpTable`, and a row with `otherEntry` has only `address`, `function`, `form`,
 `state` and `reason`. Lines are as in S §7, with `row` `image` and `call`.
 Limits are those of M §3.1, an item being an element of any list.
 
@@ -327,9 +380,11 @@ Limits are those of M §3.1, an item being an element of any list.
 - It does not claim to find all dynamic calls: a devirtualized or inlined call has no site, and `objc_msgSend`,
   closures and function values are not slots. Their sites are rows that are not `proven`.
 - It does not follow values through memory other than the frame, through other functions, or through the
-  context of an async function. It has no types for arguments.
+  context of an async function. It has no types for arguments, but for those of §5.1.
 - `closed` does not cover a program that rewrites tables, changes the class of an object, or forges signed
   pointers at run time, or code injected into the process.
-- It does not read jump tables: a function that has one has no `proven` row.
+- A jump through a table that D does not prove leaves its function without a `proven` row.
+- That no computed jump looks like a pointer jump rests on what compilers write: code that stores a sum of an address and a number and loads it again is not found.
+- An own metadata rests on the ABI of the value witness table and the checks of §5.1, not on a proof of every caller.
 - A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
 - An open set says nothing about how large the true set is.

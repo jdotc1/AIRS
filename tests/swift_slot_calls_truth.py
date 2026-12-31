@@ -18,7 +18,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'fixtures/swift-slot-calls'
 KINDS = {'classMetadata': 'class', 'protocolWitness': 'protocolWitness', 'valueWitness': 'valueWitness'}
-TABLES = ('class', 'protocolWitness', 'valueWitness', 'noSlot')
+TABLES = ('class', 'protocolWitness', 'valueWitness', 'noSlot', 'jumpTable')
 SETTINGS = ('onone', 'o', 'osize', 'arm64e', 'library')
 COLUMNS = ('right', 'wrong', 'unknown', 'notFound', 'closedRight', 'closedWrong', 'untied')
 
@@ -54,6 +54,13 @@ def faults(row: dict, truth: dict, names: dict) -> list:
     if not truth.get('throughSlot'):
         return [('noSlot', 'not a slot call')]
     found = []
+    if row.get('basis') == 'genericArgument':
+        # The load of the argument stands before those of the table and, for a value witness, of the metadata's table.
+        chain, at = row.get('loads', []), 3 if row['table'] == 'valueWitness' else 2
+        if not truth.get('genericArgument'):
+            found.append(('genericArgument', 'no generic argument here'))
+        elif len(chain) < at or chain[-at]['offset'] != truth['offset']:
+            found.append(('genericArgument', 'the argument is at %s' % truth['offset']))
     if row['table'] != KINDS.get(truth['table']):
         found.append(('table', 'table'))
     if row['offset'] != truth['slotOffset']:
@@ -92,6 +99,22 @@ def score(document: dict, truth: dict) -> dict:
             records[record['address']] = record
     counts = {table: dict.fromkeys(COLUMNS, 0) for table in TABLES}
     wrong = []
+    jumps = set(truth.get('jumpTables', ()))
+    for address, row in rows.items():
+        # A row at a jump table: the truth names the branch and states no targets.
+        if row['state'] == 'jumpTable':
+            found = address in jumps
+            counts['jumpTable']['right' if found else 'wrong'] += 1
+            if not found:
+                wrong.append((name, address, 'jumpTable at a branch that is none'))
+        elif address in jumps:
+            if row.get('tailCall') or row['state'] == 'proven':
+                counts['jumpTable']['wrong'] += 1
+                wrong.append((name, address, 'tail call or slot call at a jump table'))
+            else:
+                counts['jumpTable']['unknown'] += 1
+    for address in jumps - set(rows):
+        counts['jumpTable']['notFound'] += 1
     for address, record in records.items():
         row = rows.get(address)
         table = KINDS.get(record.get('table')) if record.get('throughSlot') else 'noSlot'
@@ -111,7 +134,7 @@ def score(document: dict, truth: dict) -> dict:
         elif table != 'noSlot':
             counts[table]['unknown'] += 1
     for address, row in rows.items():
-        if address not in records and row['state'] == 'proven':
+        if address not in records and address not in jumps and row['state'] == 'proven':
             counts[row['table']]['untied'] += 1
     return {'image': name, 'counts': counts, 'wrong': wrong, 'twice': twice}
 

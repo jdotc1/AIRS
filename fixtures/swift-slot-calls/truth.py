@@ -131,15 +131,17 @@ class IR:
             if line.startswith("define "):
                 current = re.search(r'@(?:"([^"]+)"|([\w.$]+))\(', line)
                 current = current[1] or current[2]
+                header = line
                 body = []
             elif line == "}" and current:
-                self.function(current, body)
+                self.function(current, body, header)
                 current = None
             elif current:
                 body.append((number, line.strip()))
 
-    def function(self, name: str, body: list) -> None:
+    def function(self, name: str, body: list, header: str) -> None:
         values, stores = {}, defaultdict(list)
+        parameters = re.findall(r"(%(?:\x22[^\x22]*\x22|[\w.$-]+))(?=, |\))", header[header.index("("):])
         for _, line in body:
             if match := re.match(r"^(%(?:\x22[^\x22]*\x22|[\w.$-]+)) = (.*)$", line):
                 values[match[1]] = match[2]
@@ -161,8 +163,79 @@ class IR:
             arguments = rest[callee.end():]
             self.count += 1
             self.calls[name].append({"text": number, "id": self.count, "where": where or (None, 0, 0), "origin": origin,
+                                     "source": self.source(name, callee[1], values, stores, parameters, header),
                                      "self": "swiftself" in arguments, "error": "swifterror" in arguments,
                                      "musttail": instruction[1].strip() == "musttail"})
+
+    def loaded(self, value: str, values: dict, stores: dict) -> tuple | None:
+        """(base, offset) when the value is loaded from memory; a local that is stored once is read through."""
+        for _ in range(12):
+            value = self.strip(value, values)
+            match = re.match(r"load (?:volatile )?ptr, ptr (%(?:\x22[^\x22]*\x22|[\w.$-]+))", values.get(value, ""))
+            if not match:
+                return None
+            base, offset = self.address(match[1], values)
+            stored = stores.get((base, offset), [])
+            if len(stored) != 1:
+                return base, offset
+            value = stored[0]
+        return None
+
+    def behind(self, value: str, values: dict, stores: dict) -> str:
+        """The value behind casts and locals that are stored once."""
+        for _ in range(12):
+            value = self.strip(value, values)
+            match = re.match(r"load (?:volatile )?ptr, ptr (%(?:\x22[^\x22]*\x22|[\w.$-]+))", values.get(value, ""))
+            stored = stores.get(self.address(match[1], values), []) if match else []
+            if len(stored) != 1:
+                break
+            value = stored[0]
+        return value
+
+    def source(self, name: str, callee: str, values: dict, stores: dict, parameters: list, header: str) -> tuple:
+        """Where the pointer comes from that a call's table is loaded from:
+        ("own", function) the metadata parameter of a value witness of the type that the function's symbol names,
+        ("accessor", symbol) the result of a metadata accessor, ("symbol", symbol) metadata named directly,
+        ("argument", offset) loaded from the metadata of the enclosing type, ("parameter",) and ("other", text)."""
+        witness = bool(re.search(r"w[A-Za-z]{2}$", name))
+
+        def enclosing(value: str) -> bool:
+            value = self.behind(value, values, stores)
+            if value in parameters and (witness and value == parameters[-1] or re.fullmatch(r'%"[A-Za-z_]\w*<.*>"', value)):
+                return True  # the IR names a type's metadata parameter after the type
+            isa = self.loaded(value, values, stores)  # the isa of the object that a method is called on
+            if not isa or isa[1] != 0:
+                return False
+            return bool(re.search(rf"swiftself (?:[\w()]+ )*{re.escape(isa[0])}[,)]", header)
+                        or re.search(r"call [^@]*@swift_allocObject\(", values.get(isa[0], "")))
+
+        slot = self.loaded(callee, values, stores)
+        table = self.loaded(slot[0], values, stores) if slot else None
+        if not table:
+            return ("other", "the callee is not loaded from a table")
+        if table[1] != -8:
+            # A witness table: is the table itself an argument of the enclosing type?
+            if table[1] is not None and table[1] >= 16 and enclosing(table[0]):
+                return ("argument", table[1])
+            return ("other", "")
+        pointer = self.behind(table[0], values, stores)
+        if pointer.startswith("@"):
+            return ("symbol", pointer[1:].strip("\x22"))
+        if pointer in parameters:
+            return ("own", name) if witness and pointer == parameters[-1] else ("parameter",)
+        argument = self.loaded(pointer, values, stores)
+        if argument and argument[1] is not None and argument[1] >= 16 and enclosing(argument[0]):
+            return ("argument", argument[1])
+        text = values.get(pointer, "")
+        if match := re.match(r"extractvalue %swift\.metadata_response (%[\w.-]+), 0", text):
+            text = values.get(match[1], "")
+        if match := re.match(r"(?:tail )?call [^@]*@(?:\x22([^\x22]+)\x22|([\w.$]+))\((.*)", text):
+            symbol = match[1] or match[2]
+            if symbol.endswith("Ma"):
+                return ("accessor", symbol)
+            if mangled := re.search(r"@\x22?(\$s[^\x22 ,)]+M[dD])", match[3]):
+                return ("symbol", mangled[1])
+        return ("other", text[:80] or pointer)
 
     def strip(self, value: str, values: dict) -> str:
         """The value before casts and pointer authentication."""
@@ -504,6 +577,27 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
     plain_names = sorted({"_" + base_function(symbol[1:]) for _, symbol in functions if symbol.startswith("_$s")})
     plain = dict(zip(plain_names, tool("swift-demangle", stdin="\n".join(plain_names) + "\n").splitlines()))
 
+    def type_of(symbol: str) -> str | None:
+        """The name of the nominal type whose value witness, metadata or metadata accessor the symbol is."""
+        text = tool("swift-demangle", stdin="_" + symbol + "\n").strip()
+        match = re.match(r"(?:.* value witness for|type metadata accessor for|(?:full )?type metadata for) "
+                         r"(?:[\w$]+\.)+?(\w+)(?:<.*>)?$", text)
+        return match[1] if match else None
+
+    def stated(record: dict, sources: set) -> None:
+        """What the pointer of the table says about the type, when every candidate call agrees."""
+        source = next(iter(sources)) if len(sources) == 1 else ("other", "the candidate calls differ")
+        if record["table"] == "valueWitness":
+            if source[0] in ("own", "accessor", "symbol") and (found := type_of(source[1])):
+                record.update(baseType=found, exactType=True)
+            elif source[0] == "argument":
+                record.update(genericArgument=True, offset=source[1])
+            elif source[0] != "parameter":
+                unsettled.append((record["address"], source))
+        elif record["table"] == "protocolWitness" and source[0] == "argument":
+            record.update(genericArgument=True, offset=source[1])
+
+    unsettled = []
     machine = defaultdict(list)
     for address, mnemonic in found:
         start, symbol = function_of(address)
@@ -610,7 +704,12 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
                 reason = "a merged function serves more than one source function" if symbol.endswith("Tm") else truth["gap"]
                 gaps.append({**head, "reason": reason})
                 continue
-            records.append({**head, **truth})
+            record = {**head, **truth}
+            if record.get("throughSlot"):
+                stated(record, {c["source"] for c in candidates})
+            records.append(record)
+    for address, source in unsettled:
+        print(f"{name} {address}: the type is not settled: {source}", file=sys.stderr)
     lost = sorted([symbol, len(calls)] for symbol, calls in ir.calls.items() if "_" + symbol not in machine)
     return {"image": name, "records": sorted(records, key=lambda r: int(r["address"], 16)),
             "gaps": sorted(gaps, key=lambda r: int(r["address"], 16)),
