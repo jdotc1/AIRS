@@ -6,8 +6,8 @@ capture, the metadata of the boxes that hold it, the shapes of existential types
 conformances, the objects that the compiler lays out itself, the layouts of types, the tables of jumps and the pointers to async functions. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v7`, flow model
-  `swift-address-flow-v5`.
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v8`, flow model
+  `swift-address-flow-v6`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
   refer to, and to the flow the calls that allocate (§4.5). Version 3 adds the shapes of existential
@@ -16,6 +16,8 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   Version 5 adds the tables of jumps (§5.12) and async function pointers (§5.13), and to the flow table branches
   (§4.6) and what tells an async function pointer (§4.5).
   Version 7 adds the slots through which code reaches Objective-C selectors, classes and protocols (§5.16); the flow stays.
+  Version 8 recognizes no further kind: in the flow an address of the frame that moves by an amount it does not know leaves no slot
+  safe from a later store or call (§4.2).
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -136,7 +138,7 @@ A register or a stack slot holds nothing known, or one of these. `r` is one of `
 
 A state is a value for each register and each 8-byte stack slot, slots named by `d`, and `low`, the
 lowest `d` of any `stack(d)` that a register other than `x29` and the stack pointer has received
-(none at first). A function starts with `entry(r)` in `x0`–`x7`, `stack(0)` in the stack pointer and
+(none at first), or *below every slot* (§4.2, *Addresses that move*). A function starts with `entry(r)` in `x0`–`x7`, `stack(0)` in the stack pointer and
 nothing else.
 
 ### 4.2 One instruction
@@ -180,6 +182,14 @@ base register that the same instruction loads and changes.
 - While `low` is none, nothing ends above it.
 - A structure load or store moves unknown values.
 - A word that the table refuses makes everything unknown, `low` stays, and the flow goes on.
+
+**Addresses that move.** Code can go back in an array from an address that it made in the middle or at the end, so an address in the frame says nothing about the slots below it once it moves by an amount that the flow does not know. `low` is then *below every slot*,
+so that a call, and a store that cannot be placed, forget all of them. This happens at each of these:
+
+- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit word that computes with an immediate (bits 26 to 28 are 4), writes a general register or `SP` and has a source that holds a `stack(d)`. The register that it writes is a source, too, when the word keeps a part of it: `BFM` with its aliases, and `MOVK` unless it writes the high 16 bits. `MOV` of a register, `ADR`, `ADRP` and the other moves of an immediate are none, nor is `ADD` or `SUB` of an immediate that sets no flags, nor a word that the table refuses; `ADDS` and `SUBS` are;
+- a store whose offset is a register, when its base or that register holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
+- a load or store changes a base by a register, when either holds a `stack(d)`;
+- where paths meet, a register other than `x29` and `SP`, or a slot, holds a `stack(d)` on one and not the same on the other.
 
 ### 4.3 Calls
 
@@ -227,7 +237,7 @@ the state passed to the next block is the one before that call.
 
 The order is fixed. The first block holds the state of §4.1 and is pending. The pending block with the
 lowest address is always taken next. The first state that reaches a block is copied; a later one is met
-with what the block holds: a value stays only if both agree, and `low` is the lower. A block that is
+with what the block holds: a value stays only if both agree, and `low` is the lower, or below every slot when an address moves between the two (§4.2). A block that is
 copied into, or whose state changes by a meet, becomes pending.
 
 Blocks that nothing reaches, such as the targets of a jump table, are read afterwards: the lowest one
