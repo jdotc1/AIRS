@@ -54,7 +54,9 @@ final class PrivatePythonTests: XCTestCase {
         import sys,os,json,pathlib,time,hashlib,lzma,zlib,ssl,encodings
         args=sys.argv[1:]
         if args[-1].endswith('sleep'):
-            pathlib.Path(\(String(reflecting: pid.path))).write_text(str(os.getpid()))
+            pid = pathlib.Path(\(String(reflecting: pid.path)))
+            pid.with_suffix('.new').write_text(str(os.getpid()))
+            os.replace(pid.with_suffix('.new'), pid)
             time.sleep(60)
         output=pathlib.Path(args[args.index('--output')+1])
         output.write_text(json.dumps({'isolated':sys.flags.isolated,'no_site':sys.flags.no_site,'bytecode':sys.dont_write_bytecode,'prefix':sys.prefix,'paths':sys.path,'site_loaded':'site' in sys.modules}))
