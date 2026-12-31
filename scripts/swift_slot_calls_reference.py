@@ -729,7 +729,7 @@ class Flow(D.Flow):
             return None
         arms = [('zero',) if r == 31 else take(r) for r in (n, m)]
         for arm in arms:
-            if arm is None or mark_of(arm) is not None or arm[0] not in ('arg', 'a', 'zero', 'load', 's', 'returned', 'either'):
+            if arm is None or marked_within(arm) or arm[0] not in ('arg', 'a', 'zero', 'load', 's', 'returned', 'either'):
                 return None
             if arm[0] == 'either' and any(inner[0] == 'either' for inner in arm[3:]):
                 return None

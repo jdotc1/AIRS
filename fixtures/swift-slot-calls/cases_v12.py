@@ -316,3 +316,18 @@ def build(G):
     flow("v12-constant-kept-in-the-frame", "3 loaded words", "a constant is no term: what is loaded back is a word",
          [subi(SP, SP, 32), movz(10, 4), str_(10, SP, 8), ldr(8, SP, 8), At("v", ldur(8, 8, -8)), At("s", ldr(8, 8, 8)),
           site(blr(8), "blr", lost), addi(SP, SP, 32), RET])
+
+    # ------------------------------------------------------------------ an authenticated base in a select, and the async lists
+
+    LISTS = "synthetic-contexts"
+    case("v12-select-of-a-load-through-an-authenticated-base", "3 selects", "the arm is built on a term with a mark",
+         {"probe": [ldr(16, 0), autda(16, 1), ldr(8, 16, 8), ldr(9, 2), 0xF100001F, 0x9A890108,  # cmp x0, #0; csel x8, x8, x9, eq
+                    site(blr(8), "blr", refused("untracked", "targetUnknown")), RET]}, image=LISTS)
+    entry_list = [[G["IMAGES"][LISTS].section_header("__TEXT", "__swift_as_cont"), b"__swift_as_entry".hex()]]
+    for name, function, why, edits in (
+            ("entry", "listed", "an element of asyncEntries", entry_list),
+            ("continuation", "listed", "an element of asyncContinuations", []),
+            ("return", "returns", "an element of asyncReturns", [])):
+        case(f"v12-function-listed-as-an-async-{name}", "5.2 condition 1", why,
+             {function: [site(blr(1), "blr", rejected(1)), RET],
+              "probe": [G["adr"](1, "other"), bl(function), RET]}, edits, image=LISTS)

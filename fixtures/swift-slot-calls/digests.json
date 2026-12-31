@@ -855,7 +855,11 @@
 "v12-block-below-a-loaded-stack-pointer":"0ddeef8808876321d81d2277934047555666762e4ba3eff5009f55834ef6d61e",
 "v12-target-loaded-out-of-a-rounded-size":"e8e9c3855cb4a1c6e5119f3d6c0efff8f0b789258407be6b9c1a115d0825b94f",
 "v12-rounded-size-as-the-target":"40f87273a0cf6db5c23055c5d3d748525a716d9917bd1e8fa4d4cdbf21799b7d",
-"v12-constant-kept-in-the-frame":"be49f0eddcdc5f121951f2a5ada42f294d1c739f6ef08e50e0158242fce7df95"},
+"v12-constant-kept-in-the-frame":"be49f0eddcdc5f121951f2a5ada42f294d1c739f6ef08e50e0158242fce7df95",
+"v12-select-of-a-load-through-an-authenticated-base":"501435283007124747aee35e73ec4e232d2e168303014873e1b6182f5e848d47",
+"v12-function-listed-as-an-async-entry":"7de251f40f1896529c0c27f25ee2bd1f4ba8819927c0fe1d7aeb133c824e5f78",
+"v12-function-listed-as-an-async-continuation":"6ecccb381ed1c0760ca07798d2986e4a5a214f811442a5faa18ca51149277579",
+"v12-function-listed-as-an-async-return":"fcf54ee0b9af48e9ff4487d9bcc19d74b1b40dc19aec67c0650c0f91481fa2eb"},
 "changed":[
 ["callers-arm64e",25952,"38fcffff","55a4ff315098613849f0dce075fe8a8b273194a88c5a3c48a1f05e41242afcc7"],
 ["callers-arm64e",25900,"46fbffff","f6a686e5f4ba4a70c41d1c0fcdafe89e855cd72e5aef7e817b0ccae848869a45"],

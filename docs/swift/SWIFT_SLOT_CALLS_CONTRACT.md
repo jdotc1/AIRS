@@ -252,7 +252,7 @@ modifier of a mark, becomes nothing known.
 
 **Selects.** A 64-bit `CSEL Xd, Xn, Xm, cond`. `f` is the last word before it in its instruction block that
 writes the flags, with no call between; without one there is no term. Of the system words every `MSR`, and `MRS` of `RNDR` and
-`RNDRRS`, count as such a word, and so does `FJCVTZS`. An arm with a mark gives no term. `n` is `cond`. `a` and `b` are the terms of
+`RNDRRS`, count as such a word, and so does `FJCVTZS`. An arm with a mark, or built on a term that has one, gives no term. `n` is `cond`. `a` and `b` are the terms of
 `Xn` and `Xm` (the zero register holds `zero`), each of the kind `arg`, `address`, `zero`, `load`, `stack`,
 `returned` or `either`; with another, nothing known. When `a` and `b` are equal the result is `a`. An `either`
 holds at most one level of `either` inside it (at most 4 leaves). Two are equal when all parts are equal. When
@@ -515,7 +515,7 @@ A generic argument has no base.
 
 A function `f` is **internal** when the image shows every way into it, so that all of these hold:
 
-1. No declaration of F has `function` `f`, no pointer slot resolves to `f` or to a record of `f`, and no code gives the address of `f` or of a record of it (condition 3 of a receiver, without its first part).
+1. No declaration of F has `function` `f`, the elements of `asyncEntries`, `asyncReturns` and `asyncContinuations` included, no pointer slot resolves to `f` or to a record of `f`, and no code gives the address of `f` or of a record of it (condition 3 of a receiver, without its first part).
 2. There is an export trie that is not declined, with no name at `f`. `f` is not at `imageBase` plus the entry offset of an `LC_MAIN` (`0x80000028`, u64 at 8), and there is no `LC_UNIXTHREAD` (`0x5`), no `LC_ROUTINES_64` (`0x1A`), no `LC_FUNCTION_VARIANTS`
    (`0x37`) and no `LC_FUNCTION_VARIANT_FIXUPS` (`0x38`): such a table names further entries, which no export says.
 3. No signed 32-bit word outside the code words leads to `f`, from its own address or from `imageBase`: each word at a multiple of 4 in each section that holds no code, and each at any address in a section named `__swift5_typeref`, as far as it is mapped.
