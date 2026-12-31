@@ -181,14 +181,13 @@ is neither the context nor something that callers are asked for. For §5.3 it is
 or a `block`; its second source is no constant; and its result is written to `SP` in the same instruction block, by the word itself or by the first `MOV SP, Xb` or `ADD SP, Xb, #0` behind it, with no write of `Xb` and no other write of `SP` between. Its result is the term `block`, and so is what `SP` holds then.
 Any other `SUB` with a register from an address in the frame gives nothing known and is an address that moves (next).
 
-**Addresses that move.** Code can go back in an array from an address that it made in the middle or at the end, so an address says nothing about the slots below it once it moves by an amount that the flow does not know. `low` goes below every slot, so that a store which cannot be placed and a call forget
-all of them, at each of these: an `ADD` or `SUB` with a register, shifted or extended, one source of which holds a `frame(d)`, unless it is a block word; a store with a register offset whose base holds a `frame(d)`, which also forgets every slot at once; and a place where paths meet and a register other than `x29` and `SP`, or a slot,
-holds two different `frame(d)` on them.
-A constant added to a `block` is `block`. A block lies below every slot of the frame as it was before: a store at a `block` changes no slot, a load from it is `unknown`, and passing or storing a `block` does not lower `low`.
-Slots stay named by their distance from `SP` at the entry of the function; `x29`, and a register to which the function copied `SP` before the block, keep their `frame(d)`, and `MOV SP, Xa` from one of them gives `SP` its `frame(d)` back.
-`MOV Xa, SP` for a block does not lower `low` when all of these hold in its instruction block: the first later word that reads `Xa` is a block word with `Xa` as its first source; and `Xa` is written again, by it or by a later word whose effect names `Xa`, with no other read of `Xa` between. A call, a `BR` form and a
-return read `x0` to `x8`, `x15` and `x20`, and are no write of `Xa`. A **base register** is `x19` or one of `x23` to `x28`, which no callee takes an argument in, that `MOV Xa, SP` writes with a `frame(d)`, when no other word of the function writes it but the reload at the end, and each word that reads it, other than
-the save before that `MOV`, is a load or store with it as the base and a constant offset and without it among the stored registers, an `ADD` or `SUB` with a constant, or `MOV SP, Xa`. `x20` is none: a method that changes its struct gets the address of the struct there. Writing a base register does not lower `low`; an address that is made from it lowers it as any other.
+**Addresses that move.** Code can go back in an array from an address that it made in the middle or at the end, so an address in the frame says nothing about the slots below it once it moves by an amount that the flow does not know. `low` is then *below every slot*,
+so that a call, and a store that cannot be placed, forget all of them. This happens at each of these:
+
+- a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit logical word with an immediate, writes a general register other than 31 and has a source that holds a `stack(d)`. `MOV` of a register is none, nor is `ADD` or `SUB` of an immediate, nor a block word, nor the word that rewrites a base of *Frame addresses that only serve as a base*;
+- a store whose offset is a register and whose base holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
+- a load or store changes a base that holds a `stack(d)` by a register;
+- where paths meet, a register other than `x29` and `SP`, or a slot, holds two different `stack(d)` on them.
 
 A callee of the table below is never taken by the first case of D §4.3. That case passes the state through a
 short function, and `x0` is then what the flow left there; a site inside such a function takes its row from the
