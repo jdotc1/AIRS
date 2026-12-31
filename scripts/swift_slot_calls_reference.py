@@ -220,6 +220,63 @@ def read_registers(word, effect):
     return (n, m, a)
 
 
+def source_registers(word, effect):
+    """§5.4: the general registers that the architecture gives a word as source operands, 31 for SP and the
+    zero register alike. The registers of a call or a jump are none: such a word does not count as a read."""
+    d, n, a, m = word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31
+    group = word >> 25 & 15
+    if effect.kind == 'trap':  # UDF
+        return ()
+    if group in (8, 9):  # an immediate
+        family = word >> 23 & 7
+        if family in (0, 1):  # ADR, ADRP
+            return ()
+        if family == 5:  # MOVK keeps bits of Rd; MOVN and MOVZ read nothing
+            return (d,) if word >> 29 & 3 == 3 else ()
+        if family == 6:  # BFM keeps bits of Rd
+            return (n, d) if word >> 29 & 3 == 1 else (n,)
+        return (n, m) if family == 7 else (n,)  # EXTR
+    if group in (5, 13):  # registers
+        if word >> 28 & 1 == 0:
+            return (n, m)
+        if word >> 24 & 1:  # Ra of SMULH and UMULH is no operand
+            return (n, m) if word >> 21 & 3 == 2 else (n, m, a)
+        family = word >> 21 & 7
+        if family == 2 and word >> 11 & 1:  # CCMP and CCMN of an immediate
+            return (n,)
+        if family == 6 and word >> 30 & 1:  # one source; the PAC, AUT and XPAC words change Rd
+            return (n, d) if m == 1 else (n,)
+        return (n, m)
+    if group in (7, 15):  # a vector register, or from a general one: SCVTF, UCVTF, FMOV, DUP, INS
+        if word & 0x5F000000 == 0x1E000000:
+            if not word >> 21 & 1:
+                return (n,) if word >> 16 & 31 in (2, 3) else ()
+            return (n,) if word >> 10 & 63 == 0 and word >> 16 & 31 in (2, 3, 7, 15) else ()
+        lane = m & 15
+        if word & 0xBFE0FC00 == 0x0E000C00:
+            return (n,) if lane and (lane != 8 or word >> 30 & 1) else ()
+        return (n,) if word & 0xFFE0FC00 == 0x4E001C00 and lane else ()
+    if group in (10, 11):  # CBZ, CBNZ, TBZ, TBNZ and MSR
+        return (d,) if word & 0x7C000000 == 0x34000000 or word >> 20 == 0xD51 else ()
+    family, vector = word >> 27 & 7, word >> 26 & 1
+    if family == 3 and not word >> 24 & 1:  # a literal
+        return ()
+    given = () if vector or effect.kind != 'store' else effect.registers
+    if family == 7 and word >> 21 & 1 and not word >> 24 & 1:
+        if word >> 10 & 3 == 2:  # a register offset
+            return (n, m, *given)
+        return (n, m) if effect.kind == 'update' else (n,)  # an atomic memory operation
+    if family == 1 and vector:  # a structure, after which the base is changed by a register
+        return (n, m) if word >> 23 & 1 else (n,)
+    if effect.kind == 'update':
+        if word >> 23 & 1:  # CAS
+            return (n, m, d)
+        if word >> 21 & 1 and word >> 31 == 0:  # CASP
+            return (n, m, m + 1, d, d + 1)
+        return (n, d, a) if word >> 21 & 1 else (n, d)  # STXP and STXR; Rs is the status
+    return (n, *given)
+
+
 # §3 Terms ---------------------------------------------------------------------
 
 class Marked(tuple):
@@ -3209,13 +3266,7 @@ class Reader:
 
         def reads(i):
             what, effect, _, _ = flow.ops[i]
-            if effect is None or what == D.REFUSED:
-                return True
-            if effect.kind in ('call', 'call_register', 'branch_register', 'return'):
-                return False
-            if effect.vector:
-                return effect.rn == 20
-            return 20 in read_registers(flow.words[i], effect)
+            return effect is None or what == D.REFUSED or 20 in source_registers(flow.words[i], effect)
 
         if index == first or index not in before:
             return False
@@ -3363,9 +3414,7 @@ class Reader:
                 target = flow.ops[i][3]
                 if not first <= (target - flow.base) // 4 < end and not self.takes_nothing(flow, target, needed):
                     return None
-            elif effect.vector and effect.rn != 20:
-                pass
-            elif (effect.vector or 20 in read_registers(flow.words[i], effect)) and i not in saves:
+            elif 20 in source_registers(flow.words[i], effect) and i not in saves:
                 return None
             if i == end - 1 and what not in (D.B, D.BL, D.BR, D.RET, D.TRAP):
                 return None  # a way runs past the last word; a call there does not return
