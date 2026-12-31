@@ -3,7 +3,7 @@
 Swift code calls a method of a class, a requirement of a protocol and the basic operations of a value
 through a table: it loads a function from a fixed offset in the class metadata, the witness table or the
 value witness table. A stripped image keeps these tables and loses their names. This contract says how
-AIRS finds the tables that the image holds and what stands at each offset.
+AIRS finds the tables that the image holds and what stands in every word of them.
 
 - Document kind `airs.swift-dispatch-slots`, schema 1, model `swift-dispatch-slots-v1`.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M here, and
@@ -16,14 +16,15 @@ AIRS finds the tables that the image holds and what stands at each offset.
 - Two readers implement it without sharing code. For any input, both must give the same document bytes
   or the same refusal code, unless one of them refuses with `workLimit` (M §3.1).
 
-"Slot" here is an entry of a dispatch table. "Pointer slot" is that of M §4.1; it is *empty* when it is
-eight mapped zero bytes.
+A *word* is eight bytes of a table at a multiple of 8. "Slot" here is a row of the document: a word of a
+table, or an entry of a table that only the runtime makes. "Pointer slot" is that of M §4.1; it is *empty*
+when it is eight mapped zero bytes. u16 and u32 are unsigned little-endian integers.
 
 ## 1. What a row means
 
-1. A proven slot says: in the file, at this offset of this table, stands this entry, and it is the
-   entry of this method, requirement or operation. It does not say that a given call uses the table,
-   or that the slot is ever used.
+1. A proven slot says: in the file, at this offset of this table, stands this content; with a role, it is
+   the entry of that method, requirement, operation or field. It does not say that a given call uses the
+   table, or that the slot is ever used.
 2. The runtime builds some tables from a descriptor when the program runs. They have no address in the
    image; their rows are taken from the descriptor and say so by the kind of the table (`runtimeClass`,
    `runtimeWitness`).
@@ -32,13 +33,14 @@ eight mapped zero bytes.
 4. Dead methods leave a slot that leads to a function of the runtime, such as `swift_deletedMethodError`.
    The linker merges equal functions, so one function can stand in slots that have nothing to do with
    each other. A slot is identified by its table and offset, never by its function.
-5. A wrong answer is worse than none. What is not certain is `unknown`, with a reason, and stays in the
-   counts.
-6. Not read: tables without a descriptor that leads to them (specialized witness tables among them), the
-   words in front of a witness table, conformance tables and the value witness table in front of class
-   metadata, foreign class metadata, default overrides, and the requirements that a runtime witness
-   table takes from the defaults of its protocol (F `defaults` lists those). M follows pointers only by
-   chained fixups: in an image without them no metadata is found.
+5. A wrong answer is worse than none. What is not certain is `unknown`, with a reason, and stays counted.
+6. Every word of a proven table that the image holds, from its start to its end, has exactly one slot. A table
+   whose extent nothing in the image states is `unknown`.
+7. Not read: tables without a descriptor that leads to them (specialized witness tables among them), conformance
+   tables, foreign class metadata, default overrides, and the requirements that a runtime witness table takes
+   from the defaults of its protocol (F `defaults` lists those). The words of struct and enum metadata and of
+   metadata patterns get no slots. M follows pointers only by chained fixups: in an image without them no
+   metadata is found.
 
 ## 2. Metadata
 
@@ -103,24 +105,27 @@ A table is `unknown` with the first reason that applies:
 | `methodOutsideMetadata` | the table is a `class`, and a slot of §3.3 with an offset does not lie in the bytes from 80 to `z - p` |
 | `methodsOverlap` | two slots of §3.3 have the same offset |
 
-A `class` table is `provisional` when a class of the chain has the trait `singletonInitialization` or
-`generic`.
+A `class` table is `provisional` when a class of the chain has the trait `singletonInitialization` or `generic`.
+A `class` table is the whole metadata record: `p` bytes in front of `a` and `z - p` from `a` on, as the record
+states and the descriptor agrees (§2).
 
-### 3.3 Slots
+### 3.3 Method slots
 
-A table has one slot for each entry of F's `methods` of each class `c` of the chain. Its offset is
+A table has one method slot for each entry of F's `methods` of each class `c` of the chain. Its offset is
 8 × (`methodTableOffset` of `c` + `index`). When `c` or a class behind it in the chain has the trait
 `resilientSuperclass`, only the runtime knows the offset: it is left out, and the reason is
 `resilientSuperclass`.
 
-`role`, `instance`, `async` and `calleeAllocated` are `kind` and those keys of the method, `declaring` is the
-address of `c`, `declaration` that of the entry of `methods` and `index` its index. What the slot holds is
+`role`, `instance`, `async` and `calleeAllocated` are `kind` and those keys of the method. `declaring` is the
+address of `c`, `declaration` that of its entry of `methods` and `index` that entry's declaration order. For an
+override, `declaring` and `declaration` are thus the base class and method. `implementing` is the address of the
+first class of the chain, in front of `c`, that has an override with this entry as its `method`; it is left out
+without one. What the slot holds is
 
 - in a `class` table with an offset: what the pointer slot at `a` + offset holds by F §3, with the
   declaration of the method. `from` is its address;
-- otherwise: what the override holds that stands in the first class of the chain, in front of `c`, with
-  this entry as its `method`; without one, what the entry of `methods` holds. `from` is the address of
-  that override or entry.
+- otherwise: what that override of `implementing` holds, the first one there; without one, what the entry of
+  `methods` holds. `from` is the address of that override or entry.
 
 One more slot stands for each symbol that is the `method` of an override whose `class` has a `symbol`, in
 any class of the chain. It holds what that override holds in the first class of the chain that has one,
@@ -128,14 +133,54 @@ there the first one; `from` is its address. It has no offset, the reason `outsid
 `declaringSymbol` and `declarationSymbol` with the symbols of `class` and `method`, and no `role`. An
 override whose `method` has no symbol gives none.
 
+### 3.4 The other words
+
+A `class` table has a slot for every other word of its extent, too. Its offset is from `a`, negative in
+front of it, and `from` is its address. These words have a fixed `role`:
+
+| Offset | `role` | Offset | `role` |
+| --- | --- | --- | --- |
+| -24 | `layoutString` | 32 | `data` |
+| -16 | `destroy` | 40 | `flagsAndInstanceAddressPoint` |
+| -8 | `valueWitnessTable` | 48 | `instanceSizeAndAlignMask` |
+| 0 | `isa` | 56 | `classSizeAndAddressPoint` |
+| 8 | `superclass` | 64 | `descriptor` |
+| 16, 24 | `cache` | 72 | `ivarDestroyer` |
+
+Two more roles come from the descriptor `d` of each class `c` of the chain, when neither `c` nor a class
+behind it has the trait `resilientSuperclass`. `declaring` is `c` and `index` counts from 0.
+
+- `fieldOffset`: with `n` the u32 at `d + 36` and `o` the u32 at `d + 40`, when `o` is not 0, the words at
+  8 × (`o` + `index`), `index` below `n`.
+- `genericArgument`: for a class with the trait `generic` for which M did not decline `generic`, the words at
+  8 × (`b` + `index`), `index` below `k`. `b` is the u32 at `d + 28` minus the u32 at `d + 32`, and `k` the
+  u16 at `d + 56`.
+
+A word that several rules name has the first of: the fixed role, a method slot, `fieldOffset`,
+`genericArgument`. A word that none names has no `role` and only its content (§6). A role outside the extent
+gives no slot.
+
 ## 4. Witness tables
 
 **In the image.** An object of M's `conformances` with `witnessTable` has a table of the kind
-`protocolWitness` at that address `t`. It is `unknown` when F lists no witnesses for it because a check of
-F §6 fails; the reason is F's, without `witnesses:`. Otherwise it has a slot for every requirement of the
-protocol, at 8 × (`index` + 1), and `end` is `t` + 8 × (1 + the number of requirements), also for a protocol
-that has none. The slot at 0 leads to the conformance and is not listed. The table is `provisional` when
-the conformance has the trait `genericWitnessTable`.
+`protocolWitness` at that address `t`, which is also its address point. It is `unknown` with the first that
+applies:
+
+1. F lists no witnesses for it because a check of F §6 fails: F's reason, without `witnesses:`.
+2. `extent`: nothing states how many words the table has.
+
+With `r` the number of requirements of the protocol, a table has `w` words and `end` is `t` + 8 × `w`. Without
+the trait `genericWitnessTable`, `w` is 1 + `r`; with `resilientWitnesses` and without `genericWitnessTable` the
+extent is not stated. With `genericWitnessTable` the image holds a pattern, and the descriptor states its size.
+Let `q` be the conformance descriptor + 16, + 4 with `retroactive`, + 12 for each condition, + 8 for each pack
+descriptor, and with `resilientWitnesses` + 4 + 8 × their count (M §10). `w` is the u16 at `q`. The extent is
+not stated when M declined `trailing`, `conditions` or `witnesses`, when the 4 bytes at `q` are not mapped, or
+when `w` is 0 or above 1 + `r`. The table is `provisional`, and `privateWords` is the u16 at `q + 2` shifted
+right by one. So many words, for private data and conditional conformances, stand in front of the table that the
+runtime makes. The image does not hold them: they have no slots, and nothing stands in front of `t`.
+
+The table has a slot for each of its `w` words. The one at 0 has the role `conformanceDescriptor`. The one at 8
+× (`index` + 1) is that of the requirement with that `index`. A requirement beyond the extent has none.
 
 `role`, `instance`, `async` and `calleeAllocated` are M's `kind` and those keys of the requirement,
 `declaring` is the address of the protocol, `declaration` that of the requirement and `index` its index.
@@ -149,13 +194,14 @@ the conformance has the trait `genericWitnessTable`.
 | `associatedConformance` | a local address with bit 0 set. `typeName` is that address without the bit; 6 bytes are mapped there as one range: `0xff`, `0x07` or `0x08`, and a direct reference that is not zero, to `accessor`, a code address (F §3.2). Anything else, a symbol included, is `associatedConformanceForm` |
 
 For the last three an *empty* slot is settled first, and a slot that does not resolve by M §4.1 has that
-reason. A requirement that M declines gives a slot without `role`, with M's reason.
+reason. A requirement that M declines gives a slot without `role`, `unknown` with M's reason.
 
 **At run time.** A conformance with the trait `resilientWitnesses` has a table of the kind `runtimeWitness`;
 `address` is that of the conformance. It is `unknown` when F has `resilientWitnesses:` in `declined`, with F's
 reason. It has a slot for each element of F's `resilientWitnesses`, with what that holds; `from` is its
 address. When its `requirement` has an `index`, the offset is 8 × (`index` + 1), and `role`, `instance`, `async`,
-`calleeAllocated`, `declaring`, `declaration` and `index` are as above. Otherwise the offset is not known.
+`calleeAllocated`, `declaring`, `declaration` and `index` are as above. These are entries, not words.
+Otherwise the offset is not known.
 When `requirement` has a `symbol`, that is `declarationSymbol` and the reason is `importedProtocol`; else the
 reason is why the element is declined.
 
@@ -184,75 +230,101 @@ below. A second reference or a fourth word of zero ends the search with none of 
 | Without the flag `0x400000`, the stride is the size rounded up to the alignment, and at least 1. | `valueWitnessStride` |
 | Each pointer slot of the table below holds a function or a symbol by F §3, as a declaration that is not async. | `valueWitnessFunction` |
 
-| Offset | `role` |
-| --- | --- |
-| `0x00` | `initializeBufferWithCopyOfBuffer` |
-| `0x08` | `destroy` |
-| `0x10` | `initializeWithCopy` |
-| `0x18` | `assignWithCopy` |
-| `0x20` | `initializeWithTake` |
-| `0x28` | `assignWithTake` |
-| `0x30` | `getEnumTagSinglePayload` |
-| `0x38` | `storeEnumTagSinglePayload` |
-| `0x58` | `getEnumTag`, only with the flag `0x200000` |
-| `0x60` | `destructiveProjectEnumData`, only with that flag |
-| `0x68` | `destructiveInjectEnumTag`, only with that flag |
+| Offset | `role` | Offset | `role` |
+| --- | --- | --- | --- |
+| `0x00` | `initializeBufferWithCopyOfBuffer` | `0x30` | `getEnumTagSinglePayload` |
+| `0x08` | `destroy` | `0x38` | `storeEnumTagSinglePayload` |
+| `0x10` | `initializeWithCopy` | `0x58` | `getEnumTag`, only with the flag `0x200000` |
+| `0x18` | `assignWithCopy` | `0x60` | `destructiveProjectEnumData`, only with that flag |
+| `0x20` | `initializeWithTake` | `0x68` | `destructiveInjectEnumTag`, only with that flag |
+| `0x28` | `assignWithTake` | | |
 
-The size stands at `0x40`, the stride at `0x48` (eight bytes each), the flags at `0x50` and the number of
-extra inhabitants at `0x54` (u32 each). They are keys of the table, not slots.
+Each such address is one table of the kind `valueWitness`, however many types lead to it; `types` lists their
+descriptors, ascending, each once. The address is the address point, and nothing of the table stands in front of
+it. `end` is behind its 88 or 112 bytes, as the flags state. It is `provisional` with the flag `0x400000`. The
+keys `size` and `stride` are the eight bytes at `0x40` and `0x48`, `flags` and `extraInhabitants` the u32 at
+`0x50` and `0x54`. It has a slot for each of its 11 or 14 words, with `from` its address. Besides the roles
+above, the word at `0x40` has the role `size`, at `0x48` `stride` and at `0x50` `flagsAndExtraInhabitantCount`:
+the flags in the low half of one integer, the count in the high half.
 
-Each such address is one table of the kind `valueWitness`, however many types lead to it; `types` lists
-their descriptors, ascending, each once. `end` is behind its 88 or 112 bytes. It is `provisional` with the
-flag `0x400000`. Its slots have `role`, `offset`, `from` and
-what they hold.
+## 6. Content
 
-## 6. Document
+Every slot has one `content`. It is decided by the word alone, in this order. The first that applies holds.
+
+| `content` | When | Keys |
+| --- | --- | --- |
+| `import` | M §4.1 resolves the word to an imported symbol | `symbol` |
+| `function` | it resolves to a local *function entry* | `function`, and those of F §3 |
+| `local` | it resolves to any other local address | `target` |
+| `unknown` | M §4.1 fails with another reason than `slotNotAFixup` | the reason is that one |
+| `null` | the eight bytes are zero | `empty` |
+| `integer` | any other | `value`, the eight bytes as one unsigned integer |
+
+A function entry is a code address of F §3.2. Two 32-bit fields in one word are one slot with one `integer`, or
+`null` when both are zero.
+
+A role can ask for more than the word says: a method slot (F §3, with the declaration), a requirement (§4) and
+an operation of a value witness table (§5). There these rules decide what a local address is. An async
+declaration makes a function of an async record. What the rule refuses, an integer included, has the content
+`unknown` with the rule's reason; an integer in such a role is `slotNotAFixup`. A local address that a
+requirement accepts as data keeps `local`, with the keys of §4.
+
+A slot that is not a word (a runtime table, or without an offset) has the content of what it holds:
+`function`, `import`, `null` when empty, or `unknown` when declined.
+
+## 7. Document
 
 ```
 document  kind! schemaVersion! model! metadataModel! functionModel! pointerModel! image! counts! types! tables! slots!
 counts    types! tables! slots!
 type      address! kind! metadata reason valueWitnessTable valueWitnessSymbol valueWitnessReason
-table     address! kind! state! reason provisional start end type chain outside conformance protocol types size stride flags
-          extraInhabitants
-slot      table! tableKind! state! reason offset role index declaring declaration declaringSymbol declarationSymbol instance
-          async calleeAllocated from! function asyncRecord contextSize symbol empty witnessTable typeName accessor
+table     address! kind! state! reason provisional dynamic start end type typeSymbol typeName chain outside conformance
+          protocol protocolSymbol privateWords types size stride flags extraInhabitants
+slot      table! tableKind! state! reason offset role index declaring declaration declaringSymbol declarationSymbol
+          implementing instance async calleeAllocated from! content! function asyncRecord contextSize symbol target value
+          empty witnessTable typeName accessor
 ```
 
 | Key | Value |
 | --- | --- |
 | `metadataModel`, `pointerModel`, `image` | as M writes `model`, `pointerModel` and `image`; `functionModel` is F's `model` |
 | `types` | one object for each object of M's `types`, in its order; `metadata` lists the address points, ascending |
-| `state` of a table | `proven`, or `unknown` with `reason`. An `unknown` table has no other keys than `address`, `kind`, `state`, `reason`, and `type` or `conformance` and `protocol` |
+| `state` of a table | `proven`, or `unknown` with `reason`. An `unknown` table has no other keys than `address`, `kind`, `state`, `reason`, and those of its identity |
 | `start` | of a table of the kind `class`, where the metadata begins. Any other table begins at `address` |
 | `end` | of the kinds `class`, `protocolWitness` and `valueWitness` |
 | `provisional` | true, or left out |
-| `type`, `chain` | of a table of a class: the descriptor, and those of the classes behind it in the chain, in its order |
-| `conformance`, `protocol` | of a witness table: the descriptors; `protocol` is left out when it is not in the image |
-| `state` of a slot | `proven` when it has an offset and what it holds is not declined; otherwise `unknown` |
+| `dynamic` | of a proven table: what the runtime does, sorted. `genericClass`, `incompleteMetadata` (`singletonInitialization`) and `resilientSuperclass` when a class of the chain has that trait; `genericWitnessTable` and `resilientWitnesses` for a conformance with that trait; `incompleteValue` for the flag `0x400000` |
+| `type`, `chain` | of a table of a class: the descriptor, and those of the classes behind it in the chain, in its order. The superclass is the first of `chain`; without one it is `outside`, if any |
+| `conformance` | of a witness table: its descriptor |
+| `protocol`, `protocolSymbol` | the `address` or else the `symbol` of M's reference record `protocol` |
+| `type`, `typeSymbol`, `typeName` | of a witness table: the `address`, else the `symbol`, else the `name` of M's reference record `type`; none when it has none. The `typeName` of a slot is that of §4 |
+| `state` of a slot | `proven` when it has an offset and its `content` is not `unknown`; otherwise `unknown` |
 | `reason` of a slot | why it has no offset; when it has one, why what it holds is declined |
+| `offset` | from the address point, a signed integer |
 | `function`, `asyncRecord`, `contextSize`, `symbol` | as in F §3 |
+| `target` | the local address, as resolved |
 | `empty` | true when the word or pointer slot is empty |
 | `counts.types` | an object from `metadata`, or the reason, to the number of types, for those that occur |
 | `counts.tables`, `counts.slots` | an object from each kind of table that the list has to an object with `proven` and `unknown`, both written also when 0 |
 
-`tables` are ordered by address, then kind, then `conformance`; `slots` by table and its kind, then offset, those without one
-last, then `from`. An `unknown` table has no slots. Limits are those of M §3.1, where an item is an element of
-any list in the document.
+`tables` are ordered by address, then kind, then `conformance`; `slots` by table and its kind, then offset as a
+number, those without one last, then `from`. An `unknown` table has no slots. Limits are those of M §3.1, where
+an item is an element of any list in the document.
 
-**Lines.** The command can also write the document as JSON lines. Each line is one object in the form of
-M §12.1: first one with `row` `image` that holds every key of the document but the three lists, then one
-for each element of `types`, `tables` and `slots`, in this order, with `row` `type`, `table` or `slot` and
-with `image`, the UUID, when there is one.
+**Lines.** The command can also write JSON lines, each one object in the form of M §12.1: first one with `row`
+`image` that holds every key of the document but the three lists, then one for each element of `types`,
+`tables` and `slots`, in this order, with `row` `type`, `table` or `slot` and with `image`, the UUID, if any.
 
-## 7. Checks
+## 8. Checks
 
-1. **Toolchain truth.** Owned sources of classes, protocols and values are each compiled at `-Onone`, `-O`
-   and `-Osize`. The compiler's IR and the linker map of the unstripped twin give every table and what
-   stands at each of its offsets, without a reader. Every proven slot must agree. For every setting the
-   fixtures' README states, by kind of table, the slots that are right, wrong and unknown, and the tables
-   that were not found.
+1. **Toolchain truth.** Owned sources of classes, protocols and values are each compiled at `-Onone`, `-O` and
+   `-Osize`. The compiler's IR and the linker map of the unstripped twin give every table and what stands at
+   each of its offsets, without a reader. Every proven slot must agree, and the extent of every proven table.
+   For every setting the fixtures' README states, by kind of table, the slots that are right, wrong and unknown,
+   and the tables that were not found.
 2. **Two readers** give the same bytes for every fixture, every case and a table of changed copies.
 3. **Cases.** Hand-made changes of small images break each check of §2 to §5 once and list the rows that
    this contract calls for.
 4. **Symbols are not evidence**, as in M.
-5. **Accounting.** The counts agree with the lists.
+5. **Accounting.** The counts agree with the lists. Every word of every proven table with an `end` has
+   exactly one slot.
