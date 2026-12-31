@@ -160,7 +160,8 @@ whose sum is one. What is left out is a word, never an address: the `ADR`, or th
   an `ADR` whose value is its own address, or
 - the table, when the load of the table writes that register,
 and no word between the two reads it. A word between reads it when one of its 5-bit fields at bits 0, 5, 10 and 16 holds
-the number; a refused or data word, a call, a branch and a leader read every register. A word that is left out states
+the number; a refused or data word, a call, a branch, a leader and an atomic (a word that loads and stores at once, such as `CASP`,
+which stores registers that no field names) read every register. A word that is left out states
 nothing: no address and no use of D §4.5, and where it forms a table, the load names no table either. Every other
 statement of an address counts. An `ADR` of itself is what clang and swiftc write for arm64e (`adr x17, .`, then
 `add x16, x17, x16`): no label of the source stands at that word, and every other statement of that address still counts.

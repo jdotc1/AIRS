@@ -346,6 +346,7 @@ def build(G):
 
     between("v9-anchor-register-read-before-the-add", "the anchor goes to another register", mov(3, 9))
     between("v9-anchor-register-stored-by-stlr", "STLR reads the register that bits 0-4 name", 0xC89FFC29)
+    between("v9-anchor-register-stored-by-casp", "CASP x4, x5, x8, x9 stores x9, which no field names", 0x48247C08)
 
     # The form of arm64e: the anchor is the ADR itself, and the ADD leaves its register.
     probe = [NOP, 0xF100041F, 0x9A800000 | XZR << 16 | 9 << 12, adrp(8, "jt"), lo(8, 8, "jt"),
