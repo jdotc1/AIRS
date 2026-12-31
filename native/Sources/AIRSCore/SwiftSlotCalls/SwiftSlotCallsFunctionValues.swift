@@ -366,7 +366,8 @@ extension SCBuilding {
             }
             if ended { continue }
             if graph.end(of: block) == body.instructions.count, let last = body.instructions.last?.effect?.kind,
-               ![.return, .branch, .branchRegister, .trap].contains(last) {
+               // A `BL` there does not return: it has been judged as the call that it is.
+               ![.return, .branch, .branchRegister, .trap, .call].contains(last) {
                 return (true, [])
             }
             for to in graph.successors[block] where !seen[to] {
