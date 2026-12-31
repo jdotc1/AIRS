@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v11`, flow `swift-slot-flow-v7`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v12`, flow `swift-slot-flow-v7`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -180,7 +180,7 @@ A word of the frame whose slot the flow does not know can be a sum that was spil
 
 (2) No address inside the function can be such a value: the function is closed inside (below), and no signed 32-bit word
 outside the code and the pointer slots leads into it behind its start, read as in condition 3 of §5.2 (the sum of the
-word and its address, or of the word and `imageBase`).
+word and its address, or, for a word of no proven record, of the word and `imageBase`).
 
 (3) It leaves as a tail call does. The stack pointer holds what it held at the start. For `x29`, `x30` and each of
 `x19`-`x28` that a word of the function stores with `SP` or `x29` as base, on every path back from the `BR` the last word
@@ -522,9 +522,46 @@ A function `f` is **internal** when the image shows every way into it, so that a
    symbol of `LC_SYMTAB` that is in a section. A table can be read relative to where it starts, as a relative C++ vtable is.
    What stays open: when the image also states an address between the start of such a table and the word, the sum is taken
    from the wrong start.
+   A word of a proven record (below) counts from its own address alone.
    The sections `__unwind_info` and `__eh_frame` of `__TEXT` are left out: they say where functions start and end for the unwinder, which calls none of these starts, and the linker gives them to every image.
 4. D's `pointers` are not declined, and no fixup chain has a format or a start that M §4.1 declines; the pointer slots of this section are those that D reads, as in §3.
 5. At least one `B`, `BL` or conditional branch in a code word leads to `f`, and each of them is in a function without another entry (§3). These are its **calls**.
+
+**Words of proven records.** In a proven record the meaning of every word is known, and none counts from `imageBase` or from
+a stated address. So such a word is read from its own address only, whatever that word is, wherever this contract
+asks what a signed 32-bit word outside the code leads to. A record is proven as a whole or not at all. *Leads to code* is
+said of a word that is a direct pointer to a function as F reads one; *in a data segment* of an address that is a multiple of 4 in a
+segment whose name begins with `__DATA`, in a section that holds no code or behind the bytes of the file.
+
+A *conformance descriptor* that M reads from `__swift5_proto` is a proven record, from its start to its end, when
+
+- M declines nothing in it, at any depth, and it has no unrecognized flag, no pack descriptor and no global actor;
+- its witness table is null, or is a pointer slot that resolves to the descriptor;
+- each resilient witness is what its requirement asks for. The requirement is a pointer slot that binds a symbol beginning with
+  `$s`, or a requirement of the protocol, which the first word of the descriptor leads to without a pointer slot. For a method (`Tq`, kinds 1 to 4) the witness is null, a function or an async
+  record, as F reads it. For an associated type (`Tl`, kind 7) the witness has its low bit set, and at the address without that bit
+  stands a mangled name that can be read to its end. For a base protocol or an associated conformance (`Tb`, `Tn`, kinds 0 and 8)
+  the low bit is set, and at the address without it stand the bytes `FF 07` and a word that leads to code. No other requirement is known;
+- with `genericWitnessTable`, its second word is null or leads to code, and its third is null or leads into a data segment.
+
+The *head* of a class, struct or enum descriptor that M reads from `__swift5_types` or `__swift5_types2` is a proven record. It is the fixed part, 44 bytes of a class
+and 28 of the others, with
+
+- for a generic type, the two pointers in front of its generic context: the first leads into a data segment; the second to a section without code or into a
+  data segment, where a word that leads to code stands and then one that is null or does;
+- for any other type, first with `resilientSuperclass` one word, the superclass: with 0 in bits 25 to 27 of the flags it leads to a class
+  descriptor of the image, with 1 to a pointer slot that resolves to one or binds a symbol `$s…Mn`, and another number is not known. Then with `singletonInitialization` three
+  words: the first leads into a data segment, the second to a section without code or into a data segment, the third to code.
+
+M declines nothing of the type itself, it has no unrecognized flag and a module, and its parent and its name are not null. Its accessor is null or leads to
+code; its fields are null or read by M; the superclass of a class is null or read without a refusal. With
+`resilientSuperclass` the word at 24 leads to a section without code or into a data segment, and the word at 28 is 0 or 1. The parameters,
+the requirements and the tables of methods behind the head are not part of it: their words are read in every way.
+
+A record that shares a byte with one of these is not proven: another record of these kinds, proven or not (a protocol descriptor with its requirements, a
+conformance descriptor, a field descriptor with its fields and a type descriptor count here with the length that their own counts state); a section of M §3; a pointer
+slot; an address that M's document states behind the start of the record; or what an entry of `__swift5_types`, `__swift5_types2`, `__swift5_protos` or `__swift5_proto` leads to, also through a pointer slot and
+also when M declines it, which counts as a record of the kind of that list. Two records of different kinds at one address are both not proven.
 
 What is **passed** to `f` in a register `r` of `x0`–`x7` and `x20` is one of these, or nothing known:
 
@@ -854,6 +891,24 @@ base register of the load `p` is neither `SP` nor `x29` and holds no `stack(d)`:
 `object(T)`: `new`. It is left out for every other term. It says where this function had the word from, not
 what the source called it.
 
+**Refusal.** A row with the `reason` `untracked` or `noTable`, and a `function` row with `closed` false, has `refusal`. It says why
+the call has no pair, no closed set, or neither, by the first of these that applies. It is found when the row is
+decided and changes no other key.
+
+| `by` | When | `at` |
+| --- | --- | --- |
+| `targetUnknown` | the target register holds nothing known | none |
+| `contextNotSet` | `v` and `x` are siblings, but `x20` is not set for this call | the lowest write of the site, a write of `x20`, that has a user which is neither a pair call for the same `v` and `x` nor a transparent call, or from which a way reaches a data word; none when a way from the start of the function has no write |
+| as `openReason` | `v` is `arg`, `returned` or `either`, with at most an `IA` mark: why its set is not closed, by the table above. That there is no pair is not said here | below |
+| `noSibling` | `v` is a `load` or a `word`: `x20` does not hold the word beside it | the load, `p` |
+| `noRule` | any other `v`: no rule gives such a term a pair or a set | none |
+
+With `notInternal`, `condition` is the number that `openDetail` gives, and `at` is, for condition 1, the lowest pointer slot that leads to the function or to a
+record of it, else the lowest `ADR` that does, and none when it is only declared or given in another way; for condition 3, the lowest word outside the code that leads to it;
+for condition 5, the lowest branch to it that is in no function or in one with another entry, and none when nothing branches to it. Conditions 2 and 4 have no
+place. With `callerUnknown` and `resultUnknown`, `at` is what `openDetail` gives, and is left out with it. In a row with
+`openReason`, `by` is the same or `contextNotSet`.
+
 **What a closed set says.** It may hold a function that no path really passes; it never lacks one. A consumer
 must not infer a signature from one member.
 
@@ -917,11 +972,12 @@ Neither error key says that the callee throws.
 
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
-call      address! function! form! state! tailCall reason pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
+call      address! function! form! state! tailCall reason refusal pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
           jumpTable targets symbols closed complete openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target
 convention  role! origin! stackSize register! metadataFrom! kept!
 metadataFrom  root! register slot symbol function address loads!
 kept      value! slot! stores! load!
+refusal   by! condition at
 load      address! kind! offset!
 counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete!
 ```
@@ -936,6 +992,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `tailCall` | true for a `BR` form that is a tail call (§3), in every state but `otherEntry` rows |
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
+| `refusal` | of a row with the `reason` `untracked` or `noTable` and of a `function` row with `closed` false (§5.4) |
 | `pair`, `call`, `context`, `openDetail` | of a `function` row, §5.4. `pair` is `arguments`, `stackArguments`, `loaded` or `returned`, and is left out of a context row; `call` is `swift`, `block` or `unstated`; `context` is `x20` for `swift`, `x0` for `block`, and for `unstated` `none` when no target takes a context, else left out. `openDetail` is a number for `notInternal` and an address otherwise |
 | `contextBy`, `contextFrom` | of a context row, §5.4: `targets`; and, when known, `argument`, `ownContext`, `loaded` or `new` |
 | `convention`, `conventionReason` | §5.3, one of the two in each row whose target has the form of (a) and (b) there, whatever proves it. A row with the `state` `convention` has `table`, `offset` and `loads` too, and no `basis`, `targets`, `closed` or base keys |
@@ -1020,6 +1077,8 @@ Limits are those of M §3.1, an item being an element of any list.
 - No computed entry into a function, no patched code, no forged signed pointer (as before).
 - That a symbol with one of the names of imported metadata (§5.3) is bound to what the name says is the mangling of
   Swift; no other image is read.
+- That no code of the image reads a word of a proven record (§5.2) as an offset from `imageBase` or from another address rests on
+  what compilers write and on what the Swift runtime reads.
 - That a box destroyer is entered by the runtime alone, with the object of its own heap metadata in `x20`, and that a
   binding of a context is written once, rest on the Swift runtime and on what compilers write.
 - That the class of a receiver object is the receiver's class or a subclass of it that the compiler or the Swift runtime

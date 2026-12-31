@@ -1526,6 +1526,9 @@ def join(a, b):
 
 
 # §5.2: what the witness of a requirement is, by the end of the symbol of the requirement and by its kind.
+# M §3: the lists whose entries lead to records, and what stands there.
+RECORD_LISTS = {'__swift5_types': 'type', '__swift5_types2': 'type', '__swift5_protos': 'protocol',
+                '__swift5_proto': 'conformance'}
 WITNESS_SYMBOLS = {'Tl': 'type', 'Tb': 'conformance', 'Tn': 'conformance'}
 WITNESS_KINDS = {0: 'conformance', **dict.fromkeys(range(1, 5), F.Declaration('open')), 7: 'type', 8: 'conformance'}
 
@@ -2946,6 +2949,19 @@ class Reader:
                 proven.append((at, at + size, ('conformance', at)))
         for name, (address, size) in image.record_sections.items():
             extents.append((address, address + size, None))
+            # What an entry of a list leads to counts as a record of the list, also when M declines it.
+            if name in RECORD_LISTS:
+                self.m.work(size // 4)
+                for entry in range(address, address + size - size % 4, 4):
+                    if not image.mapped(entry, 4):
+                        break
+                    value = image.i32(entry)
+                    target = entry + (value & ~3)
+                    if value & 3:
+                        found = slots.get(target)
+                        target = found[1] if found and found[0] == 'local' else None
+                    if value and target is not None:
+                        extents.append((target, target + 1, (RECORD_LISTS[name], target)))
         for slot in slots:
             extents.append((slot, slot + 8, None))
         # An address that M states behind the start of a record is another thing in it.
