@@ -207,8 +207,8 @@ struct SCFlow {
     /// name helper.
     private var inCallee = false
     private var walkedCall = false
-    /// The number of calls that the walk of callees has followed, which tells them apart.
-    private var walkCalls: UInt64 = 0
+    /// The numbers of the places of the calls inside walks, by the `BL`s that lead to each and its call word.
+    private var walkedPlaces: [[UInt64]: UInt64] = [:]
     private let helpers: Set<UInt64>
     private let arm64e: Bool
     private var isAsync = false
@@ -585,7 +585,8 @@ struct SCFlow {
             if effect.kind == .call || effect.kind == .callRegister {
                 callPlace = address
                 flagPlace = nil
-                try call(effect.target, symbol: symbol, depth: 0, &state, &resolver)
+                try call(effect.target, symbol: symbol, depth: 0, word: address, linked: true, chain: [], &state,
+                         &resolver)
             } else if SCStack.writesFlags(instruction.word) {
                 flagPlace = address
             }
@@ -1139,9 +1140,7 @@ struct SCFlow {
     }
 
     /// Whether `target` is in the callee table, and the term that it leaves in x0 with x0 as it is.
-    private mutating func returned(_ target: UInt64, _ x0: Int32) -> (listed: Bool, value: SCValue) {
-        // Inside a walk the calls still are two sources where the one source of a pointer is asked for.
-        let place = inCallee ? callPlace | walkCalls << 48 | SCSource.walked : callPlace
+    private mutating func returned(_ target: UInt64, _ x0: Int32, _ place: UInt64) -> (listed: Bool, value: SCValue) {
         func given(_ term: SCTerm, _ source: SCSource) -> (listed: Bool, value: SCValue) {
             var value = SCValue(term: terms.number(term))
             if value.term != 0 { value.from[0] = sourceNumber(source) }
@@ -1202,15 +1201,23 @@ struct SCFlow {
         }
     }
 
-    private mutating func call(_ target: UInt64?, symbol: String?, depth: Int, _ state: inout State,
-                               _ resolver: inout SMResolver) throws {
+    /// `word` is the call or the branch, `linked` when it is no `B`, and `chain` the `BL`s that lead to it.
+    private mutating func call(_ target: UInt64?, symbol: String?, depth: Int, word: UInt64, linked: Bool,
+                               chain: [UInt64],
+                               _ state: inout State, _ resolver: inout SMResolver) throws {
         // The stack probe keeps everything but these registers.
         if symbol == "__chkstk_darwin" {
             for register in [9, 16, 17, 30] { state.registers[register] = SCValue() }
             return
         }
         let index = target.flatMap { program.function(at: $0) }
-        let row = target.map { returned($0, state.registers[0].term) }
+        var place = word
+        if !chain.isEmpty {
+            let number = walkedPlaces[chain + [word]] ?? UInt64(walkedPlaces.count)
+            walkedPlaces[chain + [word]] = number
+            place = 1 << 63 | number
+        }
+        let row = target.map { returned($0, state.registers[0].term, place) }
         var known: Callee?
         if let index { known = try callee(index, &resolver) }
         if row?.listed != true, depth < 4, let body = known?.short {
@@ -1220,10 +1227,7 @@ struct SCFlow {
                 blockWords.insert(body.address(position))
             }
             let outer = inCallee
-            if !outer {
-                walkedCall = false
-                walkCalls = 0
-            }
+            if !outer { walkedCall = false }
             inCallee = true
             defer { inCallee = outer }
             for (position, instruction) in body.instructions.enumerated() {
@@ -1233,8 +1237,10 @@ struct SCFlow {
                 guard let effect = instruction.effect else { continue }
                 if effect.kind == .call || effect.kind == .callRegister { walkedCall = true }
                 if effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch {
-                    walkCalls += 1
-                    try call(effect.target, symbol: symbol, depth: depth + 1, &state, &resolver)
+                    // A `B` on the way is no `BL`.
+                    try call(effect.target, symbol: symbol, depth: depth + 1, word: body.address(position),
+                             linked: effect.kind != .branch, chain: linked ? chain + [word] : chain, &state,
+                             &resolver)
                 }
             }
         } else {
