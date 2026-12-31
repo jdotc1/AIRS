@@ -141,7 +141,7 @@ comes before the lines of §4, whatever the term is):
 4. In an arm64 image the form is `br`. In an arm64e image it is `braa`, and the last write of its modifier
    register in the block is `MOVK Xm, #0xD707, LSL #48`.
 
-Row: `state` `notSlot`, `reason` `asyncReturn`, `tailCall` true. The jump gives its function no other entry.
+Row: `state` `notSlot`, `reason` `asyncReturn`, `tailCall` true, and `loads` as for any row, also when the context is a `word`. The jump gives its function no other entry.
 The other causes of another entry stay, and `otherEntry` comes first.
 
 **Direct async calls.** A `BR` form is a direct async call when its term is `code(address(r))`, F or D proves an async function pointer
@@ -194,7 +194,8 @@ its terms, every register and slot whose term is built on a `returned` of the sa
 modifier of a mark, becomes nothing known.
 
 **Selects.** A 64-bit `CSEL Xd, Xn, Xm, cond`. `f` is the last word before it in its instruction block that
-writes the flags, with no call between; without one there is no term. `n` is `cond`. `a` and `b` are the terms of
+writes the flags, with no call between; without one there is no term. Of the system words every `MSR`, and `MRS` of `RNDR` and
+`RNDRRS`, count as such a word, and so does `FJCVTZS`. An arm with a mark gives no term. `n` is `cond`. `a` and `b` are the terms of
 `Xn` and `Xm` (the zero register holds `zero`), each of the kind `arg`, `address`, `zero`, `load`, `stack`,
 `returned` or `either`; with another, nothing known. When `a` and `b` are equal the result is `a`. An `either`
 holds at most one level of `either` inside it (at most 4 leaves). Two are equal when all parts are equal. When
@@ -558,7 +559,9 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
   `___chkstk_darwin` and `___stack_chk_fail`. The list is closed: `_swift_willThrow` takes `x20`, and so does a
   retain or release that is named after that register.
 - A function `h` of F **takes no context** when no way from its start reaches a *context read*. The ways follow the
-  edges of the flow; a way ends behind a word that writes all of `X20` or `W20`, at a `RET` form and at a trap. A
+  edges of the flow; a way ends behind a word that writes all of `X20` or `W20` and is no *reload*, at a `RET` form and at a trap. A
+  *reload* loads 8 bytes into `X20`, alone or in a pair, at the `stack(d)` of a save of `h` (below), or with the base `SP` or `x29`
+  at an address that the flow does not know: behind it `x20` holds again what it held at the start, so the way goes on. A
   context read is each of these:
   - a word that reads `x20` or `w20` and is no save of it;
   - a `BL` or `BLR` form that is no transparent call, and a branch that leaves `h`, unless it goes to the start of a function
@@ -566,7 +569,7 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
   - a `BR` form that is no table jump, and an open switch;
   - a word that the table of effects refuses, a data word, and the end of `h` when a way runs past its last word and that is no `BL`; a `BL` there does not return and is judged as the call that it is.
 
-  A *save* is a 64-bit store of `X20`, alone or in a pair, in the first instruction block of `h`, before any call, with the base
+  A *save* is a 64-bit store of `X20`, alone or in a pair with another register, in the first instruction block of `h`, before any call, with the base
   `SP` or `x29` and an address `stack(d)`, when at least one word of `h` loads 8 bytes at `stack(d)` into `X20` and no word of
   `h` loads any of these 8 bytes into anything else with an address that the flow knows. Functions that lead to one another are solved together: a function takes
   no context until a way to a context read is found. A function can be called with a context and not take it; a row
@@ -588,8 +591,8 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
   form that is no table jump and no open switch, a `RET` form, or a `B` or conditional branch that leaves the
   function or leads to its start.
 - A word *reads* `x20` when the architecture gives it `X20` or `W20` as a source operand (a stored register, a
-  base, an index, the kept bits of `MOVK` and `BFM`, both arms of a select). A call or jump does not count as a
-  read; it is a user by the line above. A word that the table of effects refuses reads it.
+  base, an index, the kept bits of `MOVK` and `BFM`, both arms of a select, a compared or stored register of an atomic word). A call or jump, `RET X20` included, does not count as a
+  read; it is a user by the line above. A `CBZ`, `CBNZ`, `TBZ` or `TBNZ` of `x20` does, also when it leaves the function. A word that the table of effects refuses reads it.
 
 The condition holds when there is at least one write of the site and every user of each of them is a pair call or
 a transparent call.
@@ -636,7 +639,7 @@ trap). A trap gives nothing to the union. `h` need not be internal.
 
 **Least solution.** `passed` and `results` are solved together: every internal function and every `results`
 begins without an answer; what has none gives nothing to a union; this is repeated until nothing changes. What
-has no answer at the end is nothing known.
+has no answer at the end is nothing known, also as one arm of an `either`.
 
 **Site.** `v` is `arg`, `returned` or `either` (with at most an `IA` mark, which `Set` disregards at the site
 only). The row is *closed* when `Set(v)`, with the mark left out, is `functions(F)`: `targets` is `F`, ascending,
