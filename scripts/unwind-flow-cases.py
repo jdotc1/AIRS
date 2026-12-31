@@ -64,6 +64,8 @@ def concluded(data):
         elif result.verdict == 'unresolved':
             words.append(result.reason)
         words += sorted(result.assumed)
+        if check.left_out:
+            words += ['leaves', *(f'x{n}' for n in check.left_out)]
         found[function.name] = words
     return found
 

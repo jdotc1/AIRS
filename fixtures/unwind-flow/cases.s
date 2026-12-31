@@ -3,7 +3,7 @@
 // Each `expect` line states the conclusion for the function that follows it. It was
 // worked out from the instructions and the .cfi lines, not taken from the analyzer:
 //
-//   expect agreement [assumption ...]
+//   expect agreement [assumption ...] [leaves xN ...]
 //   expect inconsistency xN|dN|sp [assumption ...]
 //   expect unresolved REASON
 //
@@ -1198,6 +1198,271 @@ Lbeyond_1:
     ret
 END
 
+// ---- Swift's registers
+
+// expect agreement leaves x20 x22
+BEGIN async_function
+    orr x29, x29, #0x1000000000000000
+    sub sp, sp, #32
+    stp x29, x30, [sp, #16]
+    str x22, [sp, #8]
+    add x29, sp, #16
+    .cfi_def_cfa w29, 16
+    .cfi_offset w30, -8
+    .cfi_offset w29, -16
+    mov x20, x0
+    bl _outside
+    mov x22, x0
+    bl _outside
+    ldp x29, x30, [sp, #16]
+    and x29, x29, #0xefffffffffffffff
+    add sp, sp, #32
+    ldr x1, [x22, #8]
+    br x1
+END
+
+// It leaves 16 bytes of arguments for the function it continues in.
+// expect agreement leaves x20
+BEGIN async_function_passing_arguments
+    orr x29, x29, #0x1000000000000000
+    sub sp, sp, #48
+    stp x29, x30, [sp, #32]
+    str x22, [sp, #24]
+    add x29, sp, #32
+    .cfi_def_cfa w29, 16
+    .cfi_offset w30, -8
+    .cfi_offset w29, -16
+    mov x20, x0
+    bl _outside
+    ldp x29, x30, [sp, #32]
+    and x29, x29, #0xefffffffffffffff
+    str x0, [sp, #32]
+    ldr x1, [x22, #8]
+    add sp, sp, #32
+    br x1
+END
+
+// The same without the mark on x29.
+// expect unresolved unknown_recovery_value
+BEGIN async_function_without_its_mark
+    sub sp, sp, #32
+    stp x29, x30, [sp, #16]
+    str x22, [sp, #8]
+    add x29, sp, #16
+    .cfi_def_cfa w29, 16
+    .cfi_offset w30, -8
+    .cfi_offset w29, -16
+    mov x20, x0
+    bl _outside
+    mov x22, x0
+    bl _outside
+    ldp x29, x30, [sp, #16]
+    add sp, sp, #32
+    ldr x1, [x22, #8]
+    br x1
+END
+
+// expect agreement leaves x20
+BEGIN async_resume
+    .cfi_def_cfa_offset 0
+    ldr x0, [x22, #8]
+    mov x20, #0
+    br x0
+END
+
+// x22 + 16 is not where the function to resume is kept.
+// expect unresolved register_not_given_back
+BEGIN not_an_async_resume
+    .cfi_def_cfa_offset 0
+    ldr x0, [x22, #16]
+    mov x20, #0
+    br x0
+END
+
+// No caller is seen to look at x21, so that it is an error is taken as given.
+// expect agreement swift_error_register leaves x21
+BEGIN returns_an_error
+    FRAME
+    PAIR
+    bl _outside
+    mov x21, x0
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// expect agreement leaves x21
+BEGIN error_seen_by_a_caller
+    FRAME
+    PAIR
+    mov x19, x21
+    mov x21, #0
+    bl _outside
+    mov x21, x19
+    UNFRAME
+    ret
+END
+
+// expect agreement
+BEGIN looks_at_the_error
+    stp x22, x21, [sp, #-48]!
+    stp x20, x19, [sp, #16]
+    stp x29, x30, [sp, #32]
+    add x29, sp, #32
+    .cfi_def_cfa w29, 16
+    .cfi_offset w30, -8
+    .cfi_offset w29, -16
+    .cfi_offset w19, -24
+    .cfi_offset w20, -32
+    .cfi_offset w21, -40
+    .cfi_offset w22, -48
+    mov x21, #0
+    bl _error_seen_by_a_caller
+    cbnz x21, 1f
+    bl _outside
+1:  ldp x29, x30, [sp, #32]
+    ldp x20, x19, [sp, #16]
+    ldp x22, x21, [sp], #48
+    ret
+END
+
+// expect agreement swift_error_register leaves x21
+BEGIN changes_x21
+    FRAME
+    PAIR
+    mov x21, x0
+    bl _outside
+    UNFRAME
+    ret
+END
+
+// It tests x21 after the call too, but had put a value of its own there. That shows no error.
+// expect agreement
+BEGIN looks_at_its_own_value
+    stp x22, x21, [sp, #-32]!
+    stp x29, x30, [sp, #16]
+    add x29, sp, #16
+    .cfi_def_cfa w29, 16
+    .cfi_offset w30, -8
+    .cfi_offset w29, -16
+    .cfi_offset w21, -24
+    .cfi_offset w22, -32
+    mov x21, x1
+    bl _changes_x21
+    cbz x21, 1f
+    bl _outside
+1:  ldp x29, x30, [sp, #16]
+    ldp x22, x21, [sp], #32
+    ret
+END
+
+// expect agreement swift_error_register leaves x21
+BEGIN error_register_put_back
+    FRAME
+    PAIR
+    mov x19, x21
+    mov x21, #0
+    bl _outside
+    mov x21, x19
+    UNFRAME
+    ret
+END
+
+// It saves x21 with the others, so the rule had to say where.
+// expect inconsistency x21
+BEGIN error_register_saved_but_not_in_the_rule
+    stp x22, x21, [sp, #-48]!
+    stp x20, x19, [sp, #16]
+    stp x29, x30, [sp, #32]
+    add x29, sp, #32
+    .cfi_def_cfa w29, 16
+    .cfi_offset w30, -8
+    .cfi_offset w29, -16
+    .cfi_offset w19, -24
+    .cfi_offset w20, -32
+    mov x21, #0
+    bl _outside
+    ldp x29, x30, [sp, #32]
+    ldp x20, x19, [sp, #16]
+    ldp x22, x21, [sp], #48
+    ret
+END
+
+// The same, with a way out before the frame is made.
+// expect inconsistency x21 point_is_reached
+BEGIN error_register_saved_after_an_early_return
+    cbz x0, 1f
+    stp x22, x21, [sp, #-48]!
+    stp x20, x19, [sp, #16]
+    stp x29, x30, [sp, #32]
+    add x29, sp, #32
+    .cfi_def_cfa w29, 16
+    .cfi_offset w30, -8
+    .cfi_offset w29, -16
+    .cfi_offset w19, -24
+    .cfi_offset w20, -32
+    mov x21, #0
+    bl _outside
+    ldp x29, x30, [sp, #32]
+    ldp x20, x19, [sp, #16]
+    ldp x22, x21, [sp], #48
+1:  ret
+END
+
+// Saved alone, but before the frame is complete.
+// expect inconsistency x21 point_is_reached
+BEGIN error_register_saved_alone
+    cbz x0, 1f
+    sub sp, sp, #48
+    stp x20, x19, [sp, #16]
+    str x21, [sp, #8]
+    stp x29, x30, [sp, #32]
+    add x29, sp, #32
+    .cfi_def_cfa w29, 16
+    .cfi_offset w30, -8
+    .cfi_offset w29, -16
+    .cfi_offset w19, -24
+    .cfi_offset w20, -32
+    mov x21, #0
+    bl _outside
+    ldp x29, x30, [sp, #32]
+    ldr x21, [sp, #8]
+    ldp x20, x19, [sp, #16]
+    add sp, sp, #48
+1:  ret
+END
+
+// A copy for the function's own use, put away after the frame is complete.
+// expect agreement swift_error_register leaves x21
+BEGIN error_register_kept_in_a_local
+    sub sp, sp, #48
+    stp x20, x19, [sp, #16]
+    stp x29, x30, [sp, #32]
+    add x29, sp, #32
+    .cfi_def_cfa w29, 16
+    .cfi_offset w30, -8
+    .cfi_offset w29, -16
+    .cfi_offset w19, -24
+    .cfi_offset w20, -32
+    str x21, [sp, #8]
+    mov x21, #0
+    bl _outside
+    ldr x21, [sp, #8]
+    ldp x29, x30, [sp, #32]
+    ldp x20, x19, [sp, #16]
+    add sp, sp, #48
+    ret
+END
+
+// The register of the jump is the one that the load moves, not one that it loads.
+// expect unresolved unknown_recovery_value
+BEGIN jumps_to_its_moved_context
+    .cfi_def_cfa_offset 0
+    mov x20, x0
+    ldr x0, [x22, #8]!
+    br x22
+END
+
 // ---- wrong rules
 
 // expect inconsistency x19
@@ -1436,5 +1701,9 @@ Lbeyond:
     .long 0, Lbeyond_1 - Lbeyond_base
 Lleading_out:
     .long 0, Lout_1 - Lout_base, _loop_with_calls - Lout_base
+
+// An empty list of types: enough to say that the image holds Swift code.
+.section __TEXT,__swift5_types
+    .long 0
 
 .subsections_via_symbols
