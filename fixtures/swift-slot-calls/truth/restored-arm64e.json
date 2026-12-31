@@ -1,0 +1,12 @@
+{
+ "gaps": [],
+ "image": "restored-arm64e",
+ "irCallsWithoutBranch": [],
+ "jumpTables": [],
+ "openSwitches": [],
+ "records": [
+  {"address": "0xb0c", "async": false, "branch": "blraa", "call": "swift", "chain": [], "closed": true, "context": "x20", "contextFrom": "neighbour", "demangled": "Restored.visit((Swift.Int) -> ()) -> ()", "function": "$s8Restored5visityyySiXEF", "kind": "function", "line": ["Restored.swift", 49, 52], "set": "closed", "start": "0xae8", "table": null, "targets": ["0x944", "0xd38"], "throughSlot": false, "tiedBy": "call"},
+  {"address": "0xbe8", "async": false, "branch": "blraaz", "call": "unstated", "chain": [], "closed": false, "context": null, "contextFrom": "none", "demangled": "Restored.report(@convention(c) (Swift.Int) -> (), Restored.Ledger) -> ()", "function": "$s8Restored6reportyyySiXC_AA6LedgerCtF", "kind": "function", "line": ["Restored.swift", 57, 5], "set": "open", "start": "0xb48", "table": null, "targets": [], "throughSlot": false, "tiedBy": "call", "why": ["an argument of an exported function"]},
+  {"address": "0xbf0", "async": false, "branch": "blraaz", "call": "unstated", "chain": [], "closed": false, "context": null, "contextFrom": "none", "demangled": "Restored.report(@convention(c) (Swift.Int) -> (), Restored.Ledger) -> ()", "function": "$s8Restored6reportyyySiXC_AA6LedgerCtF", "kind": "function", "line": ["Restored.swift", 58, 5], "set": "open", "start": "0xb48", "table": null, "targets": [], "throughSlot": false, "tiedBy": "call", "why": ["an argument of an exported function"]}
+ ]
+}

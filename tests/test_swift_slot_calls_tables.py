@@ -70,6 +70,8 @@ class TableTests(unittest.TestCase):
                 self.check(name, self.image(name), expected)
 
     def test_cases_worked_out_by_hand(self):
+        names = [case['name'] for case in CASES['cases']]
+        self.assertEqual(sorted(set(names)), sorted(names), 'two cases have one name')
         self.assertEqual([case['name'] for case in CASES['cases']], list(self.digests['cases']))
         for case in CASES['cases']:
             with self.subTest(case['name'], rule=case['rule']):
@@ -97,10 +99,8 @@ class CaseTests(unittest.TestCase):
             metadata = Path(temporary) / 'swift-runtime-metadata'
             folder.mkdir()
             metadata.mkdir()
-            shutil.copy(FIXTURES / 'cases.py', folder)
-            shutil.copy(FIXTURES / 'cases_v2.py', folder)
-            shutil.copy(FIXTURES / 'cases_v3.py', folder)
-            shutil.copy(FIXTURES / 'cases_v5.py', folder)
+            for source in sorted(FIXTURES.glob('cases*.py')):
+                shutil.copy(source, folder)
             shutil.copy(ROOT / 'fixtures/swift-runtime-metadata/image_builder.py', metadata)
             subprocess.run([sys.executable, '-B', 'cases.py'], cwd=folder, check=True, capture_output=True)
             images = sorted(path.name for path in (folder / 'images').iterdir())

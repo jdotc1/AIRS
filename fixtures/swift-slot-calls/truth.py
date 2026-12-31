@@ -1177,11 +1177,11 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
                 "records": sorted(records, key=lambda r: int(r["address"], 16)),
                 "gaps": sorted(gaps, key=lambda r: int(r["address"], 16)),
                 "jumpTables": [hex(address) for address, _ in jumps], "irCallsWithoutBranch": lost}
-    if not name.startswith(("closures-", "passing-")):
+    if not name.startswith(("closures-", "passing-", "restored-")):
         return document
     probes_through_pointer(twin, document)
     document = closure_records(folder, name, document, ties, linked)
-    return passing_records(folder, name, document, ties) if name.startswith("passing-") else document
+    return document if name.startswith("closures-") else passing_records(folder, name, document, ties)
 
 
 # ---------------------------------------------------------------- the stacks images

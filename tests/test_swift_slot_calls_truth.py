@@ -20,7 +20,10 @@ class SlotCallTruthTests(unittest.TestCase):
                 self.assertEqual(sum(counts['notFound'] for counts in result['counts'].values()), 0)
 
     def test_the_readme_states_the_answers(self):
-        self.assertIn(T.table(T.image_names()), (T.FIXTURES / 'README.md').read_text())
+        names, readme = T.image_names(), (T.FIXTURES / 'README.md').read_text()
+        results = {name: T.score(T.document_of(name), T.load_truth(name)) for name in names}
+        for made in (T.table, T.function_table, T.context_table):
+            self.assertIn(made(names, results), readme)
 
     def test_a_changed_row_is_wrong(self):
         for name in ('classes-onone', 'classes-arm64e', 'protocols-onone'):
@@ -53,6 +56,24 @@ class SlotCallTruthTests(unittest.TestCase):
         row = next(row for row in changed['calls'] if row['address'] in unsized and 'convention' in row)
         row['convention']['stackSize'] = True
         self.assertTrue(T.score(changed, truth)['wrong'])
+
+    def test_a_changed_context_row_is_wrong(self):
+        truth = T.load_truth('passing-o')
+        original = T.R.read_slot_calls((T.FIXTURES / 'images/passing-o.macho').read_bytes())
+        result = T.score(original, truth)
+        self.assertEqual(result['wrong'], [])
+        self.assertEqual(result['contexts'], {'right': 13, 'wider': 0, 'wrong': 0, 'untied': 0})
+        index = {row.get('contextFrom'): i for i, row in enumerate(original['calls'])}
+        for source, other in (('argument', 'loaded'), ('ownContext', 'argument'), ('loaded', 'new'), ('new', 'loaded')):
+            for key, value in (('contextFrom', other), ('context', 'x0'), ('targets', [])):
+                changed = copy.deepcopy(original)
+                changed['calls'][index[source]][key] = value
+                result = T.score(changed, truth)
+                self.assertTrue(result['wrong'], (source, key))
+                self.assertEqual(result['contexts']['wrong'], 1, (source, key))
+        for row in (row for row in copy.deepcopy(original)['calls'] if 'contextFrom' in row):
+            del row['contextFrom']  # a row may leave it out
+            self.assertEqual(T.score(dict(original, calls=[row]), truth)['wrong'], [])
 
 
 if __name__ == '__main__':

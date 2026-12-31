@@ -186,8 +186,8 @@ struct SCFlow {
     /// The function that each `BL` with `returned` terms leads to, and the `BL`s of `__Block_copy`.
     private(set) var returnedTargets: [UInt64: UInt64] = [:]
     private(set) var blockCopies = Set<UInt64>()
-    /// The loads of two registers whose base is SP or x29 or holds an address in the frame.
-    private(set) var framedPairs = Set<UInt64>()
+    /// The loads whose base is SP or x29 or holds an address in the frame or in a sized stack block.
+    private(set) var framedLoads = Set<UInt64>()
     /// Of the function: where it returns or branches to another function (§5.4).
     private(set) var exits: [SCExit] = []
     /// Whether the function is async (§3, async returns).
@@ -377,7 +377,6 @@ struct SCFlow {
         isAsync = asynchronous.contains(body.address(0))
         returnsAsync = isAsync || body.instructions.contains { !$0.isData && $0.word == 0xb244_03bd }
         exits = []
-        accesses = []
         blockWords = []
         for position in 0..<count where SCStack.isBlockWord(body, position, plain) {
             blockWords.insert(body.address(position))
@@ -511,8 +510,6 @@ struct SCFlow {
     /// as a whole.
     /// The words of the checks of the return address that are passed over, and the blocks as the backward
     /// searches see them, in the function at hand.
-    /// The accesses of the function at hand at addresses in its frame.
-    private(set) var accesses: [SCAccess] = []
     private var checks = Set<Int>()
     private var behind: [Bool] = []
 
@@ -879,7 +876,7 @@ struct SCFlow {
         }
         // Any other word that computes from an address in the frame moves it (§3).
         if !isBlock {
-            var sources = Self.computes(word)
+            var sources = SDAddressFlow.computes(word)
             while sources != 0 {
                 if case .stack = terms[state.registers[sources.trailingZeroBitCount].term] { state.low = State.below }
                 sources &= sources - 1
@@ -1042,29 +1039,15 @@ struct SCFlow {
         let single = !effect.vector && effect.width == 8
         var stack: Int64?
         if case .stack(let value) = terms[base.term] { stack = value }
-        if records && !inCallee, let stack, let displacement = effect.offset {
-            // §5.4: what a save of x20 is judged by.
-            let count = Int(effect.registerCount)
-            accesses.append(SCAccess(address: address, load: !writes, vector: effect.vector, width: Int(effect.width),
-                                     size: Int(effect.size), registers: (0..<count).map { effect.register($0) },
-                                     offset: stack &+ Int64(displacement), framed: rn == 29 || rn == 31))
-        }
-        if !writes && effect.registerCount == 2 && (stack != nil || rn == 29 || rn == 31) {
-            framedPairs.insert(address)
-        }
+        var framed = stack != nil || rn == 29 || rn == 31
+        if case .block = terms[base.term] { framed = true }
+        // It stays when a later meet loses the address.
+        if !writes && framed { framedLoads.insert(address) }
 
-        // A store with a register offset, and a base changed by a register: the address can lie in the frame by
-        // either of the two registers.
-        let byRegister = writes && effect.offset == nil, changes = effect.step == nil && Self.writesBase(word)
-        if byRegister || changes {
-            var moved = stack != nil
-            let index = Int(word >> 16 & 31)
-            if index != 31, changes || word & 0x3b20_0c00 == 0x3820_0800,
-               case .stack = terms[state.registers[index].term] {
-                moved = true
-            }
-            if moved { state.low = State.below }
+        let moved = SDAddressFlow.movedByRegister(effect, word) {
+            if case .stack = terms[state.registers[$0].term] { true } else { false }
         }
+        if moved { state.low = State.below }
 
         if case .block = terms[base.term] {
             // A block lies below every slot: a store at it changes none, and a load from it is unknown.
@@ -1102,7 +1085,11 @@ struct SCFlow {
                     let value = try loaded(base, offset, at: address, &resolver)
                     if value.term != 0 { results.add(effect.register(index), value) }
                 }
-            } else if displacement == 0, base.term != 0, effect.firstRegister != 31 {
+            } else if displacement == 0, base.term != 0, effect.firstRegister != 31,
+                      // Out of a result nothing is known of the base.
+                      !terms.contains(base.term, {
+                          if case .returned = $0 { true } else if case .either = $0 { true } else { false }
+                      }) {
                 let first = Int(effect.firstRegister)
                 // LDRSW and LDURSW, then the loads that do not extend the sign: not LDPSW, LDTRSW and LDAPURSW.
                 if word & 0xff80_0000 == 0xb980_0000 || word & 0xff80_0000 == 0xb880_0000 && word & 0xc00 != 0x800 {
@@ -1124,36 +1111,6 @@ struct SCFlow {
             value = sum(base, UInt64(bitPattern: Int64(change)))
         }
         results.add(rn, value)
-    }
-
-    /// §3, addresses that move: the sources of a 64-bit word that computes another value from registers, as bits.
-    private static func computes(_ word: UInt32) -> UInt32 {
-        guard word >> 31 != 0 else { return 0 }
-        let noResult = word & 31 == 31
-        func bit(_ shift: UInt32, _ counts31: Bool = false) -> UInt32 {
-            let register = word >> shift & 31
-            return register != 31 || counts31 ? 1 << register : 0
-        }
-        if word >> 26 & 7 == 4 {  // with an immediate
-            switch word >> 23 & 7 {
-            case 2: return word >> 29 & 1 != 0 && !noResult ? bit(5, true) : 0  // ADDS, SUBS
-            case 3: return bit(5, true)  // ADDG, SUBG: a result of 31 is SP
-            case 4: return noResult && word >> 29 & 3 == 3 ? 0 : bit(5)  // logical, 31 is SP but for ANDS
-            case 5:  // MOVK keeps the other parts of Xd, and all below them unless it writes the high 16 bits.
-                return !noResult && word >> 29 & 3 == 3 && word >> 21 & 3 != 3 ? bit(0) : 0
-            case 6: return noResult ? 0 : bit(5) | (word >> 29 & 3 == 1 ? bit(0) : 0)  // BFM keeps a part of Xd
-            case 7: return noResult ? 0 : bit(5) | bit(16)
-            default: return 0
-            }
-        }
-        let form = word >> 21 & 0xff
-        if noResult, form != 0x59 || word >> 29 & 1 != 0 { return 0 }  // ADD and SUB can give SP
-        guard word >> 25 & 7 == 5, word >> 16 != 0xdac1, form != 0xd2 else { return 0 }
-        if word & 0xffe0_ffe0 == 0xaa00_03e0 { return 0 }  // MOV of a register
-        var sources = bit(5, form == 0x59)  // ADD and SUB with an extended register: 31 is SP
-        if form != 0xd6 || word >> 30 & 1 == 0 { sources |= bit(16) }
-        if word >> 24 & 31 == 0x1b { sources |= bit(10) }  // MADD, MSUB and their like
-        return sources
     }
 
     /// A pre-index or post-index form.

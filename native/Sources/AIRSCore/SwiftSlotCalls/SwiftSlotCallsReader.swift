@@ -97,6 +97,10 @@ struct SCBuilding {
     var functionAddresses = Set<UInt64>()
     /// The functions that take no context (§5.4).
     var contextFree = Set<UInt64>()
+    /// Whether the `BLR` form at an address is a transparent call, kept so that each row is built once for it.
+    var transparentSites: [UInt64: Bool] = [:]
+    /// The functions that take a context (§5.4).
+    var contextTaking = Set<UInt64>()
     /// The calls of each internal function, for the detail of an open row.
     var passingCalls: [UInt64: [(caller: UInt64, call: SCCall)]] = [:]
     /// Every address that a pointer slot, a use, an ADR or an ADRP and ADD states, ascending.
@@ -269,7 +273,6 @@ struct SCBuilding {
             var entered = false
             var spared: [UInt64] = []
             var exits: [SCExit] = []
-            var accesses: [SCAccess] = []
             /// Whether the function can give no function value: it has a `BR` form or can run past its end.
             var opaque = false
         }
@@ -281,7 +284,6 @@ struct SCBuilding {
             result.calls = flow.calls
             result.spared = flow.witnessSpared
             result.exits = flow.exits
-            result.accesses = flow.accesses
             result.opaque = result.sites.contains { $0.isJump }
                 || !(program.body(index).instructions.last.map {
                     !$0.isData && [.return, .branch, .trap].contains($0.effect?.kind)
@@ -372,12 +374,32 @@ struct SCBuilding {
         }
 
                 var items = 0
+        // §5.4: which functions take a context. A start that is an async return or continuation can hold an error
+        // in x20.
+        var errors = Set<UInt64>()
+        for list in [functions.asyncReturns, functions.asyncContinuations] {
+            errors.formUnion(list.compactMap(\.function.function))
+        }
+        let followed = functionAddresses.subtracting(errors)
+        /// For each function, those whose ways go on to it by a `B`.
+        var comes: [Int: [Int]] = [:]
+        var takes: [Int] = []
+        for index in program.starts.indices where followed.contains(program.starts[index]) {
+            let ways = try contextWays(index, followed, program.body(index), reads[index].uses.graph,
+                                       reads[index].sites, program, flow, stubs: reader.stubSymbols)
+            if ways.use { takes.append(index) }
+            for other in ways.goes { comes[other, default: []].append(index) }
+        }
+        while let index = takes.popLast() {
+            guard contextTaking.insert(program.starts[index]).inserted else { continue }
+            takes += comes[index] ?? []
+        }
         // §5.4: which functions take no context. A function that leads to one that takes one takes one itself.
         var direct = Set<UInt64>(), callers: [UInt64: [UInt64]] = [:]
         for index in program.starts.indices {
             let start = program.starts[index]
             let needs = try contextNeeds(program.body(index), start, reads[index].sites, reads[index].uses,
-                                         reads[index].accesses, entered: entered.contains(index), &flow,
+                                         entered: entered.contains(index), &flow,
                                          stubs: reader.stubSymbols)
             if needs.read { direct.insert(start) }
             for target in needs.calls { callers[target, default: []].append(start) }
@@ -791,14 +813,23 @@ struct SCBuilding {
         try resolver.work.add(values: named.count)
         stated = named.sorted()
 
-        // Without a trie no function passes condition 2.
-        if exports == nil { for f in program.starts { notInternal[f] = 2 } }
-        if exports == nil || !entriesReadable {
-            for f in program.starts where notInternal[f] == nil {
-                notInternal[f] = declared[f] != nil || other.contains(f) || witnessed.contains(f) || reached.contains(f)
-                    ? 1 : 4
+        // §5.4: the first condition of §5.2 that a function fails, for those that fail one of the first four.
+        var open: [UInt64] = []
+        let entryAddresses = entryPoints()
+        for f in program.starts {
+            try resolver.work.add(values: 1)
+            if declared[f] != nil || other.contains(f) || witnessed.contains(f) || reached.contains(f) {
+                notInternal[f] = 1
+            } else if exports == nil || exports?[f] != nil || entryAddresses?.contains(f) != false {
+                // Without a trie no function passes condition 2.
+                notInternal[f] = 2
+            } else {
+                open.append(f)
             }
         }
+        for f in try worded(Set(open), program, end, data) { notInternal[f] = 3 }
+        if !entriesReadable { for f in open where notInternal[f] == nil { notInternal[f] = 4 } }
+
         guard let exports, entriesReadable else { return }
         for (f, entry) in declared {
             guard entry.count == 1, let receiver = entry.receiver, !other.contains(f), !witnessed.contains(f),
@@ -810,22 +841,6 @@ struct SCBuilding {
                 && exports[$0] ?? 0 <= 1
         }
         try findValueWitnesses(free)
-
-        // §5.4: the first condition of §5.2 that a function fails, for those that fail one of the first four.
-        var open: [UInt64] = []
-        let entryAddresses = entryPoints()
-        for f in program.starts {
-            try resolver.work.add(values: 1)
-            if declared[f] != nil || other.contains(f) || witnessed.contains(f) || reached.contains(f) {
-                notInternal[f] = 1
-            } else if exports[f] != nil || entryAddresses?.contains(f) != false {
-                notInternal[f] = 2
-            } else {
-                open.append(f)
-            }
-        }
-        for f in try worded(Set(open), program, end, data) { notInternal[f] = 3 }
-        if !entriesReadable { for f in open where notInternal[f] == nil { notInternal[f] = 4 } }
 
         // §5.2: internal functions, but for the other entries of their callers.
         guard entriesReadable, let entries = entryPoints() else { return }
@@ -935,7 +950,10 @@ struct SCBuilding {
             if let reason = call.reason { result.counts.reason[reason, default: 0] += 1 }
             if call.state == "proven", let table = call.table { result.counts.table[table, default: 0] += 1 }
             if call.state == "function" {
-                if let kind = call.call { result.counts.function[kind, default: 0] += 1 }
+                if let kind = call.call {
+                    // A context row counts apart from the other `swift` rows.
+                    result.counts.function[call.contextBy == nil ? kind : "swiftContext", default: 0] += 1
+                }
                 if call.closed == true { result.counts.functionClosed += 1 }
                 if call.closed == false { result.counts.functionOpen += 1 }
             } else if let closed = call.closed {

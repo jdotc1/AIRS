@@ -352,7 +352,7 @@ def build(G):
          c2=[adr(5, "take")])
     made("taker-named-by-a-relative-word", "condition 3", rows=takes(opened("notInternal", 3)), c1=passes(),
          edits=[a.rel("relative", "take")])
-    made("caller-with-another-entry", "condition 5", rows={**takes(opened("notInternal", 5)),
+    made("function-value-caller-with-another-entry", "condition 5", rows={**takes(opened("notInternal", 5)),
                                                          "c2": other_entry()},
          c1=passes(), c2=[b("take"), site(br(3), "br", other_entry())])
     for name, why, words, index in (
@@ -491,14 +491,14 @@ def build(G):
 
     SAVE, BACK = str_(20, SP), ldr(20, SP, 0)
     for name, why, callee, other, row in (
-            ("callee-that-saves-x20", "stored and loaded back", [SAVE, mov(20, 5), BACK, RET], None, kept),
+            ("callee-that-saves-x20", "stored: a read, though it is loaded back", [SAVE, mov(20, 5), BACK, RET], None, lost),
             ("callee-that-reads-its-save", "the slot is loaded into x0 too", [SAVE, mov(20, 5), ldr(0, SP, 0), BACK, RET],
              None, lost),
-            ("callee-that-stores-x20-only", "no load back: no save", [SAVE, RET], None, lost),
+            ("callee-that-stores-x20-only", "stored: a read", [SAVE, RET], None, lost),
             ("callee-that-reads-on-one-way", "one way of two", [cbz(0, "read"), RET, At("read", mov(0, 20)), RET],
              None, lost),
-            ("callee-that-reads-what-it-wrote", "the way ends at the write of x20",
-             [SAVE, mov(20, 5), mov(0, 20), BACK, RET], None, kept),
+            ("callee-that-reads-what-it-wrote", "the way goes on behind the write of x20",
+             [mov(20, 5), mov(0, 20), RET], None, lost),
             ("callees-that-call-each-other", "solved together", [cbz(0, "out"), bl("other"), At("out", RET)],
              [cbz(0, "back"), bl("maker"), At("back", RET)], kept),
             ("callees-of-a-circle-that-reads", "the other one reads x20", [cbz(0, "out"), bl("other"), At("out", RET)],
@@ -523,7 +523,12 @@ def build(G):
 
     made("unstated-target-without-context", "no target reads x20: context none", probe=value_of(("g1", {"context": "none"})),
          maker=full("maker", [adr(0, "g1"), RET]))
-    made("unstated-target-with-context", "the target reads x20", probe=value_of(("c2", {})),
+    # Version 7: a target that reads x20 makes this a context row, with the caller's own context.
+    made("unstated-target-with-context", "the target reads x20", probe=[
+        bl("maker"), site(blr(0), "blr", {"state": "function", "call": "swift", "context": "x20",
+                                          "contextBy": "targets", "contextFrom": "ownContext", "closed": True,
+                                          "targets": ["c2"],
+                                          "basis": "returned", "loads": []}), RESTORE, RET],
          maker=full("maker", [adr(0, "c2"), RET]), c2=[mov(0, 20)])
 
     # ------------------------------------------------------------------ loads out of a result

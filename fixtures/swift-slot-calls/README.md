@@ -239,7 +239,7 @@ the form of a value witness call; they are scored by themselves, never as proven
 ## Hand-made cases
 
     python3 -B cases.py
-    python3 -B cases.py --digests
+    python3 -B expected.py --only cases
 
 `cases.py` writes the synthetic images `synthetic-calls` and
 `synthetic-calls-arm64e`, with `cases_v2.py` also `synthetic-flow`,
@@ -250,10 +250,11 @@ indicated calls and addresses of the frame that move, with `cases_v5.py` also
 uses in a callee that is walked through, the mangled name helper and witness
 jumps, with `cases_v6.py` also `synthetic-functions` and `synthetic-functions-arm64e`, for calls of function
 values, async returns and direct async calls, the check of the return address, values of an earlier run and
-landing pads, and `cases.json`. Each of the 477 cases changes bytes of one of them and states the
-rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each image and case, and for 1296 copies of the images with a few bytes
-changed. A second reader must give the same.
+landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contexts-arm64e`, for closed sets that
+state their context by what their targets read, and `cases.json`. Each of the <!--cases-->585<!--/--> cases changes bytes of one of
+them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
+for each of the <!--images-->69<!--/--> images and each case, and for <!--copies-->1560<!--/--> copies of the images with a few bytes
+changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.
 
 ## Closures images
 
@@ -278,21 +279,40 @@ site is such a row: `makerCallers` in `closures-o-nowmo` (`0x3cb0`). The callee 
 machine code settles the target, while the walk over the IR finds no caller of the callee and leaves the set open. A branch whose source line gives IR calls that differ,
 in kind or in set, is a gap, as is one of a body that serves functions with different calls.
 
-The rows of the closures and passing images score so. *Right* is in four columns that add up: function rows that
-are closed, function rows that are open, the jumps of async functions, and `constant`. *Unknown* and *untied* are
-never counted as right.
+The rows of the closures, passing and restored images score so. *Right* is in five columns that add up: function rows that
+are closed and are no context rows, context rows, function rows that are open, the jumps of async functions, and
+`constant`. *Unknown* and *untied* are never counted as right.
 
-| Image | Function, closed: right | Function, open: right | Jumps: right | Constant | Wider | Wrong | Untied | Unknown | Not found |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| closures-arm64e | 20 | 23 | 13 | 1 | 0 | 0 | 0 | 33 | 0 |
-| closures-o-macos11 | 19 | 23 | 13 | 1 | 0 | 0 | 0 | 31 | 0 |
-| closures-o-nowmo | 19 | 26 | 13 | 0 | 0 | 0 | 1 | 31 | 0 |
-| closures-o | 19 | 22 | 13 | 1 | 0 | 0 | 0 | 32 | 0 |
-| closures-onone | 6 | 8 | 11 | 0 | 0 | 0 | 0 | 85 | 0 |
-| closures-osize | 3 | 6 | 4 | 0 | 0 | 0 | 0 | 34 | 0 |
-| passing-arm64e | 21 | 9 | 11 | 0 | 0 | 0 | 0 | 10 | 0 |
-| passing-o | 21 | 9 | 13 | 0 | 0 | 0 | 0 | 8 | 0 |
-| passing-osize | 9 | 2 | 4 | 0 | 0 | 0 | 0 | 11 | 0 |
+| Image | Function, closed: right | Context rows: right | Function, open: right | Jumps: right | Constant | Wider | Wrong | Untied | Unknown | Not found |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| closures-arm64e | 14 | 6 | 23 | 13 | 1 | 0 | 0 | 0 | 33 | 0 |
+| closures-o | 14 | 5 | 22 | 13 | 1 | 0 | 0 | 0 | 32 | 0 |
+| closures-o-macos11 | 13 | 6 | 23 | 13 | 1 | 0 | 0 | 0 | 31 | 0 |
+| closures-o-nowmo | 15 | 4 | 24 | 13 | 0 | 0 | 0 | 1 | 33 | 0 |
+| closures-onone | 4 | 2 | 8 | 11 | 0 | 0 | 0 | 0 | 85 | 0 |
+| closures-osize | 3 | 0 | 6 | 4 | 0 | 0 | 0 | 0 | 34 | 0 |
+| passing-arm64e | 8 | 13 | 7 | 11 | 0 | 0 | 0 | 0 | 12 | 0 |
+| passing-o | 8 | 13 | 7 | 13 | 0 | 0 | 0 | 0 | 10 | 0 |
+| passing-osize | 3 | 6 | 2 | 4 | 0 | 0 | 0 | 0 | 11 | 0 |
+| restored-arm64e | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
+| restored-o | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
+
+A context row (contract, §5.4) is always closed: it states `context` `x20` because a function in `targets` reads
+it, and has `contextBy` and no `pair`. Its `contextFrom` is held against that of the truth, where `argument`
+stands for `receiver` and `ownContext` for `own context`; only the passing and restored images state it. A row that names
+another source is wrong, and one that leaves it out is not. The context rows by themselves, where *untied* are
+those at a branch that the truth has in `gaps`; these are not in the table above:
+
+| Image | Right | Wider | Wrong | Untied |
+| --- | ---: | ---: | ---: | ---: |
+| closures-arm64e | 6 | 0 | 0 | 0 |
+| closures-o | 5 | 0 | 0 | 0 |
+| closures-o-macos11 | 6 | 0 | 0 | 0 |
+| closures-o-nowmo | 4 | 0 | 0 | 0 |
+| closures-onone | 2 | 0 | 0 | 0 |
+| passing-arm64e | 13 | 0 | 0 | 0 |
+| passing-o | 13 | 0 | 0 | 0 |
+| passing-osize | 6 | 0 | 0 | 2 |
 
 Identical functions are folded (`thinThen` into `after`, `thinValue` with `cValue`), and the compiler removes the
 pair of functions that only call each other. The cases that need hand-made words are not in these images.
@@ -341,3 +361,11 @@ What the compiler did not produce:
   non-throwing ones the context can stay in `x20`.
 - At `-Osize` the outliner takes the branches of the loops with many live values and of the async calls into
   functions of its own, and three merged functions have branches that cannot be tied. These are gaps.
+
+## Restored images
+
+`sources/Restored.swift`, images `restored-{o,arm64e}`, truth as for the passing images. Two closures save the
+context register, call a method of an object that they captured, and give the register back; the call of them
+follows. `Journal.post` puts another object in the register for a call, gives the register back and jumps to a
+method that reads it. A function calls a method of a class and then a C function pointer twice, with that object still in the
+register: those two calls are `unstated`.

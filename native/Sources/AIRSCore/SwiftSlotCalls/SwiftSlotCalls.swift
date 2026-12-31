@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v6"
+    public static let model = "swift-slot-calls-v7"
     public static let flowModel = "swift-slot-flow-v6"
 
     public struct Load: Equatable, Sendable {
@@ -87,6 +87,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var pair: String?
         public var call: String?
         public var context: String?
+        public var contextBy: String?
+        public var contextFrom: String?
         public var table: String?
         public var basis: String?
         public var offset: Int64?
@@ -117,7 +119,7 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             var b = SMBuilder()
             b.address("address", address); b.address("function", function); b.put("form", .string(form))
             b.put("state", .string(state)); b.flag("tailCall", tailCall); b.text("reason", reason)
-            b.text("pair", pair); b.text("call", call); b.text("context", context); b.text("table", table); b.text("basis", basis)
+            b.text("pair", pair); b.text("call", call); b.text("context", context); b.text("contextBy", contextBy); b.text("contextFrom", contextFrom); b.text("table", table); b.text("basis", basis)
             if let offset { b.put("offset", SwiftSlotCalls.signed(offset)) }
             b.address("base", base)
             b.list("bases", bases) { .string("0x" + String($0, radix: 16)) }

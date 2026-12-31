@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v6`, flow `swift-slot-flow-v6`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v7`, flow `swift-slot-flow-v6`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -141,7 +141,7 @@ comes before the lines of §4, whatever the term is):
 4. In an arm64 image the form is `br`. In an arm64e image it is `braa`, and the last write of its modifier
    register in the block is `MOVK Xm, #0xD707, LSL #48`.
 
-Row: `state` `notSlot`, `reason` `asyncReturn`, `tailCall` true. The jump gives its function no other entry.
+Row: `state` `notSlot`, `reason` `asyncReturn`, `tailCall` true, and `loads` as for any row, also when the context is a `word`. The jump gives its function no other entry.
 The other causes of another entry stay, and `otherEntry` comes first.
 
 **Direct async calls.** A `BR` form is a direct async call when its term is `code(address(r))`, F or D proves an async function pointer
@@ -194,7 +194,8 @@ its terms, every register and slot whose term is built on a `returned` of the sa
 modifier of a mark, becomes nothing known.
 
 **Selects.** A 64-bit `CSEL Xd, Xn, Xm, cond`. `f` is the last word before it in its instruction block that
-writes the flags, with no call between; without one there is no term. `n` is `cond`. `a` and `b` are the terms of
+writes the flags, with no call between; without one there is no term. Of the system words every `MSR`, and `MRS` of `RNDR` and
+`RNDRRS`, count as such a word, and so does `FJCVTZS`. An arm with a mark gives no term. `n` is `cond`. `a` and `b` are the terms of
 `Xn` and `Xm` (the zero register holds `zero`), each of the kind `arg`, `address`, `zero`, `load`, `stack`,
 `returned` or `either`; with another, nothing known. When `a` and `b` are equal the result is `a`. An `either`
 holds at most one level of `either` inside it (at most 4 leaves). Two are equal when all parts are equal. When
@@ -554,30 +555,45 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
   `_swift_getGenericMetadata`, `_swift_getForeignTypeMetadata`, `_swift_getTypeByMangledNameInContext`,
   `_swift_getTypeByMangledNameInContext2`, `_swift_getTypeByMangledNameInContextInMetadataState`,
   `_swift_getTypeByMangledNameInContextInMetadataState2`, `_swift_arrayInitWithCopy`, `_swift_arrayDestroy`,
-  `_objc_retain`, `_objc_release`, `_objc_opt_self`, `_memcpy`, `_memmove`, `_memset`, `_bzero`,
+  `_swift_dynamicCast`, `_objc_retain`, `_objc_release`, `_objc_opt_self`, `_memcpy`, `_memmove`, `_memset`, `_bzero`,
   `___chkstk_darwin` and `___stack_chk_fail`. The list is closed: `_swift_willThrow` takes `x20`, and so does a
   retain or release that is named after that register.
 - A function `h` of F **takes no context** when no way from its start reaches a *context read*. The ways follow the
-  edges of the flow; a way ends behind a word that writes all of `X20` or `W20`, at a `RET` form and at a trap. A
-  context read is each of these:
-  - a word that reads `x20` or `w20` and is no save of it;
-  - a `BL` or `BLR` form that is no transparent call, and a branch that leaves `h`, unless it goes to the start of a function
-    of F that takes no context, to the start of `h`, or to a stub that form 1 or 2 names;
+  edges of the flow, go on behind a word that writes `x20`, and end at a `RET` form and at a trap. A context read is
+  each of these:
+  - a word that reads `x20` or `w20` as defined below, also when it only stores it;
+  - a load with the base `SP` or `x29` that writes `X20` or `W20`, at any address: it can bring back out of a frame
+    what `x20` held at the start of `h` or of a caller;
+  - a `BL` or `BLR` form that is no transparent call, and a branch that leaves `h`, unless it goes to the start of a
+    function of F that takes no context, to the start of `h`, or to a stub that form 1 or 2 names;
   - a `BR` form that is no table jump, and an open switch;
-  - a word that the table of effects refuses, a data word, and the end of `h` when a way runs past its last word and that is no `BL`; a `BL` there does not return and is judged as the call that it is.
+  - a word that the table of effects refuses, a data word, and the end of `h` when a way runs past its last word and
+    that is no `BL`. A `BL` there does not return and is judged as the call that it is.
 
-  A *save* is a 64-bit store of `X20`, alone or in a pair, in the first instruction block of `h`, before any call, with the base
-  `SP` or `x29` and an address `stack(d)`, when at least one word of `h` loads 8 bytes at `stack(d)` into `X20` and no word of
-  `h` loads any of these 8 bytes into anything else with an address that the flow knows. Functions that lead to one another are solved together: a function takes
+  A function that saves `x20` and uses it for itself is therefore never one that takes no context, although most such
+  functions take none. Functions that lead to one another are solved together: a function takes
   no context until a way to a context read is found. A function can be called with a context and not take it; a row
   says what the machine code uses, not what the source declares.
+- A function `h` of F **takes a context** when some way from its start reaches a *context use*, and its start is
+  no element of `asyncReturns` or `asyncContinuations`, where `x20` can hold an error. The ways follow the edges
+  of the flow, those of table jumps and open switches included, and a `B` to the start of a function of F that is
+  no element of these two lists, from where they go on in that function. A way ends behind a word that writes all
+  of `X20` or `W20`; at a `RET` form, a trap, a data word, a word that the table of effects refuses and the last
+  word of a function when no edge leaves it; at a `BR` form that is no table jump and no open switch; at a `BL` or
+  `BLR` form, unless it is a `BL` to a stub of a C function or a `BLR` form whose term is the `import` of one, and
+  that C function is not `___stack_chk_fail`, which does not return: what stands behind such a call belongs to other
+  ways; and at any other branch that leaves the function. A *context use* is a word that the table of effects accepts and
+  that reads `x20` or `w20` as defined above, except a word of the kind `store` in that table whose only reads of
+  `x20` are as a stored register and whose base is `SP` or `x29`. `BLR X20` is none: the way ends there. A word that reads and writes `x20` is a use. This is plain reachability;
+  nothing is assumed about any function. A function can take neither a context nor no context; then nothing is
+  said of it.
 - A *user* of a write is a word that a path from the write reaches without passing another write (that other
   write included, when it also reads) and that either reads `x20` or `w20`, or is a `BL`, a `BLR` form, a `BR`
   form that is no table jump and no open switch, a `RET` form, or a `B` or conditional branch that leaves the
   function or leads to its start.
 - A word *reads* `x20` when the architecture gives it `X20` or `W20` as a source operand (a stored register, a
-  base, an index, the kept bits of `MOVK` and `BFM`, both arms of a select). A call or jump does not count as a
-  read; it is a user by the line above. A word that the table of effects refuses reads it.
+  base, an index, the kept bits of `MOVK` and `BFM`, both arms of a select, a compared or stored register of an atomic word). A call or jump, `RET X20` included, does not count as a
+  read; it is a user by the line above. A `CBZ`, `CBNZ`, `TBZ` or `TBNZ` of `x20` does, also when it leaves the function. A word that the table of effects refuses reads it.
 
 The condition holds when there is at least one write of the site and every user of each of them is a pair call or
 a transparent call.
@@ -624,7 +640,7 @@ trap). A trap gives nothing to the union. `h` need not be internal.
 
 **Least solution.** `passed` and `results` are solved together: every internal function and every `results`
 begins without an answer; what has none gives nothing to a union; this is repeated until nothing changes. What
-has no answer at the end is nothing known.
+has no answer at the end is nothing known, also as one arm of an `either`.
 
 **Site.** `v` is `arg`, `returned` or `either` (with at most an `IA` mark, which `Set` disregards at the site
 only). The row is *closed* when `Set(v)`, with the mark left out, is `functions(F)`: `targets` is `F`, ascending,
@@ -643,14 +659,27 @@ is nothing known, and `candidateUnknown` when there is no such leaf:
 
 - P or `block` applies: the row of §3.4. When `v` is `arg`, `returned` or `either` it also has `targets`,
   `closed`, and `openReason`/`openDetail` when open.
-- Neither applies, `v` is `arg`, `returned` or `either`, and the row would be closed: `state` `function`,
-  `call` `unstated`, no `context`, with `targets` and `closed` true. When each function
-  in `targets` takes no context (above), `context` is `none`: what `x20` holds does not matter for this call.
+- Neither applies, `v` is `arg`, `returned` or `either`, and the row would be closed: `state` `function`, with
+  `targets` and `closed` true. When each function in `targets` takes no context, `call` is `unstated` and
+  `context` `none`: what `x20` holds does not matter for this call. Else, when at least one takes a context and the form is not `blraaz`, `blrabz`, `braaz` or
+  `brabz`, `call` is `swift`, `context` `x20` and `contextBy` `targets`, with no `pair`; such a row is a
+  **context row**. Else `call` is `unstated` and there is no `context`.
 - Neither applies and the row would be open: the row stays as §4 and §3.1 say (`untracked`, `noTable`).
 
 `basis` is `arguments` when `closed` is true and a leaf of `v` is `arg`, `returned` when `closed` is true and
 none is; else left out. `function` rows stand after the lines of §4 that prove a table kind, and before
 `indicated` and `unknown`. A `convention` row stays.
+
+A context row says: at least one function in `targets` has a way from its start on which it reads what `x20`
+held there, so the word in `x20` at the branch is an argument of the call. It does not say that every function
+in `targets` reads it, that the function reached at run time does, or that the word is the second word of a
+function value: it can be a method's receiver.
+
+A context row also has `contextFrom` when `x`, the term that `x20` holds, is not a sibling of `v` and is one of:
+`arg(x`i`)`, `i` 0 to 7, or `stackArg(d)`: `argument`; `arg(x20)`: `ownContext`; `load`, or `word(p, i)` when the
+base register of the load `p` is neither `SP` nor `x29` and holds no `stack(d)`: `loaded`;
+`object(T)`: `new`. It is left out for every other term. It says where this function had the word from, not
+what the source called it.
 
 **What a closed set says.** It may hold a function that no path really passes; it never lacks one. A consumer
 must not infer a signature from one member.
@@ -715,7 +744,7 @@ Neither error key says that the callee throws.
 
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
-call      address! function! form! state! tailCall reason pair call context table basis offset base bases baseSymbol baseReason exact loads
+call      address! function! form! state! tailCall reason pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
           jumpTable targets closed openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target
 convention  role! origin! stackSize register! metadataFrom! kept!
 metadataFrom  root! register slot symbol function address loads!
@@ -732,7 +761,8 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `tailCall` | true for a `BR` form that is a tail call (§3), in every state but `otherEntry` rows |
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
-| `pair`, `call`, `context`, `openDetail` | of a `function` row, §5.4. `pair` is `arguments`, `stackArguments`, `loaded` or `returned`; `call` is `swift`, `block` or `unstated`; `context` is `x20` for `swift`, `x0` for `block`, and for `unstated` `none` when no target takes a context, else left out. `openDetail` is a number for `notInternal` and an address otherwise |
+| `pair`, `call`, `context`, `openDetail` | of a `function` row, §5.4. `pair` is `arguments`, `stackArguments`, `loaded` or `returned`, and is left out of a context row; `call` is `swift`, `block` or `unstated`; `context` is `x20` for `swift`, `x0` for `block`, and for `unstated` `none` when no target takes a context, else left out. `openDetail` is a number for `notInternal` and an address otherwise |
+| `contextBy`, `contextFrom` | of a context row, §5.4: `targets`; and, when known, `argument`, `ownContext`, `loaded` or `new` |
 | `convention`, `conventionReason` | §5.3, one of the two in each row whose target has the form of (a) and (b) there, whatever proves it. A row with the `state` `convention` has `table`, `offset` and `loads` too, and no `basis`, `targets`, `closed` or base keys |
 | `slot` of `kept` | the distance `d` from `SP` at the entry of the function, a signed number |
 | `bases` | §5.2; more than one descriptor |
@@ -743,7 +773,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `counts.outsideFunctions` | indirect branches among the code words (§5) that are in no function |
 | `counts.state`, `counts.reason`, `counts.table` | objects from each value that occurs to its number of rows, `counts.table` of the `proven` rows only |
 | `counts.closed`, `counts.open` | `proven` rows with `closed` true and false |
-| `counts.function` | from each `call` that occurs to its number of `function` rows |
+| `counts.function` | from each `call` that occurs to its number of `function` rows, except that a context row counts under `swiftContext` and not under `swift` |
 | `counts.functionClosed`, `counts.functionOpen` | `function` rows with `closed` true and false |
 
 A row has the error keys in every state but `jumpTable`, and a row with `otherEntry` has only `address`, `function`, `form`,
@@ -770,6 +800,7 @@ Limits are those of M §3.1, an item being an element of any list.
    nothing. The fixtures' README states these numbers by setting and table kind, and apart from them
    the closed rows, right and wrong. A wrong row fails the tests.
    A `function` row is right when the truth's call at its branch is one of a function value with the same `call` and `context`, and, with `closed` true, the truth's set is closed and `targets` holds all of it. A target more than that counts apart, as *wider*, and only a fixture that declares it may have one.
+   A context row is scored as any other `function` row. Where the row and the truth both have `contextFrom`, the two are the same, else the row is wrong. The README counts context rows apart.
    A `convention` is right when the truth's value witness call at its branch has the same role, register and source of the metadata; any other is a wrong row.
 4. **Two readers** give the same bytes for every fixture, every case and a table of changed copies.
 5. **Cases.** Hand-made changes of small images break each condition of §5, each reason of §6 and each kind of other entry of §3 once.
@@ -799,6 +830,15 @@ Limits are those of M §3.1, an item being an element of any list.
 - A pair read by one instruction, passed in two adjacent argument registers or returned in `x0` and `x1`, and
   split at a call into target and `x20`, is a Swift function value.
 - A closed set through arguments or results can hold a function that no path passes; it never lacks one.
+- That a caller does not set `x20` for a function that takes no context, §5.4: a method that ignores its `self` and
+  is called between the write of `x20` and a C function pointer beside which the same object stands would make that
+  call look like one of a Swift function value. Optimized callers leave `x20` unset for such a method, and
+  unoptimized methods store it, which is a read.
+- That a function which reads what `x20` held at its entry, other than to store it in its frame, takes a context
+  rests on the Swift calling convention. Hand-written code that reads `x20` for something else is not covered.
+- Where only a function that no path passes takes a context, a context row names `x20` for a call that passes
+  nothing there.
+- `contextFrom` says where the word came from in this function, not what the source called it.
 - A jump of an async function through the word at +8 of its context is its return.
 - A direct `BL` inside an image is not rebound.
 - No computed entry into a function, no patched code, no forged signed pointer (as before).
