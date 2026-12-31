@@ -107,6 +107,15 @@ def elements(node) -> list:
     return [part for part in node.parts if not isinstance(part, str)]
 
 
+def has_content(node) -> bool:
+    """Whether a `Body` type can list content. One whose name is too long to show is declined at its own
+    body, not for the whole document."""
+    try:
+        return node is not None and says_nothing(node) is None
+    except TooLarge:
+        return True
+
+
 class Walk:
     """§4 to §6: the rows of the bodies of one image."""
 
@@ -284,8 +293,7 @@ def read_image(data: bytes) -> dict:
     for body in bodies:
         seen[body[5], body[4]] = seen.get((body[5], body[4]), 0) + 1
     own_bodies = {body[6]['conforming'].get('text', '').partition('<')[0] for body in bodies
-                  if body[7] is not None and says_nothing(body[7]) is None
-                  and seen[body[5], body[4]] == 1}
+                  if has_content(body[7]) and seen[body[5], body[4]] == 1}
 
     walk = Walk(own, own_bodies)
     declined = []
