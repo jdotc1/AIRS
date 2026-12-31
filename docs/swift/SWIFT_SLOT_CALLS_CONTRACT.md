@@ -898,7 +898,7 @@ decided and changes no other key.
 | `by` | When | `at` |
 | --- | --- | --- |
 | `targetUnknown` | the target register holds nothing known | none |
-| `contextNotSet` | `v` and `x` are siblings, but `x20` is not set for this call | the lowest write of the site, a write of `x20`, that has a user which is neither a pair call for the same `v` and `x` nor a transparent call, or from which a way reaches a data word; none when a way from the start of the function has no write |
+| `contextNotSet` | `v` and `x` are siblings and `v` does not have the form of §5.3 (a) and (b), but `x20` is not set for this call | the lowest write of the site, a write of `x20`, that has a user which is neither a pair call for the same `v` and `x` nor a transparent call, or from which a way reaches a data word; none when a way from the start of the function has no write |
 | as `openReason` | `v` is `arg`, `returned` or `either`, with at most an `IA` mark: why its set is not closed, by the table above. That there is no pair is not said here | below |
 | `noSibling` | `v` is a `load`, a `word` or a `stackArg`, and `v` and `x` are no siblings by the table of this section. It does not say what `x20` holds: two words that are loaded side by side from the frame are no siblings by that table either | the load of `v`, `p`; none for a `stackArg` |
 | `noRule` | any other `v`, for which this section has no rule, such as a `code`; and siblings where `v` has the form of §5.3 (a) and (b) | none |
