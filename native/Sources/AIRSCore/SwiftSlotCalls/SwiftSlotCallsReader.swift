@@ -230,7 +230,8 @@ struct SCBuilding {
                           witnesses: witnessRanges, tableJumps: tableJumps,
                           possible: possible.mapValues { (key: $0.key, targets: $0.cases.sorted()) },
                           watched: Set(callers.keys), asynchronous: asynchronousFunctions(),
-                          generics: genericAccessors(accessors))
+                          generics: genericAccessors(accessors),
+                          helpers: try mangledNameHelpers(program, stubs: reader.stubSymbols))
 
         let others = try otherEntries(program, end: end, data: data)
         var entered = others
@@ -247,7 +248,7 @@ struct SCBuilding {
             try Task.checkCancellation()
             var result = Read()
             result.sites = try flow.function(index, strict: strict, &resolver)
-            result.uses = SCUses(used: Set(flow.used).sorted(), sized: Set(flow.sized).sorted())
+            result.uses = SCUses(used: flow.used, sized: flow.sized, graph: flow.graph)
             result.calls = flow.calls
             result.spared = flow.witnessSpared
             let start = program.starts[index]
@@ -272,6 +273,14 @@ struct SCBuilding {
                 default: break
                 }
                 if !leaves && loaded { leaves = try isClosedInside(start, next, own) }
+                // What neither case makes a tail call can be a witness jump, which only its row proves.
+                if !leaves, try isWitnessJump(site, start, flow) {
+                    // The whole row, in which what callers pass proves nothing.
+                    let held = passed
+                    passed = [:]
+                    defer { passed = held }
+                    leaves = try row(site, start, open: false, result.uses, jump: true, &flow).convention != nil
+                }
                 if leaves { result.tails.insert(site.address) } else { result.entered = true }
             }
             return result
@@ -341,6 +350,46 @@ struct SCBuilding {
         result.json.measure(items: &items, strings: &strings)
         try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
         return result
+    }
+
+    /// The functions that consist of the words of the mangled name helper.
+    private mutating func mangledNameHelpers(_ program: SDProgram, stubs: [UInt64: String]) throws -> Set<UInt64> {
+        var result = Set<UInt64>()
+        let arm64e = metadata.image.architecture == "arm64e"
+        for index in program.starts.indices {
+            try resolver.work.add(1)
+            if scIsMangledNameHelper(program.body(index), arm64e: arm64e, call: { stubs[$0] }) {
+                result.insert(program.starts[index])
+            }
+        }
+        return result
+    }
+
+    /// §3: whether a `BR` form has the target of a witness jump in a function that has released its frame.
+    private mutating func isWitnessJump(_ site: SCSite, _ start: UInt64, _ flow: SCFlow) throws -> Bool {
+        guard case .load(let table, let offset, _) = flow.terms[site.target.term],
+              case .load(_, -8, _) = flow.terms[table], SCTerms.witnesses.contains(offset),
+              let position = flow.graph.position(of: site.address), let body = flow.body(at: start) else { return false }
+        try resolver.work.add(body.instructions.count)
+        var stored = false
+        for instruction in body.instructions where !instruction.isData {
+            guard let effect = instruction.effect, effect.kind == .store || effect.kind == .update, !effect.vector
+            else { continue }
+            if effect.registers.contains(29) || effect.registers.contains(30) { stored = true }
+        }
+        if !stored { return true }
+        // Both loaded again in one word of the 16 in front, with no branch, call or return between.
+        for back in stride(from: position - 1, through: max(position - 16, 0), by: -1) {
+            let instruction = body.instructions[back]
+            guard !instruction.isData, let effect = instruction.effect else { return false }
+            switch effect.kind {
+            case .branch, .branchIf, .branchRegister, .call, .callRegister, .return, .trap: return false
+            case .load:
+                if !effect.vector, effect.registers.contains(29), effect.registers.contains(30) { return true }
+            default: break
+            }
+        }
+        return false
     }
 
     /// The functions that F gives an `asyncRecord` or lists as async parts.

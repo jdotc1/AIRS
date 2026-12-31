@@ -196,7 +196,7 @@ extension SCBuilding {
                            _ flow: inout SCFlow) -> Bool {
         guard case .load(let metadata, -8, _) = flow.terms[t], Self.operations.contains(offset) else { return false }
         switch flow.terms[metadata] {
-        case .arg, .load: break
+        case .arg, .load, .word: break
         default: return false
         }
         if mark != 0 {
@@ -209,8 +209,8 @@ extension SCBuilding {
         return site.last.count == 3 && site.last[register - 1].term == metadata
     }
 
-    mutating func row(_ site: SCSite, _ start: UInt64, open: Bool, _ uses: SCUses, _ flow: inout SCFlow) throws
-        -> SwiftSlotCalls.Call {
+    mutating func row(_ site: SCSite, _ start: UInt64, open: Bool, _ uses: SCUses, jump: Bool = false,
+                      _ flow: inout SCFlow) throws -> SwiftSlotCalls.Call {
         var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
         call.errorCleared = flow.terms[site.x21] == .zero
         call.errorTested = site.errorTested
@@ -235,7 +235,7 @@ extension SCBuilding {
         case .code(let term):
             isCode = true
             if case .load = flow.terms[term] { gave = term; steps = 2 } else { call.reason = "noTable" }
-        case .unknown, .constant, .aligned: call.reason = "untracked"
+        case .unknown, .constant, .aligned, .word: call.reason = "untracked"
         case .isa: call.reason = "noTable"
         default: call.reason = "noTable"
         }
@@ -252,6 +252,11 @@ extension SCBuilding {
         var offset: Int64 = 0
         var proven: Proof?
         var formOnly = false
+        // A table of which only the load is known says nothing: as when nothing is known.
+        if gave != 0, case .load(let base, _, _) = flow.terms[gave], case .word = flow.terms[base] {
+            call.reason = "untracked"
+            return call
+        }
         if gave != 0, case .load(let base, let o, _) = flow.terms[gave] {
             t = base
             offset = o
@@ -312,7 +317,7 @@ extension SCBuilding {
         call.loads = loads.reversed()
 
         // §5.3, whatever proves the row; none for one that a check turned unknown.
-        if !failed, gave == v, gave != 0 { try convention(&call, site, start, uses, &flow) }
+        if !failed, gave == v, gave != 0 { try convention(&call, site, start, uses, jump: jump, &flow) }
         if call.convention != nil && proven == nil {
             call.state = "convention"
             call.reason = nil

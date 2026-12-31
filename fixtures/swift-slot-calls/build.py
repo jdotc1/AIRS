@@ -123,6 +123,17 @@ IMAGES += tuple(
     Image(f"callers-c-{suffix}", "CallersFromC.swift", "CallersFromC", (*options, "-I", "sources/Plain"), executable=True)
     for suffix, options in (("onone", ONONE), ("o", OPTIMIZED))
 )
+# Value witness calls whose metadata is an argument, a capture, a global, a result or is kept in a context.
+IMAGES += tuple(
+    Image(f"origins-{suffix}", "Origins.swift", "Origins", options, target)
+    for suffix, options, target in (
+        ("o", OPTIMIZED, TARGET),
+        ("arm64e", OPTIMIZED, ARM64E),
+        ("macos11", (*OPTIMIZED, "-Xfrontend", "-disable-availability-checking"), OLDER),
+        ("library", LIBRARY, TARGET),
+        ("osize", SIZE, TARGET),
+    )
+)
 BY_NAME = {image.name: image for image in IMAGES}
 
 

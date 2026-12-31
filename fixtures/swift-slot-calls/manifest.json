@@ -1424,6 +1424,179 @@
     "sources/CallersFromC.swift"
    ],
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 98976,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Origins",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/origins-o"
+   ],
+   "name": "origins-o",
+   "sdk": "27.3",
+   "sha256": "9a1a198aec89ada9edcec2977eef2edbcff97d344b2b8a333a13cb8c707f82e5",
+   "sources": [
+    "sources/Origins.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 115528,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Origins",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/origins-arm64e"
+   ],
+   "name": "origins-arm64e",
+   "sdk": "27.3",
+   "sha256": "d029eb0ccdca36e0362d291ca6072abefd4ad2b89604f4dce3677319657070a6",
+   "sources": [
+    "sources/Origins.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 102328,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos11.0",
+    "-parse-as-library",
+    "-module-name",
+    "Origins",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-Xfrontend",
+    "-disable-availability-checking",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/origins-macos11"
+   ],
+   "name": "origins-macos11",
+   "sdk": "27.3",
+   "sha256": "7776a329ff843194f5dbc55b5bb69c1a0dcf0c3c68ff1f4049dad325b397e41e",
+   "sources": [
+    "sources/Origins.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 99528,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Origins",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-enable-library-evolution",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/origins-library"
+   ],
+   "name": "origins-library",
+   "sdk": "27.3",
+   "sha256": "f8c512500fd57f1248c0bd940676e5f620817cbbb233812c7643ec1a0d312a24",
+   "sources": [
+    "sources/Origins.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 82784,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Origins",
+    "-g",
+    "-Osize",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/origins-osize"
+   ],
+   "name": "origins-osize",
+   "sdk": "27.3",
+   "sha256": "1c8cbb0f76b635d0c8a14c7539baaa6ceb8709da252d6d6952577150b89f4601",
+   "sources": [
+    "sources/Origins.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   }
  ]
 }

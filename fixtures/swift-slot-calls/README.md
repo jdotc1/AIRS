@@ -17,6 +17,7 @@ The images are built in `BUILD/comparison-fixtures/slot-calls`.
 | `Functions.swift` | closures, function values and C function pointers, which go through no slot |
 | `Callers.swift` | the case of an app, linked as an executable (`callers-*`, one of them for macOS 11 with rebase and bind opcodes): internal functions whose callers pass tables, types, class objects and metatypes, handing on and recursion, ways in other than a direct call, existentials, async and throwing functions, merged functions, a switch over all cases |
 | `Stacks.swift` | unspecialized generic code that keeps values of generic types in stack blocks of run-time size, and a struct and an enum imported from C (`sources/Imported`) passed as metadata (`stacks-*`) |
+| `Origins.swift` | value witness calls in speed- and size-optimized code whose metadata is an argument, a capture of a closure, a global, a returned value or is kept in a context (`origins-*`) |
 | `CallersFromC.swift` | linked as an executable, too (`callers-c-*`), with structs from C through the module map in `sources/Plain`: what callers pass is known, but the runtime may use the metadata record of another image, so these sets are open |
 
 Every image is a dynamic library whose entry points are public and
@@ -122,6 +123,28 @@ stack at `8 * (n - 8)`. A type imported from C is never complete, since the runt
 record of it for all images. The truth does not list a reload of an argument that was passed on the stack, which the
 reader states as an entry of `kept` with empty `stores`.
 
+## Origins images
+
+A value witness record of an `origins-*` image has `source`, `types`, `complete` and `why` as in the stacks
+images, and `origin`, read from the compiler IR: where the metadata, and with it the table and the witness,
+comes from.
+
+| `origin` | The metadata is |
+| --- | --- |
+| `argument` | a parameter of an ordinary function, or loaded from one |
+| `closure` | a parameter or a load in a closure body or a partial apply forwarder |
+| `global` | read from a global, from a temporary that an outlined copy filled from one, or from the cache of `__swift_instantiateConcreteTypeFromMangledName` |
+| `returned` | the result of any other call: a metadata accessor, an associated type witness, an allocation |
+| `context` | reached from `self` of a class, a key path, or an async context or coroutine frame, also when the split kept the table or the function pointer there |
+
+A value witness record also has `sizedBlock`: whether the IR of the function takes the size of a stack block
+from the value witness table of the metadata value that this call's table stands in front of. A row that
+states `stackSize: true` where it is false is wrong. The records of the stacks images do not state it, so
+`stackSize` is not compared there.
+
+`several` stands for more than one of these. The stack probes of arm64e, which call through a signed import
+pointer, are stated as `stackProbe`.
+
 ## Counts
 
 Rows through a slot by table, how many of them are closed, exact and async, the
@@ -158,7 +181,7 @@ rows through no slot, the gaps and the jump table branches.
 | `callers-c-o` | `-O`, executable | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | all | | 222 | 189 | 292 | 225 | 4 | 20 | 167 | 87 | 24 |
 
-The images `*-o-macos11`, `callers-onone-macos11`, `*-o-opcodes` and `stacks-*` are not in this table; their records are in `truth/` as well.
+The images `*-o-macos11`, `callers-onone-macos11`, `*-o-opcodes`, `stacks-*` and `origins-*` are not in this table; their records are in `truth/` as well.
 
 ## Scores
 
@@ -180,32 +203,32 @@ the form of a value witness call; they are scored by themselves, never as proven
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
 | onone | protocolWitness | 20 | 0 | 23 | 0 | 19 | 0 | 0 |
-| onone | valueWitness | 66 | 0 | 89 | 0 | 2 | 0 | 0 |
+| onone | valueWitness | 66 | 0 | 100 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
-| onone | indicated | 78 | 0 | 0 | 0 | 0 | 0 | 4 |
+| onone | indicated | 67 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 13 | 0 | 28 | 0 | 12 | 0 | 0 |
-| o | protocolWitness | 20 | 0 | 19 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 62 | 0 | 161 | 0 | 0 | 0 | 0 |
+| o | protocolWitness | 20 | 0 | 25 | 0 | 19 | 0 | 0 |
+| o | valueWitness | 230 | 0 | 281 | 0 | 0 | 0 | 0 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| o | indicated | 30 | 0 | 0 | 0 | 0 | 0 | 0 |
+| o | indicated | 70 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
-| osize | protocolWitness | 6 | 0 | 12 | 0 | 5 | 0 | 0 |
-| osize | valueWitness | 17 | 0 | 64 | 0 | 0 | 0 | 0 |
-| osize | jumpTable | 1 | 0 | 16 | 0 | 0 | 0 | 0 |
-| osize | indicated | 22 | 0 | 0 | 0 | 0 | 0 | 2 |
+| osize | protocolWitness | 6 | 0 | 15 | 0 | 5 | 0 | 0 |
+| osize | valueWitness | 52 | 0 | 96 | 0 | 0 | 0 | 0 |
+| osize | jumpTable | 1 | 0 | 25 | 0 | 0 | 0 | 0 |
+| osize | indicated | 51 | 0 | 0 | 0 | 0 | 0 | 5 |
 | arm64e | class | 32 | 0 | 8 | 0 | 12 | 0 | 3 |
-| arm64e | protocolWitness | 20 | 0 | 20 | 0 | 19 | 0 | 0 |
-| arm64e | valueWitness | 201 | 0 | 1 | 0 | 0 | 0 | 0 |
+| arm64e | protocolWitness | 20 | 0 | 26 | 0 | 19 | 0 | 0 |
+| arm64e | valueWitness | 515 | 0 | 14 | 0 | 0 | 0 | 0 |
 | arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| library | class | 0 | 0 | 38 | 0 | 0 | 0 | 0 |
-| library | protocolWitness | 1 | 0 | 26 | 0 | 0 | 0 | 0 |
-| library | valueWitness | 7 | 0 | 6 | 0 | 0 | 0 | 0 |
-| library | indicated | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
+| library | class | 0 | 0 | 39 | 0 | 0 | 0 | 0 |
+| library | protocolWitness | 1 | 0 | 35 | 0 | 0 | 0 | 0 |
+| library | valueWitness | 175 | 0 | 124 | 0 | 0 | 0 | 0 |
+| library | indicated | 53 | 0 | 0 | 0 | 0 | 0 | 0 |
 | macos11 | class | 18 | 0 | 51 | 0 | 17 | 0 | 0 |
-| macos11 | protocolWitness | 38 | 0 | 23 | 0 | 37 | 0 | 0 |
-| macos11 | valueWitness | 71 | 0 | 160 | 0 | 0 | 0 | 0 |
+| macos11 | protocolWitness | 38 | 0 | 29 | 0 | 37 | 0 | 0 |
+| macos11 | valueWitness | 238 | 0 | 276 | 0 | 0 | 0 | 0 |
 | macos11 | jumpTable | 4 | 0 | 1 | 0 | 0 | 0 | 0 |
-| macos11 | indicated | 31 | 0 | 0 | 0 | 0 | 0 | 16 |
+| macos11 | indicated | 74 | 0 | 0 | 0 | 0 | 0 | 27 |
 | opcodes | class | 9 | 0 | 24 | 0 | 9 | 0 | 0 |
 | opcodes | protocolWitness | 20 | 0 | 19 | 0 | 19 | 0 | 0 |
 | opcodes | valueWitness | 28 | 0 | 158 | 0 | 0 | 0 | 0 |
@@ -221,7 +244,10 @@ the form of a value witness call; they are scored by themselves, never as proven
 `synthetic-calls-arm64e`, with `cases_v2.py` also `synthetic-flow`,
 `synthetic-values` and `synthetic-opcode-calls`, which has fixup opcodes, with
 `cases_v3.py` also `synthetic-passed`, for what callers pass, open switches,
-indicated calls and addresses of the frame that move, and `cases.json`. Each of the 314 cases changes bytes of one of them and states the
+indicated calls and addresses of the frame that move, with `cases_v5.py` also
+`synthetic-uses`, for loaded words, the uses that prove metadata on every path,
+uses in a callee that is walked through, the mangled name helper and witness
+jumps, and `cases.json`. Each of the 367 cases changes bytes of one of them and states the
 rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each image and case, and for 1152 copies of the images with a few bytes
+for each image and case, and for 1296 copies of the images with a few bytes
 changed. A second reader must give the same.

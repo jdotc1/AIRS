@@ -470,6 +470,11 @@ def build(G):
     moved("by-a-mask", "AND of an immediate goes down", 0x927CED29, through)
     moved("by-subs-of-an-immediate", "a SUB that sets flags is not followed", 0xF1008129, through)
     moved("by-a-post-index-register", "a vector load moves its base by a register", 0x4CC17D20, through)
+    moved("by-a-bit-field-clear", "BFC keeps a part of x9, so x9 is a source of it", 0xB37C0FE9, through)
+    moved("by-a-bit-field-insert", "BFXIL keeps a part of x9", 0xB3400C29, through)
+    moved("by-movk-of-the-low-16-bits", "MOVK with LSL #0 keeps the rest of x9", 0xF2800209, through)
+    moved("not-by-movk-of-the-high-16-bits", "MOVK with LSL #48 moves nothing", movk48(9, 16), through, kept=True)
+    moved("store-with-the-frame-as-index", "x9 is the index of the store, not its base", 0xF8296822)
     moved("then-a-call", "the callee can write below the address", 0xCB010120, bl("fn.x0"))
     moved("store-with-a-register-offset", "the store itself can go back", 0xF8216922)
     moved("in-a-loop", "x9 holds two addresses where the paths meet", through, subi(9, 9, 8),

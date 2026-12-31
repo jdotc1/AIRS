@@ -104,7 +104,8 @@ def line_table(dsym: Path) -> list:
 class IR:
     """The indirect calls of one IR module and where each callee comes from."""
 
-    def __init__(self, text: str, module) -> None:
+    def __init__(self, text: str, module, origins: bool = False) -> None:
+        self.origins = origins
         self.module = module
         metadata: dict[str, str] = {}
         for line in text.splitlines():
@@ -150,6 +151,7 @@ class IR:
         for _, line in body:
             if match := re.match(r"^store (?:volatile )?\S+ (%(?:\x22[^\x22]*\x22|[\w.$-]+)), ptr (%(?:\x22[^\x22]*\x22|[\w.$-]+))", line):
                 stores[self.address(match[2], values)].append(match[1])
+        sized = self.sized_blocks(body, values, stores) if self.origins else set()
         for number, line in body:
             instruction = re.match(r"^(?:%(?:\x22[^\x22]*\x22|[\w.$-]+) = )?((?:tail |musttail |notail )?)call (.*)$", line)
             if not instruction:
@@ -163,11 +165,39 @@ class IR:
             where = self.locations.get(debug[1]) if debug else None
             origin = self.origin(callee[1], values, stores, 0)
             arguments = rest[callee.end():]
+            spilled = spilled_witness(callee[1], values) if self.origins else None
+            if spilled is not None and value_witness(origin) is None:
+                origin = ("load", ("load", ("param",), -8), spilled)
+            came = came_from(self, name, callee[1], values, stores, parameters, header) if self.origins else None
             self.count += 1
-            self.calls[name].append({"text": number, "id": self.count, "where": where or (None, 0, 0), "origin": origin,
+            self.calls[name].append({"came": came, "sized": self.table_base(callee[1], values, stores) in sized,
+                                     "text": number, "id": self.count, "where": where or (None, 0, 0), "origin": origin,
                                      "source": self.source(name, callee[1], values, stores, parameters, header),
                                      "self": "swiftself" in arguments, "error": "swifterror" in arguments,
                                      "musttail": instruction[1].strip() == "musttail"})
+
+    def table_base(self, callee: str, values: dict, stores: dict) -> str | None:
+        """The metadata value in front of which the table stands that a value witness is loaded from."""
+        slot = self.loaded(callee, values, stores)
+        table = self.loaded(slot[0], values, stores) if slot else None
+        return self.behind(table[0], values, stores) if table and table[1] == -8 else None
+
+    def sized_blocks(self, body: list, values: dict, stores: dict) -> set:
+        """The metadata values from whose value witness tables a stack block of the function takes its size:
+        an `alloca` of the word at 64 of the table."""
+        found = set()
+        for _, line in body:
+            if not (block := re.search(r"= alloca i8, i64 (%[\w.$-]+)", line)):
+                continue
+            size = re.match(r"load (?:volatile )?i64, ptr (%[\w.$-]+)", values.get(block[1], ""))
+            table, offset = self.address(size[1], values) if size else (None, None)
+            if offset != 64:
+                continue
+            if base := re.match(r"load (?:volatile )?ptr, ptr (%[\w.$-]+)", values.get(self.strip(table, values), "")):
+                metadata, before = self.address(base[1], values)
+                if before == -8:
+                    found.add(self.behind(metadata, values, stores))
+        return found - {None}
 
     def loaded(self, value: str, values: dict, stores: dict) -> tuple | None:
         """(base, offset) when the value is loaded from memory; a local that is stored once is read through."""
@@ -299,6 +329,98 @@ class IR:
                      for item in re.findall(r"(?:\[ |, ptr )(%(?:\x22[^\x22]*\x22|[\w.$-]+))", text)}
             return found.pop() if len(found) == 1 else ("unknown",)
         return ("unknown",)
+
+
+# ---------------------------------------------------------------- where metadata comes from
+# The origins images: read from the IR alone (README, "Origins images").
+DEMANGLED: dict = {}
+
+
+SPILLED = re.compile(r"%(InitializeBufferWithCopyOfBuffer|Destroy|InitializeWithCopy|AssignWithCopy|"
+                     r"InitializeWithTake|AssignWithTake|GetEnumTagSinglePayload|StoreEnumTagSinglePayload|"
+                     r"GetEnumTag|DestructiveProjectEnumData|DestructiveInjectEnumTag)(?:\.i)*\d*(?:\.reload\d*)?")
+
+
+def spilled_witness(callee: str, values: dict) -> int | None:
+    """The offset of a value witness whose table or function the coroutine split kept in the frame. The IR
+    still names the value after the witness."""
+    if not (match := SPILLED.fullmatch(callee)):
+        return None
+    name = match[1][0].lower() + match[1][1:]
+    return next(offset for offset, known in VALUE_WITNESSES.items() if known == name)
+
+
+def came_from(ir, name: str, callee: str, values: dict, stores: dict, parameters: list, header: str) -> str:
+    """argument, closure, global, returned or context: where the metadata of a value witness call comes from,
+    read from the IR. `several` when the incoming values differ, `unknown` when the IR does not settle it."""
+    slot = ir.loaded(callee, values, stores)
+    table = ir.loaded(slot[0], values, stores) if slot else None
+    held = not table or table[1] != -8
+    if held and not (SPILLED.fullmatch(callee) and (".resume." in name or re.search(r"T[QY]\d+_", name))):
+        return "unknown"
+    if held:
+        return "context"
+    if name not in DEMANGLED:
+        DEMANGLED[name] = tool("swift-demangle", stdin="_" + name.split(".resume.")[0] + "\n").strip()
+    text = DEMANGLED[name]
+    closure = "closure #" in text or "partial apply" in text
+    path = "key path" in text
+    frame = ".resume." in name or bool(re.search(r"T[QY]\d+_", name))
+    method = bool(re.search(r"Origins\.Tank\.", text))
+    local = r"(%(?:\x22[^\x22]*\x22|[\w.$-]+))"
+
+    def marked(value: str, word: str) -> bool:
+        return bool(re.search(rf"{word} (?:[\w()]+ )*{re.escape(value)}[,)]", header))
+
+    def parameter(value: str) -> str:
+        if marked(value, "swiftasync") or frame:
+            return "context"
+        if closure:
+            return "closure"
+        if path or method and marked(value, "swiftself"):
+            return "context"
+        return "argument"
+
+    def came(value: str, seen: frozenset) -> set:
+        value = ir.behind(value, values, stores)
+        if value.startswith("@"):
+            return {"global"}
+        if value in parameters:
+            return {parameter(value)}
+        if value in seen or len(seen) > 14:
+            return set()
+        seen |= {value}
+        text = values.get(value, "")
+        if match := re.match(rf"extractvalue .*? {local}, \d", text):
+            return came(match[1], seen)
+        if "llvm.swift.async.context.addr" in text:
+            return {"context"}
+        if re.match(r"(?:tail |musttail |notail )?call ", text):
+            # Metadata from a cache that a global holds, against a result that a function computes.
+            return {"global" if "instantiateConcreteTypeFromMangledName" in text else "returned"}
+        if match := re.match(rf"load (?:volatile )?ptr, ptr {local}", text):
+            address, offset = ir.address(match[1], values)
+            if address.startswith("@") or match[1].startswith("@"):
+                return {"global"}
+            if address.startswith("%") and values.get(address, "").startswith("alloca"):
+                if not stores.get((address, offset)) and any(
+                        re.match(r"(?:tail )?call ", item) and re.search(r"ptr (?:nonnull )?@", item)
+                        and re.search(rf"ptr (?:nonnull )?{re.escape(address)}\)", item) for item in values.values()):
+                    return {"global"}  # an outlined copy from a global into a temporary
+                return set().union(*(came(item, seen) for item in stores.get((address, offset), [])), set())
+            return came(address, seen)
+        if re.match(r"load (?:volatile )?ptr, ptr (?:getelementptr[^@]*)?@", text):
+            return {"global"}
+        if re.match(r"(?:phi|select) ", text):
+            return set().union(*(came(item, seen) for item in re.findall(rf"(?:\[ |, ptr ){local}", text)), set())
+        if text.startswith("getelementptr"):
+            if "KeyPathCMo" in values.get((re.findall(r", i64 (%[\w.]+)", text) or [""])[0], ""):
+                return {"context"}
+            return came(re.search(rf"ptr {local}", text)[1], seen) if re.search(rf"ptr {local}", text) else {"global"}
+        return {"unknown: " + text[:40]}
+
+    found = came(table[0], frozenset())
+    return found.pop() if len(found) == 1 else "several" if found else "unknown"
 
 
 def value_witness(origin: tuple) -> int | None:
@@ -778,11 +900,12 @@ def open_switches(folder: Path, name: str) -> list[dict]:
 
 # ---------------------------------------------------------------- one image
 def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
-    stacks = name.startswith("stacks-")
+    origins = name.startswith("origins-")
+    stacks = name.startswith("stacks-") or origins
     twin = folder / f"{name}.full"
     linked = tables_truth.Linked(folder / f"{name}.map", twin)
     text = (folder / f"{name}.ll").read_text(errors="replace")
-    ir = IR(text, tables_truth.Module(text))
+    ir = IR(text, tables_truth.Module(text), origins)
     sil = SIL((folder / f"{name}.sil").read_text(errors="replace"))
     tables = tables_truth.image_truth(folder, name)["tables"]
     code = [(start, start + size) for start, size, segment, section in linked.sections
@@ -824,7 +947,7 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
         text = (folder / f"{name}.ll").read_text()
         bodies = dict(re.findall(r'^@"(\$s[^"]+WV)" = [^{]*\{ (.*) \}, align \d+$', text, re.M))
         found = {}
-        for length, rest, table in re.findall(r'^@"\$s(?:7Callers|12CallersFromC|6Stacks)(\d+)([^"]+)Mf" = [^{]*<\{[^{}]*\}> <\{ ptr null, '
+        for length, rest, table in re.findall(r'^@"\$s(?:7Callers|12CallersFromC|6Stacks|7Origins)(\d+)([^"]+)Mf" = [^{]*<\{[^{}]*\}> <\{ ptr null, '
                                               r'ptr @"?([^",]+)"?', text, re.M):
             if rest[int(length):] in ("V", "O") and table in bodies:
                 items = re.findall(r'(ptr|i\d+) (?:@"?([^",]+)"?|[^,]+)', bodies[table])
@@ -832,7 +955,7 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
                                              if kind == "ptr" and symbol}
         return found
 
-    types = value_tables() if name.startswith(("callers-", "stacks-")) else {}
+    types = value_tables() if stacks or name.startswith("callers-") else {}
 
     def type_of(symbol: str) -> str | None:
         """The name of the nominal type whose value witness, metadata or metadata accessor the symbol is."""
@@ -863,7 +986,7 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
         machine[symbol].append((address, mnemonic, start, line_of(address)))
 
     dispatched: dict[int, dict] = {}  # IR call id -> the SIL apply that it was tied to
-    callers = Callers(sil, stacks) if name.startswith(("callers-", "stacks-")) else None
+    callers = Callers(sil, stacks) if stacks or name.startswith("callers-") else None
 
     def passed(record: dict, calls: list) -> dict | None:
         """What the callers pass, when the table of this dispatch comes from an argument of its function."""
@@ -1038,6 +1161,10 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
             record = {**head, **truth}
             if record.get("throughSlot"):
                 stated(record, {c["source"] for c in candidates})
+                if origins:
+                    record["_came"] = sorted({c["came"] for c in candidates})
+                    if record.get("table") == "valueWitness":
+                        record["sizedBlock"] = any(c["sized"] for c in candidates)
                 if callers and (given := passed(record, candidates)):
                     record["passed"] = given
             records.append(record)
@@ -1164,17 +1291,17 @@ def frames(folder: Path, name: str) -> list:
     return [Frame(item) for item in found if item]
 
 
-def element(written: str, own_tables: set, classes: set, values: set, foreign: set) -> dict:
+def element(module: str, written: str, own_tables: set, classes: set, values: set, foreign: set) -> dict:
     """One type: where its table is, and whether it is generic or nested in a generic type."""
-    text = re.sub(r"\b(?:Stacks|Foundation|Swift|__C)\.", "", written)
+    text = re.sub(rf"\b(?:{module}|Foundation|Swift|__C)\.", "", written)
     if text in foreign:
         return {"type": f"__C.{text}", "kind": "imported", "table": "shared", "generic": False}
     generic = bool(re.search(r"[<\[?]", text)) or text.split(".")[0] in GENERIC or text in ("Inner", "Outer.Inner")
     head = re.sub(r"<.*>", "", text).split(".")[-1]
     if head in classes:
-        kind, table, name = "class", "runtime", f"Stacks.{text}"
+        kind, table, name = "class", "runtime", f"{module}.{text}"
     elif head in values or head in ("Pair", "Outer"):
-        kind, table, name = "value", "image" if head in own_tables else "runtime", f"Stacks.{text}"
+        kind, table, name = "value", "image" if head in own_tables else "runtime", f"{module}.{text}"
     else:
         kind, name = "outside", OUTSIDE.get(text, written)
         table = "outside"
@@ -1202,30 +1329,57 @@ def metadata_of(record: dict, source: list, headers: dict) -> dict:
     return {"is": "type" if types else "unsettled", "from": origin, **({"types": types} if types else {})}
 
 
+def probes_through_pointer(image: Path, document: dict) -> None:
+    """A stack probe of arm64e calls through a signed pointer of the import table, `blraa x16, x17` after
+    `ldr x16, [x17]` of a fixed address, which the shared truth does not know. State each as a probe."""
+    listing = tool("llvm-objdump", "-d", "--no-show-raw-insn", str(image))
+    code = [(int(m[1], 16), " ".join(m[2].split())) for m in
+            re.finditer(r"^\s*([0-9a-f]+):\s+(\S.*)$", listing, re.M)]
+    probes = {code[i][0] for i in range(3, len(code))
+              if code[i][1] == "blraa x16, x17" and code[i - 1][1] == "ldr x16, [x17]"
+              and code[i - 2][1].startswith("add x17, x17, #") and code[i - 3][1].startswith("adrp x17,")}
+    moved = []
+    for key in ("records", "gaps"):
+        keep = []
+        for item in document[key]:
+            (moved if int(item["address"], 16) in probes else keep).append(item)
+        document[key] = keep
+    head = ("address", "branch", "function", "start", "line", "demangled")
+    document["records"] = sorted(document["records"] + [
+        {**{k: item[k] for k in head}, "tiedBy": "code", "throughSlot": False, "table": None,
+         "kind": "stackProbe", "chain": []} for item in moved], key=lambda item: int(item["address"], 16))
+
+
 def stacks_records(folder: Path, name: str, document: dict) -> dict:
-    """Add to each value witness record of a stacks image what the compiler says about its metadata."""
+    """Add to each value witness record of a stacks or origins image what the compiler says about its
+    metadata."""
+    origins = name.startswith("origins-")
+    module = "Origins" if origins else "Stacks"
     ir = (folder / f"{name}.ll").read_text()
     # A function with a stack block whose size is known only at run time.
     blocks = {match[1] or match[2] for match in re.finditer(
         r'^define [^@]*@(?:"([^"]+)"|([\w.$]+))\((?:(?!^\}).)*?= alloca i8, i64 %', ir, re.M | re.S)}
     headers = {match[1] or match[2]: match[3]
                for match in re.finditer(r'^define [^@]*@(?:"([^"]+)"|([\w.$]+))\((.*)$', ir, re.M)}
-    source_text = (HERE / "sources" / "Stacks.swift").read_text()
+    source_text = (HERE / "sources" / f"{module}.swift").read_text()
     classes = set(re.findall(r"^(?:public )?(?:final )?class (\w+)", source_text, re.M))
     values = set(re.findall(r"^(?:public )?(?:struct|enum) (\w+)", source_text, re.M)) | {"Inner"}
     # Imported from C: the runtime keeps one metadata record of such a type for all images.
     foreign = set(re.findall(r"\b(C[A-Z]\w+);", (HERE / "sources" / "Imported" / "imported.h").read_text()))
-    code = frames(folder, name)
+    code = [] if origins else frames(folder, name)
+    if origins:
+        probes_through_pointer(folder / f"{name}.macho", document)
     own_tables = set()
-    for match in re.finditer(r'^@"\$s6Stacks(\d+)([^"]+?)[VO]WV" =', ir, re.M):
+    for match in re.finditer(rf'^@"\$s{len(module)}{module}(\d+)([^"]+?)[VO]WV" =', ir, re.M):
         rest = match[2]
         own_tables.add(rest[-5:] if rest.endswith("Inner") else rest[:int(match[1])])
 
     def one(written: str) -> dict:
-        return element(written, own_tables, classes, values, foreign)
+        return element(module, written, own_tables, classes, values, foreign)
 
     for record in document["records"]:
         sources = record.pop("_sources", [])
+        came = record.pop("_came", [])
         passed = record.get("passed")
         if not record.get("throughSlot") or record.get("table") != "valueWitness":
             continue
@@ -1258,6 +1412,11 @@ def stacks_records(folder: Path, name: str, document: dict) -> dict:
         if found and not why and any(item["generic"] for item in found):
             why = "a generic type"
         record.update(source=kind, types=found, complete=bool(found) and not why)
+        if origins:
+            record["origin"] = came[0] if len(came) == 1 else "several"
+            if why:
+                record["why"] = why
+            continue
         record["stackBlock"] = record["function"] in blocks
         role = record["declaration"]
         record["role"], record["register"] = role, REGISTER[role]
@@ -1286,7 +1445,7 @@ def main() -> int:
             flags = image["flags"]
             level = "-O0" if "-Onone" in flags else "-Os" if "-Osize" in flags else "-O2"
             document = image_truth(folder, name, flags[flags.index("-target") + 1], level)
-            if name.startswith("stacks-"):
+            if name.startswith(("stacks-", "origins-")):
                 document = stacks_records(folder, name, document)
         except (tables_truth.TruthError, static_truth.TruthError) as error:
             print(f"{name}: {error}", file=sys.stderr)

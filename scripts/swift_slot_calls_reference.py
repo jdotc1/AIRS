@@ -38,8 +38,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v4'
-FLOW_MODEL = 'swift-slot-flow-v4'
+MODEL = 'swift-slot-calls-v5'
+FLOW_MODEL = 'swift-slot-flow-v5'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
@@ -47,10 +47,15 @@ ROUND, BLOCK = 107, 108  # AND #~15; SUB or SUBS with a register
 BELOW = -(1 << 62)  # `low` below every slot
 STACK_PROBES = ('__chkstk_darwin', '___chkstk_darwin')
 # Runtime functions that take type metadata, and the registers in which they take it.
-METADATA_ARGUMENTS = {'swift_getAssociatedTypeWitness': (2,), 'swift_getWitnessTable': (1,),
-                      'swift_dynamicCast': (2, 3), 'swift_getMetatypeMetadata': (0,),
-                      'swift_conformsToProtocol': (0,), 'swift_conformsToProtocol2': (0,),
-                      'swift_getAssociatedConformanceWitness': (1, 2)}
+METADATA_ARGUMENTS = {
+    'swift_getTupleTypeMetadata2': (1, 2), 'swift_getFunctionTypeMetadata1': (1, 2),
+    'swift_getTupleTypeMetadata3': (1, 2, 3), 'swift_allocBox': (0,), 'swift_checkMetadataState': (1,),
+    'swift_getDynamicType': (1,), 'swift_getEnumTagSinglePayloadGeneric': (2,),
+    'swift_storeEnumTagSinglePayloadGeneric': (3,), '$sSaMa': (1,), '$sSqMa': (1,),
+    '$ss23_ContiguousArrayStorageCMa': (1,), '$ss6ResultOMa': (1, 2), 'swift_getMetatypeMetadata': (0,),
+    'swift_conformsToProtocol': (0,), 'swift_conformsToProtocol2': (0,), 'swift_getWitnessTable': (1,),
+    'swift_getAssociatedTypeWitness': (2,), 'swift_getAssociatedConformanceWitness': (1, 2),
+    'swift_dynamicCast': (2, 3)}
 # arm64e: the discriminators of the function slots of a value witness table.
 ROLE_DISCRIMINATORS = {0: 0xDA4A, 8: 0x04F8, 16: 0xE3BA, 24: 0x8751, 32: 0x48D8, 40: 0xEFDA, 48: 0x60F0,
                        56: 0xA0D1, 88: 0xA3B5, 96: 0x041D, 104: 0xB2E4}
@@ -59,7 +64,20 @@ METHOD_ROLES = frozenset(S.FUNCTION_REQUIREMENTS)
 VALUE_ROLES = {offset: name for offset, name in S.OPERATIONS + S.ENUM_OPERATIONS}
 ISA_MASK = 'swift_isaMask'
 ALLOCATE = ('swift_allocObject', 'swift_initStackObject')
-METADATA_OF_NONE = ('swift_getObjectType', 'swift_getAssociatedTypeWitness')
+METADATA_OF_NONE = (
+    'swift_getObjectType', 'swift_getAssociatedTypeWitness', 'swift_getTupleTypeMetadata',
+    'swift_getTupleTypeMetadata2', 'swift_getTupleTypeMetadata3', 'swift_getFunctionTypeMetadata',
+    'swift_getFunctionTypeMetadata0', 'swift_getFunctionTypeMetadata1', 'swift_getFunctionTypeMetadata2',
+    'swift_getFunctionTypeMetadata3', 'swift_getMetatypeMetadata', 'swift_getExistentialMetatypeMetadata',
+    'swift_getExistentialTypeMetadata', 'swift_getGenericMetadata', 'swift_getSingletonMetadata',
+    'swift_checkMetadataState', 'swift_getDynamicType', 'swift_getForeignTypeMetadata',
+    'swift_getTypeByMangledNameInContext', 'swift_getTypeByMangledNameInContext2',
+    'swift_getTypeByMangledNameInContextInMetadataState2')
+# §3, the mangled name helper: its words, None for the BL, and whom that calls.
+NAME_HELPER = (0xA9BE4FF4, 0xA9017BFD, 0x910043FD, 0xAA0003F3, 0xF9400000, 0x92400008, 0xF100001F,
+               0xFA401900, 0x54000120, 0xF9400029, 0x9360FD28, 0x8B29C020, 0xAA0803E1, 0xD2800002,
+               0xD2800003, None, 0xF9000260, 0xA9417BFD, 0xA8C24FF4, 0xD65F03C0)
+NAME_LOOKUPS = ('swift_getTypeByMangledNameInContext', 'swift_getTypeByMangledNameInContext2')
 WITNESS_LOOKUPS = ('swift_getWitnessTable', 'swift_getAssociatedConformanceWitness')
 ISA_DIVERSITY, VALUE_DIVERSITY = 0x6AE1, 0x2E3F
 ARGUMENTS = (0, 1, 2, 3, 4, 5, 6, 7, 20, 22)
@@ -189,6 +207,20 @@ def mark_of(term):
     return getattr(term, 'mark', None)
 
 
+def calls_of(entries):
+    """§5.3: of what a value came through, the calls that gave it, by their places, and the addresses."""
+    return frozenset(x[:2] for x in entries if x[0] in ('result', 'address'))
+
+
+def shape(term):
+    """§5.3: a term as the value that its loads start from and their offsets."""
+    offsets = []
+    while term[0] == 'load':
+        offsets.append(term[2])
+        term = term[1]
+    return tuple(term), tuple(offsets)
+
+
 def marked_within(term):
     """§5.2: whether the term has a mark, or is built on a term that has one."""
     return mark_of(term) is not None or any(isinstance(part, tuple) and marked_within(part) for part in term)
@@ -235,12 +267,36 @@ def common(mine, theirs):
     return with_mark(parts, mark) if changed else mine
 
 
+def built_on(term, p):
+    """§3, loaded words: whether the term, or the modifier of a mark on it, is built on `word(p, i)`."""
+    if term is None:
+        return False
+    if term[0] == 'word' and term[1] == p:
+        return True
+    mark = mark_of(term)
+    if mark is not None and built_on(mark[1], p):
+        return True
+    return any(isinstance(part, tuple) and part and built_on(part, p) for part in term)
+
+
+def words_of(term):
+    """The addresses of the loads whose words the term is built on."""
+    if term[0] == 'word':
+        yield term[1]
+    for part in term:
+        if isinstance(part, tuple) and part and isinstance(part[0], str):
+            yield from words_of(part)
+
+
 def computes(word):
-    """§3, addresses that move: the sources of a 64-bit word that computes another value, else nothing."""
+    """§3, addresses that move: the sources of a 64-bit word that computes another value, else nothing.
+    The register that it writes is one of them when the word keeps a part of it."""
     if not word >> 31:
         return ()
     if word >> 26 & 7 == 4:  # with an immediate
         form, flags = word >> 23 & 7, word >> 29 & 3
+        if form == 5 and flags == 3 and word >> 21 & 3 != 3 and word & 31 != 31:  # MOVK below bit 48
+            return (word & 31,)
         if form in (0, 1, 5) or form == 2 and not flags & 1:  # ADR, MOVZ and their like, ADD, SUB
             return ()
         zero = form in (6, 7) or form == 2 or form == 4 and flags == 3  # 31 is not SP as the result
@@ -249,6 +305,8 @@ def computes(word):
         sources = [word >> 5 & 31] if form in (2, 3) or word >> 5 & 31 != 31 else []
         if form == 7 and word >> 16 & 31 != 31:  # EXTR
             sources.append(word >> 16 & 31)
+        if form == 6 and flags == 1:  # BFM and its aliases
+            sources.append(word & 31)
         return sources
     if word & 31 == 31 and word >> 21 & 0xFF != 0x59:
         return ()
@@ -336,6 +394,9 @@ class Flow(D.Flow):
         self.reached: dict = {}  # address of a branch: what its registers came through
         self.stacked: dict = {}  # address of a block SUB: (number of the function, m)
         self.used: dict = {}  # address of a call: (number, terms in metadata registers)
+        self.walked: dict = {}  # (function, address of a BL): the uses in the callee that it walks
+        self.walk_at, self.walk_called = None, False
+        self.chain: list = []  # the BLs of the walks that are open
         self.limit = None
         self.base_memo: dict = {}
         self.left: dict = {}  # number of a function: whether it leaves x8 alone
@@ -346,6 +407,8 @@ class Flow(D.Flow):
         self.strict_now = False
         self.crossed, self.spared, self.again = set(), set(), False
         self.spared_by: dict = {}  # number of a function: the witness calls by which an x8 address passed
+        self.walking = 0  # how many callees the flow walks through at the moment
+        self.taken: set = set()  # (start of the function, p): a load that it takes from such a callee
         super().__init__(base, words, starts, data, reader.stubs.stub_symbol)
 
     def decode(self, index):
@@ -391,6 +454,9 @@ class Flow(D.Flow):
         reloads: dict = {}
         if what == D.MOVE and writes and effect.rm in via:
             reloads[effect.rd] = via[effect.rm]
+        elif what == ROUND and number[1] in via:  # the amount of a block still came from its metadata
+            if calls_of(via[number[1]]):
+                reloads[number[0]] = calls_of(via[number[1]])
         elif what == PAC and number[1] in via:
             reloads[number[1]] = via[number[1]]
         elif what == D.MEMORY and effect.rn is not None:
@@ -410,6 +476,14 @@ class Flow(D.Flow):
             elif base is not None and effect.kind == 'load' and effect.rn in via:
                 for r in effect.registers:
                     reloads[r] = via[effect.rn]
+        # §5.3 (c): arithmetic on an address leaves what the pointer came from.
+        base = effect.rn if what in (D.ADD, D.MEMORY) else None
+        if base is not None and base in via and base in writes:
+            reloads.setdefault(base, via[base])
+        if what == D.ADD and writes and base in via:
+            found = frozenset(x for x in via[base] if x[0] in ('result', 'address'))
+            if found:
+                reloads[effect.rd] = found
         self.made = None
         self.one(state, op, place, facts)
         if self.made is not None:
@@ -439,8 +513,15 @@ class Flow(D.Flow):
 
         if what == D.MEMORY:
             base = regs.get(effect.rn) if effect.rn is not None else None
-            if base is not None and base[0] == 's' and (
-                    effect.offset is None and effect.kind != 'load' or number and effect.step is None):
+            word = self.words[(place - self.base) // 4]
+            index = take(word >> 16 & 31)
+
+            def framed(term):
+                return term is not None and term[0] == 's'
+
+            registered = word & 0x3B200C00 == 0x38200800  # the offset is a register
+            if (effect.kind != 'load' and effect.offset is None and (framed(base) or registered and framed(index))
+                    or number and effect.step is None and (framed(base) or framed(index))):
                 state.low = BELOW
             self.memory(state, effect, writes, number, place, facts)
         elif what == BLOCK:
@@ -450,7 +531,11 @@ class Flow(D.Flow):
             if not block:
                 return
             if second is not None and second[0] == 'amount' and facts is not None:
-                self.stacked[self.home, place] = second[1]
+                came = calls_of(state.via.get(m, frozenset()))
+                if self.walking:
+                    self.walked_use('sized', (second[1], came))
+                else:
+                    self.stacked[self.home, place] = second[1], came
             state.set(d, ('block',))
         elif what == ROUND:
             d, n = number
@@ -557,11 +642,21 @@ class Flow(D.Flow):
 
     def memory(self, state, effect, writes, number, place, facts):
         regs, kind, rn, offset = state.regs, effect.kind, effect.rn, effect.offset
-        if rn is None:  # a literal load gives nothing
+        eights = kind == 'load' and not effect.vector and effect.width == 8 and len(effect.registers) <= 2
+        if eights:
+            # §3, loaded words: an older result of this word is another value.
+            if self.walking:
+                self.taken.add((self.home, place))
+            for held in (state.regs, state.slots):
+                for key in [key for key, term in held.items() if built_on(term, place)]:
+                    del held[key]
+        if rn is None:  # a literal load gives nothing but its words
             if number is not None and kind == 'load':
                 facts.uses.append((number, 'accessed', place, None))
             for r in writes:
                 regs.pop(r, None)
+            if eights:
+                self.words_given(state, effect.registers, (), place)
             return
         base = regs.get(rn)
         step = effect.step if number else None
@@ -604,11 +699,23 @@ class Flow(D.Flow):
             for r, value in results:
                 if value is not None and r != 31 and registers.count(r) == 1 and not (number and r == rn):
                     state.set(r, value)
+            if eights:
+                given = {r for r, value in results if value is not None}
+                if number:
+                    given.add(rn)  # a base that the word writes back gets none
+                self.words_given(state, registers, given, place)
         loaded = effect.registers if kind == 'load' and not effect.vector else ()
         if step is not None and base is not None and rn not in loaded:
             moved = self.sum(base, step, place, None)
             if moved is not None:
                 state.set(rn, moved)
+
+    @staticmethod
+    def words_given(state, registers, known, place):
+        """§3: `word(p, i)` for each register of a load at `p` of which nothing else is said."""
+        for i, r in enumerate(registers):
+            if r != 31 and registers.count(r) == 1 and r not in known:
+                state.set(r, ('word', place, i))
 
     def block_word(self, state, what, effect, number, place):
         """§3, "Stack blocks": whether the word is a block word here."""
@@ -775,6 +882,15 @@ class Flow(D.Flow):
 
     def metadata_uses(self, state, op, target, place):
         """§5.3: what the call at `place` takes in registers that hold type metadata."""
+        self.used[place] = self.metadata_taken(state, op, target)
+
+    def walked_use(self, kind, term):
+        """§5.3, uses: one in a callee that is walked through is one at the BL that begins the walk; it
+        counts towards the ends only when no call stands before it in the walk."""
+        if self.walk_at is not None:
+            self.walked.setdefault((self.home, self.walk_at), []).append((kind, term, not self.walk_called))
+
+    def metadata_taken(self, state, op, target):
         if op[0] == D.BLR:
             held = state.regs.get(op[1].rn)
             symbol = held[1] if held is not None and held[0] == 'import' else None
@@ -786,7 +902,8 @@ class Flow(D.Flow):
             held = self.reader.generic_arguments(known)
             if len(held) <= 3:
                 registers = tuple(1 + i for i, kind in enumerate(held) if kind == 'metadata')
-        self.used[place] = tuple(state.regs[r] for r in registers if r in state.regs)
+        return tuple((state.regs[r], calls_of(state.via.get(r, frozenset())))
+                     for r in registers if r in state.regs)
 
     def called(self, target):
         """§5.3: the symbol of the import that a call takes, or the address of the function."""
@@ -808,6 +925,8 @@ class Flow(D.Flow):
         if target in self.reader.accessors:
             known = self.reader.accessors[target]
             return True, None if known is None else ('metadata', known)
+        if symbol is None and self.name_helper(target):
+            return True, ('metadata', None)
         if symbol is not None:
             if symbol.startswith('$s') and symbol.endswith('Ma'):
                 return True, ('metadata', ('symbol', symbol))
@@ -817,6 +936,27 @@ class Flow(D.Flow):
                 return True, ('witness',)
         return False, None
 
+    def name_helper(self, target):
+        """§3: whether the function at `target` is the mangled name helper, word for word."""
+        number = self.function.get(target)
+        if number is None:
+            return False
+        first, end = self.starts[number], self.ends[number]
+        arm64e = self.reader.arm64e
+        if arm64e and first < end and self.words[first] == 0xD503237F:  # PACIBSP
+            first += 1
+        if end - first != len(NAME_HELPER):
+            return False
+        for index, word in enumerate(NAME_HELPER):
+            found = self.words[first + index]
+            if word is None:
+                op = self.ops[first + index]
+                if op[0] != D.BL or self.symbol_of(op[3]) not in NAME_LOOKUPS:
+                    return False
+            elif found != word and not (arm64e and word == 0xD65F03C0 and found == 0xD65F0FFF):  # RETAB
+                return False
+        return True
+
     def call(self, state, target, place, facts, depth=0):
         regs = state.regs
         listed, value = self.result(target, regs.get(0))
@@ -825,11 +965,21 @@ class Flow(D.Flow):
             body = self.short(target)
         if body is not None:
             self.reader.m.work(len(body))
+            if not self.walking:
+                index = (place - self.base) // 4
+                self.walk_at = place if self.ops[index][0] in (D.BL, D.BLR) else None
+                self.walk_called = False
+                self.walked.pop((self.home, place), None)
+            self.walking += 1
+            self.chain.append(place)
             for i in body:
                 op = self.ops[i]
                 what, at = op[0], self.base + 4 * i
                 if what in (D.BL, D.BLR):
                     regs.pop(30, None)
+                    for term in self.metadata_taken(state, op, op[3]):
+                        self.walked_use('used', term)
+                    self.walk_called = True
                     self.call(state, op[3], at, facts, depth + 1)
                 elif what == D.B:
                     self.call(state, op[3], at, facts, depth + 1)
@@ -837,6 +987,8 @@ class Flow(D.Flow):
                     limit, self.limit = self.limit, None
                     self.step(state, op, at, facts)
                     self.limit = limit
+            self.walking -= 1
+            self.chain.pop()
             return
         if 21 in regs and regs[21][0] in ('zero', 'c'):
             del regs[21]
@@ -860,6 +1012,9 @@ class Flow(D.Flow):
             state.set(0, value)
             if value[0] == 'metadata' and target is not None:
                 self.named = self.called(target)
+                if self.named:
+                    # §5.3: the place of a call: the BLs of the walks that lead to it, and its word.
+                    state.via[0] = frozenset({('result', (*self.chain, place), self.named)})
 
     # §3 Order: D §4.4, but a block that nothing reaches passes its state on like any other.
     def run(self, number):
@@ -871,8 +1026,9 @@ class Flow(D.Flow):
             for held in (self.sites, self.reached, self.calls, self.used):
                 for place in range(first, end, 4):
                     held.pop(place, None)
-            for key in [key for key in self.stacked if key[0] == first]:
-                del self.stacked[key]
+            for held in (self.stacked, self.walked):
+                for key in [key for key in held if key[0] == first]:
+                    del held[key]
             self.crossed, self.spared, self.again = set(), set(), False
             self.run_once(number)
             if not self.again:
@@ -950,8 +1106,6 @@ class Flow(D.Flow):
                                 self.call(state, target, place, found)
                                 for r in [r for r in state.via if isinstance(r, int) and r not in state.regs]:
                                     del state.via[r]
-                                if self.named and 0 in state.regs and state.regs[0][0] == 'metadata':
-                                    state.via[0] = frozenset({('result', place, self.named)})
                         elif what == D.B:
                             if not low_address <= target < high_address or target == low_address:
                                 self.call(state, target, place, found)
@@ -1145,6 +1299,7 @@ class Reader:
         self.receivers: dict = {}
         self.witnesses: dict = {}  # value witness: (register of its own metadata, T or None)
         self.jumps: dict = {}  # word index of a table jump: (table, targets, anchor)
+        self.passed_counts = True
         self.case_names: dict = {}  # table: its targets as the rows state them
         # number of a function that is not closed inside: an address in it, or None for unread pointers
         self.open_functions: dict = {}
@@ -1526,6 +1681,8 @@ class Reader:
     def other_entries(self, flow, sites):
         """{function number: why it can be entered at any word}."""
         found: dict = {}
+        self.witness_jumps = []  # (index, number): tail calls only if their own rows prove it
+        self.passed_counts = True  # §3: in the check of a witness jump the origin `passed` is none
         for index, number in sites:
             form, register, _ = branch_form(flow.words[index])
             if not form.startswith('br') or index in self.edges:
@@ -1537,6 +1694,10 @@ class Reader:
             loaded = v is not None and (v[0] == 'load' or v[0] == 'code' and v[1][0] == 'load')
             if leaves or number not in self.open_functions and (loaded or self.pointer_jump(flow, index, number)):
                 self.tails.add(index)
+            elif (v is not None and v[0] == 'load' and witness_form(v)
+                    and self.frame_released(flow, index, number)):
+                self.tails.add(index)
+                self.witness_jumps.append((index, number))
             else:
                 found.setdefault(number, []).append(('br', index, None if v is None else v[0]))
         for number, start in enumerate(flow.starts):
@@ -1609,6 +1770,29 @@ class Reader:
                         and effect.width == 8 and len(effect.registers) <= 2 and register in effect.registers
                         and effect.rn is not None and effect.rn not in (29, 31)
                         and not (writeback and register == effect.rn))
+        return False
+
+    def frame_released(self, flow, index, number):
+        """§3, witness jumps: the function stores x29 and x30 nowhere, or loads both again, in one
+        word, in the 16 words before the BR, with no branch, call or return between."""
+        first, end = flow.starts[number], flow.ends[number]
+        self.m.work(end - first)
+
+        def stores(i):
+            what, effect, _, _ = flow.ops[i]
+            return (what == D.MEMORY and effect.kind != 'load' and not effect.vector
+                    and (29 in effect.registers or 30 in effect.registers))
+
+        if not any(stores(i) for i in range(first, end)):
+            return True
+        for i in range(index - 1, max(index - 17, first - 1), -1):
+            what, effect, _, _ = flow.ops[i]
+            word = flow.words[i]
+            if what in D.ENDS or what in (D.BL, D.BLR) or branch_form(word) is not None:
+                return False
+            if what == D.MEMORY and effect.kind == 'load' and not effect.vector \
+                    and {29, 30} <= set(effect.registers):
+                return True
         return False
 
     # §5.2 What the callers pass --------------------------------------------------
@@ -1706,7 +1890,7 @@ class Reader:
 
     def passed_term(self, term, function, internal):
         """§5.2: what one call gives for a register that holds `term`; ('from', node) hands on."""
-        if term is None or marked_within(term):
+        if term is None or marked_within(term) or any(True for _ in words_of(term)):
             return NOTHING
         tag = term[0]
         if tag == 'a' and term[1] in self.witness_tables:
@@ -1779,7 +1963,7 @@ class Reader:
             return None
         t, offset = v[1], v[2]
         m = t[1]
-        if t[2] != -8 or m[0] not in ('arg', 'load') or offset not in VALUE_ROLES:
+        if t[2] != -8 or m[0] not in ('arg', 'load', 'word') or offset not in VALUE_ROLES:
             return None
         mark = mark_of(t)
         if mark is not None and mark != ('DA', ('blend', ('plus', m, -8), VALUE_DIVERSITY)):
@@ -1951,64 +2135,214 @@ class Reader:
 
     # §5.3 The convention of a value witness call --------------------------------
 
-    def same(self, term):
-        """The value of a term without the addresses of the loads, when its loads are out of
-        metadata of a known type or of an argument's metadata; else the term itself."""
-        offsets, root = [], term
-        while root[0] == 'load':
-            offsets.append(root[2])
-            root = root[1]
-        if root[0] in ('arg', 'stackArg') or root[0] == 'metadata' and root[1] is not None:
-            return ('same', tuple(root), tuple(offsets))
-        return term
-
-    def metadata_root(self, term, function, known):
-        """Whether `term` is one value however often it is loaded: a register argument, or loads out
-        of metadata."""
-        if term[0] in ('arg', 'stackArg', 'metadata'):
-            return True
-        if term[0] == 'load' and mark_of(term) is None:
-            m = term[1]
-            if m[0] == 'metadata' and m[1] is not None:
-                return True
-            if self.own_metadata(m, function)[0]:
-                return True
-            return self.same(m) in known and self.metadata_root(m, function, known)
-        return False
-
     def evidence(self, flow):
-        """§5.3: per function, the values that it uses as metadata and those it sizes a block by."""
-        used: dict = {}
-        stacked: dict = {}
+        """§5.3: per function, the values that it uses as metadata and those it sizes a block by, and
+        where it does so."""
+        self.flow = flow
+        self.graphs: dict = {}  # number: (successors of each word, words on a cycle)
+        self.reach: dict = {}  # (function, value): what condition "every path" needs
+        # function: [((term, calls), 'used' or 'sized', index of the word, counts towards the ends)]
+        uses: dict = {}
         for place, held in flow.used.items():
             number = bisect_right(flow.starts, (place - flow.base) // 4) - 1
             function = flow.base + 4 * flow.starts[number]
-            for term in held:
+            for found in held:
+                uses.setdefault(function, []).append((found, 'used', (place - flow.base) // 4, True))
+        found = [(key, 'sized', held, True) for key, held in flow.stacked.items()]
+        found += [(key, *held) for key, several in flow.walked.items() for held in several]
+        for (function, place), kind, (term, came), ends in found:
+            if kind == 'sized':
+                if not (term[0] == 'load' and term[1][0] == 'load' and term[1][2] == -8):
+                    continue
+                term = term[1][1]
+            uses.setdefault(function, []).append(((term, came), kind, (place - flow.base) // 4, ends))
+        # By the shape of the term; a register whose term has itself a mark shows no use.
+        self.uses: dict = {}  # (function, shape): [(term, calls, kind, index, counts towards the ends)]
+        for function, several in uses.items():
+            for (term, came), kind, index, ends in several:
                 if mark_of(term) is None:
-                    used.setdefault(function, set()).add(self.same(term))
-        for (function, _), held in flow.stacked.items():
-            if held[0] == 'load' and held[1][0] == 'load' and held[1][2] == -8 and mark_of(held[1][1]) is None:
-                stacked.setdefault(function, set()).add(self.same(held[1][1]))
-        self.used_as_metadata, self.sized = used, stacked
+                    self.uses.setdefault((function, shape(term)), []).append((term, came, kind, index, ends))
 
-    def origin(self, m, function):
+    def stable(self, term, came, function, place):
+        """§5.3: whether the loads of `term` are out of metadata at this site, where they give one value
+        however often they run."""
+        if term[0] in ('arg', 'stackArg', 'metadata', 'word'):  # a word: its caller asks whether it is once
+            return True
+        if term[0] != 'load' or mark_of(term) is not None:
+            return False
+        m = term[1]
+        # A term counts as metadata when it has an origin here; a use on some path is not enough.
+        return (self.origin(m, came, function, place, False)[0] is not None
+                and self.stable(m, came, function, place))
+
+    def same_value(self, m, came, function, place):
+        """§5.3: whether `m` is one value wherever the function has it."""
+        if any(not self.once(p, function) for p in words_of(m)):
+            return False
+        if shape(m)[0][0] == 'metadata' and len(came) != 1:  # which call gave it, or which address
+            return False
+        if m[0] in ('arg', 'stackArg', 'metadata', 'word'):
+            return True
+        if m[0] != 'load' or mark_of(m) is not None:
+            return False
+        return self.once(m[3], function) or self.stable(m, came, function, place)
+
+    def uses_of(self, m, came, function, place):
+        """§5.3: the uses of the value of `m`."""
+        called = shape(m)[0][0] == 'metadata'
+        for term, other, kind, index, ends in self.uses.get((function, shape(m)), ()):
+            if called and other != came:  # two calls that give one term can give two types
+                continue
+            if term != m and not (self.stable(m, came, function, place)
+                                  and self.stable(term, other, function, place)):
+                continue
+            yield kind, index, ends
+
+    def graph(self, number):
+        """§3: the successors of each word of a function, None for an end, and the words on a cycle."""
+        found = self.graphs.get(number)
+        if found is not None:
+            return found
+        flow = self.flow
+        first, end, base = flow.starts[number], flow.ends[number], flow.base
+        self.m.work(end - first)
+        after: dict = {}
+        for i in range(first, end):
+            what = flow.ops[i][0]
+            if i in self.edges:
+                targets = [(t - base) // 4 for t in self.edges[i][1]]
+            else:
+                targets = []
+                if what == D.B or what == D.COND:
+                    target = (flow.ops[i][3] - base) // 4
+                    targets.append(None if what == D.B and target == first else target)
+                if what not in D.NO_PASS:
+                    targets.append(i + 1)
+            # A return, a tail call, a word without a successor, a branch that nothing follows.
+            after[i] = [t if t is not None and first <= t < end else None for t in targets] or [None]
+        # Tarjan's components: a word is on a cycle when its component has another word, or itself.
+        index: dict = {}
+        low: dict = {}
+        stack: list = []
+        on: set = set()
+        cyclic: set = set()
+        for root in range(first, end):
+            if root in index:
+                continue
+            walk = [(root, iter(after[root]))]
+            index[root] = low[root] = len(index)
+            stack.append(root)
+            on.add(root)
+            while walk:
+                i, following = walk[-1]
+                for j in following:
+                    if j is None:
+                        continue
+                    if j == i:
+                        cyclic.add(i)
+                    if j not in index:
+                        index[j] = low[j] = len(index)
+                        stack.append(j)
+                        on.add(j)
+                        walk.append((j, iter(after[j])))
+                        break
+                    if j in on:
+                        low[i] = min(low[i], index[j])
+                else:
+                    walk.pop()
+                    if walk:
+                        low[walk[-1][0]] = min(low[walk[-1][0]], low[i])
+                    if low[i] == index[i]:
+                        component = []
+                        while True:
+                            component.append(stack.pop())
+                            on.discard(component[-1])
+                            if component[-1] == i:
+                                break
+                        if len(component) > 1:
+                            cyclic.update(component)
+        self.graphs[number] = after, cyclic
+        return after, cyclic
+
+    def once(self, p, function):
+        """§3: whether the load word at `p` of the function runs at most once."""
+        flow = self.flow
+        number = bisect_right(flow.starts, (function - flow.base) // 4) - 1
+        index = (p - flow.base) // 4
+        if not flow.starts[number] <= index < flow.ends[number] or (function, p) in flow.taken:
+            return False
+        return index not in self.graph(number)[1]
+
+    def on_every_path(self, uses, ending, function, place):
+        """§5.3, uses: every path from the start to `place` goes through a use of the value, or every
+        path from `place` to an end does, before any other call."""
+        flow = self.flow
+        number = bisect_right(flow.starts, (function - flow.base) // 4) - 1
+        first, site = flow.starts[number], (place - flow.base) // 4
+        after, _ = self.graph(number)
+        found = self.reach.get((function, uses, ending))
+        if found is None:
+            self.m.work(2 * len(after))
+            every, around, pending = {first}, {first}, [first]
+            while pending:  # what is reached at all
+                for j in after[pending.pop()]:
+                    if j is not None and j not in every:
+                        every.add(j)
+                        pending.append(j)
+            pending = [first]
+            while pending:  # what is reached around the uses
+                i = pending.pop()
+                if i in uses:
+                    continue
+                for j in after[i]:
+                    if j is not None and j not in around:
+                        around.add(j)
+                        pending.append(j)
+            before: dict = {}
+            for i, targets in after.items():
+                for j in targets:
+                    before.setdefault(j, []).append(i)
+            # The words from which an end or another call is reached around the uses.
+            pending = [i for i in after if i not in ending
+                       and (None in after[i] or flow.ops[i][0] in (D.BL, D.BLR))]
+            missed = set(pending)
+            while pending:
+                for i in before.get(pending.pop(), ()):
+                    if i not in missed and i not in ending:
+                        missed.add(i)
+                        pending.append(i)
+            found = self.reach[function, uses, ending] = every, around, missed
+        every, around, missed = found
+        if site in every and site not in around:
+            return True
+        return all(j is not None and j not in missed for j in after[site])
+
+    def origin(self, m, came, function, place, signed):
+        """§5.3 (b): (the origin or None, whether the function sizes a block by `m`)."""
+        covered = used = sized = False
+        once = self.same_value(m, came, function, place)
+        if once:
+            found = list(self.uses_of(m, came, function, place))
+            used = any(kind == 'used' for kind, _, _ in found)
+            sized = any(kind == 'sized' for kind, _, _ in found)
+            covered = bool(found) and self.on_every_path(
+                frozenset(index for _, index, _ in found), frozenset(index for _, index, ends in found if ends),
+                function, place)
+        sized = sized and covered
         if m[0] == 'metadata':
-            return 'metadata'
+            return 'metadata', sized
         if self.own_metadata(m, function)[0]:
-            return 'ownMetadata'
+            return 'ownMetadata', sized
         if self.generic_argument(m, function) == 'metadata':
-            return 'genericArgument'
-        if self.passed_in(m, function)[0] == 'types':
-            return 'passed'
-        known = self.used_as_metadata.get(function, set()) | self.sized.get(function, set())
-        if self.metadata_root(m, function, known):
-            if self.same(m) in self.used_as_metadata.get(function, ()):
-                return 'typeParameter'
-            if self.same(m) in self.sized.get(function, ()):
-                return 'stackSize'
-        return None
+            return 'genericArgument', sized
+        if self.passed_counts and self.passed_in(m, function)[0] == 'types':
+            return 'passed', sized
+        if covered:
+            return 'typeParameter' if used else 'stackSize', sized
+        # arm64e: the table in front of `m` is authenticated, or the call would not be looked at.
+        return 'signedTable' if signed and once else None, sized
 
-    def convention(self, v, regs, came, form, target_register, k, function):
+    def convention(self, v, regs, came, form, target_register, k, function, place):
         """(convention or None, conventionReason or None) of a call of `v`; None when `v` is no
         value witness call."""
         if v is None or v[0] != 'load' or v[1][0] != 'load' or v[1][2] != -8:
@@ -2024,18 +2358,19 @@ class Reader:
         expected = ('DA', ('blend', ('plus', m, -8), VALUE_DIVERSITY)) if signed else None
         if signed and (not form.startswith(('blraa', 'braa')) or k != ROLE_DISCRIMINATORS.get(offset)):
             return None, 'slotNotAFunction'
-        if mark != expected or marked_within(m):
+        if mark != expected:
             return None, 'typeNotProven'
-        origin = self.origin(m, function)
+        came_type = came.get(register, frozenset())
+        origin, sized = self.origin(m, calls_of(came_type), function, place, signed)
         if origin is None:
             return None, 'typeNotProven'
         held = regs.get(register)
         if held is None or mark_of(held) is not None or (held != m and not (
-                self.metadata_root(m, function, self.used_as_metadata.get(function, set())
-                                   | self.sized.get(function, set())) and self.same(held) == self.same(m))):
+                m[0] == 'load' and shape(held) == shape(m) and all(self.once(p, function) for p in words_of(m))
+                and self.stable(m, calls_of(came_type), function, place)
+                and self.stable(held, calls_of(came_type), function, place))):
             return None, 'typeNotPassed'
         came_target = came.get(target_register, frozenset())
-        came_type = came.get(register, frozenset())
         root = m
         while root[0] == 'load':
             root = root[1]
@@ -2062,8 +2397,7 @@ class Reader:
             found[key] = {**x, 'stores': sorted(stores, key=lambda a: int(a, 16))}
         kept = [found[key] for key in sorted(found)]
         found = {'role': role, 'origin': origin, 'register': register, 'metadataFrom': source, 'kept': kept}
-        if (self.same(m) in self.sized.get(function, ()) and self.metadata_root(
-                m, function, self.used_as_metadata.get(function, set()) | self.sized.get(function, set()))):
+        if sized:
             found['stackSize'] = True
         return found, None
 
@@ -2074,6 +2408,8 @@ class Reader:
             offsets.append(root[2])
             root = root[1]
         offsets.reverse()
+        if root[0] == 'word':
+            return {'root': 'word', 'address': hexadecimal(root[1]), 'index': root[2], 'loads': offsets}
         if root[0] == 'stackArg':
             return {'root': 'stackArgument', 'slot': root[1], 'loads': offsets}
         if root[0] == 'arg':
@@ -2397,6 +2733,10 @@ class Reader:
             row['tailCall'] = True
         regs = flow.sites.get(place, {})
         v = None if target_register == 31 else regs.get(target_register)
+        if v is not None:  # §3: a `word`, or a table that is one, is nothing known to a call
+            given = v[1] if v[0] == 'code' else v
+            if given[0] == 'word' or given[0] == 'load' and given[1][0] == 'word':
+                v = None
         coded = v is not None and v[0] == 'code'
         given = v[1] if coded else v
         t = given[1] if given is not None and given[0] == 'load' else None
@@ -2452,7 +2792,7 @@ class Reader:
             refused = row['state'] == 'unknown' and row.get('reason') in (
                 'otherEntry', 'tableExtent', 'noTable', 'noSlot', 'recordDisagrees', 'discriminatorDisagrees')
             found = None if refused else self.convention(
-                v, regs, flow.reached.get(place, {}), form, target_register, k, function)
+                v, regs, flow.reached.get(place, {}), form, target_register, k, function, place)
             if found:
                 convention, why = found
                 if convention is None:
@@ -2595,6 +2935,22 @@ class Reader:
         # §3: a witness call that an address passed by has a row with a convention, or the function's
         # flow is done once more, in which every call reads x8.
         while True:
+            # §3: a witness jump whose own row does not prove it is another entry of its function.
+            refused = []
+            for index, number in self.witness_jumps:
+                if number not in self.other:
+                    self.passed_counts = False
+                    if 'convention' not in self.row(flow, index, number, self.other):
+                        refused.append((index, number))
+                    self.passed_counts = True
+            if refused:
+                for index, number in refused:
+                    self.tails.discard(index)
+                    self.other.setdefault(number, []).append(('br', index, 'load'))
+                self.passed = {}
+                self.passed = self.passes(flow)
+                self.evidence(flow)
+                continue
             again = [number for number, places in sorted(flow.spared_by.items())
                      if number not in flow.strict and any(
                          'convention' not in self.row(flow, (place - base) // 4, number, self.other)

@@ -1,4 +1,4 @@
-/// What the flow of `swift-slot-flow-v4` holds and what it says about each indirect branch.
+/// What the flow of `swift-slot-flow-v5` holds and what it says about each indirect branch.
 
 /// A register or stack slot: a term and what is carried beside it. Lane n of each of the three belongs to the
 /// term n steps into it; a term has at most 8 steps. None of them is part of a term.
@@ -100,7 +100,9 @@ struct SCReloads {
     }
 }
 
-/// Where a `metadata` or `witness` term came from: an address, or one call, by its place, of a function.
+/// Where a `metadata` or `witness` term came from: an address, or one call, by its place, of a function. The
+/// place of a call in a callee that is walked through is a number for the call word together with the `BL`s that
+/// lead to it, with the highest bit set.
 enum SCSource: Hashable {
     case address(UInt64)
     case symbol(String, at: UInt64)
