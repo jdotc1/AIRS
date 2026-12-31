@@ -38,8 +38,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v2'
-FLOW_MODEL = 'swift-slot-flow-v2'
+MODEL = 'swift-slot-calls-v3'
+FLOW_MODEL = 'swift-slot-flow-v3'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
@@ -47,12 +47,16 @@ ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
 METHOD_ROLES = frozenset(S.FUNCTION_REQUIREMENTS)
 VALUE_ROLES = {offset: name for offset, name in S.OPERATIONS + S.ENUM_OPERATIONS}
 ISA_MASK = 'swift_isaMask'
-ALLOCATE = 'swift_allocObject'
+ALLOCATE = ('swift_allocObject', 'swift_initStackObject')
 METADATA_OF_NONE = ('swift_getObjectType', 'swift_getAssociatedTypeWitness')
 WITNESS_LOOKUPS = ('swift_getWitnessTable', 'swift_getAssociatedConformanceWitness')
 ISA_DIVERSITY, VALUE_DIVERSITY = 0x6AE1, 0x2E3F
 ARGUMENTS = (0, 1, 2, 3, 4, 5, 6, 7, 20, 22)
 MAX_STEPS = 8
+PASSED_REGISTERS = (0, 1, 2, 3, 4, 5, 6, 7, 20)
+PASSED_LIMIT = 8
+PASSED_BASES = ('passedObject', 'passedType', 'passedTable')
+NOTHING = ('nothing',)  # §5.2 "nothing known"; None is "no answer yet"
 # §5.1: the register of a value witness's own metadata, by its role.
 OWN_REGISTERS = dict(
     dict.fromkeys(('destroy', 'getEnumTag', 'destructiveProjectEnumData'), 1),
@@ -209,6 +213,7 @@ class Flow(D.Flow):
     def __init__(self, reader, base, words, starts, data):
         self.reader = reader
         self.sites: dict = {}  # address: registers before the branch
+        self.calls: dict = {}  # address of a branch to a start: the registers that §5.2 passes
         super().__init__(base, words, starts, data, reader.stubs.stub_symbol)
 
     def decode(self, index):
@@ -404,7 +409,7 @@ class Flow(D.Flow):
         if target is None:
             return False, None
         symbol = self.symbol_of(target)
-        if symbol == ALLOCATE:
+        if symbol in ALLOCATE:
             if x0 is not None and x0[0] == 'metadata' and self.reader.class_of(x0[1]):
                 return True, ('object', x0[1])
             return True, None
@@ -470,7 +475,7 @@ class Flow(D.Flow):
                 leaders.add(index + 1)
                 if (what == D.B or what == D.COND) and low_address <= ops[index][3] < high_address:
                     leaders.add((ops[index][3] - base) // 4)
-        jumps = self.reader.jumps
+        jumps = self.reader.edges
         for index in range(first, end):
             if index in jumps:
                 leaders.update((target - base) // 4 for target in jumps[index][1])
@@ -498,6 +503,8 @@ class Flow(D.Flow):
                         self.sites[base + 4 * index] = dict(state.regs)
                     if what in D.BRANCHES or what == D.DATA:
                         place, target = base + 4 * index, op[3]
+                        if what in (D.B, D.BL, D.COND) and target in self.function:
+                            self.calls[place] = {r: state.regs[r] for r in PASSED_REGISTERS if r in state.regs}
                         if what == D.BL or what == D.BLR:
                             state.regs.pop(30, None)
                             self.call(state, target, place, found)
@@ -536,6 +543,47 @@ class Flow(D.Flow):
             block = order[unreached]
             states[block] = State()
             pending, queued = [block], {block}
+
+
+# §5.2 What the callers pass ----------------------------------------------------
+
+# A value is ('tables', W), ('witness',), ('types', Y), ('objects', Y), NOTHING or, before an
+# answer, None. Y is a frozenset of (descriptor, exact); Y of types is None for types({other}),
+# which absorbs, as NOTHING does.
+
+def merged(mine, theirs):
+    found: dict = {}
+    for identity, exact in list(mine) + list(theirs):
+        found[identity] = found.get(identity, True) and exact
+    return frozenset(found.items())
+
+
+def join(a, b):
+    if a is None or a == b:
+        return b
+    if b is None:
+        return a
+    kinds = {a[0], b[0]}
+    if kinds == {'tables'}:
+        found = a[1] | b[1]
+        return ('witness',) if len(found) > PASSED_LIMIT else ('tables', found)
+    if kinds <= {'tables', 'witness'}:
+        return ('witness',)
+    if kinds == {'types'}:
+        if a[1] is None or b[1] is None:
+            return ('types', None)
+        found = merged(a[1], b[1])
+        return ('types', None if len(found) > PASSED_LIMIT else found)
+    if kinds == {'objects'}:
+        found = merged(a[1], b[1])
+        return NOTHING if len(found) > PASSED_LIMIT else ('objects', found)
+    return NOTHING
+
+
+def a_type(identity, exact=True):
+    """types({T}) for a T of this image, else types({other})."""
+    local = identity is not None and identity[0] == 'type'
+    return ('types', frozenset({(identity[1], exact)}) if local else None)
 
 
 # The reader -------------------------------------------------------------------
@@ -643,7 +691,8 @@ class Reader:
 
     def table_jumps(self, base):
         """§3: {index of a plain BR: (table, targets, anchor)} from the proven `jumpTable` records of D."""
-        document = D.read_static_data(self.image.data)
+        self.static = D.Reader(bytes(self.image.data))
+        document = self.static_document = self.static.document()
         cases: dict = {}  # table: the addresses that its cases lead to
         for reference in document['references']:
             if reference['role'] == 'case':
@@ -657,6 +706,85 @@ class Reader:
                          int(record['anchor'], 16)))
         # A branch that two records name has no one table.
         return {index: found[0] for index, found in named.items() if len(found) == 1}
+
+    def open_switch_tables(self, flow):
+        """§3: {index of a plain BR: (table, possible cases, anchor)} of the open switches."""
+        reader, base = self.static, flow.base
+        records = sorted(int(record['address'], 16) for record in self.static_document['records'])
+        candidates: dict = {}  # function number: {index of the BR: entry}
+        named: dict = {}
+        for table, branches in reader.tables.items():
+            for branch in branches:
+                named.setdefault((branch[0] - base) // 4, set()).add((table, branch[3], branch[4], branch[5], branch[6]))
+        for index, found in sorted(named.items()):
+            if index in self.jumps or len(found) != 1:
+                continue
+            table, width, signed, shift, anchor = next(iter(found))
+            place = reader.place(table)
+            if place is None or place.segment != b'__TEXT' or table % width:
+                continue
+            number = bisect_right(flow.starts, index) - 1
+            first, end = flow.starts[number], flow.ends[number]
+            following = bisect_right(records, table)
+            stop = min([place.end] + records[following:following + 1])
+            if (stop - table) // width > 4096:
+                continue
+            cases, at = set(), table
+            while at + width <= stop and self.image.mapped(at, width):
+                self.m.work(1)
+                entry = int.from_bytes(self.image.read(at, width), 'little', signed=signed)
+                target = (anchor + (entry << shift)) & MASK
+                word = (target - base) // 4
+                if not target % 4 and first <= word < end and word not in flow.data:
+                    cases.add(target)
+                elif at == table:
+                    break
+                at += width
+            if cases:
+                candidates.setdefault(number, {})[index] = (table, sorted(cases), anchor)
+        found = {}
+        for number, switches in candidates.items():
+            if self.every_block_reached(flow, number, switches):
+                found.update(switches)
+        return found
+
+    def every_block_reached(self, flow, number, switches):
+        """§3: whether a path leads from the start of the function to each of its blocks."""
+        first, end = flow.starts[number], flow.ends[number]
+        base, ops = flow.base, flow.ops
+        self.m.work(end - first)
+
+        def word(address):
+            return (address - base) // 4
+
+        edges = {index: found[1] for index, found in self.jumps.items() if first <= index < end}
+        edges.update((index, found[1]) for index, found in switches.items())
+        leaders = {first}
+        for index in range(first, end):
+            what = ops[index][0]
+            if what in D.ENDS:
+                leaders.add(index + 1)
+                if what in (D.B, D.COND) and first <= word(ops[index][3]) < end:
+                    leaders.add(word(ops[index][3]))
+            leaders.update(word(target) for target in edges.get(index, ()))
+        leaders.discard(end)
+        order = sorted(leaders)
+        limits = dict(zip(order, order[1:] + [end]))
+        reached, pending = {first}, [first]
+        while pending:
+            last = limits[pending.pop()] - 1
+            what = ops[last][0]
+            found = [word(target) for target in edges.get(last, ())]
+            if what in (D.B, D.COND) and first <= word(ops[last][3]) < end:
+                found.append(word(ops[last][3]))
+            if what not in D.NO_PASS and last + 1 < end:
+                found.append(last + 1)
+            self.m.work(len(found))
+            for block in found:
+                if block not in reached:
+                    reached.add(block)
+                    pending.append(block)
+        return len(reached) == len(order)
 
     def index_slots(self):
         document = self.slot_document
@@ -766,6 +894,7 @@ class Reader:
         pointed: set = set()  # functions that a pointer slot outside class tables leads to
         beyond: set = set()  # and those that a slot outside value witness tables leads to
         stated: set = set()  # addresses that the image states, for "closed inside" of §3
+        led_all: set = set()  # functions that any pointer slot leads to
         for slot in self.s.pointer_slots():
             found = self.s.resolved(slot)
             if found and found[0] == 'local':
@@ -774,6 +903,7 @@ class Reader:
                 in_value = in_values(slot)
                 if not in_class or not in_value:
                     led = leads_to(found[1])
+                    led_all.update(led)
                     if not in_class:
                         pointed.update(led)
                     if not in_value:
@@ -808,14 +938,18 @@ class Reader:
         for address in {use[0] for use in uses}:
             stated.add(address)
             given.update(leads_to(address))
+        self.declared = declared | set(methods)
+        for key in ('asyncEntries', 'asyncContinuations', 'asyncReturns'):
+            self.declared.update(int(e['function'], 16) for e in mapped.get(key, ()) if 'function' in e)
+        self.pointed, self.given = led_all, given
         ordered = sorted(stated)
         # §3: the anchor and the table of a function's own table jumps do not count.
         starts = [flow.base + 4 * start for start in flow.starts]
         own: dict = {}  # number: addresses
-        for index, (table, _, anchor) in self.jumps.items():
+        for index, (table, _, anchor) in self.edges.items():
             own.setdefault(bisect_right(starts, flow.base + 4 * index) - 1, set()).update((table, anchor))
-        unread = self.pointers_unread()
-        self.m.work(len(ordered) + len(flow.starts) + len(self.jumps))
+        unread = self.unread = self.pointers_unread()
+        self.m.work(len(ordered) + len(flow.starts) + len(self.edges))
         for number, start in enumerate(starts):
             end, excluded = flow.base + 4 * flow.ends[number], own.get(number, ())
             index = bisect_right(ordered, start)
@@ -909,7 +1043,7 @@ class Reader:
         found: dict = {}
         for index, number in sites:
             form, register, _ = branch_form(flow.words[index])
-            if not form.startswith('br') or index in self.jumps:
+            if not form.startswith('br') or index in self.edges:
                 continue
             regs = flow.sites.get(flow.base + 4 * index, {})
             v = None if register == 31 else regs.get(register)
@@ -981,6 +1115,179 @@ class Reader:
                         and not (writeback and register == effect.rn))
         return False
 
+    # §5.2 What the callers pass --------------------------------------------------
+
+    def entry_points(self):
+        """§5.2 condition 2: the address of `LC_MAIN`'s entry, and whether there is `LC_UNIXTHREAD`
+        or `LC_ROUTINES_64`."""
+        data, position = self.image.data, 32
+        entries, thread = set(), False
+        for _ in range(struct.unpack_from('<I', data, 16)[0]):
+            command, size = struct.unpack_from('<2I', data, position)
+            if command == 0x80000028 and size >= 16:
+                entries.add(self.image.base + struct.unpack_from('<Q', data, position + 8)[0])
+            thread = thread or command in (0x5, 0x1A)
+            position += size
+        return entries, thread
+
+    def word_led(self, candidates):
+        """§5.2 condition 3: the candidates that a signed 32-bit word outside the code leads to."""
+        found: set = set()
+        image = self.image
+        raw = self.s.f.targets.sections.raw
+        for segment in image.segments:
+            for (name, _, _), (address, size, flags) in zip(segment.sections, raw[id(segment)]):
+                typeref = name == b'__swift5_typeref'
+                if flags & F.INSTRUCTIONS and not typeref:
+                    continue
+                end = min(address + size, segment.address + segment.mapped)
+                start = address if typeref else address + -address % 4
+                if start + 4 > end or not image.mapped(start, end - start):
+                    continue
+                step = 1 if typeref else 4
+                self.m.work((end - start) // step)
+                blob = image.read(start, end - start)
+                for at in range(0, len(blob) - 3, step):
+                    value = int.from_bytes(blob[at:at + 4], 'little', signed=True)
+                    for target in ((start + at + value) & MASK, (image.base + value) & MASK):
+                        if target in candidates:
+                            found.add(target)
+        return found
+
+    def passes(self, flow):
+        """§5.2: {(start of an internal function, register): what is passed}."""
+        entries, thread = self.entry_points()
+        if self.exports is None or self.unread or thread:
+            return {}
+        starts = [flow.base + 4 * start for start in flow.starts]
+        internal: dict = {}  # f: [(address of the call, number of its function)]
+        for number, f in enumerate(starts):
+            sources = self.branches_to.get(f)
+            if (not sources or f in self.declared or f in self.pointed or f in self.given
+                    or self.exports.get(f) or f in entries):
+                continue
+            calls = []
+            for source in sources:
+                self.m.work(1)
+                index = (source - flow.base) // 4
+                caller = bisect_right(flow.starts, index) - 1
+                if (caller < 0 or not 0 <= index < len(flow.words) or caller in self.other
+                        or source not in flow.calls):
+                    break
+                calls.append((source, caller))
+            else:
+                internal[f] = calls
+        for f in self.word_led(internal):
+            del internal[f]
+
+        values: dict = {}
+        dependents: dict = {}
+        for f, calls in internal.items():
+            for register in PASSED_REGISTERS:
+                self.m.work(len(calls))
+                value = None
+                for source, caller in calls:
+                    term = flow.calls[source].get(register)
+                    given = self.passed_term(term, starts[caller], internal)
+                    if given[0] == 'from':
+                        dependents.setdefault(given[1], []).append((f, register))
+                    else:
+                        value = join(value, given)
+                values[f, register] = value
+        pending = [node for node, value in values.items() if value is not None]
+        while pending:
+            node = pending.pop()
+            for user in dependents.get(node, ()):
+                self.m.work(1)
+                value = join(values[user], values[node])
+                if value != values[user]:
+                    values[user] = value
+                    pending.append(user)
+        return {node: value for node, value in values.items() if value is not None and value != NOTHING}
+
+    def passed_term(self, term, function, internal):
+        """§5.2: what one call gives for a register that holds `term`; ('from', node) hands on."""
+        if term is None or mark_of(term) is not None:
+            return NOTHING
+        tag = term[0]
+        if tag == 'a' and term[1] in self.witness_tables:
+            return 'tables', frozenset({term[1]})
+        if tag == 'witness':
+            return 'witness',
+        if tag == 'metadata':
+            return a_type(term[1])
+        if tag == 'object' and term[1] is not None and term[1][0] == 'type':
+            return 'objects', frozenset({(term[1][1], True)})
+        if tag == 'load':
+            held = self.generic_argument(term, function)
+            if held:
+                return ('witness',) if held == 'witness' else a_type(None)
+        if tag == 'arg':
+            register = term[1]
+            receiver = self.receivers.get(function)
+            if register == 20 and receiver:
+                return 'objects' if receiver[1] else 'types', frozenset({(receiver[0], False)})
+            own, identity = self.own_metadata(term, function)
+            if own:
+                return a_type(identity)
+            if function in internal and register in PASSED_REGISTERS:
+                return 'from', (function, register)
+        return NOTHING
+
+    def passed_in(self, term, function):
+        """What is passed in r when `term` is `arg(r)` without a mark, else NOTHING."""
+        if term is None or term[0] != 'arg' or mark_of(term) is not None:
+            return NOTHING
+        return self.passed.get((function, term[1]), NOTHING)
+
+    @staticmethod
+    def elements(value):
+        """The set of a value as [(identity, exact)], and whether it has `other`."""
+        if value[1] is None:
+            return [], True
+        return [(('type', address), exact) for address, exact in sorted(value[1])], False
+
+    def rule_class_passed_object(self, t, function):
+        u = isa_load(t)
+        if u is not None and not self.other_mark(t):
+            value = self.passed_in(u, function)
+            if value[0] == 'objects':
+                return 'passedObject', ('set', *self.elements(value))
+
+    def rule_class_passed_type(self, t, function):
+        value = self.passed_in(t, function)
+        if value[0] == 'types':
+            elements, other = self.elements(value)
+            if not other and elements and all(self.class_of(identity) for identity, _ in elements):
+                return 'passedType', ('set', elements, other)
+
+    def rule_value_passed_type(self, t, function):
+        if t[0] == 'load' and t[2] == -8 and (mark_of(t) is None or self.rule_value_pointer_auth(t, function)):
+            value = self.passed_in(t[1], function)
+            if value[0] == 'types':
+                return 'passedType', ('set', *self.elements(value))
+
+    def rule_witness_passed_table(self, t, function):
+        value = self.passed_in(t, function)
+        if value[0] == 'tables':
+            return 'passedTable', ('set', [(address, False) for address in sorted(value[1])], False)
+        if value[0] == 'witness':
+            return 'passedTable', ('set', [], True)
+
+    def indicated(self, v, regs):
+        """§4: the offset of a call that has the form of a value witness call, or None."""
+        if v[0] != 'load' or v[1][0] != 'load':
+            return None
+        t, offset = v[1], v[2]
+        m = t[1]
+        if t[2] != -8 or m[0] not in ('arg', 'load') or offset not in VALUE_ROLES:
+            return None
+        mark = mark_of(t)
+        if mark is not None and mark != ('DA', ('blend', ('plus', m, -8), VALUE_DIVERSITY)):
+            return None
+        register = OWN_REGISTERS.get(VALUE_ROLES[offset])
+        return offset if register is not None and regs.get(register) == m else None
+
     # §4 The table: one function for each rule -----------------------------------
 
     def class_of(self, identity):
@@ -1028,7 +1335,8 @@ class Reader:
 
     def class_kind(self, t, function):
         for rule in (self.rule_class_address, self.rule_class_allocation, self.rule_class_receiver_type,
-                     self.rule_class_receiver, self.rule_class_isa_auth, self.rule_class_isa_mask):
+                     self.rule_class_receiver, self.rule_class_passed_object, self.rule_class_passed_type,
+                     self.rule_class_isa_auth, self.rule_class_isa_mask):
             found = rule(t, function)
             if found:
                 return found
@@ -1125,10 +1433,12 @@ class Reader:
         for table, rule in (('valueWitness', self.rule_value_metadata),
                             ('valueWitness', self.rule_value_own_metadata),
                             ('valueWitness', self.rule_value_generic_argument),
+                            ('valueWitness', self.rule_value_passed_type),
                             ('valueWitness', self.rule_value_pointer_auth),
                             ('protocolWitness', self.rule_witness_address),
                             ('protocolWitness', self.rule_witness_runtime),
-                            ('protocolWitness', self.rule_witness_generic_argument)):
+                            ('protocolWitness', self.rule_witness_generic_argument),
+                            ('protocolWitness', self.rule_witness_passed_table)):
             found = rule(t, function)
             if found:
                 return (table, *found)
@@ -1294,10 +1604,6 @@ class Reader:
         return [hexadecimal(a) for a in sorted(functions)] + sorted(imports), bool(imports), unproven
 
     @staticmethod
-    def open_base_unknown(table, identity):
-        return table in ('class', 'valueWitness') and identity is None
-
-    @staticmethod
     def open_runtime_table(basis, runtime):
         return basis == 'runtime' or runtime
 
@@ -1316,18 +1622,64 @@ class Reader:
         return (identity is not None and not exact and identity[0] == 'type'
                 and any(self.exported(c) for c in self.family(identity[1], False)))
 
-    def closed(self, table, basis, identity, exact, stated, offset):
-        """(targets, openReason or None)."""
-        slots, runtime, unknown = self.candidates(table, identity, exact, stated, offset)
+    def passed_elements(self, table, basis, identity, t):
+        """§5.2: the base keys, [(identity, exact, stated table)] and whether something is unknown."""
+        _, found, other = identity
+        self.m.work(len(found))
+        if table == 'protocolWitness':
+            elements = [(None, True, self.stated_table(table, 'address', None, ('a', address)))
+                        for address, _ in found]
+            return ({'baseReason': 'notStated'} if other else {}), elements, other
+        elements = [(element, exact, self.stated_table(table, basis, element, t)) for element, exact in found]
+        if other or not found:
+            keys = {'baseReason': 'notStated'}
+        else:
+            exact = all(exact for _, exact in found)
+            named = [hexadecimal(element[1]) for element, _ in found]
+            keys = ({'base': named[0], 'exact': exact} if len(named) == 1
+                    else {'bases': named, 'exact': exact})
+        return keys, elements, other
+
+    def gives(self, table, identity, exact, stated, offset):
+        """§6: whether an element of a passed set gives all its candidates."""
+        def has(slot):
+            return slot is not None and slot['state'] == 'proven' and slot['content'] in ('function', 'import')
+
+        if table == 'class':
+            for c in self.family(identity[1], exact):
+                tables = self.class_tables.get(c, [])
+                self.m.work(1 + len(tables))
+                if not any(entry['kind'] in ('class', 'runtimeClass') and entry['state'] == 'proven'
+                           and has(self.slots.get((int(entry['address'], 16), entry['kind']), {}).get(offset))
+                           for entry in tables):
+                    return False
+            return True
+        if table == 'valueWitness' and (self.class_of(identity) or not exact):
+            return False
+        return stated is not None and has(stated[1].get(offset))
+
+    def closed(self, table, basis, elements, other, offset):
+        """(targets, openReason or None) of the elements [(identity, exact, stated table)]."""
+        slots, runtime, unknown = [], False, False
+        for identity, exact, stated in elements:
+            found, made, lacking = self.candidates(table, identity, exact, stated, offset)
+            slots += found
+            runtime = runtime or made
+            unknown = unknown or lacking or basis in PASSED_BASES and not self.gives(
+                table, identity, exact, stated, offset)
         self.m.work(len(slots))
         targets, imported, unproven = self.targets(slots)
         for reason, holds in (
-                ('baseUnknown', lambda: self.open_base_unknown(table, identity)),
-                ('runtimeTable', lambda: self.open_runtime_table(basis, runtime)),
-                ('outsideImage', lambda: self.open_outside_image(identity, imported)),
+                ('baseUnknown', lambda: table in ('class', 'valueWitness') and other),
+                ('runtimeTable', lambda: self.open_runtime_table(basis, runtime)
+                                         or basis == 'passedTable' and other),
+                ('outsideImage', lambda: any(self.open_outside_image(identity, False)
+                                             for identity, _, _ in elements) or imported),
                 ('candidateUnknown', lambda: self.open_candidate_unknown(slots, unknown, unproven)),
-                ('hierarchyUnknown', lambda: self.open_hierarchy_unknown(exact, identity)),
-                ('exportedClass', lambda: self.open_exported_class(exact, identity))):
+                ('hierarchyUnknown', lambda: any(self.open_hierarchy_unknown(exact, identity)
+                                                 for identity, exact, _ in elements)),
+                ('exportedClass', lambda: any(self.open_exported_class(exact, identity)
+                                              for identity, exact, _ in elements))):
             if holds():
                 return targets, reason
         return targets, None
@@ -1341,7 +1693,7 @@ class Reader:
         u = isa_load(t)
         if u is not None:
             return x20 == u
-        return basis == 'receiverType' and x20 == t
+        return basis in ('receiverType', 'passedType') and x20 == t
 
     @staticmethod
     def rule_error_cleared(x21):
@@ -1395,6 +1747,7 @@ class Reader:
             row.update(state='jumpTable', jumpTable=hexadecimal(table),
                        targets=[hexadecimal(a) for a in targets])
             return row
+        switch = index in self.open_switches
         if index in self.tails:
             row['tailCall'] = True
         regs = flow.sites.get(place, {})
@@ -1408,7 +1761,9 @@ class Reader:
         row['discriminator'] = k
 
         proven, basis = None, None
-        if v is None:
+        if switch:
+            row.update(state='unknown', reason='tableExtent')
+        elif v is None:
             row.update(state='unknown', reason='untracked')
         elif v[0] == 'import':
             row.update(state='notSlot', reason='importPointer', symbol=v[1])
@@ -1419,21 +1774,30 @@ class Reader:
         else:
             found = self.table_kind(t, function)
             if found is None:
-                row.update(state='unknown', reason=self.rule_unproven(t))
+                offset = self.indicated(v, regs)
+                if offset is None:
+                    row.update(state='unknown', reason=self.rule_unproven(t))
+                else:
+                    row.update(state='indicated', table='valueWitness', basis='metadataPassed', offset=offset)
             else:
                 table, basis, identity = found
                 offset = given[2]
-                keys, base, exact = self.base_keys(table, basis, identity)
-                stated = self.stated_table(table, basis, base, t)
-                if self.check_no_slot(table, stated, offset):
+                if basis in PASSED_BASES:
+                    keys, elements, other = self.passed_elements(table, basis, identity, t)
+                else:
+                    keys, base, exact = self.base_keys(table, basis, identity)
+                    elements = [(base, exact, self.stated_table(table, basis, base, t))]
+                    other = base is None
+                stated = [element[2] for element in elements] or [None]
+                if any(self.check_no_slot(table, entry, offset) for entry in stated):
                     row.update(state='unknown', reason='noSlot')
-                elif self.check_record(stated, offset, coded):
+                elif any(self.check_record(entry, offset, coded) for entry in stated):
                     row.update(state='unknown', reason='recordDisagrees')
-                elif self.check_discriminator(stated, offset, k):
+                elif any(self.check_discriminator(entry, offset, k) for entry in stated):
                     row.update(state='unknown', reason='discriminatorDisagrees')
                 else:
                     proven = table
-                    targets, reason = self.closed(table, basis, base, exact, stated, offset)
+                    targets, reason = self.closed(table, basis, elements, other, offset)
                     row.update(state='proven', table=table, basis=basis, offset=offset, **keys)
                     row.update(targets=targets, closed=reason is None)
                     if reason:
@@ -1456,7 +1820,7 @@ class Reader:
         row['self'] = self.rule_self(proven, basis, t, regs.get(20))
         row['errorCleared'] = self.rule_error_cleared(regs.get(21))
         row['errorTested'] = self.rule_error_tested(flow, index, number, form)
-        keep = tuple(key for key in ('exact', 'closed', 'targets') if key in row)
+        keep = tuple(key for key in ('exact', 'closed', 'targets', 'bases') if key in row)
         return compact(row, keep)
 
     def bound_symbol(self, slot):
@@ -1467,12 +1831,14 @@ class Reader:
         """§5: the targets of the B, BL and conditional branches of all code words, but for a
         branch of a function to its own start."""
         found = set()
+        self.branches_to: dict = {}  # target: the addresses of all branches to it
         low, high = flow.base + 4 * (flow.starts[0] if flow.starts else 0), flow.base + 4 * len(flow.words)
         for address, word in self.code_words():
             kind = D.classify(word, address)
             if kind[0] not in (D.B, D.BL, D.COND):
                 continue
             target = kind[3]
+            self.branches_to.setdefault(target, []).append(address)
             if flow.starts and low <= address < high:
                 number = bisect_right(flow.starts, (address - flow.base) // 4) - 1
                 if target == flow.base + 4 * flow.starts[number]:
@@ -1534,6 +1900,8 @@ class Reader:
         self.m.work(len(words))
         self.jumps = self.table_jumps(base)
         flow = Flow(self, base, words, starts, data)
+        self.open_switches = self.open_switch_tables(flow)
+        self.edges = {**self.jumps, **self.open_switches}
         sites = []
         self.leaders, self.words_of_code = set(), None
         for number in range(len(flow.starts)):
@@ -1546,8 +1914,8 @@ class Reader:
                         self.leaders.add(target)
                 if index not in flow.data and branch_form(words[index]) is not None:
                     sites.append((index, number))
-                if index in self.jumps:
-                    self.leaders.update((target - base) // 4 for target in self.jumps[index][1])
+                if index in self.edges:
+                    self.leaders.update((target - base) // 4 for target in self.edges[index][1])
         # Every function is read: an ADR or ADD anywhere counts for §5.
         for number in range(len(flow.starts)):
             flow.run(number)
@@ -1556,10 +1924,12 @@ class Reader:
         if len(sites) > M.ITEM_LIMIT:
             raise Refusal('documentLimit')
         self.other = self.other_entries(flow, sites)
+        self.passed = {}  # empty while the terms of the calls are read
+        self.passed = self.passes(flow)
         calls, items = [], 0
         for index, number in sites:
             row = self.row(flow, index, number, self.other)
-            items += 1 + len(row.get('loads', ())) + len(row.get('targets', ()))
+            items += 1 + sum(len(row.get(key, ())) for key in ('loads', 'targets', 'bases'))
             if items > M.ITEM_LIMIT:
                 raise Refusal('documentLimit')
             calls.append(row)
@@ -1570,7 +1940,7 @@ class Reader:
                   'state': {}, 'reason': {}, 'table': {}, 'closed': 0, 'open': 0}
         for call in calls:
             for key in ('state', 'reason', 'table'):
-                if key in call:
+                if key in call and (key != 'table' or call['state'] == 'proven'):
                     counts[key][call[key]] = counts[key].get(call[key], 0) + 1
             if 'closed' in call:
                 counts['closed' if call['closed'] else 'open'] += 1

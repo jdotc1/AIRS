@@ -11,10 +11,12 @@ public struct SwiftSlotCallsReader: Sendable {
         var tables = SSBuilding(resolver: parts.resolver, metadata: parts.metadata, functions: parts.functions)
         let slots = try tables.document()
         // D's document with D's own instruction table decides which jumps go through a table (§3).
-        let data = try SwiftStaticDataReader().read(image, functions: parts.functions)
+        let data = try SwiftStaticDataReader().readWithBranches(image, functions: parts.functions)
         var building = SCBuilding(resolver: tables.resolver, metadata: parts.metadata, functions: parts.functions,
                                   slots: slots)
-        try building.findTableJumps(data)
+        try building.findTableJumps(data.document)
+        building.branches = data.branches
+        building.records = data.document.records.map(\.address)
         return try building.document()
     }
 }
@@ -75,6 +77,14 @@ struct SCBuilding {
     var valueWitnesses: [UInt64: SCWitness] = [:]
     var arguments: [UInt64: SCArguments] = [:]
     private var tableJumps: [UInt64: SCTableJump] = [:]
+    /// The table branches of D and where D's records start, ascending.
+    var branches: Set<SDCode.TableBranch> = []
+    var records: [UInt64] = []
+    /// What the plain `BR`s that can be open switches could lead to, and their anchors and tables.
+    private var possible: [UInt64: (cases: Set<UInt64>, own: Set<UInt64>)] = [:]
+    /// The functions that are internal but for the other entries of their callers, with those callers.
+    private var callers: [UInt64: Set<Int>] = [:]
+    var passed: [SCArgument: SCPassed] = [:]
     /// Every address that a pointer slot, a use, an ADR or an ADRP and ADD states, ascending.
     private var stated: [UInt64] = []
     /// False when some pointer slots cannot be listed, so that no function is closed inside.
@@ -113,6 +123,55 @@ struct SCBuilding {
         tableJumps = found.mapValues { SCTableJump(table: $0.table, targets: $0.targets.sorted(), own: $0.own) }
     }
 
+    /// §3: the possible cases of each plain `BR` that D's flow reads a table for and that no record makes a
+    /// table jump.
+    private mutating func findPossibleCases(_ program: SDProgram, end: UInt64,
+                                            data: [(start: UInt64, end: UInt64)]) throws {
+        if branches.isEmpty { return }
+        let places = try SDPlaces(image, &resolver.work)
+        try resolver.work.add(values: branches.count)
+        // A `BR` of several tables is no open switch.
+        var tablesOfBranch: [UInt64: Int] = [:]
+        for branch in branches { tablesOfBranch[branch.branch, default: 0] += 1 }
+        for branch in branches.sorted(by: { ($0.branch, $0.table) < ($1.branch, $1.table) }) {
+            let table = branch.table, width = UInt64(branch.width)
+            guard tableJumps[branch.branch] == nil, tablesOfBranch[branch.branch] == 1, width > 0, table % width == 0,
+                  let place = places.holding(table), place.inText, branch.functionEnd > branch.function else { continue }
+            var low = 0, high = records.count
+            while low < high {
+                let middle = (low + high) / 2
+                if records[middle] <= table { low = middle + 1 } else { high = middle }
+            }
+            let limit = min(low < records.count ? records[low] : place.end, place.end)
+            // More than 4096 possible entries make no open switch.
+            guard limit > table, (limit - table) / width <= 4096 else { continue }
+            let count = Int((limit - table) / width)
+            guard count > 0, image.isMapped(table, count * branch.width),
+                  let start = try? image.offset(table, count * branch.width) else { continue }
+            var cases = Set<UInt64>()
+            for index in 0..<count {
+                try resolver.work.add(1)
+                var value: UInt64 = 0
+                for byte in 0..<branch.width {
+                    value |= UInt64(image.bytes[start + index * branch.width + byte]) << UInt64(8 * byte)
+                }
+                if branch.signed {
+                    let spare = UInt64(64 - 8 * branch.width)
+                    value = UInt64(bitPattern: Int64(bitPattern: value << spare) >> Int64(spare))
+                }
+                let target = branch.anchor &+ value << UInt64(branch.shift)
+                if target % 4 == 0, target >= branch.function, target < branch.functionEnd,
+                   !SCImage.isData(target, data) {
+                    cases.insert(target)
+                } else if index == 0 {
+                    break
+                }
+            }
+            if cases.isEmpty { continue }
+            possible[branch.branch] = (cases, [table, branch.anchor])
+        }
+    }
+
     mutating func document() throws -> SwiftSlotCalls {
         try index()
         var symbols: [UInt64: String] = [:]
@@ -139,6 +198,7 @@ struct SCBuilding {
         // The facts of the static data contract, with the larger table.
         let code = try reader.read(&resolver)
         try findReceivers(program, end: end, data: data, uses: code.uses.map(\.address), pointers: pointers)
+        try findPossibleCases(program, end: end, data: data)
 
         var accessors: [UInt64: SCType?] = [:]
         for type in functions.types {
@@ -156,21 +216,31 @@ struct SCBuilding {
         }
         var flow = SCFlow(program: program, accessors: accessors, stubs: reader.stubSymbols, metadata: points,
                           classes: Set(metadata.types.filter { $0.kind == "class" }.map(\.address)),
-                          witnesses: witnessRanges, tableJumps: tableJumps)
+                          witnesses: witnessRanges, tableJumps: tableJumps,
+                          possible: possible.mapValues { $0.cases.sorted() }, watched: Set(callers.keys))
 
         var entered = try otherEntries(program, end: end, data: data)
+        var sites: [[SCSite]] = []
+        var tailCalls = Set<UInt64>()
+        var calls: [(index: Int, call: SCCall)] = []
         for index in program.starts.indices {
             try Task.checkCancellation()
             let found = try flow.function(index, &resolver)
+            sites.append(found)
+            calls += flow.calls.map { (index, $0) }
             let start = program.starts[index]
             let next = index + 1 < program.starts.count ? program.starts[index + 1] : end
             var own = Set<UInt64>()
             for site in found where site.form == "br" {
                 if let jump = tableJumps[site.address] { own.formUnion(jump.own) }
+                if flow.openSwitches.contains(site.address), let open = possible[site.address] {
+                    own.formUnion(open.own)
+                }
             }
-            var tailCalls = Set<UInt64>()
             for site in found where site.isJump {
-                if site.form == "br", tableJumps[site.address] != nil { continue }
+                if site.form == "br", tableJumps[site.address] != nil || flow.openSwitches.contains(site.address) {
+                    continue
+                }
                 var leaves = false, loaded = site.pointerJump
                 switch flow.terms[site.target.term] {
                 case .imported: leaves = true
@@ -182,7 +252,15 @@ struct SCBuilding {
                 if !leaves && loaded { leaves = try isClosedInside(start, next, own) }
                 if leaves { tailCalls.insert(site.address) } else { entered.insert(index) }
             }
-            for site in found {
+        }
+
+        // §5.2: a function is internal when no call of it is in a function with another entry.
+        let hidden = Set(callers.filter { $0.value.isDisjoint(with: entered) }.keys)
+        try solvePassed(calls.map { (program.starts[$0.index], $0.call) }, hidden, flow)
+
+        for index in program.starts.indices {
+            let start = program.starts[index]
+            for site in sites[index] {
                 try resolver.work.add(values: 1)
                 try SMBudget.require(result.calls.count < SMBudget.items)
                 if entered.contains(index) {
@@ -196,7 +274,7 @@ struct SCBuilding {
                     call.targets = jump.targets.map { "0x" + String($0, radix: 16) }
                     result.calls.append(call)
                 } else {
-                    var call = try row(site, start, &flow)
+                    var call = try row(site, start, open: flow.openSwitches.contains(site.address), &flow)
                     call.tailCall = tailCalls.contains(site.address)
                     result.calls.append(call)
                 }
@@ -445,13 +523,15 @@ struct SCBuilding {
         /// What a pointer slot outside those words leads to, for a receiver and for a value witness, and what
         /// code states or branches to.
         var pointed = Set<UInt64>(), pointedBesides = Set<UInt64>(), taken = Set<UInt64>()
+        /// Every address that a pointer slot or the code gives, for §5.2.
+        var reached = Set<UInt64>()
         var named: [UInt64] = []
         for pointer in pointers {
             try resolver.work.add(values: 1)
             named.append(pointer.target)
             let receiverWord = holds(classWords, pointer.slot), witnessWord = holds(witnessWords, pointer.slot)
-            if receiverWord && witnessWord { continue }
             let targets = led(pointer.target)
+            reached.formUnion(targets)
             if !receiverWord { pointed.formUnion(targets) }
             if !witnessWord { pointedBesides.formUnion(targets) }
         }
@@ -480,16 +560,24 @@ struct SCBuilding {
                 }
             }
         }
+        reached.formUnion(taken)
+        var targeted: [UInt64: (within: Set<Int>, outside: Bool)] = [:]
+        var given: [UInt64] = []
         try codeWords(program, end, data) { word, address, _ in
             if word & 0x9f00_0000 == 0x1000_0000, let value = ARM64Effect.decode(word, at: address)?.value {
-                named.append(value)
+                given.append(value)
             }
             guard let effect = ARM64Effect.decode(word, at: address), let target = effect.target,
                   effect.kind == .branch || effect.kind == .branchIf || effect.kind == .call else { return }
+            let holder = Self.function(containing: address, program, end)
+            if let holder { targeted[target, default: ([], false)].within.insert(holder) }
+            else { targeted[target, default: ([], false)].outside = true }
             // A branch of the function itself does not count.
-            let own = Self.function(containing: address, program, end).map { program.starts[$0] == target } ?? false
+            let own = holder.map { program.starts[$0] == target } ?? false
             if !own { taken.insert(target) }
         }
+        named += given
+        for value in given { reached.formUnion(led(value)) }
 
         try resolver.work.add(values: named.count)
         stated = named.sorted()
@@ -505,6 +593,60 @@ struct SCBuilding {
                 && exports[$0] ?? 0 <= 1
         }
         try findValueWitnesses(free)
+
+        // §5.2: internal functions, but for the other entries of their callers.
+        guard chainsReadable, let entry = entryPoint() else { return }
+        var candidates: [UInt64: Set<Int>] = [:]
+        for f in program.starts {
+            try resolver.work.add(values: 1)
+            guard declared[f] == nil, !other.contains(f), !witnessed.contains(f), !reached.contains(f),
+                  exports[f] == nil, f != entry, let found = targeted[f], !found.outside else { continue }
+            candidates[f] = found.within
+        }
+        for f in try worded(Set(candidates.keys), program, end, data) { candidates[f] = nil }
+        callers = candidates
+    }
+
+    /// The address of the entry that `LC_MAIN` states, or an address of no function without one; nil with an
+    /// `LC_UNIXTHREAD` or an `LC_ROUTINES_64`.
+    private func entryPoint() -> UInt64? {
+        var offset = 32
+        var entry = UInt64.max
+        for _ in 0..<Int(image.u32(file: 16)) {
+            let command = image.u32(file: offset), size = Int(image.u32(file: offset + 4))
+            // LC_UNIXTHREAD and LC_ROUTINES_64 name code that is run without a branch.
+            if command == 0x5 || command == 0x1a { return nil }
+            if command == 0x8000_0028, size >= 16 { entry = image.imageBase &+ image.u64(file: offset + 8) }
+            offset += size
+        }
+        return entry
+    }
+
+    /// The functions that a signed 32-bit word outside the code words leads to, from its own address or from
+    /// `imageBase`.
+    private mutating func worded(_ candidates: Set<UInt64>, _ program: SDProgram, _ end: UInt64,
+                                 _ data: [(start: UInt64, end: UInt64)]) throws -> Set<UInt64> {
+        var found = Set<UInt64>()
+        if candidates.isEmpty { return found }
+        let typeref = Array("__swift5_typeref".utf8)
+        for section in image.sections {
+            let everywhere = section.name == typeref
+            // Stubs hold code, too.
+            if section.flags & 0x8000_0400 != 0 { continue }
+            guard section.size >= 4, let region = image.region(section.address) else { continue }
+            let length = Int(min(section.size, UInt64(region.available)))
+            if length < 4 { continue }
+            try resolver.work.add(length)
+            let first = everywhere ? 0 : Int((4 - section.address % 4) % 4)
+            for position in stride(from: first, through: length - 4, by: everywhere ? 1 : 4) {
+                let value = UInt64(bitPattern: Int64(Int32(bitPattern: image.u32(file: region.offset + position))))
+                for target in [section.address &+ UInt64(position) &+ value, image.imageBase &+ value]
+                where candidates.contains(target) {
+                    found.insert(target)
+                }
+            }
+        }
+        return found
     }
 
     /// §5.1: of the functions that pass the other conditions, those whose slots are all of one role.
@@ -549,7 +691,7 @@ struct SCBuilding {
         for call in result.calls {
             result.counts.state[call.state, default: 0] += 1
             if let reason = call.reason { result.counts.reason[reason, default: 0] += 1 }
-            if let table = call.table { result.counts.table[table, default: 0] += 1 }
+            if call.state == "proven", let table = call.table { result.counts.table[table, default: 0] += 1 }
             if let closed = call.closed {
                 if closed { result.counts.closed += 1 } else { result.counts.open += 1 }
             }

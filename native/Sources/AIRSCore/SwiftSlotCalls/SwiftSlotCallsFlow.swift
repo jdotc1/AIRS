@@ -1,4 +1,4 @@
-/// Slot flow `swift-slot-flow-v2` (contract §3): the blocks, order, meet, stack slots and calls of the
+/// Slot flow `swift-slot-flow-v3` (contract §3): the blocks, order, meet, stack slots and calls of the
 /// static data flow with other values.
 
 struct SCFlow {
@@ -81,6 +81,13 @@ struct SCFlow {
     private let witnesses: [(start: UInt64, end: UInt64)]
     /// The table jumps, by the address of the `BR`.
     private let tableJumps: [UInt64: SCTableJump]
+    /// The possible cases of each plain `BR` that can be an open switch.
+    private let possible: [UInt64: [UInt64]]
+    /// The functions whose calls are kept.
+    private let watched: Set<UInt64>
+    /// The open switches of the functions read so far.
+    private(set) var openSwitches = Set<UInt64>()
+    private(set) var calls: [SCCall] = []
     var terms = SCTerms()
     private(set) var marks: [SCMark] = [SCMark(key: 0, modifier: 0)]
     private var markPositions: [SCMark: Int32] = [:]
@@ -91,7 +98,7 @@ struct SCFlow {
 
     init(program: SDProgram, accessors: [UInt64: SCType?], stubs: [UInt64: String], metadata: [UInt64: SCType],
          classes: Set<UInt64>, witnesses: [(start: UInt64, end: UInt64)],
-         tableJumps: [UInt64: SCTableJump]) {
+         tableJumps: [UInt64: SCTableJump], possible: [UInt64: [UInt64]], watched: Set<UInt64>) {
         self.program = program
         self.accessors = accessors
         self.stubs = stubs
@@ -99,6 +106,8 @@ struct SCFlow {
         self.classes = classes
         self.witnesses = witnesses
         self.tableJumps = tableJumps
+        self.possible = possible
+        self.watched = watched
     }
 
     func isClass(_ type: SCType) -> Bool {
@@ -114,6 +123,7 @@ struct SCFlow {
     mutating func function(_ index: Int, _ resolver: inout SMResolver) throws -> [SCSite] {
         let body = program.body(index)
         sites = []
+        calls = []
         try resolver.work.add(body.instructions.count)
         let count = body.instructions.count
         if count == 0 { return sites }
@@ -131,18 +141,41 @@ struct SCFlow {
             default: break
             }
         }
-        // Every address that a case of a table jump leads to begins a block.
-        for position in 0..<count {
-            guard let jump = tableJump(body, position) else { continue }
-            try resolver.work.add(jump.targets.count)
-            for target in jump.targets { if let at = body.index(of: target) { leader[at] = true } }
-        }
+        // Every address that a case of a table jump or an open switch leads to begins a block.
+        let candidates = (0..<count).filter { isPlainJump(body, $0) && tableJumps[body.address($0)] == nil
+            && possible[body.address($0)] != nil }
+        var opened = Set(candidates.map { body.address($0) })
         var starts: [Int] = []
         var block = [Int](repeating: 0, count: count)
-        for position in 0..<count {
-            if leader[position] { starts.append(position) }
-            block[position] = starts.count - 1
+        let plain = leader
+        while true {
+            leader = plain
+            for position in 0..<count {
+                let cases = cases(body, position, opened)
+                try resolver.work.add(cases.count)
+                for target in cases { if let at = body.index(of: target) { leader[at] = true } }
+            }
+            starts = []
+            for position in 0..<count {
+                if leader[position] { starts.append(position) }
+                block[position] = starts.count - 1
+            }
+            if opened.isEmpty { break }
+            // Open switches only when a path then leads from the start to every block.
+            var seen = [Bool](repeating: false, count: starts.count)
+            seen[0] = true
+            var waiting = [0], found = 1
+            while let at = waiting.popLast() {
+                let last = (at + 1 < starts.count ? starts[at + 1] : count) - 1
+                for next in successors(body, last, opened) {
+                    try resolver.work.add(1)
+                    if !seen[block[next]] { seen[block[next]] = true; found += 1; waiting.append(block[next]) }
+                }
+            }
+            if found == starts.count { break }
+            opened = []
         }
+        openSwitches.formUnion(opened)
         let blocks = starts.count
         if blocks > 1 << 20 { try resolver.work.add(1 << 31) }
         starts.append(count)
@@ -168,7 +201,7 @@ struct SCFlow {
                 pending[first] &= pending[first] - 1
                 var state = states[at]!
                 try walk(body, starts[at]..<starts[at + 1], &state, leader, &resolver)
-                for next in successors(body, starts[at + 1] - 1) {
+                for next in successors(body, starts[at + 1] - 1, opened) {
                     let to = block[next]
                     try resolver.work.add(32 + state.slots.count)
                     if states[to] == nil {
@@ -192,8 +225,10 @@ struct SCFlow {
         return sites
     }
 
-    private func successors(_ body: SDBody, _ last: Int) -> [Int] {
-        if let jump = tableJump(body, last) { return jump.targets.compactMap { body.index(of: $0) } }
+    private func successors(_ body: SDBody, _ last: Int, _ opened: Set<UInt64>) -> [Int] {
+        if isPlainJump(body, last), tableJumps[body.address(last)] != nil || opened.contains(body.address(last)) {
+            return cases(body, last, opened).compactMap { body.index(of: $0) }
+        }
         let instruction = body.instructions[last]
         let next = last + 1 < body.instructions.count ? [last + 1] : []
         if instruction.isData { return [] }
@@ -207,10 +242,17 @@ struct SCFlow {
         }
     }
 
-    private func tableJump(_ body: SDBody, _ position: Int) -> SCTableJump? {
+    private func isPlainJump(_ body: SDBody, _ position: Int) -> Bool {
         let instruction = body.instructions[position]
-        guard !instruction.isData, SCSite.form(instruction.word) == "br" else { return nil }
-        return tableJumps[body.address(position)]
+        return !instruction.isData && SCSite.form(instruction.word) == "br"
+    }
+
+    /// Where the cases of a table jump or an open switch lead.
+    private func cases(_ body: SDBody, _ position: Int, _ opened: Set<UInt64>) -> [UInt64] {
+        guard isPlainJump(body, position) else { return [] }
+        let address = body.address(position)
+        if let jump = tableJumps[address] { return jump.targets }
+        return opened.contains(address) ? possible[address] ?? [] : []
     }
 
     /// §3: looked for backwards from the jump in its block, whether its target is a pointer that was loaded
@@ -258,11 +300,22 @@ struct SCFlow {
                 if form == "blraa" || form == "blrab" || form == "braa" || form == "brab" {
                     site.modifier = state.registers[Int(instruction.word & 31)].term
                 }
+                site.last = SIMD3(state.registers[1].term, state.registers[2].term, state.registers[3].term)
                 site.x20 = state.registers[20].term
                 site.x21 = state.registers[21].term
                 if site.isJump { site.pointerJump = try pointerJump(body, position, leader, &resolver) }
                 if !site.isJump { site.errorTested = try tested(body, position, leader, &resolver) }
                 sites.append(site)
+            }
+            // §5.2: the state before the branch.
+            if records, let effect = instruction.effect,
+               effect.kind == .branch || effect.kind == .branchIf || effect.kind == .call,
+               let target = effect.target, watched.contains(target) {
+                try resolver.work.add(values: 1 + SCCall.registers.count)
+                calls.append(SCCall(target: target, terms: SCCall.registers.map { register in
+                    let value = state.registers[register]
+                    return value.marks == SIMD8<Int32>() ? value.term : 0
+                }))
             }
             try step(instruction, address, &state, &resolver)
             if state.slots.count > 16 { try resolver.work.add(state.slots.count) }
@@ -574,7 +627,7 @@ struct SCFlow {
     private mutating func returned(_ target: UInt64, _ x0: Int32) -> (listed: Bool, term: Int32) {
         if let symbol = stubs[target] {
             switch symbol {
-            case "swift_allocObject":
+            case "swift_allocObject", "swift_initStackObject":
                 // An address of class metadata is `metadata(T)` from the start.
                 if case .metadata(let type) = terms[x0], isClass(type) { return (true, terms.number(.object(type))) }
                 return (true, 0)

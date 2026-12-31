@@ -1,4 +1,4 @@
-/// What the flow of `swift-slot-flow-v2` holds and what it says about each indirect branch.
+/// What the flow of `swift-slot-flow-v3` holds and what it says about each indirect branch.
 
 /// A register or stack slot: a term and the marks of `AUT` words, 0 for none. Lane n is the mark of the term
 /// n steps into it; a term has at most 8 steps. Marks are no part of a term.
@@ -46,6 +46,14 @@ struct SCTableJump {
     var own: Set<UInt64>
 }
 
+/// A direct branch to a function whose callers can say what it is passed (§5.2), with the terms of x0 to x7
+/// and x20 in front of it; 0 is nothing known, and so is a term with a mark.
+struct SCCall {
+    static let registers = [0, 1, 2, 3, 4, 5, 6, 7, 20]
+    let target: UInt64
+    let terms: [Int32]
+}
+
 /// One indirect branch of a function with what the flow knew in front of it.
 struct SCSite {
     let address: UInt64
@@ -53,6 +61,8 @@ struct SCSite {
     var target = SCValue()
     /// The term of the modifier register; nil when the branch names none.
     var modifier: Int32?
+    /// The terms of x1 to x3, where the last argument of a value witness is (§4, `indicated`).
+    var last = SIMD3<Int32>()
     var x20: Int32 = 0
     var x21: Int32 = 0
     var errorTested = false

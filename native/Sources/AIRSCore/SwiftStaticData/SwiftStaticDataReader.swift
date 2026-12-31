@@ -6,11 +6,13 @@ public struct SwiftStaticDataReader: Sendable {
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
     public func read(_ image: [UInt8]) throws -> SwiftStaticData {
-        try read(image, functions: nil)
+        try readWithBranches(image, functions: nil).document
     }
 
     /// The same document, for a caller that already has the function map of the image.
-    func read(_ image: [UInt8], functions known: SwiftFunctionMap?) throws -> SwiftStaticData {
+    /// Also the table branches of §4.6, those of no record included.
+    func readWithBranches(_ image: [UInt8], functions known: SwiftFunctionMap?) throws
+        -> (document: SwiftStaticData, branches: Set<SDCode.TableBranch>) {
         var reading = SMReading(try SMImage(image), pointerVersion: 2)
         let metadata = try reading.document()
         let info = metadata.image
@@ -28,8 +30,10 @@ public struct SwiftStaticDataReader: Sendable {
         }
         var building = try SDBuilding(resolver: reading.resolver, info: info, slots: slots, symbols: symbols)
         building.result.functionMapDeclined = refused
-        return try building.document(code, placed: SDMetadata.placed(metadata), conformances: metadata.conformances,
-                                     asyncRecords: functions.map(SDAsyncRecord.all) ?? [])
+        let document = try building.document(code, placed: SDMetadata.placed(metadata),
+                                             conformances: metadata.conformances,
+                                             asyncRecords: functions.map(SDAsyncRecord.all) ?? [])
+        return (document, code.tables)
     }
 }
 
