@@ -210,6 +210,14 @@ class ElementsThatAreNone(unittest.TestCase):
         self.assertEqual([element(o) for o in flow(body)], ['notATupleElement'])
 
 
+class WhatAnAddressLeadsTo(unittest.TestCase):
+    def test_an_address_behind_two_cells_is_received(self):
+        # sp+80 holds the address of sp+64, below it, and only that cell holds element 0's address
+        body = PAIR + SECOND + built(19) + built(21) + [0xF90023F3, add_imm(9, 31, 64), 0xF9002BE9,    # str x19, [sp,#64]; str x9, [sp,#80]
+                                                        add_imm(0, 31, 80), bl(OWN)]
+        self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'])
+
+
 class Fixtures(unittest.TestCase):
     """Where a slot is stated, the element index and the shared instances agree with the source."""
 

@@ -531,21 +531,24 @@ class FunctionFlow:
     def taken(self, state, registers):
         """A callee reads or writes what these registers point to."""
         metadata = [v[1] for v in (state.regs.get(r) for r in registers) if v and v[0] == 'meta']
-        received = self.received(state, registers)
-        written = list(received)
-        for value in received:
-            if registers is not RECEIVED and value in state.tuples and state.tuples[value][1] in metadata:
-                self.consume(state, value)
+        queue = self.received(state, registers)
+        if registers is not RECEIVED:
+            for value in queue:
+                if value in state.tuples and state.tuples[value][1] in metadata:
+                    self.consume(state, value)
+        seen = set()
+        for value in queue:  # grows: what a received address leads to is received too
+            if value in seen:
+                continue
+            seen.add(value)
             self.forget_region(state, value[1])
             if value[1] == 'res':
                 state.dirty = True
             if value[1] == 'frame':  # an address in a frame cell that the callee can read
                 for cell in {*state.cells, *state.ghosts}:
                     if cell[1] == 'frame' and cell[2] >= value[2]:
-                        for held in self.held_in(state, cell):
-                            self.forget_region(state, held[1])
-                            written.append(held)
-        for value in written:
+                        queue += self.held_in(state, cell)
+        for value in queue:
             self.written_by_call(state, value)
 
     def metadata(self, place, proof, name=None):

@@ -573,7 +573,8 @@ or, for a base in the frame or result region, for the rest of F. A value of a sp
 Every call forgets `x0` to `x18` and `x30`, except what is said below. A callee **receives** the
 registers listed for it. When it receives an address, every live value of that region is lost
 (`usedByCall`), whatever address of the region it was given, and the result region becomes dirty if
-that is the region. An address in a frame cell at or above a received frame address is received too.
+that is the region. An address in a frame cell at or above a received frame address is received too, and so on from that
+address.
 A callee that is on no list receives `x0` to `x8`, `x20` and the 8 cells at `sp` to `sp`+56.
 
 Lists give every address a callee can read or write. They are: the concrete-type helper (`x0`, `x1`);
