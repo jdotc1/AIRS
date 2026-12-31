@@ -53,7 +53,12 @@ class FixtureTests(unittest.TestCase):
                 closed = [call['closed'] for call in calls if call['state'] == 'proven']
                 self.assertEqual((counts['closed'], counts['open']), (closed.count(True), closed.count(False)))
                 values = [call for call in calls if call['state'] == 'function']
-                kinds = {kind: sum(call['call'] == kind for call in values) for kind in {call['call'] for call in values}}
+                kinds = {}
+                for call in values:
+                    kind = 'swiftContext' if 'contextBy' in call else call['call']
+                    kinds[kind] = kinds.get(kind, 0) + 1
+                    self.assertFalse('contextBy' in call and ('pair' in call or call['closed'] is not True))
+                    self.assertTrue('contextBy' in call or 'contextFrom' not in call)
                 self.assertEqual(counts.get('function', {}), kinds)
                 self.assertEqual((counts['functionClosed'], counts['functionOpen']),
                                  tuple(sum(call.get('closed') is state for call in values) for state in (True, False)))

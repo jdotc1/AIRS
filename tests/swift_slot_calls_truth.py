@@ -29,6 +29,11 @@ STANDARD = {'$sSqMa': 'Optional', '$sScPMa': 'TaskPriority'}
 # they equal none; `unsettled` says that the truth has no answer.
 CONTEXT_FROM = {'receiver': 'argument', 'own context': 'ownContext'}
 CONTEXT_COLUMNS = ('right', 'wider', 'wrong', 'untied')
+# The answers at the branches that go through no slot: the first five add up to the right ones.
+FUNCTION_COLUMNS = {'closed': 'Function, closed: right', 'context': 'Context rows: right',
+                    'open': 'Function, open: right', 'jumps': 'Jumps: right', 'constant': 'Constant',
+                    'wider': 'Wider', 'wrong': 'Wrong', 'untied': 'Untied', 'unknown': 'Unknown',
+                    'notFound': 'Not found'}
 COLUMNS = ('right', 'wrong', 'unknown', 'notFound', 'closedRight', 'closedWrong', 'untied')
 
 def _load(name: str, path: Path):
@@ -169,6 +174,33 @@ def score_contexts(document: dict, truth: dict, functions: dict) -> tuple:
     return counts, wrong
 
 
+def function_columns(document: dict, truth: dict, functions: dict, contexts: dict, faulty: list) -> dict:
+    """The score of score_functions with its right rows taken apart; a row whose `contextFrom` is wrong is wrong."""
+    total = dict(functions['counts'])
+    failed, wider = {address for address, _ in functions['wrong']}, set(functions['wider'])
+    unsettled = {record['address'] for record in truth['records'] if record.get('set') == 'unsettled'}
+    for address in {address for address, _ in faulty} - failed:
+        total['wider' if address in wider else 'untied' if address in unsettled else 'right'] -= 1
+        total['wrong'] += 1
+        failed.add(address)
+    apart = failed | wider
+    rows = {row['address']: row for row in document['calls']}
+    found = {'closed': 0, 'context': contexts['right'], 'open': 0, 'jumps': 0, 'constant': total['constant']}
+    for record in truth['records']:
+        row = rows.get(record['address'], {})
+        if row.get('address') in apart or record.get('kind') not in ('function', 'asyncReturn', 'asyncDirect'):
+            continue
+        if row.get('state') == 'function' and not row.get('closed'):
+            found['open'] += 1
+        elif row.get('state') == 'function' and record['set'] != 'unsettled' and 'contextBy' not in row:
+            found['closed'] += 1
+        elif row.get('reason') == record['kind'] == 'asyncReturn' \
+                or row.get('reason') == 'constantTarget' and record['kind'] == 'asyncDirect' and 'target' in record:
+            found['jumps'] += 1
+    assert sum(found.values()) == total['right'], truth['image']
+    return {**found, **{key: total[key] for key in ('wider', 'wrong', 'untied', 'unknown', 'notFound')}}
+
+
 def score(document: dict, truth: dict) -> dict:
     name = truth['image']
     names = type_names(name)
@@ -234,7 +266,8 @@ def score(document: dict, truth: dict) -> dict:
     functions = FUNCTIONS.score_functions(document, truth)
     contexts, faulty = score_contexts(document, truth, functions)
     wrong += [(name, address, text) for address, text in functions['wrong'] + faulty]
-    return {'image': name, 'counts': counts, 'wrong': wrong, 'twice': twice, 'contexts': contexts}
+    return {'image': name, 'counts': counts, 'wrong': wrong, 'twice': twice, 'contexts': contexts,
+            'functions': function_columns(document, truth, functions, contexts, faulty)}
 
 
 def setting(name: str) -> str:
@@ -255,9 +288,20 @@ def table(names: list, results: dict | None = None) -> str:
     return '\n'.join(lines) + '\n'
 
 
+def function_table(names: list, results: dict) -> str:
+    """The score of the function rows of the closures and passing images, as the fixtures' README states it."""
+    lines = ['| Image | %s |' % ' | '.join(FUNCTION_COLUMNS.values()),
+             '| --- |%s' % (' ---: |' * len(FUNCTION_COLUMNS))]
+    for name in names:
+        if name.startswith(('closures-', 'passing-')):
+            counts = results[name]['functions']
+            lines.append('| %s | %s |' % (name, ' | '.join(str(counts[column]) for column in FUNCTION_COLUMNS)))
+    return '\n'.join(lines) + '\n'
+
+
 def context_table(names: list, results: dict) -> str:
     """The score of the context rows of each image that has any."""
-    lines = ['| Image | Right | Wider | Wrong | Untied |', '| --- | --- | --- | --- | --- |']
+    lines = ['| Image | Right | Wider | Wrong | Untied |', '| --- | ---: | ---: | ---: | ---: |']
     for name in names:
         counts = results[name]['contexts']
         if any(counts.values()):
@@ -273,6 +317,7 @@ def main(argv=None) -> int:
     names = options.images or image_names()
     results = {name: score(document_of(name), load_truth(name)) for name in names}
     print(table(names, results), end='')
+    print('\nFunction rows\n\n' + function_table(names, results), end='')
     print('\nContext rows\n\n' + context_table(names, results), end='')
     bad = [entry for name in names for entry in results[name]['wrong']]
     for entry in bad:

@@ -20,7 +20,10 @@ class SlotCallTruthTests(unittest.TestCase):
                 self.assertEqual(sum(counts['notFound'] for counts in result['counts'].values()), 0)
 
     def test_the_readme_states_the_answers(self):
-        self.assertIn(T.table(T.image_names()), (T.FIXTURES / 'README.md').read_text())
+        names, readme = T.image_names(), (T.FIXTURES / 'README.md').read_text()
+        results = {name: T.score(T.document_of(name), T.load_truth(name)) for name in names}
+        for made in (T.table, T.function_table, T.context_table):
+            self.assertIn(made(names, results), readme)
 
     def test_a_changed_row_is_wrong(self):
         for name in ('classes-onone', 'classes-arm64e', 'protocols-onone'):
