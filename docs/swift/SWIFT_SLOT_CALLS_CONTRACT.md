@@ -154,7 +154,14 @@ Row (before the lines of §4): `state` `notSlot`, `reason` `constantTarget`, `ta
 
 A function is closed inside when nothing in the image states an address in it other than its start: no pointer slot resolves to one, no use of D §4.5
 names one, no `ADR` gives one, and no function of the code has both an `ADRP` of a page and a 64-bit `ADD` of an unshifted immediate, in any order,
-whose sum is one. The anchors and the tables of the table jumps and the open switches of the function do not count.
+whose sum is one. What is left out is a word, never an address: a word that only forms the anchor or the table of a table
+jump or an open switch of the function for that jump. It is an `ADR`, or the `ADD` behind an `ADRP`, in the block of the
+`BR`, whose register no word reads but the jump's `ADD` (the anchor) or table load (the table): none between the two, and
+none on a way behind that use before the register is written. A way ends without a read at a trap, at a `BL` or `BLR` for
+`x0`-`x17`, and where it leaves the function (`BR`, `RET`, a branch out) for `x8`-`x17`; for another register a way that
+leaves fails. A word can read a register when a field that can name one holds it. A word that is left out states nothing:
+no address and no use of D §4.5, and where it forms a table, the load of that jump names no table either. A pointer slot, another `ADR` or pair, and any other word that states the same address
+count.
 No function is closed inside, and none has a receiver (§5) or is a value witness (§5.1), when the `pointers` of the image in D's document (D §7) have `declined`, or any fixup chain of it has a format or a start that M §4.1 declines.
 Every rule reads pointers, and F, as S does: M and F with version 2 (M §4.2), so in an image without chained fixups those of its opcodes. Every declaration, method, override and async
 record of F in this contract is that of F read so, not that of F's own document or of the F that D reads (D §5.13). A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
