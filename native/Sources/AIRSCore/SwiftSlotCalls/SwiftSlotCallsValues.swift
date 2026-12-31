@@ -1,4 +1,4 @@
-/// What the flow of `swift-slot-flow-v1` holds and what it says about each indirect branch.
+/// What the flow of `swift-slot-flow-v2` holds and what it says about each indirect branch.
 
 /// A register or stack slot: a term and the marks of `AUT` words, 0 for none. Lane n is the mark of the term
 /// n steps into it; a term has at most 8 steps. Marks are no part of a term.
@@ -37,6 +37,15 @@ struct SCMark: Hashable {
     let modifier: Int32
 }
 
+/// A plain `BR` that a proven jump table of the static data document names.
+struct SCTableJump {
+    var table: UInt64
+    /// The addresses that the cases lead to, ascending and each once.
+    var targets: [UInt64]
+    /// The tables and anchors of its records, which state no computed jump (§3).
+    var own: Set<UInt64>
+}
+
 /// One indirect branch of a function with what the flow knew in front of it.
 struct SCSite {
     let address: UInt64
@@ -47,6 +56,8 @@ struct SCSite {
     var x20: Int32 = 0
     var x21: Int32 = 0
     var errorTested = false
+    /// A jump whose target was loaded as a whole (§3).
+    var pointerJump = false
 
     var isJump: Bool { form.hasPrefix("br") }
 

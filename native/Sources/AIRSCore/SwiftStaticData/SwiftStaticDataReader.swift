@@ -6,6 +6,11 @@ public struct SwiftStaticDataReader: Sendable {
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
     public func read(_ image: [UInt8]) throws -> SwiftStaticData {
+        try read(image, functions: nil)
+    }
+
+    /// The same document, for a caller that already has the function map of the image.
+    func read(_ image: [UInt8], functions known: SwiftFunctionMap?) throws -> SwiftStaticData {
         var reading = SMReading(try SMImage(image), pointerVersion: 2)
         let metadata = try reading.document()
         let info = metadata.image
@@ -14,10 +19,12 @@ public struct SwiftStaticDataReader: Sendable {
         for slot in slots { if case .symbol(let name)? = slot.target { symbols[slot.address] = name } }
         let code = try SDCode.read(&reading.resolver, symbols: symbols)
         // The function map is read by itself, with its own limits and its own pointers.
-        var functions: SwiftFunctionMap?
+        var functions = known
         var refused: String?
-        do { functions = try SwiftFunctionMapReader().read(image) } catch let refusal as SwiftMetadataRefusal {
-            refused = refusal.code
+        if known == nil {
+            do { functions = try SwiftFunctionMapReader().read(image) } catch let refusal as SwiftMetadataRefusal {
+                refused = refusal.code
+            }
         }
         var building = try SDBuilding(resolver: reading.resolver, info: info, slots: slots, symbols: symbols)
         building.result.functionMapDeclined = refused

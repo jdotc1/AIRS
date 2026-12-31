@@ -1,7 +1,7 @@
 import Foundation
 
 /// Reads the calls through dispatch tables of a Swift image. It runs the metadata, function map and slot
-/// readers first, then the flow over every function.
+/// readers first, then the static data reader for the jump tables, then the flow over every function.
 public struct SwiftSlotCallsReader: Sendable {
     public init() {}
 
@@ -10,8 +10,11 @@ public struct SwiftSlotCallsReader: Sendable {
         let parts = try SwiftFunctionMapReader().readResolving(image)
         var tables = SSBuilding(resolver: parts.resolver, metadata: parts.metadata, functions: parts.functions)
         let slots = try tables.document()
+        // D's document with D's own instruction table decides which jumps go through a table (§3).
+        let data = try SwiftStaticDataReader().read(image, functions: parts.functions)
         var building = SCBuilding(resolver: tables.resolver, metadata: parts.metadata, functions: parts.functions,
                                   slots: slots)
+        try building.findTableJumps(data)
         return try building.document()
     }
 }
@@ -20,6 +23,18 @@ public struct SwiftSlotCallsReader: Sendable {
 struct SCReceiver {
     let type: UInt64
     let instance: Bool
+}
+
+/// A value witness (§5.1): the register of its own metadata, and the type when its tables name one.
+struct SCWitness {
+    let register: Int
+    let type: UInt64?
+}
+
+/// The generic arguments in the metadata of a generic struct or enum: the parameters first.
+struct SCArguments {
+    let parameters: Int
+    let witnesses: Int
 }
 
 /// The tables of S by what the rows ask of them.
@@ -57,6 +72,13 @@ struct SCBuilding {
     private var imports = Set<[UInt8]>()
     var hierarchyKnown = true
     var receivers: [UInt64: SCReceiver] = [:]
+    var valueWitnesses: [UInt64: SCWitness] = [:]
+    var arguments: [UInt64: SCArguments] = [:]
+    private var tableJumps: [UInt64: SCTableJump] = [:]
+    /// Every address that a pointer slot, a use, an ADR or an ADRP and ADD states, ascending.
+    private var stated: [UInt64] = []
+    /// False when some pointer slots cannot be listed, so that no function is closed inside.
+    private var chainsReadable = false
 
     var image: SMImage { resolver.image }
 
@@ -67,6 +89,28 @@ struct SCBuilding {
         self.functions = functions
         self.slots = slots
         result = SwiftSlotCalls(image: metadata.image)
+    }
+
+    mutating func findTableJumps(_ data: SwiftStaticData) throws {
+        var cases: [UInt64: Set<UInt64>] = [:]
+        for reference in data.references where reference.role == "case" {
+            try resolver.work.add(values: 1)
+            if let target = reference.address { cases[reference.record, default: []].insert(target) }
+        }
+        var found: [UInt64: (table: UInt64, targets: Set<UInt64>, own: Set<UInt64>)] = [:]
+        for record in data.records where record.state == "proven" && record.kind == "jumpTable" {
+            for branch in record.provenBy {
+                try resolver.work.add(values: 1)
+                // A branch of two tables goes to the cases of both.
+                var jump = found[branch] ?? (record.address, [], [])
+                jump.own.insert(record.address)
+                if let anchor = record.anchor { jump.own.insert(anchor) }
+                jump.table = min(jump.table, record.address)
+                jump.targets.formUnion(cases[record.address] ?? [])
+                found[branch] = jump
+            }
+        }
+        tableJumps = found.mapValues { SCTableJump(table: $0.table, targets: $0.targets.sorted(), own: $0.own) }
     }
 
     mutating func document() throws -> SwiftSlotCalls {
@@ -84,6 +128,7 @@ struct SCBuilding {
         }
         exports = try SCImage.exports(image, &resolver.work)
         hierarchyKnown = isHierarchyKnown()
+        chainsReadable = try SCImage.chainsReadable(image, resolver.pointers, &resolver.work)
 
         var reader = try SDCodeReader(&resolver)
         reader.symbols = symbols
@@ -111,7 +156,7 @@ struct SCBuilding {
         }
         var flow = SCFlow(program: program, accessors: accessors, stubs: reader.stubSymbols, metadata: points,
                           classes: Set(metadata.types.filter { $0.kind == "class" }.map(\.address)),
-                          witnesses: witnessRanges)
+                          witnesses: witnessRanges, tableJumps: tableJumps)
 
         var entered = try otherEntries(program, end: end, data: data)
         for index in program.starts.indices {
@@ -119,15 +164,23 @@ struct SCBuilding {
             let found = try flow.function(index, &resolver)
             let start = program.starts[index]
             let next = index + 1 < program.starts.count ? program.starts[index + 1] : end
+            var own = Set<UInt64>()
+            for site in found where site.form == "br" {
+                if let jump = tableJumps[site.address] { own.formUnion(jump.own) }
+            }
+            var tailCalls = Set<UInt64>()
             for site in found where site.isJump {
-                var table = false
+                if site.form == "br", tableJumps[site.address] != nil { continue }
+                var leaves = false, loaded = site.pointerJump
                 switch flow.terms[site.target.term] {
-                case .imported, .load: break
-                case .code(let term): if case .load = flow.terms[term] {} else { table = true }
-                case .address(let address): table = address >= start && address < next
-                default: table = true
+                case .imported: leaves = true
+                case .address(let address): leaves = address < start || address >= next
+                case .load: loaded = true
+                case .code(let term): if case .load = flow.terms[term] { loaded = true }
+                default: break
                 }
-                if table { entered.insert(index) }
+                if !leaves && loaded { leaves = try isClosedInside(start, next, own) }
+                if leaves { tailCalls.insert(site.address) } else { entered.insert(index) }
             }
             for site in found {
                 try resolver.work.add(values: 1)
@@ -136,8 +189,16 @@ struct SCBuilding {
                     var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
                     call.reason = "otherEntry"
                     result.calls.append(call)
+                } else if site.form == "br", let jump = tableJumps[site.address] {
+                    var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
+                    call.state = "jumpTable"
+                    call.jumpTable = jump.table
+                    call.targets = jump.targets.map { "0x" + String($0, radix: 16) }
+                    result.calls.append(call)
                 } else {
-                    result.calls.append(try row(site, start, &flow))
+                    var call = try row(site, start, &flow)
+                    call.tailCall = tailCalls.contains(site.address)
+                    result.calls.append(call)
                 }
             }
         }
@@ -154,6 +215,18 @@ struct SCBuilding {
         for type in metadata.types {
             if type.traits.contains("generic") { generic.insert(type.address) }
             if let accessor = type.accessor { accessorOfType[type.address] = accessor }
+            guard type.kind == "struct" || type.kind == "enum", let context = type.generic,
+                  !type.declined.contains(where: { $0.hasPrefix("generic:") }),
+                  context.parameters.allSatisfy({ $0.kind == "type" }),
+                  // A requirement that M could not read may or may not have an argument.
+                  context.requirements.allSatisfy({ $0.declined == nil || $0.declined == "objcProtocolReference" })
+            else { continue }
+            try resolver.work.add(values: context.parameters.count + context.requirements.count)
+            arguments[type.address] = SCArguments(
+                parameters: context.parameters.count { $0.key },
+                witnesses: context.requirements.count {
+                    $0.kind == "conformance" && $0.key && $0.declined != "objcProtocolReference"
+                })
         }
         tables.all = slots.tables
         for slot in slots.slots {
@@ -236,6 +309,23 @@ struct SCBuilding {
         return found
     }
 
+    /// §3: nothing states an address in the function from `start` to `end` but its start and the tables and
+    /// anchors in `own`.
+    private mutating func isClosedInside(_ start: UInt64, _ end: UInt64, _ own: Set<UInt64>) throws -> Bool {
+        guard chainsReadable else { return false }
+        var low = 0, high = stated.count
+        while low < high {
+            let middle = (low + high) / 2
+            if stated[middle] <= start { low = middle + 1 } else { high = middle }
+        }
+        while low < stated.count, stated[low] < end {
+            try resolver.work.add(values: 1)
+            if !own.contains(stated[low]) { return false }
+            low += 1
+        }
+        return true
+    }
+
     /// Every word at a multiple of 4 of the code sections, stubs and data words left out, once, with its address
     /// and whether a function holds it.
     private mutating func codeWords(_ program: SDProgram, _ end: UInt64, _ data: [(start: UInt64, end: UInt64)],
@@ -279,7 +369,7 @@ struct SCBuilding {
         result.counts.outsideFunctions = count
     }
 
-    // MARK: Receivers (§5)
+    // MARK: Receivers and value witnesses (§5, §5.1)
 
     private mutating func findReceivers(_ program: SDProgram, end: UInt64, data: [(start: UInt64, end: UInt64)],
                                         uses: [UInt64], pointers: [(slot: UInt64, target: UInt64)]) throws {
@@ -314,8 +404,9 @@ struct SCBuilding {
             for entry in item.witnesses { if let f = entry.function.function { other.insert(f) } }
             for entry in item.resilientWitnesses { if let f = entry.function.function { other.insert(f) } }
         }
+        var witnessed = Set<UInt64>()
         for slot in slots.slots where slot.tableKind == "valueWitness" {
-            if let f = slot.function { other.insert(f) }
+            if let f = slot.function { witnessed.insert(f) }
         }
 
         /// The address and, when it is a record, what its word leads to.
@@ -323,31 +414,50 @@ struct SCBuilding {
             guard image.isMapped(address, 4), let value = try? image.word(address) else { return [address] }
             return [address, address &+ UInt64(bitPattern: Int64(Int32(bitPattern: value)))]
         }
-        var extents: [(low: UInt64, high: UInt64)] = entries
-        for table in slots.tables where table.kind == "class" && table.state == "proven" {
-            if let low = table.start, let high = table.end { extents.append((low, high)) }
+        /// The extents of the proven tables of one kind of S, with `more`, joined.
+        func joined(_ kind: String, _ more: [(low: UInt64, high: UInt64)]) -> [(low: UInt64, high: UInt64)] {
+            var extents = more
+            for table in slots.tables where table.kind == kind && table.state == "proven" {
+                // S states no start for a value witness table: its words begin at its address.
+                let low = table.start ?? (kind == "valueWitness" ? table.address : nil)
+                if let low, let high = table.end { extents.append((low, high)) }
+            }
+            extents.sort { $0.low < $1.low }
+            var found: [(low: UInt64, high: UInt64)] = []
+            for extent in extents {
+                if let last = found.last, extent.low <= last.high {
+                    found[found.count - 1].high = max(last.high, extent.high)
+                } else {
+                    found.append(extent)
+                }
+            }
+            return found
         }
-        extents.sort { $0.low < $1.low }
-        var joined: [(low: UInt64, high: UInt64)] = []
-        for extent in extents {
-            if let last = joined.last, extent.low <= last.high { joined[joined.count - 1].high = max(last.high, extent.high) }
-            else { joined.append(extent) }
-        }
-        func exempt(_ slot: UInt64) -> Bool {
-            var low = 0, high = joined.count
+        func holds(_ extents: [(low: UInt64, high: UInt64)], _ slot: UInt64) -> Bool {
+            var low = 0, high = extents.count
             while low < high {
                 let middle = (low + high) / 2
-                if joined[middle].high <= slot { low = middle + 1 } else { high = middle }
+                if extents[middle].high <= slot { low = middle + 1 } else { high = middle }
             }
-            return low < joined.count && joined[low].low <= slot
+            return low < extents.count && extents[low].low <= slot
         }
-        var taken = Set<UInt64>()
-        for pointer in pointers where !exempt(pointer.slot) {
+        let classWords = joined("class", entries), witnessWords = joined("valueWitness", [])
+        /// What a pointer slot outside those words leads to, for a receiver and for a value witness, and what
+        /// code states or branches to.
+        var pointed = Set<UInt64>(), pointedBesides = Set<UInt64>(), taken = Set<UInt64>()
+        var named: [UInt64] = []
+        for pointer in pointers {
             try resolver.work.add(values: 1)
-            taken.formUnion(led(pointer.target))
+            named.append(pointer.target)
+            let receiverWord = holds(classWords, pointer.slot), witnessWord = holds(witnessWords, pointer.slot)
+            if receiverWord && witnessWord { continue }
+            let targets = led(pointer.target)
+            if !receiverWord { pointed.formUnion(targets) }
+            if !witnessWord { pointedBesides.formUnion(targets) }
         }
         for address in uses {
             try resolver.work.add(values: 1)
+            named.append(address)
             taken.formUnion(led(address))
         }
         for index in program.starts.indices {
@@ -363,9 +473,17 @@ struct SCBuilding {
             }
             let (pairs, overflow) = pages.count.multipliedReportingOverflow(by: immediates.count)
             try resolver.work.add(values: overflow ? 1 << 30 : pairs)
-            for page in pages { for immediate in immediates { taken.formUnion(led(page &+ immediate)) } }
+            for page in pages {
+                for immediate in immediates {
+                    named.append(page &+ immediate)
+                    taken.formUnion(led(page &+ immediate))
+                }
+            }
         }
         try codeWords(program, end, data) { word, address, _ in
+            if word & 0x9f00_0000 == 0x1000_0000, let value = ARM64Effect.decode(word, at: address)?.value {
+                named.append(value)
+            }
             guard let effect = ARM64Effect.decode(word, at: address), let target = effect.target,
                   effect.kind == .branch || effect.kind == .branchIf || effect.kind == .call else { return }
             // A branch of the function itself does not count.
@@ -373,13 +491,55 @@ struct SCBuilding {
             if !own { taken.insert(target) }
         }
 
+        try resolver.work.add(values: named.count)
+        stated = named.sorted()
+
         guard let exports else { return }
         for (f, entry) in declared {
-            guard entry.count == 1, let receiver = entry.receiver, !other.contains(f), !taken.contains(f),
-                  exports[f] ?? 0 <= 1 else { continue }
+            guard entry.count == 1, let receiver = entry.receiver, !other.contains(f), !witnessed.contains(f),
+                  !taken.contains(f), !pointed.contains(f), exports[f] ?? 0 <= 1 else { continue }
             receivers[f] = receiver
         }
+        let free = witnessed.filter {
+            declared[$0] == nil && !other.contains($0) && !taken.contains($0) && !pointedBesides.contains($0)
+                && exports[$0] ?? 0 <= 1
+        }
+        try findValueWitnesses(free)
     }
+
+    /// §5.1: of the functions that pass the other conditions, those whose slots are all of one role.
+    private mutating func findValueWitnesses(_ free: Set<UInt64>) throws {
+        /// The one type of each value witness table; nil when it has none or several.
+        var named: [UInt64: UInt64?] = [:]
+        for table in slots.tables where table.kind == "valueWitness" {
+            try resolver.work.add(values: 1 + table.types.count)
+            let one = table.types.count == 1 ? table.types[0] : nil
+            if let known = named[table.address], known != one { named[table.address] = .some(nil) }
+            else { named[table.address] = .some(one) }
+        }
+        var found: [UInt64: [SwiftDispatchSlots.Slot]] = [:]
+        for slot in slots.slots {
+            try resolver.work.add(values: 1)
+            if let f = slot.function, free.contains(f) { found[f, default: []].append(slot) }
+        }
+        for (f, rows) in found {
+            try resolver.work.add(values: rows.count)
+            guard let role = rows[0].role, let register = Self.metadataRegisters[role],
+                  rows.allSatisfy({ $0.state == "proven" && $0.tableKind == "valueWitness" && $0.role == role })
+            else { continue }
+            var types = Set<UInt64?>()
+            for row in rows { types.insert(named[row.table] ?? nil) }
+            valueWitnesses[f] = SCWitness(register: register, type: types.count == 1 ? types.first ?? nil : nil)
+        }
+    }
+
+    /// The register that holds the metadata of the value's type, by role.
+    private static let metadataRegisters: [String: Int] = [
+        "destroy": 1, "getEnumTag": 1, "destructiveProjectEnumData": 1,
+        "initializeBufferWithCopyOfBuffer": 2, "initializeWithCopy": 2, "assignWithCopy": 2,
+        "initializeWithTake": 2, "assignWithTake": 2, "getEnumTagSinglePayload": 2, "destructiveInjectEnumTag": 2,
+        "storeEnumTagSinglePayload": 3,
+    ]
 
     // MARK: Order and counts
 

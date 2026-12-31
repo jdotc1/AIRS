@@ -70,6 +70,31 @@ enum SCImage {
         return names
     }
 
+    /// §3: whether the pointers of the image are read and no chain has a format or a start that M §4.1
+    /// declines. A page without a chain states 0xFFFF, which is no start.
+    static func chainsReadable(_ image: SMImage, _ pointers: SMPointers, _ work: inout SMWork) throws -> Bool {
+        // M states the imports format only when the header and the per-image table hold.
+        guard pointers.importsFormat != nil, let command = image.fixups.first else { return false }
+        let data = command.offset, size = command.size
+        let starts = Int(image.u32(file: data + 4)), count = Int(image.u32(file: data + starts))
+        for (index, segment) in image.segments.enumerated().prefix(count) {
+            let entry = Int(image.u32(file: data + starts + 4 + index * 4))
+            if entry == 0 { continue }
+            let record = starts + entry
+            guard record <= size - 22 else { return false }
+            let base = data + record, pages = Int(image.u16(file: base + 20))
+            let (delta, under) = segment.address.subtractingReportingOverflow(image.imageBase)
+            guard pages * 2 <= size - record - 22, !under, image.u64(file: base + 8) == delta,
+                  image.u16(file: base + 4) == 0x4000, [2, 6, 12].contains(image.u16(file: base + 6)) else { return false }
+            try work.add(values: pages)
+            for page in 0..<pages {
+                let start = image.u16(file: base + 22 + page * 2)
+                if start != 0xffff && start > 0x4000 - 8 { return false }
+            }
+        }
+        return true
+    }
+
     /// The function addresses of the handler index; nil when it cannot be read.
     static func handled(_ image: SMImage, _ work: inout SMWork) throws -> [UInt64]? {
         guard let section = image.textSection("__unwind_info") else { return nil }

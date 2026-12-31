@@ -38,8 +38,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v1'
-FLOW_MODEL = 'swift-slot-flow-v1'
+MODEL = 'swift-slot-calls-v2'
+FLOW_MODEL = 'swift-slot-flow-v2'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
@@ -53,6 +53,13 @@ WITNESS_LOOKUPS = ('swift_getWitnessTable', 'swift_getAssociatedConformanceWitne
 ISA_DIVERSITY, VALUE_DIVERSITY = 0x6AE1, 0x2E3F
 ARGUMENTS = (0, 1, 2, 3, 4, 5, 6, 7, 20, 22)
 MAX_STEPS = 8
+# §5.1: the register of a value witness's own metadata, by its role.
+OWN_REGISTERS = dict(
+    dict.fromkeys(('destroy', 'getEnumTag', 'destructiveProjectEnumData'), 1),
+    **dict.fromkeys(('initializeBufferWithCopyOfBuffer', 'initializeWithCopy', 'assignWithCopy',
+                     'initializeWithTake', 'assignWithTake', 'getEnumTagSinglePayload',
+                     'destructiveInjectEnumTag'), 2),
+    storeEnumTagSinglePayload=3)
 
 
 # §2 Instructions --------------------------------------------------------------
@@ -463,6 +470,10 @@ class Flow(D.Flow):
                 leaders.add(index + 1)
                 if (what == D.B or what == D.COND) and low_address <= ops[index][3] < high_address:
                     leaders.add((ops[index][3] - base) // 4)
+        jumps = self.reader.jumps
+        for index in range(first, end):
+            if index in jumps:
+                leaders.update((target - base) // 4 for target in jumps[index][1])
         leaders.discard(end)
         order = sorted(leaders)
         limits = dict(zip(order, order[1:] + [end]))
@@ -505,6 +516,10 @@ class Flow(D.Flow):
                         passed.append((target - base) // 4)
                 if what not in D.NO_PASS and limit < end:
                     passed.append(limit)
+                if what == D.BR and limit - 1 in jumps:
+                    targets = jumps[limit - 1][1]
+                    self.reader.m.work(len(targets))
+                    passed.extend((target - base) // 4 for target in targets)
                 for successor in passed:
                     held = states.get(successor)
                     if held is None:
@@ -618,7 +633,30 @@ class Reader:
         self.exports = export_trie(self.image, self.m.work)
         self.index_slots()
         self.exported_memo: dict = {}
+        self.argument_memo: dict = {}
         self.receivers: dict = {}
+        self.witnesses: dict = {}  # value witness: (register of its own metadata, T or None)
+        self.jumps: dict = {}  # word index of a table jump: (table, [targets])
+        # number of a function that is not closed inside: an address in it, or None for unread pointers
+        self.open_functions: dict = {}
+        self.tails: set = set()  # word indices of the tail calls
+
+    def table_jumps(self, base):
+        """§3: {index of a plain BR: (table, targets, anchor)} from the proven `jumpTable` records of D."""
+        document = D.read_static_data(self.image.data)
+        cases: dict = {}  # table: the addresses that its cases lead to
+        for reference in document['references']:
+            if reference['role'] == 'case':
+                cases.setdefault(reference['record'], set()).add(int(reference['address'], 16))
+        named: dict = {}
+        for record in document['records']:
+            if record.get('state') == 'proven' and record.get('kind') == 'jumpTable':
+                for branch in record['provenBy']:
+                    named.setdefault((int(branch, 16) - base) // 4, []).append(
+                        (int(record['address'], 16), sorted(cases.get(record['address'], ())),
+                         int(record['anchor'], 16)))
+        # A branch that two records name has no one table.
+        return {index: found[0] for index, found in named.items() if len(found) == 1}
 
     def index_slots(self):
         document = self.slot_document
@@ -684,6 +722,7 @@ class Reader:
         mapped = self.s.map
         methods: dict = {}  # function: [(class, element)]
         others: set = set()
+        witnessed: dict = {}  # function: the slots of S that hold it
 
         def other(element):
             if 'function' in element:
@@ -702,8 +741,11 @@ class Reader:
             for element in list(known.get('witnesses', ())) + list(known.get('resilientWitnesses', ())):
                 other(element)
         for slot in self.slot_document['slots']:
-            if slot['tableKind'] == 'valueWitness' and 'function' in slot:
-                others.add(int(slot['function'], 16))
+            if 'function' in slot:
+                witnessed.setdefault(int(slot['function'], 16), []).append(slot)
+        declared = set(others)  # without the value witnesses
+        others = declared | {f for f, slots in witnessed.items()
+                             if any(slot['tableKind'] == 'valueWitness' for slot in slots)}
 
         ranges = [(int(t['start'], 16), int(t['end'], 16))
                   for tables in self.class_tables.values() for t in tables if 'start' in t]
@@ -714,11 +756,28 @@ class Reader:
                 found.append(address + self.image.i32(address))
             return found
 
+        values = sorted((at, int(t['end'], 16)) for at, t in self.value_tables.items())
+        starts_of_values = [low for low, _ in values]
+
+        def in_values(slot):
+            index = bisect_right(starts_of_values, slot) - 1
+            return index >= 0 and slot < values[index][1]
+
         pointed: set = set()  # functions that a pointer slot outside class tables leads to
+        beyond: set = set()  # and those that a slot outside value witness tables leads to
+        stated: set = set()  # addresses that the image states, for "closed inside" of §3
         for slot in self.s.pointer_slots():
             found = self.s.resolved(slot)
-            if found and found[0] == 'local' and not any(low <= slot < high for low, high in ranges):
-                pointed.update(leads_to(found[1]))
+            if found and found[0] == 'local':
+                stated.add(found[1])
+                in_class = any(low <= slot < high for low, high in ranges)
+                in_value = in_values(slot)
+                if not in_class or not in_value:
+                    led = leads_to(found[1])
+                    if not in_class:
+                        pointed.update(led)
+                    if not in_value:
+                        beyond.update(led)
 
         entered = self.branch_targets(flow)
         given: set = set()  # functions whose address, or that of a record, code gives
@@ -736,20 +795,60 @@ class Reader:
                 elif word & 0xFFC00000 == 0x91000000:
                     immediates.add((word >> 10) & 0xFFF)
                 elif word & 0x9F000000 == 0x10000000:
-                    given.update(leads_to(A.decode_effect(word, flow.base + 4 * index).value))
+                    value = A.decode_effect(word, flow.base + 4 * index).value
+                    stated.add(value)
+                    given.update(leads_to(value))
             self.m.work(len(pages) * len(immediates))
             for page in pages:
                 for immediate in immediates:
+                    stated.add((page + immediate) & MASK)
                     given.update(leads_to((page + immediate) & MASK))
         uses = DataFlow(flow.base, flow.words, [flow.base + 4 * start for start in flow.starts], flow.data,
                         self.stubs.stub_symbol, self.bound_symbol).facts()[0]
         for address in {use[0] for use in uses}:
+            stated.add(address)
             given.update(leads_to(address))
+        ordered = sorted(stated)
+        # §3: the anchor and the table of a function's own table jumps do not count.
+        starts = [flow.base + 4 * start for start in flow.starts]
+        own: dict = {}  # number: addresses
+        for index, (table, _, anchor) in self.jumps.items():
+            own.setdefault(bisect_right(starts, flow.base + 4 * index) - 1, set()).update((table, anchor))
+        unread = self.pointers_unread()
+        self.m.work(len(ordered) + len(flow.starts) + len(self.jumps))
+        for number, start in enumerate(starts):
+            end, excluded = flow.base + 4 * flow.ends[number], own.get(number, ())
+            index = bisect_right(ordered, start)
+            while index < len(ordered) and ordered[index] < end and ordered[index] in excluded:
+                index += 1
+            if unread or index < len(ordered) and ordered[index] < end:
+                self.open_functions[number] = None if unread else ordered[index]
+
+        def conditions(function):
+            """§5: conditions 3 and 4 of a receiver."""
+            return (self.exports is not None and self.exports.get(function, 0) <= 1
+                    and function not in entered and function not in given)
+
+        for function, slots in witnessed.items():
+            roles = {slot.get('role') for slot in slots}
+            if (len(roles) != 1 or next(iter(roles)) not in OWN_REGISTERS
+                    or any(slot['state'] != 'proven' or slot['tableKind'] != 'valueWitness' for slot in slots)):
+                continue
+            if function in declared or function in methods or function in beyond or not conditions(function):
+                continue
+            types = set()  # the `types` of each table, as a whole
+            for slot in slots:
+                named = self.value_tables.get(int(slot['table'], 16), {}).get('types', ())
+                self.m.work(1 + len(named))
+                types.add(tuple(named))
+            only = next(iter(types)) if len(types) == 1 else ()
+            identity = ('type', int(only[0], 16)) if len(only) == 1 else None
+            self.witnesses[function] = (OWN_REGISTERS[next(iter(roles))], identity)
 
         for function, elements in methods.items():
-            if len(elements) != 1 or self.exports is None or self.exports.get(function, 0) > 1:
+            if len(elements) != 1 or not conditions(function):
                 continue
-            if function in others or function in pointed or function in entered or function in given:
+            if function in others or function in pointed:
                 continue
             known, element = elements[0]
             if element.get('kind') in (None, 'init'):
@@ -810,14 +909,16 @@ class Reader:
         found: dict = {}
         for index, number in sites:
             form, register, _ = branch_form(flow.words[index])
-            if not form.startswith('br'):
+            if not form.startswith('br') or index in self.jumps:
                 continue
             regs = flow.sites.get(flow.base + 4 * index, {})
             v = None if register == 31 else regs.get(register)
             low, high = flow.base + 4 * flow.starts[number], flow.base + 4 * flow.ends[number]
-            known = v is not None and (v[0] in ('import', 'load') or v[0] == 'code' and v[1][0] == 'load'
-                                       or v[0] == 'a' and not low <= v[1] < high)
-            if not known:
+            leaves = v is not None and (v[0] == 'import' or v[0] == 'a' and not low <= v[1] < high)
+            loaded = v is not None and (v[0] == 'load' or v[0] == 'code' and v[1][0] == 'load')
+            if leaves or number not in self.open_functions and (loaded or self.pointer_jump(flow, index, number)):
+                self.tails.add(index)
+            else:
                 found.setdefault(number, []).append(('br', index, None if v is None else v[0]))
         for number, start in enumerate(flow.starts):
             for index in range(start, flow.ends[number]):
@@ -833,6 +934,52 @@ class Reader:
         for number in self.handler_functions(flow):
             found.setdefault(number, []).append(('handler', None, None))
         return found
+
+    def pointers_unread(self):
+        """§3: whether a pointer of the image can be one that no walk of the chains finds."""
+        fixups, image = self.fixups, self.image
+        if fixups.failure or fixups.table is None:
+            return True
+        blob = fixups.blob
+        for segment, at in zip(image.segments, fixups.table):
+            if not at:
+                continue
+            if at + 22 > len(blob):
+                return True
+            _, page_size, form, offset, _, pages = struct.unpack_from('<IHHQIH', blob, at)
+            if (at + 22 + 2 * pages > len(blob) or offset != segment.address - image.base
+                    or page_size != 0x4000 or form not in (2, 6, 12)):
+                return True
+            self.m.work(pages)
+            for page in range(pages):
+                start = struct.unpack_from('<H', blob, at + 22 + 2 * page)[0]
+                if start != 0xFFFF and (start & 0x8000 or page * 0x4000 + start + 8
+                                        > min((page + 1) * 0x4000, segment.mapped)):
+                    return True
+        return False
+
+    def pointer_jump(self, flow, index, number):
+        """§3: whether the BR takes a pointer that was loaded as a whole."""
+        first = flow.starts[number]
+        block = index
+        while block > first and block not in self.leaders and flow.ops[block - 1][0] not in D.ENDS:
+            block -= 1
+        self.m.work(index - block + 1)
+        register, before = branch_form(flow.words[index])[1], index
+        while register != 31:
+            before = flow.last_write(register, before, block)
+            if before is None:
+                return False
+            what, effect, _, writeback = flow.ops[before]
+            word = flow.words[before]
+            if what == D.MOVE and word & 0xFFE0FFE0 == 0xAA0003E0:
+                register = (word >> 16) & 31
+            elif what != PAC:
+                return (what == D.MEMORY and effect.kind == 'load' and not effect.vector
+                        and effect.width == 8 and len(effect.registers) <= 2 and register in effect.registers
+                        and effect.rn is not None and effect.rn not in (29, 31)
+                        and not (writeback and register == effect.rn))
+        return False
 
     # §4 The table: one function for each rule -----------------------------------
 
@@ -895,6 +1042,69 @@ class Reader:
             if self.class_kind(m, function):
                 return 'metadata', None
 
+    def own_metadata(self, m, function):
+        """§5.1: (whether m is the own metadata of a value witness, T or None)."""
+        found = self.witnesses.get(function)
+        if found and m == ('arg', found[0]):
+            return True, found[1]
+        return False, None
+
+    def generic_arguments(self, identity):
+        """§5.1: what each word from byte 16 of metadata of T holds, as far as it is certain."""
+        if identity is None or identity[0] != 'type':
+            return ()
+        found = self.argument_memo.get(identity[1])
+        if found is None:
+            found = self.argument_memo[identity[1]] = self.read_arguments(identity[1])
+        return found
+
+    def read_arguments(self, address):
+        known = self.s.types.get(address, {})
+        context = known.get('generic')
+        if known.get('kind') not in ('struct', 'enum') or context is None:
+            return ()
+        parameters, requirements = context.get('parameters', []), context.get('requirements', [])
+        self.m.work(len(parameters) + len(requirements))
+        if any(parameter['kind'] != 'type' for parameter in parameters):
+            return ()
+        held = ['metadata' for parameter in parameters if parameter.get('key')]
+        for requirement in requirements:
+            if requirement.get('declined') == 'objcProtocolReference':
+                continue
+            protocol = requirement.get('protocol', {})
+            if 'declined' in requirement or 'declined' in protocol:
+                return ()
+            if requirement['kind'] == 'conformance' and requirement.get('key'):
+                held.append('witness')
+        return tuple(held)
+
+    def generic_argument(self, t, function):
+        """§5.1: 'metadata', 'witness' or None."""
+        if t[0] != 'load' or t[2] < 16 or t[2] % 8:
+            return None
+        m = t[1]
+        if m[0] == 'metadata':
+            identity = m[1]
+        else:
+            identity = self.own_metadata(m, function)[1]
+        held = self.generic_arguments(identity)
+        index = (t[2] - 16) // 8
+        return held[index] if index < len(held) else None
+
+    def rule_value_own_metadata(self, t, function):
+        if t[0] == 'load' and t[2] == -8:
+            own, identity = self.own_metadata(t[1], function)
+            if own:
+                return 'ownMetadata', identity
+
+    def rule_value_generic_argument(self, t, function):
+        if t[0] == 'load' and t[2] == -8 and self.generic_argument(t[1], function) == 'metadata':
+            return 'genericArgument', None
+
+    def rule_witness_generic_argument(self, t, function):
+        if self.generic_argument(t, function) == 'witness':
+            return 'genericArgument', None
+
     def rule_value_pointer_auth(self, t, function):
         if t[0] == 'load' and t[2] == -8 and mark_of(t) == ('DA', ('blend', ('plus', t[1], -8), VALUE_DIVERSITY)):
             return 'pointerAuth', None
@@ -913,9 +1123,12 @@ class Reader:
         if found:
             return ('class', *found)
         for table, rule in (('valueWitness', self.rule_value_metadata),
+                            ('valueWitness', self.rule_value_own_metadata),
+                            ('valueWitness', self.rule_value_generic_argument),
                             ('valueWitness', self.rule_value_pointer_auth),
                             ('protocolWitness', self.rule_witness_address),
-                            ('protocolWitness', self.rule_witness_runtime)):
+                            ('protocolWitness', self.rule_witness_runtime),
+                            ('protocolWitness', self.rule_witness_generic_argument)):
             found = rule(t, function)
             if found:
                 return (table, *found)
@@ -994,7 +1207,7 @@ class Reader:
 
     @staticmethod
     def base_keys(table, basis, identity):
-        stated = basis in ('receiver', 'receiverType', 'allocation', 'address', 'metadata')
+        stated = basis in ('receiver', 'receiverType', 'allocation', 'address', 'metadata', 'ownMetadata')
         if not stated or identity is None:
             return {'baseReason': 'notStated'}, None, False
         exact = basis not in ('receiver', 'receiverType')
@@ -1177,6 +1390,13 @@ class Reader:
         if number in other:
             row.update(state='unknown', reason='otherEntry')
             return row
+        if index in self.jumps:
+            table, targets, _ = self.jumps[index]
+            row.update(state='jumpTable', jumpTable=hexadecimal(table),
+                       targets=[hexadecimal(a) for a in targets])
+            return row
+        if index in self.tails:
+            row['tailCall'] = True
         regs = flow.sites.get(place, {})
         v = None if target_register == 31 else regs.get(target_register)
         coded = v is not None and v[0] == 'code'
@@ -1312,6 +1532,7 @@ class Reader:
         declined, words, starts, data = self.stubs.functions()
         base = self.stubs.code[0] if self.stubs.code else 0
         self.m.work(len(words))
+        self.jumps = self.table_jumps(base)
         flow = Flow(self, base, words, starts, data)
         sites = []
         self.leaders, self.words_of_code = set(), None
@@ -1325,6 +1546,8 @@ class Reader:
                         self.leaders.add(target)
                 if index not in flow.data and branch_form(words[index]) is not None:
                     sites.append((index, number))
+                if index in self.jumps:
+                    self.leaders.update((target - base) // 4 for target in self.jumps[index][1])
         # Every function is read: an ADR or ADD anywhere counts for §5.
         for number in range(len(flow.starts)):
             flow.run(number)

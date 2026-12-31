@@ -1,4 +1,4 @@
-/// Slot flow `swift-slot-flow-v1` (contract §3): the blocks, order, meet, stack slots and calls of the
+/// Slot flow `swift-slot-flow-v2` (contract §3): the blocks, order, meet, stack slots and calls of the
 /// static data flow with other values.
 
 struct SCFlow {
@@ -79,6 +79,8 @@ struct SCFlow {
     private let classes: Set<UInt64>
     /// The starts and ends of the proven witness tables, ascending.
     private let witnesses: [(start: UInt64, end: UInt64)]
+    /// The table jumps, by the address of the `BR`.
+    private let tableJumps: [UInt64: SCTableJump]
     var terms = SCTerms()
     private(set) var marks: [SCMark] = [SCMark(key: 0, modifier: 0)]
     private var markPositions: [SCMark: Int32] = [:]
@@ -88,13 +90,15 @@ struct SCFlow {
     private var sites: [SCSite] = []
 
     init(program: SDProgram, accessors: [UInt64: SCType?], stubs: [UInt64: String], metadata: [UInt64: SCType],
-         classes: Set<UInt64>, witnesses: [(start: UInt64, end: UInt64)]) {
+         classes: Set<UInt64>, witnesses: [(start: UInt64, end: UInt64)],
+         tableJumps: [UInt64: SCTableJump]) {
         self.program = program
         self.accessors = accessors
         self.stubs = stubs
         self.metadata = metadata
         self.classes = classes
         self.witnesses = witnesses
+        self.tableJumps = tableJumps
     }
 
     func isClass(_ type: SCType) -> Bool {
@@ -126,6 +130,12 @@ struct SCFlow {
             case .branchRegister, .return, .trap: leader[position + 1] = true
             default: break
             }
+        }
+        // Every address that a case of a table jump leads to begins a block.
+        for position in 0..<count {
+            guard let jump = tableJump(body, position) else { continue }
+            try resolver.work.add(jump.targets.count)
+            for target in jump.targets { if let at = body.index(of: target) { leader[at] = true } }
         }
         var starts: [Int] = []
         var block = [Int](repeating: 0, count: count)
@@ -183,6 +193,7 @@ struct SCFlow {
     }
 
     private func successors(_ body: SDBody, _ last: Int) -> [Int] {
+        if let jump = tableJump(body, last) { return jump.targets.compactMap { body.index(of: $0) } }
         let instruction = body.instructions[last]
         let next = last + 1 < body.instructions.count ? [last + 1] : []
         if instruction.isData { return [] }
@@ -194,6 +205,42 @@ struct SCFlow {
         case .branchRegister, .return, .trap: return []
         default: return next
         }
+    }
+
+    private func tableJump(_ body: SDBody, _ position: Int) -> SCTableJump? {
+        let instruction = body.instructions[position]
+        guard !instruction.isData, SCSite.form(instruction.word) == "br" else { return nil }
+        return tableJumps[body.address(position)]
+    }
+
+    /// §3: looked for backwards from the jump in its block, whether its target is a pointer that was loaded
+    /// as a whole.
+    private func pointerJump(_ body: SDBody, _ site: Int, _ leader: [Bool], _ resolver: inout SMResolver) throws -> Bool {
+        var register = Int(body.instructions[site].word >> 5 & 31)
+        var position = site
+        while register != 31, !leader[position] {
+            position -= 1
+            try resolver.work.add(1)
+            let instruction = body.instructions[position]
+            // A data word, a refused word and a call write every register, and none of them leads on.
+            guard !instruction.isData, let effect = instruction.effect,
+                  effect.kind != .call, effect.kind != .callRegister else { return false }
+            let word = instruction.word, operation = word >> 10 & 63
+            let pointerWord = word >> 16 == 0xdac1 && operation <= 17 && (operation < 8 || word >> 5 & 31 == 31)
+            if pointerWord && Int(word & 31) == register { continue }
+            if effect.writes & (1 << UInt32(register)) == 0 { continue }
+            // A 64-bit register move.
+            if word & 0xffe0_ffe0 == 0xaa00_03e0 {
+                register = Int(word >> 16 & 31)
+                continue
+            }
+            guard effect.kind == .load, !effect.vector, effect.width == 8, effect.registerCount <= 2,
+                  let base = effect.rn, base != 29, base != 31,
+                  (0..<Int(effect.registerCount)).contains(where: { effect.register($0) == register })
+            else { return false }
+            return !(Self.writesBase(word) && Int(base) == register)
+        }
+        return false
     }
 
     private mutating func walk(_ body: SDBody, _ range: Range<Int>, _ state: inout State, _ leader: [Bool],
@@ -213,6 +260,7 @@ struct SCFlow {
                 }
                 site.x20 = state.registers[20].term
                 site.x21 = state.registers[21].term
+                if site.isJump { site.pointerJump = try pointerJump(body, position, leader, &resolver) }
                 if !site.isJump { site.errorTested = try tested(body, position, leader, &resolver) }
                 sites.append(site)
             }
