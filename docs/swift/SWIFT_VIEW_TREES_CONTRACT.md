@@ -83,7 +83,8 @@ under it) and come before the first row of §8.
   receiver as argument 0: that makes the rows at this place, then one `modifier` row. Its other
   arguments are not read (`content`, `opaqueArguments`).
 - Any other type that is not a named type, an opaque reference that stays in the text among them, is an
-  `unknown` row at its place with its `type` (`opaqueType`), never a view of that name.
+  `unknown` row at its place with its `type` (`opaqueType`) and `evidence`, never a view of that name.
+  The `type` of an opaque result's `modifier` row is the method's opaque head, without its `.N`.
 - `_ConditionalContent<A, B>` is a `choice`. A `_ConditionalContent` or `Optional` that stands directly
   in another is part of the same row; its children, role `case`, are the leaves from left to right.
   `Optional` among these levels sets `mayBeEmpty` to true. A tuple or a modifier between two of them
@@ -226,6 +227,25 @@ register is read.
 | `WindowGroup(id:title:lazyContent:)`: the id | `x0` |
 | `WindowGroup(_:id:content:)`, `Window(_:id:content:)`: the id | `x4` |
 
+A `String` is proven from the two words in the register and the next one, or from an initializer:
+
+- small: up to 15 UTF-8 bytes in the two words, low byte first. The top byte of the second word is
+  `0xE0 | count` when all bytes are ASCII and `0xA0 | count` otherwise; unused bytes are zero. An empty
+  string has a `value` too.
+- large: the first word is the count (low 48 bits, more than 15) under flags: `0x1000` is set, `0x2000`
+  and the low twelve bits of the flags are clear, and `0x8000` (ASCII) comes only with `0x4000`. The
+  second is `0x8000000000000000 | (address of the bytes - 32)`. `count` bytes without a zero, then a
+  zero, in a section that is not written.
+- initializer: `x0` and `x1` of `String(_builtinStringLiteral:utf8CodeUnitCount:isASCII:)`, constant at
+  that call, give the bytes and their count.
+
+In every form the bytes are UTF-8 and agree with the ASCII flag. A word holds only when the same
+instructions form it on every path; a function with a `BR`, or with a block that no path reaches, gives
+none. A call keeps `x19` to `x28` and the frame, except what outlined code writes (§8.6). The `word:`
+entries are the instructions that form the two words, moves included, ascending, then the address of
+the bytes for the large and initializer forms; for the initializer form they are those of `x0` and `x1`
+and the initializer's call, and later moves of its result are not listed.
+
 The `evidence` is `call:`, `symbol:`, `function:`, `register:`, `form:` (how the string is built) and
 `word:` entries, the addresses that make it; `sharedFunction` as in §8.1.
 
@@ -244,6 +264,11 @@ root. The table of §8.2 says where each initializer takes them.
   the image can be outlined code, which keeps what it does not write or saves, and is read with what it
   branches to at its end. A key that goes through the stack is not
   followed, and its string then stands under the root.
+
+A straight line has no branch of any kind, a conditional one included, between the key's call and the
+initializer's call. A title or id call is not also listed under the root. A tied row has no `function:`
+entry and its `call:` is the initializer's, while the `address` of a title row is the key's call.
+`sharedFunction`, where present, is the last entry of `evidence`.
 
 A `title` says what the initializer was given as key or text, not what is shown.
 
