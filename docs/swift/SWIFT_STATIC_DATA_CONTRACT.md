@@ -1,23 +1,24 @@
 # Swift static data: reader contract
 
 A Swift image holds many small records that no section lists: the name and the cache of a type that
-code looks up, the strings that spell types, the layouts of what closures capture. Code reaches them
-by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
+code looks up, the strings that spell types, the patterns of key paths, the layouts of what closures
+capture. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v1`, flow model
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v2`, flow model
   `swift-address-flow-v1`.
-- Version 1 recognizes the references, cells and strings that name types, and capture descriptors.
-  Key path patterns and the metadata of boxes and closure contexts are not recognized: an address in
-  one is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes them
-  has its own identity.
+- Version 1 recognized the references, cells and strings that name types, and capture descriptors.
+  Version 2 adds key path patterns and what only they refer to. The metadata of boxes and closure
+  contexts is not recognized: an address in it is `unknown`, and its bytes are part of an unclaimed
+  range. A later model that recognizes it has its own identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
   here. These parts of M hold as they stand there: the order of checks and the arithmetic (M §1), the
   image and its refusals (M §2), limits (M §3.1), pointers (M §4), text (M §5), type references
   (M §6, §8) and the form of a document (M §12.1). An image that M refuses is refused here with the
   same code.
 - Layout authority: the compiler and runtime sources at `swift-6.4.4-RELEASE`
-  (`lib/IRGen/{GenReflection,MetadataRequest}.cpp`, `include/swift/RemoteInspection/Records.h`),
+  (`lib/IRGen/{GenReflection,GenKeyPath,MetadataRequest}.cpp`, `stdlib/public/core/KeyPath.swift`,
+  `include/swift/ABI/KeyPath.h`, `include/swift/RemoteInspection/Records.h`),
   confirmed against compiler output for the owned fixtures. The layout of `selfNamedTypeCell` is that
   of releases up to 6.3.
 - Two readers implement it. They share no code. For any input, both must give the same document bytes
@@ -221,7 +222,9 @@ Records are recognized until no more addresses are reached.
 
 "A name" is a mangled name that starts in the names and scans without failure (M §5) to at least one
 byte, with its zero byte in the names. Every record lies inside one data place and, unless a rule says
-otherwise, is mapped.
+otherwise, is mapped. "A tagged name" is a direct reference whose value, taken as a signed word, has bit
+0 set and which leads to a name once that bit is cleared. "A code reference" is a direct reference to a
+code address.
 
 | Kind | Bytes | Where |
 | --- | --- | --- |
@@ -229,6 +232,10 @@ otherwise, is mapped.
 | `typeNameCell` | 8 | not in `__TEXT` |
 | `selfNamedTypeCell` | 8 | not in `__TEXT` |
 | `captureDescriptor` | 12 + 4c + 8s | the captures |
+| `keyPathPattern` | 24 + n | `__TEXT,__const` |
+| `keyPathOnceToken` | 8 | not in `__TEXT` |
+| `keyPathArgumentWitnesses` | 32 | not in `__TEXT` |
+| `genericEnvironment` | §5.5 | the names |
 | `typeName` | the name and its zero byte | the names |
 | `metadataSource` | the string and its zero byte | the names |
 
@@ -244,7 +251,8 @@ otherwise, is mapped.
 - **`typeName`**: a name that a recognized record of another kind or a metadata section (§5.3) refers
   to. Its own references are the symbolic references in it.
 
-A record of `typeNameCell` need not be mapped: its eight bytes are zero (§2) and inside one data place.
+A `typeNameCell` and a `keyPathOnceToken` need not be mapped: their eight bytes are zero (§2) and inside
+one data place.
 
 ### 5.2 Capture descriptors
 
@@ -274,7 +282,62 @@ names:
 A word that is not null and leads to a name reaches it. Any other word reaches nothing here; M's
 document says why it cannot be read.
 
-### 5.4 Overlap
+### 5.4 Key path patterns
+
+A pattern is what the runtime makes a key path from. At a multiple of 8:
+
+| Offset | Content | Rule |
+| --- | --- | --- |
+| 0 | once token | null, or a direct reference to a `keyPathOnceToken` |
+| 4 | generic environment | null, or a direct reference to a multiple of 4 in the names |
+| 8 | root type | a tagged name |
+| 12 | value type | a tagged name |
+| 16 | Objective-C key path | null, or a direct reference to a C string (M §5) |
+| 20 | header, u32 | bits 0–23 the size `n` of what follows, a multiple of 4; of the others only bit 31 may be set |
+
+With `n` = 0 the pattern has no component and is the identity. Otherwise components follow one
+another, a tagged name (role `componentType`) between two of them, and the last ends at exactly
+24 + n. A component is a header u32 and a body of words. Bit 31 of the header is clear; bits 24–30 are
+its kind and bits 0–23 its payload.
+
+| Kind | Component | Payload | Body |
+| --- | --- | --- | --- |
+| 1 | `struct` | bits 0–22 an offset, bit 23 mutable | see below |
+| 3 | `class` | the same | see below |
+| 2 | `computed` | flags | identifier; getter; with `0x400000` setter; with `0x80000` argument layout, argument witnesses, argument initializer |
+| 4 | `optionalChain`, `optionalWrap`, `optionalForce` | 0, 1, 2; no other | none |
+| 0 | `external` | the count `a` of arguments | property descriptor, then `a` tagged names. A component of kind 1, 2 or 3 follows, without a name between them |
+
+- Offset `0x7ffffd`: one word, an indirectable reference (`fieldOffset`). `0x7ffffe` and `0x7fffff`: one
+  word, a number. Any other offset: no body.
+- Flags of `computed`: `0x800000` mutating, `0x400000` settable, `0x200000` and `0x100000` the
+  identifier is a number, `0x80000` arguments, and in bits 0–3 how the identifier is found: 0; 1, a
+  function; 2, a pointer slot. Any other bit or value, both identifier flags at once, and one of them
+  with a value other than 0 in bits 0–3 are not a pattern.
+- `identifier`: a number is no reference. Otherwise a direct reference that is not null and leads into
+  a segment; with 1 a code reference; with 2 to a pointer slot that resolves.
+- `getter`, `setter`, `argumentLayout`, `argumentInitializer`: code references.
+- `argumentWitnesses`: null, or a direct reference to a `keyPathArgumentWitnesses`.
+- `propertyDescriptor`: an indirectable reference (M §4.2); null is allowed. A word with bit 0 set must
+  lead to a pointer slot that resolves.
+
+A **`keyPathOnceToken`** is eight zero bytes at a multiple of 8. A **`keyPathArgumentWitnesses`** is four
+pointer slots at a multiple of 8, each of which resolves to a code address or a symbol; the first may be
+eight zero bytes. These two and a `genericEnvironment` are tried only where a pattern refers to them. A
+pattern is recognized only when its token and its witnesses are, whether or not its environment is.
+
+### 5.5 Generic environments
+
+At a multiple of 4. Flags u32 (levels `l` in bits 0–11, at least 1; requirements `q` in bits 12–27; no
+other bit), `l` u16 counts that do not decrease, one byte for each parameter that the last of them
+counts, zero bytes to a multiple of 4 of the offset in the record, and `q` requirements of 12 bytes
+(M §7.3), each with flags and a kind that M knows and a name as its subject (`requirementSubject`). For
+the kinds 1, 2 and 4 the second word is a name, too (`requirementType`).
+
+The compiler counts a requirement to a marker protocol in `q` but writes no record of it, so nothing says
+where such an environment ends. It does not fit and stays unknown.
+
+### 5.6 Overlap
 
 Records are recognized without regard to each other, then compared once. Where two of them overlap, or
 two kinds fit one address, none of them is proven. What their references reached stays reached.
@@ -300,16 +363,17 @@ address in a data place that no proven record covers. Ordered by address.
 `offset` is the distance of the address used from the start of the record; 0 is left out. The zero byte
 that ends a name is part of its record.
 
-`provenBy` lists addresses, ascending, of recognized records also when §5.4 drops them: of a
+`provenBy` lists addresses, ascending, of recognized records also when §5.6 drops them: of a
 `typeNameReference` and a `selfNamedTypeCell`, the name; of a `typeNameCell`, the calls that look it up
-and the `typeNameReference`; of a `captureDescriptor`, the start of the walk; of a `typeName` and a
-`metadataSource`, the records and the words of metadata sections that refer to it.
+and the `typeNameReference`; of a `captureDescriptor`, the start of the walk; of a `keyPathPattern`,
+the names of the root and value types; of any other, the records and the words of metadata sections that
+refer to it.
 
 `reason` of an unknown record is the first that applies:
 
 | Reason | When |
 | --- | --- |
-| `overlap` | a record was recognized at this address and dropped by §5.4 |
+| `overlap` | a record was recognized at this address and dropped by §5.6 |
 | `cellNotZero` | a lookup has it as the cell, but it is not eight zero bytes at a multiple of 8 outside `__TEXT` |
 | `lookupsDisagree` | its lookups have different references |
 | `lookupReference` | its lookups have one reference that is not a proven `typeNameReference` |
@@ -326,14 +390,32 @@ that is allowed has no row.
 | `captureType`, `sourceType` | `captureDescriptor` | a `typeName` |
 | `metadataSource` | `captureDescriptor` | a `metadataSource` |
 | `symbolic` | `typeName` | as the control byte says (M §8.2) |
+| `onceToken`, `genericEnvironment`, `argumentWitnesses` | `keyPathPattern` | the record of that kind |
+| `rootType`, `valueType`, `componentType`, `externalArgument` | `keyPathPattern` | a `typeName` |
+| `objcKeyPath` | `keyPathPattern` | a string |
+| `identifier`, `fieldOffset`, `propertyDescriptor` | `keyPathPattern` | §5.4 |
+| `getter`, `setter`, `argumentLayout`, `argumentInitializer` | `keyPathPattern` | code |
+| `destroy`, `copy`, `equals`, `hash` | `keyPathArgumentWitnesses` | code or a symbol, in this order |
+| `requirementSubject`, `requirementType` | `genericEnvironment` | a `typeName` |
 
-Every reference of this model is 4 bytes wide and relative to its own address. For a symbolic one
+References of a `keyPathArgumentWitnesses` are pointer slots: 8 bytes wide, with the form `absolute` when
+the slot resolves to an address and `bind` when it resolves to a symbol. Every other one is 4 bytes wide
+and relative to its own address, with the form `relative`.
+
+- `tag` is bit 0 of a tagged name, 1, and `address` is then the start of the name.
+- An indirectable reference with bit 0 set, and an `identifier` with 2, is `indirect`: `slot` is the
+  address of the pointer slot, and `address` or `symbol` what it resolves to. The reference reaches what
+  the slot resolves to, not the slot.
+
+For a symbolic one
 `control` is the control byte, `offset` is that of the word after it, and M §8.2 says what it leads to:
 `address`, `symbol` and `declined` are those of M's reference. When M's `form` is `indirect`, `slot` is
 the address of the pointer slot and `indirect` is true. The reference then reaches what the slot
 resolves to, not the slot. A reference without an `address` reaches nothing.
 
-`targetKind` is `data` for the first three roles. For a symbolic reference it follows from M's `kind`,
+`targetKind` of an address is `propertyDescriptor` for that role, `code` for a code address, and `data`
+otherwise. A symbol has none, but `destroy`, `copy`, `equals` and `hash` are always `code`. For a symbolic
+reference it follows from M's `kind`,
 and is left out when M gives none:
 
 | M's `kind` | `targetKind` |
@@ -363,9 +445,11 @@ code       functions words refused data lookupFunctions declined
 captures   records! proven! stopped
 elsewhere  code! other!
 counts     proven! unknown! references! unclaimed! unclaimedBytes!
-record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings name text
+record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings
+           components parameters requirements name text
 use        by! from! register offset
-reference  record! offset! width! form! role! indirect control slot address symbol targetKind declined
+component  offset! kind! header!
+reference  record! offset! width! form! role! indirect tag control slot address symbol targetKind declined
 range      address! end! section! writable metadata
 start      address! kind!
 ```
@@ -384,9 +468,11 @@ start      address! kind!
 | `writable` | true when the initial protection of the segment has the write bit and its flags do not have `0x10` (read-only once the image is loaded) |
 | `register` | a number, 0 to 31; 31 is the stack pointer |
 | `captures`, `sources`, `bindings` of a record | the three counts of a capture descriptor |
+| `components` | of a `keyPathPattern` that has any, in order: `offset` in the record, `kind` as in §5.4, `header` in hexadecimal |
+| `parameters`, `requirements` | the two counts of a `genericEnvironment` |
 | `name` | of a `typeName`: the typeRef of M §8, with its `declined` when the program fails |
 | `text` | of a `metadataSource`: the string |
-| `form` | `relative` |
+| `form` | `relative`, `absolute` or `bind` |
 
 Limits are those of M §3.1, where an item is an element of any list in the document.
 
