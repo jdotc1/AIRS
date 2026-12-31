@@ -581,8 +581,8 @@ class FunctionFlow:
             x20, x8 = regs.get(20), regs.get(8)
             value = state.live.get(x20) if x20 else None
             if value and x8 and x8[0] == 'a':
-                del state.live[x20]
-                del regs[8], regs[20]
+                del state.live[x20]  # the value moves; x20 keeps the address, as through any call
+                del regs[8], regs[20]  # neither is received
                 for given in (x8, x20):
                     for held in self.exposed(given) if given[0] == 'a' else ():
                         self.given_away(state, held)
@@ -591,6 +591,7 @@ class FunctionFlow:
                     self.written_by_call(state, x20)
                 self.taken(state, RECEIVED)
                 self.clobber(state)
+                regs[20] = x20
                 self.put(state, x8, (value[0], value[1] + ('modifier:' + name,), self.at))
             else:
                 self.taken(state, RECEIVED)
@@ -834,10 +835,27 @@ class FunctionFlow:
         if value is not None and rd is not None and (rd != 31 or kind in ('add', 'add_extended', 'logical')):
             regs[rd] = value
 
+    def indexed(self, state, word, kind):
+        """The address of a load or store at `[Xn, Xm]`: that of `ADD Xd, Xn, Xm` when one is an
+        address and the other a loaded offset and nothing shifts or extends; else none."""
+        rn, rm = word >> 5 & 31, word >> 16 & 31
+        one, two = state.regs.get(rn), state.regs.get(rm) if rm != 31 else None
+        if word >> 13 & 7 == 3 and not word >> 12 & 1:
+            for base, offset in ((one, two), (two, one)):
+                if base and base[0] == 'a' and offset and offset[0] == 'offset':
+                    term = offset[1][1], offset[2]
+                    return address(base[1], base[2], tuple(sorted(base[3] + (term,), key=repr)))
+        if kind == 'store':  # it can write anywhere in the region
+            self.reaches_outside(state, (rn,) if rm == 31 else (rn, rm))
+        return None
+
     def memory(self, state, effect, place):
         regs = state.regs
         base = regs.get(effect.rn) if effect.rn is not None else None
         at = shift(base, effect.offset) if base and base[0] == 'a' and effect.offset is not None else None
+        word = self.image.word(place)
+        if word & 0x3B200C00 == 0x38200800 and effect.kind in ('load', 'store'):
+            at = self.indexed(state, word, effect.kind)
         loaded = {}
         if effect.kind == 'load':
             for i, register in enumerate(effect.registers):
@@ -859,11 +877,13 @@ class FunctionFlow:
         elif at is not None:
             size = len(effect.registers) * effect.width if effect.kind == 'store' else max(effect.size, 1)
             self.overwrite(state, at, size)
-            for k in range(0, size, 8):
-                cell = shift(at, k)
+            for cell in [c for c in (*state.cells, *self.saves)  # a cell that is only partly written
+                         if c[1] == at[1] and c[3] == at[3] and c[2] < at[2] + size and at[2] < c[2] + 8]:
                 state.cells.pop(cell, None)
                 if cell in self.saves:  # another write to the place of a saved address
                     self.given_away(state, self.saves.pop(cell))
+            for k in range(0, size, 8):
+                cell = shift(at, k)
                 if size - k >= 8:
                     state.ghosts.pop(cell, None)
                 self.write(state, cell)
