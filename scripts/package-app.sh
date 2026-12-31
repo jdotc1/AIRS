@@ -119,11 +119,8 @@ if [ "$EXTERNAL_PYTHON" -eq 0 ]; then
 fi
 
 # Release executables must not embed this machine's checkout or build paths.
-LUMEN_SOURCE="$PROJECT_DIR/native/.build/checkouts/Lumen"
-if [ ! -d "$LUMEN_SOURCE/.git" ] && [ ! -f "$LUMEN_SOURCE/.git" ]; then
-    swift package --package-path "$PROJECT_DIR/native" resolve
-fi
-python3 -I -B "$SCRIPT_DIR/lumen_checkout_admission.py" "$PROJECT_DIR/native/Package.resolved" "$LUMEN_SOURCE"
+LUMEN_SOURCE="$PROJECT_DIR/native/Vendor/Lumen-1.3.0"
+python3 -I -B "$SCRIPT_DIR/lumen_source_admission.py" "$LUMEN_SOURCE"
 BUILD_FLAGS=(--configuration "$CONFIGURATION" --jobs 2)
 # Report any expression or function body that takes 300 ms or more to type-check
 # (warnings only, never errors).
@@ -140,10 +137,10 @@ if re.fullmatch(r'[0-9a-f]{40}', accepted) is None:
     raise SystemExit('Expected an exact accepted vendor-source commit')
 def git(*args):
     return subprocess.check_output(['git', '-C', root, *args], text=True).strip()
-for path in ('native/Package.swift', 'native/Package.resolved'):
+for path in ('native/Package.swift', 'native/Vendor/Lumen-1.3.0'):
     if git('rev-parse', accepted + ':' + path) != git('rev-parse', 'HEAD:' + path):
-        raise SystemExit('Lumen dependency pin differs from the accepted source identity')
-if git('status', '--porcelain', '--untracked-files=all', '--', 'native/Package.swift', 'native/Package.resolved'):
+        raise SystemExit('Lumen dependency differs from the accepted source identity')
+if git('status', '--porcelain', '--untracked-files=all', '--', 'native/Package.swift', 'native/Vendor/Lumen-1.3.0'):
     raise SystemExit('Lumen dependency metadata differs from the accepted identity')
 print('Reused accepted Lumen dependency identity; no source scan repeated.')
 PYVENDOR
