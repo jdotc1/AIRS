@@ -225,6 +225,12 @@ class CellsOfAnUnsafeRegion(unittest.TestCase):
         self.assertEqual([element(o) for o in flow(body)], ['resultNotFollowed'])
 
 
+class WordsNotModelled(unittest.TestCase):
+    def test_every_region_a_register_points_into_is_unsafe(self):
+        body = PAIR + SECOND + built(19) + built(21) + [mov(0, 31), 0x04000000]    # a word outside the list; x0 cleared
+        self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'])
+
+
 class Fixtures(unittest.TestCase):
     """Where a slot is stated, the element index and the shared instances agree with the source."""
 

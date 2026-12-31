@@ -405,7 +405,7 @@ class FunctionFlow:
                 return
             if word >> 16 == 0xDAC1:  # §8.4.2: signing and authentication keep an address
                 return
-            self.reaches_outside(state, (word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31))
+            self.reaches_outside(state, range(32))  # any of them may be used by it
             for register in range(31):  # a word that is not modelled
                 state.regs.pop(register, None)
 
@@ -520,7 +520,7 @@ class FunctionFlow:
         known afterwards. An address that stood in one is remembered, as one a callee can reach."""
         for cell in [c for c in state.cells if c[1] == at[1] and not (c[3] == at[3] and c[2] < at[2])]:
             held = state.cells.pop(cell)
-            if held[0] == 'a':
+            if held[0] == 'a' and cell[1] == 'frame':
                 state.ghosts[cell] = state.ghosts.get(cell, frozenset()) | {held}
 
     def held_in(self, state, at):

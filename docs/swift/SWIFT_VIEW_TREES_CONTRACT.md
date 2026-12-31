@@ -545,8 +545,8 @@ Only these calls give metadata in `x0`:
   registers it writes; a word whose effect is not modelled forgets `x0` to `x30`.
 - A word that reads a register holding an address and whose result is none of those above (`ADD` of an
   address and a register that is no loaded offset, a shifted `ADD`, a 32-bit or logical operation, a
-  select, a bit field, a move into a vector register; for a word that is not modelled, a register in any
-  of the fields at bits 0, 5, 10 and 16, 31 being `sp`) makes that address's region **unsafe**: its live
+  select, a bit field, a move into a vector register; a word that is not modelled counts as reading every
+  register, `sp` included) makes that address's region **unsafe**: its live
   values are lost (`usedByCall`), and a value that arrives in it later is lost at once, until the region
   is made again (the frame and result region: for the rest of F). Its cells read as nothing known from
   that word on, since a store through such a pointer may have changed them. Words that only set flags, loads,
@@ -594,7 +594,7 @@ metadata, the tuple is consumed first.**
 region at or above a received address reads as nothing known (a cell whose loaded offsets differ from
 the address's counts as above it). So do the cells at or above `x8` after the place's own call and
 after a listed modifier (which also is given `x20`), and at or above `x0` after a copy, take or
-destroy. An address that stood in such a cell is remembered for one purpose: a later call that can
+destroy. An address that stood in such a cell **of the frame** is remembered for one purpose: a later call that can
 reach the cell (one of the 8 cells at `sp`, or a cell at or above a frame address it receives) receives
 it too. A store by F of 8 bytes over the cell ends that, as does making a dynamic region again.
 Remembered addresses are united at a meet.
