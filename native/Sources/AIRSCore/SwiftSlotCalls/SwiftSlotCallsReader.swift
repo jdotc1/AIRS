@@ -466,6 +466,7 @@ struct SCBuilding {
                 // Ends a document that is too large before its rows are all made.
                 items += 1 + result.calls[result.calls.count - 1].loads.count
                     + result.calls[result.calls.count - 1].targets.count
+                    + result.calls[result.calls.count - 1].symbols.count
                 try SMBudget.require(items <= SMBudget.items)
             }
         }
@@ -1048,6 +1049,7 @@ struct SCBuilding {
                 }
                 if call.closed == true { result.counts.functionClosed += 1 }
                 if call.closed == false { result.counts.functionOpen += 1 }
+                if call.complete == true { result.counts.functionComplete += 1 }
             } else if let closed = call.closed {
                 if closed { result.counts.closed += 1 } else { result.counts.open += 1 }
             }
