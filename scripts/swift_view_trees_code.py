@@ -382,7 +382,7 @@ def rows_from_code(data: bytes, walk, types, described=None) -> None:
             seen.add(function)
             work.extend(code.leads_to(function) - taken - (addresses - {start}))
         reached[root['id']] = seen
-    captures = K.Captures.from_image(data) if any('box' in (value or {}) for *_, value in found) else None
+    captures = K.Captures.from_image(data, reader) if any('box' in (value or {}) for *_, value in found) else None
     sources = None
     if described is not None:
         sources = S.Sources.from_image(data)
