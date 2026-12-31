@@ -1,0 +1,71 @@
+import Foundation
+
+/// The document `airs.swift-view-trees`: which types stand where in the static type of each `body`
+/// (SWIFT_VIEW_TREES_CONTRACT.md). It says nothing about what is on the screen.
+public struct SwiftViewTrees: Sendable {
+    public static let kind = "airs.swift-view-trees"
+    public static let schemaVersion = 1
+    public static let model = "swift-view-trees-v1"
+
+    public struct Row: Sendable {
+        public var kind: String
+        public var parent: Int?
+        public var role: String?
+        public var order: Int?
+        public var type: String?
+        public var descriptor: UInt64?
+        public var substitutions: [String] = []
+        public var address: UInt64?
+        public var evidence: [String] = []
+        public var reason: String?
+        public var mayBeEmpty = false
+    }
+
+    /// A body that is declined as a whole (§7).
+    public struct Declined: Sendable {
+        public var record: UInt64
+        public var descriptor: UInt64?
+        public var reason: String
+    }
+
+    public var image: SwiftMetadataImageInfo
+    /// A row's `id` is its position.
+    public var rows: [Row] = []
+    public var declined: [Declined] = []
+
+    public func canonicalData() -> Data {
+        var counts: [String: Int] = [:]
+        for row in rows {
+            counts[row.kind == "unknown" ? "unknown:" + (row.role ?? "") : row.kind, default: 0] += 1
+        }
+        var rowValues: [SMJSON] = []
+        for (id, row) in rows.enumerated() {
+            var b = SMBuilder()
+            b.number("id", id); b.text("kind", row.kind); b.number("parent", row.parent); b.text("role", row.role)
+            b.number("order", row.order); b.text("type", row.type); b.address("descriptor", row.descriptor)
+            b.strings("substitutions", row.substitutions); b.address("address", row.address)
+            b.strings("evidence", row.evidence); b.text("reason", row.reason); b.flag("mayBeEmpty", row.mayBeEmpty)
+            rowValues.append(b.json)
+        }
+        var declinedValues: [SMJSON] = []
+        for entry in declined {
+            var b = SMBuilder()
+            b.address("record", entry.record); b.address("descriptor", entry.descriptor); b.text("reason", entry.reason)
+            declinedValues.append(b.json)
+        }
+        var described = SMBuilder()
+        described.put("architecture", .string(image.architecture)); described.put("fileType", .string(image.fileType))
+        described.number("bytes", image.bytes); described.put("sha256", .string(image.sha256))
+        var tally = SMBuilder()
+        for (name, value) in counts { tally.number(name, value) }
+        var b = SMBuilder()
+        b.put("kind", .string(Self.kind)); b.number("schemaVersion", Self.schemaVersion)
+        b.put("model", .string(Self.model)); b.put("metadataModel", .string(SwiftMetadataDocument.model))
+        b.put("image", described.json); b.put("rows", .array(rowValues)); b.put("declined", .array(declinedValues))
+        b.put("counts", tally.json)
+        var output: [UInt8] = []
+        b.json.write(into: &output)
+        output.append(10)
+        return Data(output)
+    }
+}
