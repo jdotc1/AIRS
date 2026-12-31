@@ -82,12 +82,12 @@ block that the flow reaches from one of them only.
 
 **Table jumps.** A plain `BR` is a *table jump* when a proven `jumpTable` record of D has it in `provenBy`. D's document of the same image,
 with D's own instruction table, decides that. Every address that a `case` of the record leads to begins a block, and the
-state at the `BR` passes to each of them, in ascending order, as to the target of a direct branch.
+state at the `BR` passes to each of them, in ascending order, as to the target of a conditional branch. `otherEntry` comes first: a table jump of a function with another entry is `unknown`, `otherEntry`.
 
 **Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in two cases:
 
-- its term is `import`, `load`, `code` of a `load`, or `address(a)` with `a` outside the function;
-- it is a *pointer jump*, and its function is *closed inside*.
+- its term is `import`, or `address(a)` with `a` outside the function;
+- its term is `load` or `code` of a `load`, or it is a *pointer jump*, and its function is *closed inside*.
 
 A pointer jump takes a pointer that was loaded as a whole. It is looked for backwards from the `BR` in its block, with the last write of D §4.6,
 beginning with the target register: a 64-bit register move leads on to its source; a `PAC`, `AUT` or `XPAC` word leads on to the last write of
@@ -97,7 +97,8 @@ post-indexed form writes back. Everything else, and the start of the block, ends
 
 A function is closed inside when nothing in the image states an address in it other than its start: no pointer slot resolves to one, no use of D §4.5
 names one, no `ADR` gives one, and no function of the code has both an `ADRP` of a page and a 64-bit `ADD` of an unshifted immediate, in any order,
-whose sum is one. A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
+whose sum is one. The address of the anchor and that of the table of a proven `jumpTable` record of D that has a table jump of the function in `provenBy` do not count.
+No function is closed inside when the `pointers` of the image are declined, or any fixup chain of it has a format or a start that M §4.1 declines. A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
 
 | Term | Meaning |
 | --- | --- |
@@ -258,12 +259,13 @@ Its *own metadata* is the term `arg(r)` with the register of its role:
 | `initializeBufferWithCopyOfBuffer`, `initializeWithCopy`, `assignWithCopy`, `initializeWithTake`, `assignWithTake`, `getEnumTagSinglePayload`, `destructiveInjectEnumTag` | `x2` |
 | `storeEnumTagSinglePayload` | `x3` |
 
-It is metadata of `T` when the `types` of all the tables with `f` name one descriptor `T` and no other, else metadata of no type.
+It is metadata of `T` when every table with a slot of `f` has `T` as the one element of its `types`, else metadata of no type.
 
 Metadata of a generic struct or enum holds the arguments of the type from byte 16 on, one word each: those of the key parameters in the order of the descriptor, then a witness table for
 each key requirement that is a conformance to a Swift protocol, in the order of the descriptor. The term `load(m, 16 + 8 i, p)`, where `m` is metadata of
 `T` of this image, from `metadata(T)` or as own metadata, is a **generic argument** when M reads `T`'s generic context, `T` is a struct or an enum, all its parameters
-are of the kind `type`, and `i` is below the number of these arguments. It is metadata of no type for a parameter, and a witness table for a requirement.
+are of the kind `type`, and `i` is below the number of these arguments. A requirement that M declines as `objcProtocolReference` has no argument; a `T` with one
+that M declines for any other reason has no generic argument. It is metadata of no type for a parameter, and a witness table for a requirement.
 A generic argument has no base.
 
 ## 6. Targets, closed and open
@@ -334,7 +336,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open!
 | `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one; the loads of `mask` and of `half` are not listed. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
 | `table`, `basis`, `offset`, `targets`, `closed` | of a `proven` row only. `targets` is written also when empty. The base keys of §5 are of a `proven` row, too |
 | `tailCall` | true for a `BR` form that is a tail call (§3), in every state but `otherEntry` rows |
-| `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump and has besides only `address`, `function`, `form`, and `targets`: the addresses that the cases lead to, ascending and each once |
+| `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
 | `reason` | of a row that is neither `proven` nor `jumpTable` |
 | `discriminator` | of a row whose branch takes its modifier from a register: the constant `k` of a modifier `blend(a, k)` of the branch |
@@ -343,7 +345,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open!
 | `counts.state`, `counts.reason`, `counts.table` | objects from each value that occurs to its number of rows |
 | `counts.closed`, `counts.open` | `proven` rows with `closed` true and false |
 
-A row has the error keys in every state, but a row with `otherEntry` has only `address`, `function`, `form`,
+A row has the error keys in every state but `jumpTable`, and a row with `otherEntry` has only `address`, `function`, `form`,
 `state` and `reason`. Lines are as in S §7, with `row` `image` and `call`.
 Limits are those of M §3.1, an item being an element of any list.
 
