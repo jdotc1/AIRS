@@ -33,6 +33,8 @@ public struct SwiftViewTrees: Sendable {
         var sourceUnknown: String?
         /// §8.10: `slot`, `result` or `slotUnknown`, with its value.
         var flow: (key: String, value: SMJSON)?
+        /// Which step of the proof of a `slot` or `result` failed first; no document states it.
+        var flowDetail: String?
     }
 
     public enum Captures: Sendable {

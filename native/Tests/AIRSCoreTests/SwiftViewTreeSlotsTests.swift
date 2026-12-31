@@ -101,10 +101,14 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
                                      &read.resolver)
         return result.rows[mark...].map { row in
             guard let flow = row.flow else { return "nothing" }
-            if case .string(let reason) = flow.value { return reason }
+            if case .string(let reason) = flow.value {
+                XCTAssertEqual(reason, "notProven")
+                return row.flowDetail ?? "nothing"
+            }
             var fields: [String: SMJSON] = [:]
             if case .object(let object) = flow.value { fields = object }
             var parts = [flow.key]
+            if flow.key == "result" { return "result" }
             if case .integer(let element) = fields["element"] { parts.append(String(element)) }
             if case .string(let type) = fields["elementType"] { parts.append(type) }
             if case .array(let path) = fields["path"], !path.isEmpty { parts.append("modified \(path.count)") }
@@ -116,10 +120,10 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         var f = Function.tuple()
         f.element(); f.element(0x30); f.consume(); f.emit(Self.ret)
         XCTAssertEqual(try outcomes(f), ["slot 0 T", "slot 1 T"])
-        // An offset of an element the tuple has not, and a word of the metadata that is no offset.
+        // A word of the metadata that is no offset of an element.
         f = .tuple()
-        f.element(); f.element(0x30); f.element(0x50); f.element(0x38); f.consume(); f.emit(Self.ret)
-        XCTAssertEqual(try outcomes(f), ["slot 0 T", "slot 1 T", "slot 3", "notATupleElement"])
+        f.element(); f.element(0x30); f.element(0x38); f.consume(); f.emit(Self.ret)
+        XCTAssertEqual(try outcomes(f), ["slot 0 T", "slot 1 T", "notATupleElement"])
         // No consumption: nothing but the flow's own end.
         f = .tuple()
         f.element(); f.element(0x30); f.emit(Self.ret)
@@ -173,6 +177,51 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
             f.consume(); f.emit(Self.ret)
             XCTAssertEqual(try outcomes(f), [expected], "\(register)")
         }
+    }
+
+    func testWhatACallMayHaveWritten() throws {
+        // str x20, [sp, #0x40]; a callee receives sp+0x38 or sp+0x50; ldr x20, [sp, #0x40]. A cell that the callee
+        // may have written reads as nothing, so the take is found in no table and is a callee on no list.
+        for (received, expected) in [(0x38, "usedByCall"), (0x50, "slot 0 T")] {
+            var f = Function.tuple()
+            f.emit(0xf900_23f4, 0x9100_03e0 | UInt32(received) << 10, Self.mov(1, 31)); f.call(0x5010)
+            f.emit(Self.mov(20, 31), 0xf940_23f4); f.element(); f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected], "\(received)")
+        }
+        // The address that stood there still counts as received: str x24, [sp, #0x40], then two calls with sp+0x38.
+        var f = Function.tuple()
+        f.buffer(24); f.emit(0xf900_23f8, 0x9100_e3e0, Self.mov(1, 31)); f.call(0x5010)
+        f.emit(Self.mov(8, 24), Self.mov(0, 31)); f.place()
+        f.emit(0x9100_e3e0, Self.mov(1, 31)); f.call(0x5010)
+        f.witness(0x20, from: 24, to: 21, metadata: 19); f.consume(); f.emit(Self.ret)
+        XCTAssertEqual(try outcomes(f), ["usedByCall"])
+    }
+
+    func testAnAddressInAWordThatIsNotModelled() throws {
+        // and x9, x21, x9; mov w9, w21; fmov d0, x21; str w21, [sp, #0x60]; then cmp x21, x9, which writes flags.
+        for (word, expected) in [(UInt32(0x8a09_02a9), "usedByCall"), (0x2a15_03e9, "usedByCall"),
+                                 (0x9e67_02a0, "usedByCall"), (0xb900_63f5, "usedByCall"), (0xeb09_02bf, "slot 0 T")] {
+            var f = Function.tuple()
+            f.element(); f.emit(word); f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected], String(word, radix: 16))
+        }
+        // What arrives afterwards does not count either.
+        var f = Function.tuple()
+        f.emit(0x8a09_02a9); f.element(); f.consume(); f.emit(Self.ret)
+        XCTAssertEqual(try outcomes(f), ["usedByCall"])
+    }
+
+    func testAnElementThatTheTupleHasNot() throws {
+        var f = Function.tuple()
+        f.element(); f.element(0x50); f.consume(); f.emit(Self.ret)  // element 3 of two
+        XCTAssertEqual(try outcomes(f), ["notATupleElement", "notATupleElement"])
+    }
+
+    func testACopyToNoAddress() throws {
+        var f = Function.tuple()
+        f.build(24); f.emit(Self.mov(22, 31)); f.witness(0x10, from: 24, to: 22, metadata: 19)
+        f.witness(0x20, from: 24, to: 21, metadata: 19); f.consume(); f.emit(Self.ret)
+        XCTAssertEqual(try outcomes(f), ["usedByCall"])
     }
 
     func testModifiers() throws {
