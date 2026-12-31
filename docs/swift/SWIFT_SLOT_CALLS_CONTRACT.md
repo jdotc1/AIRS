@@ -575,6 +575,18 @@ conformance descriptor, a field descriptor with its fields and a type descriptor
 slot; an address that M's document states behind the start of the record; or what an entry of `__swift5_types`, `__swift5_types2`, `__swift5_protos` or `__swift5_proto` leads to, also through a pointer slot and
 also when M declines it, which counts as a record of the kind of that list. Two records of different kinds at one address are both not proven.
 
+These lengths follow from flags and counts alone, also of a record that is not proven or that M declines. A protocol descriptor has 24 bytes, its signature and its
+requirements; a conformance descriptor 16 and all parts of M §10. A type descriptor has its fixed part; the two pointers and the generic context (M §7.1);
+from the next multiple of 4 the superclass word, the initialization, the methods and the overrides (F §4); with `resilientSuperclass` and bit 0 of the word at 28 one word;
+with `prespecialized` a count, for each one word, of a class two, and one word more; with the context flag `0x20` a u16; then, each from a multiple of 4, with
+`singletonMetadataPointer` one word and with `defaultOverrideTable` a count and 12 bytes for each. Unknown flags add nothing. A length ends in front of a part whose count is not mapped or
+whose place is not known: behind the fixed part with another version (bits 8 to 15 of the flags), behind the generic context with an unknown flag in it, behind an
+inverted set with an unknown bit, and in front of an initialization with both of its bits. A record that by its flags is not of the kind of its list counts with 4 bytes, one that is not mapped with 1. A length
+can reach behind the mapped bytes.
+The padding behind the parameters of a generic context and behind its inverted set belongs to the record; other padding counts only when a part follows it.
+Whether the bytes of an array are mapped, or its entries well formed, plays no part: a count that cannot be true refuses what stands behind it. A field
+descriptor counts when a type in M's document leads to it, and not for an entry of a list that has no type there.
+
 What is **passed** to `f` in a register `r` of `x0`–`x7` and `x20` is one of these, or nothing known:
 
 | Passed | Meaning |
