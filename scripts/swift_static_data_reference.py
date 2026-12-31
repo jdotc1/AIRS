@@ -52,6 +52,7 @@ TYPE_LOOKUPS = {'swift_getTypeByMangledNameInContext': (0, 1),
 # §4.5: the metadata is in x0.
 ALLOCATIONS = ('swift_allocObject', 'swift_initStackObject')
 SHORT_WORDS, SHORT_DEPTH = 16, 4
+PATH_LIMIT = 8  # §4.5: the blocks before a call that are evaluated one by one
 # §4.5: initialization takes the object in x1; layout takes these registers, or
 # the array at x3 with the number of elements in x2.
 INITIALIZATION = 'swift_initStaticObject'
@@ -343,10 +344,10 @@ class Facts:
     table branches (table, branch, entries or None, clamped, width, signed, shift,
     anchor) and uses as string literals (address, by, from, register, count or
     None, ASCII or None)."""
-    __slots__ = ('uses', 'roles', 'calls', 'initializations', 'layouts', 'imported', 'tables', 'literals', 'stubbed')
+    __slots__ = ('uses', 'roles', 'calls', 'initializations', 'layouts', 'imported', 'tables', 'literals', 'stubbed', 'paths')
 
     def __init__(self):
-        self.uses, self.roles, self.calls = [], [], []
+        self.uses, self.roles, self.calls, self.paths = [], [], [], []
         self.initializations, self.layouts, self.imported = [], [], []
         self.tables, self.literals, self.stubbed = [], [], []
 
@@ -812,6 +813,37 @@ class Flow:
             return
 
     # §4.4 Order
+    def walk(self, state, block, limit, bounds, found, watched=None, held=None):
+        """The words of one block, from `state`; the kind of the last one."""
+        low_address, high_address = bounds
+        what = OTHER
+        for index in range(block, limit):
+            op = self.ops[index]
+            what = op[0]
+            for register in watched.get(index, ()) if watched else ():
+                # 31 holds the stack pointer, which is never `address`.
+                held[index, register] = state.regs.get(register)
+            if what in BRANCHES or what == DATA:
+                place = self.base + 4 * index
+                target = op[3]
+                if what == BL or what == BLR:
+                    state.regs.pop(30, None)
+                    self.call(state, target, place, found)
+                elif what == B:
+                    if not low_address <= target < high_address or target == low_address:
+                        self.call(state, target, place, found)
+                elif what == COND:
+                    if not low_address <= target < high_address:
+                        self.call(state.copy(), target, place, found)
+            else:
+                self.step(state, op, self.base + 4 * index, found)
+        return what
+
+    def calls_out(self, block, limit, low_address, high_address):
+        """Whether a `BL`, or a `B` that is a call, stands in the block."""
+        return any(op[0] == BL or op[0] == B and (not low_address <= op[3] < high_address or op[3] == low_address)
+                   for op in self.ops[block:limit])
+
     def run(self, number: int) -> list[Facts]:
         """The facts of each block of one function, from the states that stand at the end."""
         first, end = self.starts[number], self.ends[number]
@@ -834,6 +866,9 @@ class Flow:
         facts: dict = {}
         pending, queued, closed, fresh = [first], {first}, set(), [first]
         unreached = 0
+        # §4.5: for a block with a call, the state that each block before it passes on.
+        shared = {block for block in order if self.calls_out(block, limits[block], low_address, high_address)}
+        incoming: dict = {}
         while True:
             while pending:
                 block = heapq.heappop(pending)
@@ -847,26 +882,7 @@ class Flow:
                 for add, load, anchor in shapes:
                     watched.setdefault(add, set()).add(anchor)
                     watched.setdefault(load, set()).add(self.words[load] >> 5 & 31)
-                for index in range(block, limit):
-                    op = ops[index]
-                    what = op[0]
-                    for register in watched.get(index, ()):
-                        # 31 holds the stack pointer, which is never `address`.
-                        held[index, register] = state.regs.get(register)
-                    if what in BRANCHES or what == DATA:
-                        place = base + 4 * index
-                        target = op[3]
-                        if what == BL or what == BLR:
-                            state.regs.pop(30, None)
-                            self.call(state, target, place, found)
-                        elif what == B:
-                            if not low_address <= target < high_address or target == low_address:
-                                self.call(state, target, place, found)
-                        elif what == COND:
-                            if not low_address <= target < high_address:
-                                self.call(state.copy(), target, place, found)
-                    else:
-                        self.step(state, op, base + 4 * index, found)
+                what = self.walk(state, block, limit, (low_address, high_address), found, watched, held)
                 if shapes:
                     self.table_branch(block, limit, shapes, held, first, leaders, order, targets, found)
                 passed = []
@@ -877,6 +893,8 @@ class Flow:
                 if what not in NO_PASS and limit < end:
                     passed.append(limit)
                 for successor in passed:
+                    if successor in shared:
+                        incoming.setdefault(successor, {})[block] = state.copy()
                     if successor in closed:
                         continue
                     held = states.get(successor)
@@ -891,6 +909,12 @@ class Flow:
             while unreached < len(order) and order[unreached] in states:
                 unreached += 1
             if unreached == len(order):
+                for block, edges in incoming.items():
+                    if 2 <= len(edges) <= PATH_LIMIT:
+                        for state in edges.values():
+                            found = Facts()
+                            self.walk(state.copy(), block, limits[block], (low_address, high_address), found)
+                            facts[block].paths.extend(found.calls)
                 return [facts[block] for block in order]
             closed.update(fresh)
             block = order[unreached]
@@ -900,7 +924,7 @@ class Flow:
     def facts(self):
         """(uses as a set, {function: roles}, {(cell, reference): calls}, {metadata: calls that
         allocate with it}) of the whole code."""
-        uses, roles, sites = set(), {}, {}
+        uses, roles, sites, paths = set(), {}, {}, {}
         initializations = []
         for number, start in enumerate(self.starts):
             address = self.base + 4 * start
@@ -918,6 +942,8 @@ class Flow:
                     roles.setdefault(address, set()).update(found.roles)
                 for place, target, held in found.calls:
                     sites.setdefault(target, set()).add((address, place, held))
+                for place, target, held in found.paths:
+                    paths.setdefault(target, set()).add((address, place, held))
         spread = [(function, role) for function, held in roles.items() for role in held]
         while spread:
             function, (c, r) = spread.pop()
@@ -930,7 +956,7 @@ class Flow:
                         spread.append((caller, role))
         lookups: dict = {}
         for function, held_roles in roles.items():
-            for _, place, held in sites.get(function, ()):
+            for _, place, held in [*sites.get(function, ()), *paths.get(function, ())]:
                 for c, r in held_roles:
                     first, second = held[c], held[r]
                     if first and second and first[0] == 'a' and second[0] == 'a':

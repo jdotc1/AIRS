@@ -1020,24 +1020,29 @@ def signed_forms():
     return load("swift_static_signed_cases", HERE / "signed_cases.py")
 
 
+def shared_calls():
+    """The image and cases of path_cases.py, which takes its helpers the same way."""
+    return load("swift_static_path_cases", HERE / "path_cases.py")
+
+
 def files():
     second, others, third, fourth, fifth, sixth = patterns(), shapes(), objects(), pointers(), tables(), strings()
-    seventh, eighth, ninth = references(), moved_addresses(), signed_forms()
+    seventh, eighth, ninth, tenth = references(), moved_addresses(), signed_forms(), shared_calls()
     images = {NAME: document(BASE), second.NAME: second.document(),
               **{name: made() for name, _, made in [*others.IMAGES, *third.IMAGES, *fifth.IMAGES, *sixth.IMAGES, *seventh.IMAGES]},
-              fourth.NAME: fourth.document(), eighth.NAME: eighth.document(), ninth.NAME: ninth.document()}
+              fourth.NAME: fourth.document(), eighth.NAME: eighth.document(), ninth.NAME: ninth.document(), tenth.NAME: tenth.document()}
     lines = ['{"kind":"airs.swift-static-data-cases","schemaVersion":1,', '"images":{']
     lines += [f"{json.dumps(name)}:{json.dumps(made, sort_keys=True, separators=(',', ':'))}," for name, made in images.items()]
     lines[-1] = lines[-1][:-1] + "},"
     lines.append('"cases":[')
     lines += [json.dumps(case_, sort_keys=True, separators=(",", ":")) + ","
               for case_ in CASES + second.CASES + others.CASES + third.CASES + fourth.H.CASES + fifth.CASES
-              + sixth.H.CASES + seventh.H.CASES + eighth.H.CASES + ninth.H.CASES]
+              + sixth.H.CASES + seventh.H.CASES + eighth.H.CASES + ninth.H.CASES + tenth.H.CASES]
     lines[-1] = lines[-1][:-1] + "]}"
     return {f"images/{NAME}.macho": DATA, f"images/{second.NAME}.macho": second.DATA,
             **{f"images/{name}.macho": data for name, data, _ in [*others.IMAGES, *third.IMAGES, *fifth.IMAGES]},
             **{f"images/{name}.macho": built[0] for name, built in [*sixth.BUILT.items(), *seventh.BUILT.items()]},
-            f"images/{fourth.NAME}.macho": fourth.DATA, f"images/{eighth.NAME}.macho": eighth.DATA, f"images/{ninth.NAME}.macho": ninth.DATA,
+            f"images/{fourth.NAME}.macho": fourth.DATA, f"images/{eighth.NAME}.macho": eighth.DATA, f"images/{ninth.NAME}.macho": ninth.DATA, f"images/{tenth.NAME}.macho": tenth.DATA,
             "cases.json": ("\n".join(lines) + "\n").encode()}
 
 
@@ -1089,7 +1094,7 @@ def digests():
     names = sorted(path.stem for path in (HERE / "images").glob("*.macho"))
     images = {name: (HERE / "images" / f"{name}.macho").read_bytes() for name in names}
     cases = (CASES + patterns().CASES + shapes().CASES + objects().CASES + pointers().H.CASES + tables().CASES
-             + strings().H.CASES + references().H.CASES + moved_addresses().H.CASES + signed_forms().H.CASES)
+             + strings().H.CASES + references().H.CASES + moved_addresses().H.CASES + signed_forms().H.CASES + shared_calls().H.CASES)
 
     def outcome(data):
         return lambda: M.outcome(reader, data)[0]

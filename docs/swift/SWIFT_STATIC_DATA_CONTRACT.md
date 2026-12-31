@@ -19,7 +19,7 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   Version 8 recognizes no further kind: in the flow an address of the frame that moves by an amount it does not know leaves no slot
   safe from a later store or call (§4.2).
   Version 9 recognizes no further kind: the flow reads the signed forms of `BLR`, `BR` and `RET` as those words (§4.2), which arm64e
-  code is made of.
+  code is made of. It also finds the lookups that the paths into one shared call make, each with its own cell and reference (§4.5).
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -277,6 +277,16 @@ the flow went through a short function to reach it (§4.3).
 - **lookup**: a call of a function with the role `(c, r)` while `c` holds `address(p)` and `r` holds
   `address(q)` is a lookup of the reference `q` with the cell `p`. It is also a use of `p` as `cell`
   with the register `c` and of `q` as `reference` with the register `r`.
+- **lookup by one path**: a chain of conditions can put a cell and a reference in the registers in each branch and end in one call,
+  where the states of §4.4 keep neither. So when two to eight blocks pass their state to a block (§4.4) that holds a `BL` or a `B` that
+  is a call, the words of that block are also gone through once for each of them, from its start, with the state that this one block
+  passes on, and every call met so is looked at for lookups, too. The entry of the function is no block. A block that passes a state
+  on several times counts once, with the last; one that was read afterwards counts like any other, also when the state it passes on is
+  ignored. When more than eight pass on to a block, none is looked at by itself. Each look takes both registers from one state, so the
+  cell of one path never comes with the reference of another. Such a call gives lookups and nothing else: no role passes to a caller
+  from it, and no other fact of this section. The lookup is that of the call, at its address, so a record names it as any other, and
+  several paths through one call can give several lookups; two references for one cell disagree (§5) as they do from two calls. Only the
+  block of the call is looked at this way: values that paths lose where they meet in an earlier block are not looked for.
 - **allocation function**: a function that calls a stub that leads to `swift_allocObject` or
   `swift_initStackObject`, or another allocation function with the register `r'`, while `x0`, or `r'`,
   holds `entry(r)`, allocates with the metadata in `r`. It can do so with several.
