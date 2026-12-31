@@ -41,62 +41,97 @@ struct SCValue: Equatable {
             from[lane] = 0
             changed = true
         }
-        for lane in 0..<4 where kept[lane] != 0 && kept[lane] != other.kept[lane] {
-            let joined = reloads.joined(kept[lane], other.kept[lane])
+        for lane in 0..<4 where other.kept[lane] != 0 && kept[lane] != other.kept[lane] {
+            let joined = reloads.union(kept[lane], other.kept[lane])
             if joined != kept[lane] { kept[lane] = joined; changed = true }
         }
         return changed
     }
 }
 
-/// A load of a value from the frame, with the stores that a path from which it can have the value ends with.
+/// A load of a value from the frame, with one store that a path from which it can have the value ends with.
 struct SCReload: Hashable {
     let slot: Int64
     let load: UInt64
-    /// Ascending, each once.
-    var stores: [UInt64]
-    /// The reload that the value went through before this one, 0 for none.
-    var before: Int32
+    /// `SCReload.none` for a load of an argument that nothing stored.
+    let store: UInt64
+
+    static let none = UInt64.max
 }
 
-/// The reloads, each known by its number from 1 so that a value holds numbers.
+/// The sets of reloads, each known by its number from 1 so that a value holds numbers. A value has the reloads
+/// that it went through on any path.
 struct SCReloads {
-    private var values: [SCReload] = []
-    private var positions: [SCReload: Int32] = [:]
+    private var items: [SCReload] = []
+    private var itemNumbers: [SCReload: Int32] = [:]
+    /// The members of each set, by their numbers, ascending.
+    private var sets: [[Int32]] = []
+    private var setNumbers: [[Int32]: Int32] = [:]
+    private var unions: [SIMD2<Int32>: Int32] = [:]
+    /// The members that were read to make sets since `taken` was last asked.
+    private var read = 0
 
-    subscript(number: Int32) -> SCReload { values[Int(number) - 1] }
+    /// The reloads of the set, in no order.
+    func members(_ number: Int32) -> [SCReload] {
+        number == 0 ? [] : sets[Int(number) - 1].map { items[Int($0)] }
+    }
 
-    mutating func number(_ reload: SCReload) -> Int32 {
-        if let known = positions[reload] { return known }
-        values.append(reload)
-        let number = Int32(values.count)
-        positions[reload] = number
+    mutating func taken() -> Int {
+        let result = read
+        read = 0
+        return result
+    }
+
+    private mutating func set(_ members: [Int32]) -> Int32 {
+        if let known = setNumbers[members] { return known }
+        sets.append(members)
+        let number = Int32(sets.count)
+        setNumbers[members] = number
         return number
     }
 
-    /// The reload of both paths, or 0 when they do not go through the same one.
-    mutating func joined(_ first: Int32, _ second: Int32) -> Int32 {
-        guard second != 0 else { return 0 }
-        var result = self[first]
-        let other = self[second]
-        guard result.slot == other.slot, result.load == other.load else { return 0 }
-        result.stores = Set(result.stores).union(other.stores).sorted()
-        if result.before != other.before {
-            result.before = result.before == 0 ? 0 : joined(result.before, other.before)
+    /// The reloads of both.
+    mutating func union(_ first: Int32, _ second: Int32) -> Int32 {
+        if first == second || second == 0 { return first }
+        if first == 0 { return second }
+        let key = SIMD2(min(first, second), max(first, second))
+        if let known = unions[key] { return known }
+        let a = sets[Int(first) - 1], b = sets[Int(second) - 1]
+        var merged: [Int32] = []
+        merged.reserveCapacity(a.count + b.count)
+        var i = 0, j = 0
+        while i < a.count || j < b.count {
+            if j >= b.count || (i < a.count && a[i] < b[j]) {
+                merged.append(a[i])
+                i += 1
+            } else {
+                if i < a.count && a[i] == b[j] { i += 1 }
+                merged.append(b[j])
+                j += 1
+            }
         }
-        return number(result)
+        read += merged.count
+        let number = set(merged)
+        unions[key] = number
+        return number
     }
 
-    /// The chain from `number` without the reload of this slot by this word, so that a loop makes no chain
-    /// without end.
-    mutating func without(_ number: Int32, slot: Int64, load: UInt64) -> Int32 {
-        guard number != 0 else { return 0 }
-        var reload = self[number]
-        if reload.slot == slot && reload.load == load { return reload.before }
-        let before = without(reload.before, slot: slot, load: load)
-        if before == reload.before { return number }
-        reload.before = before
-        return self.number(reload)
+    /// The set with the load of `slot` at `load`, with each store that it can have the value from.
+    mutating func adding(_ number: Int32, slot: Int64, load: UInt64, stores: [UInt64]) -> Int32 {
+        var added: [Int32] = []
+        for store in stores.isEmpty ? [SCReload.none] : stores {
+            let item = SCReload(slot: slot, load: load, store: store)
+            if let known = itemNumbers[item] {
+                added.append(known)
+            } else {
+                itemNumbers[item] = Int32(items.count)
+                added.append(Int32(items.count))
+                items.append(item)
+            }
+        }
+        added.sort()
+        read += added.count
+        return union(number, set(added))
     }
 }
 
