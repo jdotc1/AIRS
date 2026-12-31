@@ -68,6 +68,9 @@ class Program:
         for (address, _), name in zip(rows, names):
             self.symbols.setdefault(name, hex(int(address, 16)))
         self.types: dict = {}  # USR: simplified name, filled as they are met
+        self.shown_types: dict = {}
+        self.parameters: list = []  # the generic parameters of the struct being walked
+        self.generic: dict = {}  # view name: its generic parameters, as the source declares them
 
     def declared(self, usr: str) -> str:
         """The name of the type whose initializer a USR names."""
@@ -77,6 +80,34 @@ class Program:
             found = re.search(r"([A-Za-z_]\w*)(?:<[^.]*>)?\.init", text)
             self.types[usr] = found.group(1) if found else text
         return self.types[usr]
+
+    def shown(self, mangled: str) -> str:
+        """The simplified name of a type from the tree."""
+        if mangled not in self.shown_types:
+            self.shown_types[mangled] = subprocess.run(["xcrun", "swift-demangle", "--simplified", "--compact", mangled],
+                                                       capture_output=True, text=True, check=True).stdout.strip()
+        return self.shown_types[mangled]
+
+    def short(self, text: str) -> str:
+        """A type's name without its generic arguments; `A`, `B`: the generic parameters of the view walked."""
+        text = text.split("<")[0]
+        if len(text) == 1 and ord(text) - ord("A") in range(len(self.parameters)):
+            return self.parameters[ord(text) - ord("A")]
+        return text.rsplit(".", 1)[-1]
+
+    def generics(self, text: str) -> list:
+        """The short names of a type's generic arguments."""
+        found, depth, start = [], 0, 0
+        for index, one in enumerate(text):
+            if one in "<(":
+                depth += 1
+                start = index + 1 if depth == 1 else start
+            elif one in ">)" or one == "," and depth == 1:
+                if depth == 1:
+                    found.append(self.short(text[start:index].strip()))
+                    start = index + 1
+                depth -= one != ","
+        return found
 
     def address(self, owner: str, path: tuple, before: str = "") -> str | None:
         """The address of `owner.body` or of a closure in it; None when the twin has no such function."""
@@ -139,7 +170,11 @@ class Program:
                 other = element.get("else_stmt")
                 if other and other["_kind"] == "if_stmt":
                     other = {"elements": [other]}
-                found.append({"kind": "if", "then": self.block(element["then_stmt"], owner, path),
+                then = self.block(element["then_stmt"], owner, path)
+                if '"buildLimitedAvailability"' in json.dumps(element["then_stmt"]):
+                    for node in then:  # the branch's static type, as the builder erases it
+                        node["type"] = "AnyView"
+                found.append({"kind": "if", "then": then,
                               "else": self.block(other, owner, path) if other else []})
             elif kind == "switch_stmt":
                 found.append({"kind": "switch", "cases": [self.block(case["body"], owner, path)
@@ -211,9 +246,32 @@ class Program:
             found.append(scene)
         return found
 
+    def passes(self, expression: dict) -> list:
+        """[type, label, text] for each string literal that an initializer in an argument is given; closures
+        are not searched."""
+        kind = expression.get("_kind")
+        if kind in ("closure_expr", "capture_list", "keypath_expr", "default_argument_expr"):
+            return []
+        found = []
+        if kind == "call_expr" and unwrap(expression["fn"])["_kind"] == "constructor_ref_call_expr":
+            type_name = self.declared(unwrap(expression["fn"])["fn"]["decl"]["decl_usr"])
+            for argument in expression["args"].get("args", []):
+                value = unwrap(argument["expr"])
+                if value["_kind"] in ("string_literal_expr", "ternary_expr", "if_expr"):
+                    found += [[type_name, argument.get("label", ""), one] for one in literals(value)]
+        for key, value in expression.items():
+            if key not in ("decl", "type", "objc_string_literal", "processed_init"):
+                for one in value if isinstance(value, list) else [value]:
+                    if isinstance(one, dict):
+                        found += self.passes(one)
+        return found
+
     def view(self, expression: dict, owner: str, path: tuple) -> dict:
         expression = unwrap(expression)
         node = {"kind": "view", "name": None, "literals": [], "labels": {}, "captures": [], "modifiers": []}
+        if "type" in expression:
+            whole = self.shown(expression["type"])
+            node["type"] = self.short(whole)
         if expression["_kind"] != "call_expr":
             node["name"] = expression.get("decl", {}).get("base_name") or expression["_kind"]
             return node
@@ -233,9 +291,21 @@ class Program:
             node["kind"] = "call"
             node["name"] = next((one["decl"]["base_name"] for one in nodes(function) if "decl" in one
                                  and one["decl"].get("base_name") != "self"), None)
+        if target is node and node["name"] in self.generic and "type" in expression:
+            node["generics"] = self.generics(whole)
         if target is not node and target["name"] == "modifier":
             target["types"] = [self.declared(n["decl"]["decl_usr"]) for a in arguments for n in nodes(a)
                                if n["_kind"] == "declref_expr" and n.get("decl", {}).get("base_name") == "init"]
+        if function["_kind"] == "constructor_ref_call_expr":
+            node["passes"] = node.get("passes", []) + self.passes(expression)
+        else:  # a modifier or a method: what its arguments give, not what its receiver was given
+            for argument in arguments:
+                given = unwrap(argument["expr"])
+                if given["_kind"] in ("string_literal_expr", "ternary_expr", "if_expr"):
+                    node["passes"] = node.get("passes", []) + [[target["name"], argument.get("label", ""), one]
+                                                               for one in literals(given)]
+                else:
+                    node["passes"] = node.get("passes", []) + self.passes(given)
         for argument in arguments:
             label, value = argument.get("label", ""), unwrap(argument["expr"])
             while value["_kind"] == "function_conversion_expr":
@@ -284,9 +354,19 @@ class Program:
         return None
 
     def truth(self, image: str) -> dict:
-        app, views = None, []
+        app, views, unplaced = None, [], []
         for struct in self.tree["items"]:
-            if struct["_kind"] != "struct_decl" or self.body(struct) is None:
+            if struct["_kind"] != "struct_decl":
+                continue
+            conforms = {one.get("protocol", "") for one in struct.get("inherits", {}).get("conformances", [])}
+            self.parameters = self.generic.get(name_of(struct), [])
+            for member in struct.get("members", []):  # helpers: the compiler may put them into any caller
+                if member["_kind"] == "func_decl" and "body" in member and name_of(member) != "body":
+                    unplaced += self.passes(member["body"])
+            if self.body(struct) is None:
+                if any(one.endswith(("5ShapeP", "19NSViewRepresentableP")) for one in conforms):
+                    views.append({"type": f"{self.module}.{name_of(struct)}", "witness": None, "body": None,
+                                  "content": []})
                 continue
             name, brace = name_of(struct), self.body(struct)
             record = {"type": f"{self.module}.{name}", "witness": self.witness(name),
@@ -300,11 +380,20 @@ class Program:
                     scenes.append({"index": index, "kind": scene["name"], "title": title[0] if title else None,
                                    "id": scene["labels"].get("id"), "closure": scene.get("closure"),
                                    "modifiers": scene["modifiers"], "content": scene.get("children", []),
-                                   **{k: scene[k] for k in ("holder", "reference", "forwarder") if k in scene}})
-                app = {**record, "scenes": scenes}
+                                   **{k: scene[k] for k in ("holder", "reference", "forwarder", "passes")
+                                      if k in scene}})
+                dropped = [self.view(one["src"], name, ()) for one in brace.get("elements", [])
+                           if one["_kind"] == "assign_expr" and one["dest"]["_kind"] == "discard_assignment_expr"]
+                app = {**record, "scenes": scenes,
+                       "dropped": [{"kind": one["name"], "id": one["labels"].get("id"),
+                                    "closure": one.get("closure"), "passes": one.get("passes", []),
+                                    "content": one.get("children", [])} for one in dropped]}
             else:
+                if self.parameters:
+                    record["parameters"] = self.parameters
                 views.append({**record, "content": self.block(brace, name, ())})
-        return {"model": "swift-view-trees-v1", "image": image, "module": self.module, "app": app, "views": views}
+        return {"model": "swift-view-trees-v1", "image": image, "module": self.module, "app": app, "views": views,
+                "unplaced": unplaced}
 
 
 def main() -> None:
@@ -315,8 +404,15 @@ def main() -> None:
         name = record["name"]
         program = Program(record["module"], json.loads((folder / f"{name}.ast.json").read_text()),
                           (folder / f"{name}.symbols").read_text())
+        source = (HERE / "sources" / f"{record['module']}.swift").read_text()
+        program.generic = {view: re.findall(r"(\w+)\s*:", inside)
+                           for view, inside in re.findall(r"struct (\w+)<([^<>]*)>\s*:", source)}
         text = json.dumps(program.truth(name), indent=1) + "\n"
         (HERE / "truth" / f"{name}.json").write_text(text)
+        called = HERE / "truth" / "symbols"
+        called.mkdir(exist_ok=True)
+        functions = {address: symbol for symbol, address in program.symbols.items()}
+        (called / f"{name}.json").write_text(json.dumps(functions, indent=0, sort_keys=True) + "\n")
         print(name)
 
 

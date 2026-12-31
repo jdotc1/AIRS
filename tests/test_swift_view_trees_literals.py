@@ -85,36 +85,185 @@ class LiteralTests(unittest.TestCase):
         self.check(answer(small(b"abc"), call=BASE), reason="noCall")
 
 
-class FixtureTests(unittest.TestCase):
-    # Level: literals found of all the literals that the truth and the source both hold.
-    FOUND = {"views": {"onone": 13, "o": 10, "osize": 10, "arm64e": 10},
-             "shelf": {"onone": 8, "o": 10, "osize": 10, "arm64e": 10},
-             "words": {"onone": 9, "o": 8, "osize": 8, "arm64e": 8}}
+# A callee whose String arguments the truth can name: {first register: the parameter}. `key` is a title
+# (a LocalizedStringKey), `id` a scene's; any other parameter is `label:Type`, as the truth names it.
+TAKES = {
+    "LocalizedStringKey.init(stringLiteral:)": {0: "key"},
+    "Image.init(systemName:)": {0: "systemName:Image"},
+    "Label<>.init(_:systemImage:)": {4: "systemImage:Label"},
+    "WindowGroup.init(id:title:lazyContent:)": {0: "id"},
+    "WindowGroup.init(_:id:content:)": {4: "id"},
+    "WindowGroup.init(_:id:makeContent:)": {4: "id"},
+    "Window.init(_:id:content:)": {4: "id"},
+    "Child.init(label:)": {0: "label:Child"},
+    "LanternBadge.init(colour:)": {0: "colour:LanternBadge"},
+}
+PRINT = {1: " ", 3: "\n"}  # separator and terminator of `print(_:separator:terminator:)`
+TITLED = ("Text", "Button", "Toggle", "Label")
 
-    def test_no_text_is_wrong_and_the_counts_hold(self):
-        for stem, levels in self.FOUND.items():
-            source = (HERE / "sources" / f"{stem.title()}.swift").read_text(encoding="utf-8")
-            written = set(re.findall(r'"([^"\n]*)"', source))
-            for level, count in levels.items():
-                name = f"{stem}-{level}"
-                reader = L.Literals.from_image((HERE / "images" / f"{name}.macho").read_bytes())
-                found = {t["text"] for start in reader.starts for call in reader.calls(start)
-                         for t in (reader.text(call, r) for r in range(7)) if t["state"] == "text"}
-                truth: set = set()
-                self.collect(json.loads((HERE / "truth" / f"{name}.json").read_text()), truth)
-                # A space and a line feed are the defaults of `print`, which the compiler writes in.
-                self.assertEqual(found - written - {" ", "\n"}, set(), name)
-                self.assertEqual(len(found & truth & written), count, name)
 
-    def collect(self, node, found):
-        if isinstance(node, dict):
-            found.update(node.get("literals", []))
-            found.update(node[k] for k in ("title", "id") if node.get(k))
-            for value in node.values():
-                self.collect(value, found)
-        elif isinstance(node, list):
-            for value in node:
-                self.collect(value, found)
+def expected(document: dict) -> dict:
+    """{function: {parameter: the literals of the source, in its order}} from a truth file."""
+    found: dict = {}
+
+    def passes(n, where):
+        for type_name, label, text in n.get("passes", []):
+            if label:
+                parameter = "id" if label == "id" else f"{label}:{type_name}"
+            elif type_name in TITLED or type_name in ("WindowGroup", "Window", "navigationTitle"):
+                parameter = "key"
+            else:
+                continue
+            for function in where:
+                found.setdefault(function, {}).setdefault(parameter, []).append(text)
+
+    def node(n, where):
+        if n["kind"] in ("if", "switch"):
+            for branch in [n.get("then"), n.get("else")] if n["kind"] == "if" else n["cases"]:
+                for child in branch:
+                    node(child, where)
+            return
+        passes(n, where)
+        inner = n.get("closure") or n.get("labelClosure")
+        for child in n.get("children", []):  # a closure with no function of its own is inside its caller
+            node(child, (inner,) if inner else where)
+        for modifier in n["modifiers"]:
+            for child in modifier.get("children", []):
+                node(child, (modifier["closure"],) if modifier.get("closure") else where)
+
+    found["unplaced"] = [("id" if l == "id" else f"{l}:{t}" if l else "key", text)
+                         for t, l, text in document["unplaced"]]
+    for view in document["views"]:
+        for n in view["content"]:
+            node(n, (view["body"] or view["witness"],))
+    app = document["app"]
+    root = (app["body"] or app["witness"],)
+    for scene in app["scenes"] + app["dropped"]:
+        if "holder" not in scene:
+            passes(scene, root)
+        inner = scene.get("closure")
+        for n in scene.get("content", scene.get("children", [])):
+            node(n, (inner,) if inner else root)
+    return found
+
+
+def judge(stated: list, wanted: dict) -> dict:
+    """`stated` holds (function, call, callee, register, text), in the order of the calls. A text is right
+    when its callee takes that parameter in these registers and the function has it there, later than
+    the one before; wrong when the callee is known and that is not so; else it is not checked."""
+    result: dict = {"right": [], "wrong": [], "not checked": []}
+    reached: dict = {}
+    for row in stated:
+        function, _, callee, register, text = row
+        if callee == "print(_:separator:terminator:)":
+            result["right" if PRINT.get(register) == text else "wrong"].append(row)
+        elif callee not in TAKES or function not in wanted:
+            result["not checked"].append(row)
+        else:
+            parameter = TAKES[callee].get(register)
+            texts = wanted[function].get(parameter, [])
+            start = reached.get((function, parameter), 0)
+            if text in texts[start:]:
+                reached[function, parameter] = texts.index(text, start) + 1
+                result["right"].append(row)
+            elif (parameter, text) in wanted.get("unplaced", []):  # a helper's, put into this function
+                result["not checked"].append(row)
+            else:
+                result["wrong"].append(row)
+    return result
+
+
+def stated(name: str, reader) -> list:
+    """Every text that the reader gives at a call of an image, with the callee's name."""
+    symbols = json.loads((HERE / "truth" / "symbols" / f"{name}.json").read_text())
+    rows = []
+    for start in reader.starts:
+        for call in reader.calls(start):
+            target = reader.flow.ops[(call - reader.base) // 4][3]
+            imported = None if target is None else reader.flow.symbol_of(target)
+            callee = IMPORTS.get(imported) if imported else symbols.get(hex(target)) if target is not None else None
+            for register in range(8):
+                found = reader.text(call, register)
+                if found["state"] == "text":
+                    rows.append((hex(start), call, callee, register, found["text"]))
+    return rows
+
+
+# The imported callees of TAKES and `print`, by symbol, as `swift-demangle --simplified` names them.
+IMPORTS = {
+    "$s7SwiftUI11WindowGroupV2id5title11lazyContentACyxGSSSg_AA4TextVSgxyctcfC":
+        "WindowGroup.init(id:title:lazyContent:)",
+    "$s7SwiftUI11WindowGroupV_2id7contentACyxGAA18LocalizedStringKeyV_SSxyXEtcfC":
+        "WindowGroup.init(_:id:content:)",
+    "$s7SwiftUI11WindowGroupV_2id7contentACyxGAA4TextV_SSxyXEtcfC":
+        "WindowGroup.init(_:id:content:)",
+    "$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC":
+        "LocalizedStringKey.init(stringLiteral:)",
+    "$s7SwiftUI5ImageV10systemNameACSS_tcfC":
+        "Image.init(systemName:)",
+    "$s7SwiftUI5LabelVA2A4TextVRszAA5ImageVRs_rlE_06systemE0ACyAeGGAA18LocalizedStringKeyV_SStcfC":
+        "Label<>.init(_:systemImage:)",
+    "$s7SwiftUI6WindowV_2id7contentACyxGAA18LocalizedStringKeyV_SSxyXEtcfC":
+        "Window.init(_:id:content:)",
+    "$ss5print_9separator10terminatoryypd_S2StF":
+        "print(_:separator:terminator:)",
+}
+
+
+class CallTests(unittest.TestCase):
+    # (right, wrong, not checked) of each build.
+    COUNTS = {
+        "forms-arm64e": (14, 0, 9),
+        "forms-o": (14, 0, 9),
+        "forms-onone": (15, 0, 5),
+        "forms-osize": (9, 0, 8),
+        "shelf-arm64e": (14, 0, 0),
+        "shelf-o": (14, 0, 0),
+        "shelf-onone": (13, 0, 2),
+        "shelf-osize": (12, 0, 0),
+        "views-arm64e": (12, 0, 1),
+        "views-o": (12, 0, 1),
+        "views-onone": (15, 0, 3),
+        "views-osize": (11, 0, 1),
+        "words-arm64e": (8, 0, 0),
+        "words-o": (8, 0, 0),
+        "words-onone": (9, 0, 0),
+        "words-osize": (8, 0, 0),
+    }
+
+    def test_each_text_is_an_argument_of_its_call(self):
+        for name, counts in self.COUNTS.items():
+            reader = L.Literals.from_image((HERE / "images" / f"{name}.macho").read_bytes())
+            result = judge(stated(name, reader), expected(json.loads((HERE / "truth" / f"{name}.json").read_text())))
+            self.assertEqual(result["wrong"], [], name)
+            self.assertEqual(tuple(len(result[k]) for k in ("right", "wrong", "not checked")), counts, name)
+
+    def two_calls(self, registers):
+        """Two calls in a function at BASE; `registers` are the first registers of each call's Strings."""
+        words = []
+        for held in registers:
+            for first, text in held:
+                value = small(text)
+                words += [w & ~31 | first + (w & 31) for w in value]
+            words.append(0x94000100)
+        return L.Literals(BASE, words + [RET], [BASE])
+
+    def test_two_calls_whose_texts_are_swapped_fail(self):
+        reader = self.two_calls([[(0, b"one")], [(0, b"two")]])
+        rows = [("f", call, "LocalizedStringKey.init(stringLiteral:)", 0, reader.text(call, 0)["text"])
+                for call in reader.calls(BASE)]
+        self.assertEqual([len(judge(rows, {"f": {"key": ["one", "two"]}})[k]) for k in ("right", "wrong")], [2, 0])
+        self.assertEqual([len(judge(rows, {"f": {"key": ["two", "one"]}})[k]) for k in ("right", "wrong")], [1, 1])
+
+    def test_one_call_with_two_strings(self):
+        reader = self.two_calls([[(0, b"id-text"), (4, b"glyph")]])
+        call = reader.calls(BASE)[0]
+        rows = [("f", call, callee, register, reader.text(call, register)["text"])
+                for callee, register in (("Window.init(_:id:content:)", 4), ("Image.init(systemName:)", 0))]
+        right = {"f": {"id": ["glyph"], "systemName:Image": ["id-text"]}}
+        self.assertEqual(len(judge(rows, right)["right"]), 2)
+        swapped = {"f": {"id": ["id-text"], "systemName:Image": ["glyph"]}}
+        self.assertEqual(len(judge(rows, swapped)["wrong"]), 2)
 
 
 if __name__ == "__main__":

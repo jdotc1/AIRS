@@ -23,10 +23,30 @@
       ],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Text",
+      "passes": [
+       [
+        "Text",
+        "",
+        "held scene"
+       ]
+      ]
      }
     ],
-    "holder": "Stored.scene"
+    "holder": "Stored.scene",
+    "passes": [
+     [
+      "WindowGroup",
+      "",
+      "Held"
+     ],
+     [
+      "WindowGroup",
+      "id",
+      "held"
+     ]
+    ]
    },
    {
     "index": 1,
@@ -44,11 +64,31 @@
       ],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Text",
+      "passes": [
+       [
+        "Text",
+        "",
+        "from a stored closure"
+       ]
+      ]
      }
     ],
     "reference": "Stored.line",
-    "forwarder": "0x100002ef4"
+    "forwarder": "0x100002ef4",
+    "passes": [
+     [
+      "WindowGroup",
+      "",
+      "Forms"
+     ],
+     [
+      "WindowGroup",
+      "id",
+      "forms"
+     ]
+    ]
    },
    {
     "index": 2,
@@ -70,7 +110,9 @@
        "second": "true"
       },
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Either",
+      "passes": []
      },
      {
       "kind": "view",
@@ -82,7 +124,9 @@
        "pick": "1"
       },
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Five",
+      "passes": []
      },
      {
       "kind": "view",
@@ -90,7 +134,9 @@
       "literals": [],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Joined",
+      "passes": []
      },
      {
       "kind": "view",
@@ -98,7 +144,9 @@
       "literals": [],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Presented",
+      "passes": []
      },
      {
       "kind": "view",
@@ -106,7 +154,9 @@
       "literals": [],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Mixed",
+      "passes": []
      },
      {
       "kind": "view",
@@ -114,7 +164,9 @@
       "literals": [],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Newer",
+      "passes": []
      },
      {
       "kind": "view",
@@ -122,7 +174,60 @@
       "literals": [],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Gated",
+      "passes": []
+     }
+    ],
+    "passes": [
+     [
+      "WindowGroup",
+      "",
+      "Parts"
+     ],
+     [
+      "WindowGroup",
+      "id",
+      "parts"
+     ]
+    ]
+   }
+  ],
+  "dropped": [
+   {
+    "kind": "WindowGroup",
+    "id": "dropped",
+    "closure": "0x100002470",
+    "passes": [
+     [
+      "WindowGroup",
+      "",
+      "Dropped"
+     ],
+     [
+      "WindowGroup",
+      "id",
+      "dropped"
+     ]
+    ],
+    "content": [
+     {
+      "kind": "view",
+      "name": "Text",
+      "literals": [
+       "dropped scene"
+      ],
+      "labels": {},
+      "captures": [],
+      "modifiers": [],
+      "type": "Text",
+      "passes": [
+       [
+        "Text",
+        "",
+        "dropped scene"
+       ]
+      ]
      }
     ]
    }
@@ -145,7 +250,15 @@
        ],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "first way"
+        ]
+       ]
       }
      ],
      "else": [
@@ -162,7 +275,15 @@
           "systemName": "leaf"
          },
          "captures": [],
-         "modifiers": []
+         "modifiers": [],
+         "type": "Image",
+         "passes": [
+          [
+           "Image",
+           "systemName",
+           "leaf"
+          ]
+         ]
         }
        ],
        "else": []
@@ -188,7 +309,15 @@
         ],
         "labels": {},
         "captures": [],
-        "modifiers": []
+        "modifiers": [],
+        "type": "Text",
+        "passes": [
+         [
+          "Text",
+          "",
+          "zero"
+         ]
+        ]
        }
       ],
       [
@@ -198,7 +327,9 @@
         "literals": [],
         "labels": {},
         "captures": [],
-        "modifiers": []
+        "modifiers": [],
+        "type": "Divider",
+        "passes": []
        }
       ],
       [
@@ -208,7 +339,9 @@
         "literals": [],
         "labels": {},
         "captures": [],
-        "modifiers": []
+        "modifiers": [],
+        "type": "Spacer",
+        "passes": []
        }
       ],
       [
@@ -218,7 +351,8 @@
         "literals": [],
         "labels": {},
         "captures": [],
-        "modifiers": []
+        "modifiers": [],
+        "type": "Color"
        }
       ],
       [
@@ -228,7 +362,9 @@
         "literals": [],
         "labels": {},
         "captures": [],
-        "modifiers": []
+        "modifiers": [],
+        "type": "EmptyView",
+        "passes": []
        }
       ]
      ]
@@ -257,9 +393,29 @@
         "Swapped"
        ]
       }
+     ],
+     "type": "Text",
+     "passes": [
+      [
+       "Text",
+       "",
+       "joined"
+      ]
      ]
     }
    ]
+  },
+  {
+   "type": "Forms.Wedge",
+   "witness": null,
+   "body": null,
+   "content": []
+  },
+  {
+   "type": "Forms.Hosted",
+   "witness": null,
+   "body": null,
+   "content": []
   },
   {
    "type": "Forms.Presented",
@@ -290,7 +446,15 @@
           "systemName": "tray"
          },
          "captures": [],
-         "modifiers": []
+         "modifiers": [],
+         "type": "Image",
+         "passes": [
+          [
+           "Image",
+           "systemName",
+           "tray"
+          ]
+         ]
         }
        ]
       },
@@ -308,6 +472,14 @@
          "labels": {},
          "captures": [],
          "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Stow"
+          ]
+         ],
          "action": {
           "form": "closure",
           "address": "0x100001494",
@@ -323,6 +495,19 @@
         "Cellar"
        ]
       }
+     ],
+     "type": "Text",
+     "passes": [
+      [
+       "Text",
+       "",
+       "presenter"
+      ],
+      [
+       "navigationTitle",
+       "",
+       "Cellar"
+      ]
      ]
     }
    ]
@@ -331,6 +516,9 @@
    "type": "Forms.Frame",
    "witness": "0x100001e88",
    "body": "0x100001c30",
+   "parameters": [
+    "Inner"
+   ],
    "content": [
     {
      "kind": "view",
@@ -339,6 +527,8 @@
      "labels": {},
      "captures": [],
      "modifiers": [],
+     "type": "VStack",
+     "passes": [],
      "closure": "0x100001d0c",
      "children": [
       {
@@ -347,7 +537,8 @@
        "literals": [],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Inner"
       },
       {
        "kind": "view",
@@ -355,7 +546,9 @@
        "literals": [],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Wedge",
+       "passes": []
       }
      ]
     }
@@ -373,6 +566,8 @@
      "labels": {},
      "captures": [],
      "modifiers": [],
+     "type": "VStack",
+     "passes": [],
      "closure": "0x100001e8c",
      "children": [
       {
@@ -385,7 +580,18 @@
         "inner": "framed"
        },
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Frame",
+       "generics": [
+        "Text"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "framed"
+        ]
+       ]
       },
       {
        "kind": "view",
@@ -393,7 +599,12 @@
        "literals": [],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Frame",
+       "generics": [
+        "Divider"
+       ],
+       "passes": []
       },
       {
        "kind": "view",
@@ -401,7 +612,9 @@
        "literals": [],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Hosted",
+       "passes": []
       }
      ]
     }
@@ -423,7 +636,15 @@
        ],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "newer"
+        ]
+       ]
       }
      ],
      "else": [
@@ -433,7 +654,9 @@
        "literals": [],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Divider",
+       "passes": []
       }
      ]
     }
@@ -451,6 +674,8 @@
      "labels": {},
      "captures": [],
      "modifiers": [],
+     "type": "VStack",
+     "passes": [],
      "closure": null,
      "children": [
       {
@@ -464,7 +689,15 @@
          ],
          "labels": {},
          "captures": [],
-         "modifiers": []
+         "modifiers": [],
+         "type": "AnyView",
+         "passes": [
+          [
+           "Text",
+           "",
+           "gated"
+          ]
+         ]
         }
        ],
        "else": [
@@ -474,7 +707,9 @@
          "literals": [],
          "labels": {},
          "captures": [],
-         "modifiers": []
+         "modifiers": [],
+         "type": "Divider",
+         "passes": []
         }
        ]
       }
@@ -482,5 +717,27 @@
     }
    ]
   }
+ ],
+ "unplaced": [
+  [
+   "WindowGroup",
+   "",
+   "Forms"
+  ],
+  [
+   "WindowGroup",
+   "id",
+   "forms"
+  ],
+  [
+   "WindowGroup",
+   "",
+   "Parts"
+  ],
+  [
+   "WindowGroup",
+   "id",
+   "parts"
+  ]
  ]
 }

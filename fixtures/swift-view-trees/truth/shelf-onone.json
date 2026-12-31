@@ -25,8 +25,22 @@
        "count": "3"
       },
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "LanternList",
+      "passes": []
      }
+    ],
+    "passes": [
+     [
+      "WindowGroup",
+      "",
+      "Lanterns"
+     ],
+     [
+      "WindowGroup",
+      "id",
+      "lanterns"
+     ]
     ]
    },
    {
@@ -43,11 +57,26 @@
       "literals": [],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "LedgerView",
+      "passes": []
      }
+    ],
+    "passes": [
+     [
+      "Window",
+      "",
+      "Ledger"
+     ],
+     [
+      "Window",
+      "id",
+      "ledger"
+     ]
     ]
    }
-  ]
+  ],
+  "dropped": []
  },
  "views": [
   {
@@ -72,7 +101,9 @@
        "name": "border",
        "literals": []
       }
-     ]
+     ],
+     "type": "Text",
+     "passes": []
     }
    ]
   },
@@ -88,6 +119,8 @@
      "labels": {},
      "captures": [],
      "modifiers": [],
+     "type": "VStack",
+     "passes": [],
      "closure": "0x100001990",
      "children": [
       {
@@ -119,6 +152,14 @@
           "0.8"
          ]
         }
+       ],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "Lantern shelf"
+        ]
        ]
       },
       {
@@ -132,6 +173,14 @@
         "height"
        ],
        "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Trim the wick"
+        ]
+       ],
        "action": {
         "form": "closure",
         "address": "0x1000026d0",
@@ -150,6 +199,14 @@
        "labels": {},
        "captures": [],
        "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Refill the oil"
+        ]
+       ],
        "action": {
         "form": "function",
         "function": "refillOil",
@@ -163,6 +220,8 @@
        "labels": {},
        "captures": [],
        "modifiers": [],
+       "type": "HStack",
+       "passes": [],
        "closure": "0x1000026f4",
        "children": [
         {
@@ -175,7 +234,15 @@
           "colour": "amber"
          },
          "captures": [],
-         "modifiers": []
+         "modifiers": [],
+         "type": "LanternBadge",
+         "passes": [
+          [
+           "LanternBadge",
+           "colour",
+           "amber"
+          ]
+         ]
         },
         {
          "kind": "view",
@@ -187,7 +254,15 @@
           "colour": "amber"
          },
          "captures": [],
-         "modifiers": []
+         "modifiers": [],
+         "type": "LanternBadge",
+         "passes": [
+          [
+           "LanternBadge",
+           "colour",
+           "amber"
+          ]
+         ]
         }
        ]
       },
@@ -202,7 +277,15 @@
          ],
          "labels": {},
          "captures": [],
-         "modifiers": []
+         "modifiers": [],
+         "type": "Text",
+         "passes": [
+          [
+           "Text",
+           "",
+           "The shelf is crowded"
+          ]
+         ]
         }
        ],
        "else": [
@@ -216,7 +299,15 @@
           "systemName": "lamp.table"
          },
          "captures": [],
-         "modifiers": []
+         "modifiers": [],
+         "type": "Image",
+         "passes": [
+          [
+           "Image",
+           "systemName",
+           "lamp.table"
+          ]
+         ]
         }
        ]
       },
@@ -231,6 +322,8 @@
        "labels": {},
        "captures": [],
        "modifiers": [],
+       "type": "ForEach",
+       "passes": [],
        "closure": "0x100002940",
        "children": [
         {
@@ -239,7 +332,9 @@
          "literals": [],
          "labels": {},
          "captures": [],
-         "modifiers": []
+         "modifiers": [],
+         "type": "Text",
+         "passes": []
         }
        ]
       }
@@ -271,9 +366,18 @@
        "name": "padding",
        "literals": []
       }
+     ],
+     "type": "Text",
+     "passes": [
+      [
+       "Text",
+       "",
+       "Nothing owed"
+      ]
      ]
     }
    ]
   }
- ]
+ ],
+ "unplaced": []
 }

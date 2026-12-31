@@ -40,6 +40,15 @@ and `children` of its own. A scene that comes from a property states `holder`; c
 - Literals are those of the source, as text. They say nothing about what an image holds.
 - The tree is the source's. It does not say what is shown at run time.
 
+`truth/symbols/NAME.json` names the functions of the twin, `{address: name}`, so that a test can name the callee of
+a call.
+
+Each node also states `type`, the short name of the expression's static type (`AnyView` in a branch limited by
+availability), and `generics` for an own generic view, whose entry states `parameters`. Shapes and AppKit views
+have entries with no content. `app.dropped` lists the scenes that the body builds and does not return, `passes`
+the `[type, label, literal]` given at a node, and `unplaced` those of helper methods, which the compiler may put
+into any caller.
+
 ## Text rows
 
 `scripts/swift_view_trees_literals.py` reads the literal strings at calls. A text row states that the code passes

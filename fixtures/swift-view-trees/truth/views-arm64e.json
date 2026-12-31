@@ -21,7 +21,9 @@
       "literals": [],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Stack",
+      "passes": []
      },
      {
       "kind": "view",
@@ -33,7 +35,9 @@
        "flag": "true"
       },
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Cond",
+      "passes": []
      },
      {
       "kind": "view",
@@ -45,7 +49,9 @@
        "names": "x"
       },
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Listing",
+      "passes": []
      },
      {
       "kind": "view",
@@ -53,7 +59,9 @@
       "literals": [],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Chain",
+      "passes": []
      },
      {
       "kind": "view",
@@ -61,7 +69,9 @@
       "literals": [],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Parent",
+      "passes": []
      },
      {
       "kind": "view",
@@ -69,7 +79,9 @@
       "literals": [],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Action",
+      "passes": []
      },
      {
       "kind": "view",
@@ -81,7 +93,9 @@
        "flag": "false"
       },
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Erased",
+      "passes": []
      },
      {
       "kind": "view",
@@ -89,11 +103,15 @@
       "literals": [],
       "labels": {},
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Uses",
+      "passes": []
      }
-    ]
+    ],
+    "passes": []
    }
-  ]
+  ],
+  "dropped": []
  },
  "views": [
   {
@@ -112,6 +130,8 @@
      },
      "captures": [],
      "modifiers": [],
+     "type": "VStack",
+     "passes": [],
      "closure": "0x100000e70",
      "children": [
       {
@@ -122,7 +142,15 @@
        ],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "Title here"
+        ]
+       ]
       },
       {
        "kind": "view",
@@ -131,6 +159,8 @@
        "labels": {},
        "captures": [],
        "modifiers": [],
+       "type": "HStack",
+       "passes": [],
        "closure": null,
        "children": [
         {
@@ -143,7 +173,15 @@
           "systemName": "star"
          },
          "captures": [],
-         "modifiers": []
+         "modifiers": [],
+         "type": "Image",
+         "passes": [
+          [
+           "Image",
+           "systemName",
+           "star"
+          ]
+         ]
         },
         {
          "kind": "view",
@@ -151,7 +189,9 @@
          "literals": [],
          "labels": {},
          "captures": [],
-         "modifiers": []
+         "modifiers": [],
+         "type": "Spacer",
+         "passes": []
         }
        ]
       }
@@ -175,7 +215,15 @@
        ],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "yes"
+        ]
+       ]
       }
      ],
      "else": [
@@ -189,7 +237,15 @@
         "systemName": "no"
        },
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Image",
+       "passes": [
+        [
+         "Image",
+         "systemName",
+         "no"
+        ]
+       ]
       }
      ]
     },
@@ -202,7 +258,9 @@
        "literals": [],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Divider",
+       "passes": []
       }
      ],
      "else": []
@@ -221,6 +279,8 @@
      "labels": {},
      "captures": [],
      "modifiers": [],
+     "type": "List",
+     "passes": [],
      "closure": null,
      "children": [
       {
@@ -230,6 +290,8 @@
        "labels": {},
        "captures": [],
        "modifiers": [],
+       "type": "ForEach",
+       "passes": [],
        "closure": "0x100001314",
        "children": [
         {
@@ -238,7 +300,9 @@
          "literals": [],
          "labels": {},
          "captures": [],
-         "modifiers": []
+         "modifiers": [],
+         "type": "Text",
+         "passes": []
         }
        ]
       }
@@ -290,6 +354,14 @@
         "captures": []
        }
       }
+     ],
+     "type": "Text",
+     "passes": [
+      [
+       "Text",
+       "",
+       "chain"
+      ]
      ]
     }
    ]
@@ -305,7 +377,9 @@
      "literals": [],
      "labels": {},
      "captures": [],
-     "modifiers": []
+     "modifiers": [],
+     "type": "Text",
+     "passes": []
     }
    ]
   },
@@ -321,6 +395,8 @@
      "labels": {},
      "captures": [],
      "modifiers": [],
+     "type": "VStack",
+     "passes": [],
      "closure": "0x100001b18",
      "children": [
       {
@@ -333,7 +409,15 @@
         "label": "a"
        },
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Child",
+       "passes": [
+        [
+         "Child",
+         "label",
+         "a"
+        ]
+       ]
       },
       {
        "kind": "view",
@@ -345,7 +429,15 @@
         "label": "b"
        },
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Child",
+       "passes": [
+        [
+         "Child",
+         "label",
+         "b"
+        ]
+       ]
       }
      ]
     }
@@ -367,6 +459,14 @@
       "self"
      ],
      "modifiers": [],
+     "type": "Button",
+     "passes": [
+      [
+       "Button",
+       "",
+       "Add one"
+      ]
+     ],
      "action": {
       "form": "closure",
       "address": null,
@@ -385,6 +485,8 @@
       "self"
      ],
      "modifiers": [],
+     "type": "Button",
+     "passes": [],
      "action": {
       "form": "closure",
       "address": null,
@@ -405,7 +507,20 @@
         "systemImage": "minus"
        },
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Label",
+       "passes": [
+        [
+         "Label",
+         "",
+         "Less"
+        ],
+        [
+         "Label",
+         "systemImage",
+         "minus"
+        ]
+       ]
       }
      ],
      "labelClosure": "0x100002078"
@@ -424,6 +539,8 @@
      "labels": {},
      "captures": [],
      "modifiers": [],
+     "type": "VStack",
+     "passes": [],
      "closure": "0x1000020d4",
      "children": [
       {
@@ -432,7 +549,8 @@
        "literals": [],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "AnyView"
       },
       {
        "kind": "view",
@@ -442,7 +560,15 @@
        ],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "AnyView",
+       "passes": [
+        [
+         "Child",
+         "label",
+         "c"
+        ]
+       ]
       }
      ]
     }
@@ -452,6 +578,9 @@
    "type": "Views.Wrapper",
    "witness": "0x100002354",
    "body": "0x1000021f0",
+   "parameters": [
+    "Content"
+   ],
    "content": [
     {
      "kind": "view",
@@ -465,6 +594,8 @@
        "literals": []
       }
      ],
+     "type": "VStack",
+     "passes": [],
      "closure": null,
      "children": [
       {
@@ -473,7 +604,8 @@
        "literals": [],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Content"
       }
      ]
     }
@@ -491,6 +623,11 @@
      "labels": {},
      "captures": [],
      "modifiers": [],
+     "type": "Wrapper",
+     "generics": [
+      "TupleContent"
+     ],
+     "passes": [],
      "closure": "0x100002364",
      "children": [
       {
@@ -501,7 +638,15 @@
        ],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "inside"
+        ]
+       ]
       },
       {
        "kind": "view",
@@ -514,11 +659,26 @@
         "isOn": "true"
        },
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Toggle",
+       "passes": [
+        [
+         "Toggle",
+         "",
+         "t"
+        ]
+       ]
       }
      ]
     }
    ]
   }
+ ],
+ "unplaced": [
+  [
+   "Text",
+   "",
+   "t"
+  ]
  ]
 }

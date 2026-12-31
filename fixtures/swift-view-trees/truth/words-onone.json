@@ -25,11 +25,15 @@
        "flag": "true"
       },
       "captures": [],
-      "modifiers": []
+      "modifiers": [],
+      "type": "Words",
+      "passes": []
      }
-    ]
+    ],
+    "passes": []
    }
-  ]
+  ],
+  "dropped": []
  },
  "views": [
   {
@@ -44,6 +48,8 @@
      "labels": {},
      "captures": [],
      "modifiers": [],
+     "type": "VStack",
+     "passes": [],
      "closure": "0x100000f7c",
      "children": [
       {
@@ -54,7 +60,15 @@
        ],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         ""
+        ]
+       ]
       },
       {
        "kind": "view",
@@ -64,7 +78,15 @@
        ],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "fifteen bytes!!"
+        ]
+       ]
       },
       {
        "kind": "view",
@@ -74,7 +96,15 @@
        ],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "sixteen bytes!!!"
+        ]
+       ]
       },
       {
        "kind": "view",
@@ -84,7 +114,15 @@
        ],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "\u0141\u00f3d\u017a caf\u00e9"
+        ]
+       ]
       },
       {
        "kind": "view",
@@ -94,7 +132,15 @@
        ],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "na\u00efve fa\u00e7ade \u00fcber cr\u00e8me br\u00fbl\u00e9e"
+        ]
+       ]
       },
       {
        "kind": "view",
@@ -107,7 +153,20 @@
         "systemImage": "pencil"
        },
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Label",
+       "passes": [
+        [
+         "Label",
+         "",
+         "quill and ink"
+        ],
+        [
+         "Label",
+         "systemImage",
+         "pencil"
+        ]
+       ]
       },
       {
        "kind": "view",
@@ -120,7 +179,15 @@
         "isOn": "true"
        },
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Toggle",
+       "passes": [
+        [
+         "Toggle",
+         "",
+         "Keep the lamp lit overnight"
+        ]
+       ]
       },
       {
        "kind": "view",
@@ -131,11 +198,25 @@
        ],
        "labels": {},
        "captures": [],
-       "modifiers": []
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "left hand side"
+        ],
+        [
+         "Text",
+         "",
+         "right hand side"
+        ]
+       ]
       }
      ]
     }
    ]
   }
- ]
+ ],
+ "unplaced": []
 }
