@@ -541,6 +541,17 @@ Only these calls give metadata in `x0`:
   cell. An address stored into a cell that is not in the frame (a dynamic region counts as outside)
   loses every value of the region it points into (`usedByCall`), and so does an address stored through
   an unknown base.
+- **What a body that is read through saves.** In such a body (case 6 below), a 64-bit general store of
+  `x19` to `x30` only, through `sp`, all of it below the `sp` with which the body was entered, loses
+  nothing by itself when every one of its registers is loaded again, 8 bytes through `sp`, from the
+  place where it was put, before the body ends, with no other store to that place in between and
+  `sp` moved only by `ADD` or `SUB` of an immediate and by the writeback of a load or store. The saved
+  addresses are received all the same: by a callee on no list, through the 8 cells at its `sp`; and by
+  whoever is given an address of the same region at or below the place (an address with loaded offsets
+  counts by its constant: at or below the place only when the constant is). Such an address that is
+  stored outside the frame, or that makes its region unsafe, takes them with it. Another store to the
+  place before the body ends loses them. A store that fails any of this, and the same words in F itself,
+  follow the rule of the store above.
 - Hints and the signing and authentication words keep every register. Every other word forgets the
   registers it writes; a word whose effect is not modelled forgets `x0` to `x30`.
 - A word that reads a register holding an address and whose result is none of those above (`ADD` of an
