@@ -46,7 +46,8 @@ class FixtureTests(unittest.TestCase):
                 for key in ('state', 'reason', 'table'):
                     found = {}
                     for call in calls:
-                        if key in call:
+                        # §8: counts.table is of the proven rows only.
+                        if key in call and (key != 'table' or call['state'] == 'proven'):
                             found[call[key]] = found.get(call[key], 0) + 1
                     self.assertEqual(counts.get(key, {}), found)
                 closed = [call['closed'] for call in calls if 'closed' in call]

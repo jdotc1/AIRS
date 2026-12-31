@@ -98,6 +98,8 @@ class CaseTests(unittest.TestCase):
             folder.mkdir()
             metadata.mkdir()
             shutil.copy(FIXTURES / 'cases.py', folder)
+            shutil.copy(FIXTURES / 'cases_v2.py', folder)
+            shutil.copy(FIXTURES / 'cases_v3.py', folder)
             shutil.copy(ROOT / 'fixtures/swift-runtime-metadata/image_builder.py', metadata)
             subprocess.run([sys.executable, '-B', 'cases.py'], cwd=folder, check=True, capture_output=True)
             images = sorted(path.name for path in (folder / 'images').iterdir())

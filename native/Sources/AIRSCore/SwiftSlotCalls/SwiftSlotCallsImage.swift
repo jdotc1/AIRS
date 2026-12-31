@@ -88,8 +88,10 @@ enum SCImage {
                   image.u16(file: base + 4) == 0x4000, [2, 6, 12].contains(image.u16(file: base + 6)) else { return false }
             try work.add(values: pages)
             for page in 0..<pages {
+                // The eight bytes at a start are wholly in the page and in the file-backed part of the segment.
                 let start = image.u16(file: base + 22 + page * 2)
-                if start != 0xffff && start > 0x4000 - 8 { return false }
+                if start != 0xffff && UInt64(page) * 0x4000 + UInt64(start) + 8
+                    > min(UInt64(page + 1) * 0x4000, segment.mappedSize) { return false }
             }
         }
         return true

@@ -37,13 +37,22 @@ struct SCMark: Hashable {
     let modifier: Int32
 }
 
+/// What the cases of a plain `BR` are listed by: the table of a table jump, or for an open switch all that
+/// its cases in one function follow from.
+enum SCCaseKey: Hashable {
+    case table(UInt64)
+    case open(table: UInt64, anchor: UInt64, width: Int, shift: Int, signed: Bool)
+}
+
 /// A plain `BR` that a proven jump table of the static data document names.
 struct SCTableJump {
-    var table: UInt64
-    /// The addresses that the cases lead to, ascending and each once.
-    var targets: [UInt64]
-    /// The tables and anchors of its records, which state no computed jump (§3).
-    var own: Set<UInt64>
+    let table: UInt64
+    /// The addresses that the cases lead to, ascending and each once; made once for each record and shared
+    /// by its branches, as are their texts.
+    let targets: [UInt64]
+    let text: [String]
+    /// The table and anchor of its record, which state no computed jump (§3).
+    let own: Set<UInt64>
 }
 
 /// A direct branch to a function whose callers can say what it is passed (§5.2), with the terms of x0 to x7

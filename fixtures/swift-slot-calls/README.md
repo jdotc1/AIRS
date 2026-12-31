@@ -139,38 +139,50 @@ tests/swift_slot_calls_truth.py` scores them against `truth/`, branch by branch.
 A wrong answer fails the tests, and so does a set that is called closed and is
 not. *Untied* are proven rows at a branch that the truth has in `gaps`.
 
-Most dispatches are unknown, because a stripped image does not state the types of
-arguments: a call through a class argument, an existential or a generic argument
-has a load chain in the document but no table kind. What is proven are calls of a
-class on itself, calls that arm64e signs, and tables that the code names.
+Many dispatches are unknown, because a stripped image does not state the types
+of arguments: a call through an existential, or through an argument of a function
+that can be entered in another way than by its direct callers, has a load chain in
+the document but no table kind. What is proven are calls of a class on itself,
+calls that arm64e signs, tables that the code names, and calls on what the direct
+callers of an internal function pass to it. *Indicated* rows are calls that have
+the form of a value witness call; they are scored by themselves, never as proven.
 
 | Setting | Table | Right | Wrong | Unknown | Not found | Closed right | Closed wrong | Untied |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| onone | class | 12 | 0 | 26 | 0 | 6 | 0 | 0 |
-| onone | protocolWitness | 2 | 0 | 19 | 0 | 1 | 0 | 0 |
-| onone | valueWitness | 47 | 0 | 42 | 0 | 0 | 0 | 0 |
-| o | class | 4 | 0 | 19 | 0 | 3 | 0 | 0 |
-| o | protocolWitness | 1 | 0 | 16 | 0 | 0 | 0 | 0 |
-| o | valueWitness | 38 | 0 | 32 | 0 | 0 | 0 | 0 |
-| osize | class | 4 | 0 | 13 | 0 | 3 | 0 | 0 |
-| osize | protocolWitness | 1 | 0 | 11 | 0 | 0 | 0 | 0 |
-| osize | valueWitness | 4 | 0 | 22 | 0 | 0 | 0 | 0 |
-| osize | jumpTable | 1 | 0 | 15 | 0 | 0 | 0 | 0 |
-| arm64e | class | 15 | 0 | 7 | 0 | 3 | 0 | 1 |
-| arm64e | protocolWitness | 1 | 0 | 17 | 0 | 0 | 0 | 0 |
-| arm64e | valueWitness | 16 | 0 | 5 | 0 | 0 | 0 | 0 |
+| onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
+| onone | protocolWitness | 19 | 0 | 24 | 0 | 18 | 0 | 0 |
+| onone | valueWitness | 57 | 0 | 16 | 0 | 0 | 0 | 0 |
+| onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
+| onone | indicated | 27 | 0 | 0 | 0 | 0 | 0 | 4 |
+| o | class | 12 | 0 | 29 | 0 | 11 | 0 | 0 |
+| o | protocolWitness | 15 | 0 | 24 | 0 | 14 | 0 | 0 |
+| o | valueWitness | 44 | 0 | 18 | 0 | 0 | 0 | 0 |
+| o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| o | indicated | 21 | 0 | 0 | 0 | 0 | 0 | 0 |
+| osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
+| osize | protocolWitness | 4 | 0 | 14 | 0 | 3 | 0 | 0 |
+| osize | valueWitness | 7 | 0 | 12 | 0 | 0 | 0 | 0 |
+| osize | jumpTable | 1 | 0 | 16 | 0 | 0 | 0 | 0 |
+| osize | indicated | 13 | 0 | 0 | 0 | 0 | 0 | 2 |
+| arm64e | class | 32 | 0 | 8 | 0 | 11 | 0 | 3 |
+| arm64e | protocolWitness | 15 | 0 | 25 | 0 | 14 | 0 | 0 |
+| arm64e | valueWitness | 29 | 0 | 5 | 0 | 0 | 0 | 0 |
+| arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 38 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 26 | 0 | 0 | 0 | 0 |
-| library | valueWitness | 7 | 0 | 15 | 0 | 0 | 0 | 0 |
+| library | valueWitness | 7 | 0 | 8 | 0 | 0 | 0 | 0 |
+| library | indicated | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 ## Hand-made cases
 
     python3 -B cases.py
     python3 -B cases.py --digests
 
-`cases.py` writes two synthetic images, `synthetic-calls` and
-`synthetic-calls-arm64e`, and `cases.json`. Each of the 166 cases changes bytes
-of one of them and states the rows that follow from the contract; the reader is
-not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each image and case, and for 528 copies of the images with a few bytes
+`cases.py` writes the synthetic images `synthetic-calls` and
+`synthetic-calls-arm64e`, with `cases_v2.py` also `synthetic-flow`,
+`synthetic-values` and `synthetic-opcode-calls`, which has fixup opcodes, with
+`cases_v3.py` also `synthetic-passed`, for what callers pass, open switches and
+indicated calls, and `cases.json`. Each of the 287 cases changes bytes of one of them and states the
+rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
+for each image and case, and for 744 copies of the images with a few bytes
 changed. A second reader must give the same.

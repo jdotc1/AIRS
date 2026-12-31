@@ -133,6 +133,11 @@ def mark_of(term):
     return getattr(term, 'mark', None)
 
 
+def marked_within(term):
+    """§5.2: whether the term has a mark, or is built on a term that has one."""
+    return mark_of(term) is not None or any(isinstance(part, tuple) and marked_within(part) for part in term)
+
+
 def with_mark(parts, mark):
     if mark is None:
         return tuple(parts)
@@ -476,9 +481,18 @@ class Flow(D.Flow):
                 if (what == D.B or what == D.COND) and low_address <= ops[index][3] < high_address:
                     leaders.add((ops[index][3] - base) // 4)
         jumps = self.reader.edges
+        # (table, anchor): the words of this function that its cases lead to. An open switch is of one
+        # function and one anchor, so the table alone does not name its cases.
+        cases: dict = {}
         for index in range(first, end):
             if index in jumps:
-                leaders.update((target - base) // 4 for target in jumps[index][1])
+                table, targets, anchor = jumps[index]
+                key = table, anchor
+                if key in cases:
+                    continue
+                self.reader.m.work(len(targets))
+                cases[key] = [(target - base) // 4 for target in targets if low_address <= target < high_address]
+                leaders.update(cases[key])
         leaders.discard(end)
         order = sorted(leaders)
         limits = dict(zip(order, order[1:] + [end]))
@@ -524,9 +538,10 @@ class Flow(D.Flow):
                 if what not in D.NO_PASS and limit < end:
                     passed.append(limit)
                 if what == D.BR and limit - 1 in jumps:
-                    targets = jumps[limit - 1][1]
-                    self.reader.m.work(len(targets))
-                    passed.extend((target - base) // 4 for target in targets)
+                    # A BR passes nowhere else. Each case costs a meet of the whole state.
+                    table, _, anchor = jumps[limit - 1]
+                    passed = cases[table, anchor]
+                    self.reader.m.work(len(passed) * 16 * (32 + len(state.slots)))
                 for successor in passed:
                     held = states.get(successor)
                     if held is None:
@@ -684,7 +699,9 @@ class Reader:
         self.argument_memo: dict = {}
         self.receivers: dict = {}
         self.witnesses: dict = {}  # value witness: (register of its own metadata, T or None)
-        self.jumps: dict = {}  # word index of a table jump: (table, [targets])
+        self.jumps: dict = {}  # word index of a table jump: (table, targets, anchor)
+        self.stated_fixups = None
+        self.case_names: dict = {}  # table: its targets as the rows state them
         # number of a function that is not closed inside: an address in it, or None for unread pointers
         self.open_functions: dict = {}
         self.tails: set = set()  # word indices of the tail calls
@@ -700,10 +717,12 @@ class Reader:
         named: dict = {}
         for record in document['records']:
             if record.get('state') == 'proven' and record.get('kind') == 'jumpTable':
+                # One list for each table, shared by its branches.
+                targets = tuple(sorted(cases.get(record['address'], ())))
+                self.m.work(len(targets))
+                jump = int(record['address'], 16), targets, int(record['anchor'], 16)
                 for branch in record['provenBy']:
-                    named.setdefault((int(branch, 16) - base) // 4, []).append(
-                        (int(record['address'], 16), sorted(cases.get(record['address'], ())),
-                         int(record['anchor'], 16)))
+                    named.setdefault((int(branch, 16) - base) // 4, []).append(jump)
         # A branch that two records name has no one table.
         return {index: found[0] for index, found in named.items() if len(found) == 1}
 
@@ -877,6 +896,18 @@ class Reader:
 
         ranges = [(int(t['start'], 16), int(t['end'], 16))
                   for tables in self.class_tables.values() for t in tables if 'start' in t]
+        # And the method entries of the descriptors: 8 bytes of a method, 12 of an override.
+        for known in mapped['types']:
+            for key, size in (('methods', 8), ('overrides', 12)):
+                ranges += [(int(e['address'], 16), int(e['address'], 16) + size) for e in known.get(key, ())]
+        ranges.sort()
+        joined: list = []
+        for low, high in ranges:
+            if joined and low <= joined[-1][1]:
+                joined[-1] = joined[-1][0], max(joined[-1][1], high)
+            else:
+                joined.append((low, high))
+        class_starts = [low for low, _ in joined]
         def leads_to(address):
             """f when `address` is f, or a record of f: a mapped word that leads to it."""
             found = [address]
@@ -895,11 +926,11 @@ class Reader:
         beyond: set = set()  # and those that a slot outside value witness tables leads to
         stated: set = set()  # addresses that the image states, for "closed inside" of §3
         led_all: set = set()  # functions that any pointer slot leads to
-        for slot in self.s.pointer_slots():
-            found = self.s.resolved(slot)
-            if found and found[0] == 'local':
+        for slot, found in self.entry_pointers():
+            if found[0] == 'local':
                 stated.add(found[1])
-                in_class = any(low <= slot < high for low, high in ranges)
+                index = bisect_right(class_starts, slot) - 1
+                in_class = index >= 0 and slot < joined[index][1]
                 in_value = in_values(slot)
                 if not in_class or not in_value:
                     led = leads_to(found[1])
@@ -911,6 +942,12 @@ class Reader:
 
         entered = self.branch_targets(flow)
         given: set = set()  # functions whose address, or that of a record, code gives
+        # §3, §5: an ADR of any code word, in a function or not, states and gives its address.
+        for address, word in self.code_words():
+            if word & 0x9F000000 == 0x10000000:
+                value = A.decode_effect(word, address).value
+                stated.add(value)
+                given.update(leads_to(value))
         for number, start in enumerate(flow.starts):
             end = flow.ends[number]
             pages, immediates = set(), set()
@@ -962,6 +999,10 @@ class Reader:
             """§5: conditions 3 and 4 of a receiver."""
             return (self.exports is not None and self.exports.get(function, 0) <= 1
                     and function not in entered and function not in given)
+
+        # §3: without all the pointers there is no receiver and no value witness.
+        if unread:
+            return
 
         for function, slots in witnessed.items():
             roles = {slot.get('role') for slot in slots}
@@ -1069,10 +1110,37 @@ class Reader:
             found.setdefault(number, []).append(('handler', None, None))
         return found
 
+    def entry_fixups(self):
+        """The pointers that D reads: the chains, or the opcodes of an image without them."""
+        if self.stated_fixups is None:
+            self.stated_fixups = self.fixups if self.image.fixup_commands else M.OpcodeFixups(self.image)
+        return self.stated_fixups
+
+    def entry_pointers(self):
+        """§3, §5: (slot, what it resolves to) of the pointer slots by which a function is entered."""
+        if self.image.fixup_commands:
+            for slot in self.s.pointer_slots():
+                found = self.s.resolved(slot)
+                if found:
+                    yield slot, found
+            return
+        opcodes = self.entry_fixups()
+        slots = opcodes.all()
+        self.m.work(len(slots))
+        for slot in slots:
+            try:
+                yield slot, opcodes.resolve(slot)
+            except Declined:
+                pass
+
     def pointers_unread(self):
-        """§3: whether a pointer of the image can be one that no walk of the chains finds."""
-        fixups, image = self.fixups, self.image
-        if fixups.failure or fixups.table is None:
+        """§3: whether a pointer of the image can be one that is not listed."""
+        fixups, image = self.entry_fixups(), self.image
+        if fixups.failure:
+            return True
+        if not image.fixup_commands:
+            return False
+        if fixups.table is None:
             return True
         blob = fixups.blob
         for segment, at in zip(image.segments, fixups.table):
@@ -1207,7 +1275,7 @@ class Reader:
 
     def passed_term(self, term, function, internal):
         """§5.2: what one call gives for a register that holds `term`; ('from', node) hands on."""
-        if term is None or mark_of(term) is not None:
+        if term is None or marked_within(term):
             return NOTHING
         tag = term[0]
         if tag == 'a' and term[1] in self.witness_tables:
@@ -1744,8 +1812,9 @@ class Reader:
             return row
         if index in self.jumps:
             table, targets, _ = self.jumps[index]
-            row.update(state='jumpTable', jumpTable=hexadecimal(table),
-                       targets=[hexadecimal(a) for a in targets])
+            if table not in self.case_names:
+                self.case_names[table] = [hexadecimal(a) for a in targets]
+            row.update(state='jumpTable', jumpTable=hexadecimal(table), targets=self.case_names[table])
             return row
         switch = index in self.open_switches
         if index in self.tails:
@@ -1904,6 +1973,7 @@ class Reader:
         self.edges = {**self.jumps, **self.open_switches}
         sites = []
         self.leaders, self.words_of_code = set(), None
+        cased: set = set()  # the tables whose cases are leaders
         for number in range(len(flow.starts)):
             first, end = flow.starts[number], flow.ends[number]
             for index in range(first, end):
@@ -1915,7 +1985,10 @@ class Reader:
                 if index not in flow.data and branch_form(words[index]) is not None:
                     sites.append((index, number))
                 if index in self.edges:
-                    self.leaders.update((target - base) // 4 for target in self.edges[index][1])
+                    table, targets, anchor = self.edges[index]
+                    if (table, anchor) not in cased:
+                        cased.add((table, anchor))
+                        self.leaders.update((target - base) // 4 for target in targets)
         # Every function is read: an ADR or ADD anywhere counts for §5.
         for number in range(len(flow.starts)):
             flow.run(number)

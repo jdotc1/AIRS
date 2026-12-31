@@ -23,7 +23,7 @@ extension SCBuilding {
     }
 
     /// The rows of the kind `class` for the term `t` with its mark.
-    private func classProof(_ t: Int32, _ mark: Int32, _ receiver: SCReceiver?, _ start: UInt64,
+    private func classProof(_ t: Int32, _ mark: Int32, _ inner: Int32, _ receiver: SCReceiver?, _ start: UInt64,
                             _ flow: SCFlow) -> Proof? {
         if case .metadata(let type) = flow.terms[t], flow.isClass(type) {
             return Proof(table: "class", basis: "address", type: type)
@@ -50,10 +50,10 @@ extension SCBuilding {
         if let receiver, receiver.instance, let isa, clean, flow.terms[isa] == .arg(20) {
             return Proof(table: "class", basis: "receiver", type: .local(receiver.type), exact: false)
         }
-        if let isa, clean, let held = held(isa, start, flow), case .objects = held {
+        if let isa, clean, inner == 0, let held = held(isa, start, flow), case .objects = held {
             return Proof(table: "class", basis: "passedObject", passed: held)
         }
-        if let held = held(t, start, flow), case .types(let found) = held, !found.isEmpty,
+        if mark == 0, let held = held(t, start, flow), case .types(let found) = held, !found.isEmpty,
            found.keys.allSatisfy({ flow.isClass(.local($0)) }) {
             return Proof(table: "class", basis: "passedType", passed: held)
         }
@@ -83,15 +83,16 @@ extension SCBuilding {
         return passed[SCArgument(function: start, register: register)]
     }
 
-    private func proof(_ t: Int32, _ mark: Int32, _ baseMark: Int32, _ start: UInt64,
+    /// `baseMark` is the mark of the term that `t` is built on, and `innerMark` that of the one below it.
+    private func proof(_ t: Int32, _ mark: Int32, _ baseMark: Int32, _ innerMark: Int32, _ start: UInt64,
                        _ flow: inout SCFlow) -> Proof? {
         let receiver = receivers[start], own = valueWitnesses[start]
-        if let found = classProof(t, mark, receiver, start, flow) { return found }
+        if let found = classProof(t, mark, baseMark, receiver, start, flow) { return found }
         if case .load(let base, -8, _) = flow.terms[t] {
             if case .metadata(let type) = flow.terms[base] {
                 return Proof(table: "valueWitness", basis: "metadata", type: type == .unnamed ? nil : type)
             }
-            if classProof(base, baseMark, receiver, start, flow) != nil {
+            if classProof(base, baseMark, innerMark, receiver, start, flow) != nil {
                 return Proof(table: "valueWitness", basis: "metadata")
             }
             if let own, flow.terms[base] == .arg(own.register) {
@@ -106,7 +107,7 @@ extension SCBuilding {
                 let front = flow.sum(SCValue(term: base), UInt64(bitPattern: -8)).term
                 signed = front != 0 && of == front
             }
-            if mark == 0 || signed, let held = held(base, start, flow) {
+            if mark == 0 || signed, baseMark == 0, let held = held(base, start, flow) {
                 switch held {
                 case .types, .otherType: return Proof(table: "valueWitness", basis: "passedType", passed: held)
                 default: break
@@ -121,7 +122,7 @@ extension SCBuilding {
         if genericArgument(t, own, flow) == false {
             return Proof(table: "protocolWitness", basis: "genericArgument")
         }
-        if let held = held(t, start, flow) {
+        if mark == 0, let held = held(t, start, flow) {
             switch held {
             case .tables, .witness: return Proof(table: "protocolWitness", basis: "passedTable", passed: held)
             default: break
@@ -255,7 +256,7 @@ extension SCBuilding {
             t = base
             offset = o
             let mark = site.target.marks[steps]
-            proven = proof(t, mark, site.target.marks[steps + 1], start, &flow)
+            proven = proof(t, mark, site.target.marks[steps + 1], site.target.marks[steps + 2], start, &flow)
             if proven == nil, !isCode, indicated(t, mark, offset, site, &flow) {
                 formOnly = true
             } else if proven == nil {

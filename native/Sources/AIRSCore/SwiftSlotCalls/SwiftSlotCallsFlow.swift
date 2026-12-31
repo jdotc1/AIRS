@@ -82,7 +82,7 @@ struct SCFlow {
     /// The table jumps, by the address of the `BR`.
     private let tableJumps: [UInt64: SCTableJump]
     /// The possible cases of each plain `BR` that can be an open switch.
-    private let possible: [UInt64: [UInt64]]
+    private let possible: [UInt64: (key: SCCaseKey, targets: [UInt64])]
     /// The functions whose calls are kept.
     private let watched: Set<UInt64>
     /// The open switches of the functions read so far.
@@ -98,7 +98,7 @@ struct SCFlow {
 
     init(program: SDProgram, accessors: [UInt64: SCType?], stubs: [UInt64: String], metadata: [UInt64: SCType],
          classes: Set<UInt64>, witnesses: [(start: UInt64, end: UInt64)],
-         tableJumps: [UInt64: SCTableJump], possible: [UInt64: [UInt64]], watched: Set<UInt64>) {
+         tableJumps: [UInt64: SCTableJump], possible: [UInt64: (key: SCCaseKey, targets: [UInt64])], watched: Set<UInt64>) {
         self.program = program
         self.accessors = accessors
         self.stubs = stubs
@@ -141,19 +141,24 @@ struct SCFlow {
             default: break
             }
         }
-        // Every address that a case of a table jump or an open switch leads to begins a block.
+        // Every address that a case of a table jump or an open switch leads to begins a block. The cases are
+        // listed once for all the branches that share them.
         let candidates = (0..<count).filter { isPlainJump(body, $0) && tableJumps[body.address($0)] == nil
             && possible[body.address($0)] != nil }
         var opened = Set(candidates.map { body.address($0) })
+        var listed: [SCCaseKey: [Int]] = [:]
         var starts: [Int] = []
         var block = [Int](repeating: 0, count: count)
         let plain = leader
         while true {
             leader = plain
+            listed = [:]
             for position in 0..<count {
-                let cases = cases(body, position, opened)
-                try resolver.work.add(cases.count)
-                for target in cases { if let at = body.index(of: target) { leader[at] = true } }
+                guard let list = caseList(body, position, opened), listed[list.key] == nil else { continue }
+                try resolver.work.add(list.targets.count)
+                let positions = list.targets.compactMap { body.index(of: $0) }
+                for at in positions { leader[at] = true }
+                listed[list.key] = positions
             }
             starts = []
             for position in 0..<count {
@@ -165,11 +170,20 @@ struct SCFlow {
             var seen = [Bool](repeating: false, count: starts.count)
             seen[0] = true
             var waiting = [0], found = 1
+            var followed = Set<SCCaseKey>()
             while let at = waiting.popLast() {
                 let last = (at + 1 < starts.count ? starts[at + 1] : count) - 1
-                for next in successors(body, last, opened) {
+                var next: [Int]
+                // The blocks of one list are reached once, whatever the number of its branches.
+                if let list = caseList(body, last, opened) {
+                    next = followed.insert(list.key).inserted ? listed[list.key]! : []
+                } else {
+                    next = successors(body, last)
+                }
+                for position in next {
                     try resolver.work.add(1)
-                    if !seen[block[next]] { seen[block[next]] = true; found += 1; waiting.append(block[next]) }
+                    let to = block[position]
+                    if !seen[to] { seen[to] = true; found += 1; waiting.append(to) }
                 }
             }
             if found == starts.count { break }
@@ -179,6 +193,7 @@ struct SCFlow {
         let blocks = starts.count
         if blocks > 1 << 20 { try resolver.work.add(1 << 31) }
         starts.append(count)
+        listed = listed.mapValues { $0.map { block[$0] } }
 
         var states = [State?](repeating: nil, count: blocks)
         var pending = [UInt64](repeating: 0, count: (blocks + 63) / 64)
@@ -201,8 +216,11 @@ struct SCFlow {
                 pending[first] &= pending[first] - 1
                 var state = states[at]!
                 try walk(body, starts[at]..<starts[at + 1], &state, leader, &resolver)
-                for next in successors(body, starts[at + 1] - 1, opened) {
-                    let to = block[next]
+                let last = starts[at + 1] - 1
+                let shared = caseList(body, last, opened).map { listed[$0.key]! }
+                // Each case costs a meet of the whole state, and one table can have many branches.
+                if let shared { try resolver.work.add(values: shared.count * (32 + state.slots.count)) }
+                for to in shared ?? successors(body, last).map({ block[$0] }) {
                     try resolver.work.add(32 + state.slots.count)
                     if states[to] == nil {
                         states[to] = state
@@ -225,10 +243,7 @@ struct SCFlow {
         return sites
     }
 
-    private func successors(_ body: SDBody, _ last: Int, _ opened: Set<UInt64>) -> [Int] {
-        if isPlainJump(body, last), tableJumps[body.address(last)] != nil || opened.contains(body.address(last)) {
-            return cases(body, last, opened).compactMap { body.index(of: $0) }
-        }
+    private func successors(_ body: SDBody, _ last: Int) -> [Int] {
         let instruction = body.instructions[last]
         let next = last + 1 < body.instructions.count ? [last + 1] : []
         if instruction.isData { return [] }
@@ -247,12 +262,14 @@ struct SCFlow {
         return !instruction.isData && SCSite.form(instruction.word) == "br"
     }
 
-    /// Where the cases of a table jump or an open switch lead.
-    private func cases(_ body: SDBody, _ position: Int, _ opened: Set<UInt64>) -> [UInt64] {
-        guard isPlainJump(body, position) else { return [] }
+    /// The cases of the table jump or the open switch at `position`, and what they are listed by.
+    private func caseList(_ body: SDBody, _ position: Int, _ opened: Set<UInt64>)
+        -> (key: SCCaseKey, targets: [UInt64])? {
+        guard isPlainJump(body, position) else { return nil }
         let address = body.address(position)
-        if let jump = tableJumps[address] { return jump.targets }
-        return opened.contains(address) ? possible[address] ?? [] : []
+        if let jump = tableJumps[address] { return (.table(jump.table), jump.targets) }
+        guard opened.contains(address), let open = possible[address] else { return nil }
+        return (open.key, open.targets)
     }
 
     /// §3: looked for backwards from the jump in its block, whether its target is a pointer that was loaded
