@@ -9,6 +9,7 @@
   ["__swift_store_extra_inhabitant_index", 1]
  ],
  "jumpTables": [],
+ "openSwitches": [],
  "records": [
   {"address": "0xd68", "branch": "blr", "chain": [["load", 0], ["load", 32]], "demangled": "protocol witness for Protocols.Drawable.tag.modify : Swift.Int in conformance Protocols.Dot : Protocols.Drawable in Protocols", "error": false, "function": "$s9Protocols3DotVAA8DrawableA2aDP3tagSivMTW.resume.0", "kind": "coroutineResume", "line": ["<compiler-generated>", 0, 0], "self": false, "start": "0xd3c", "table": null, "throughSlot": false, "tiedBy": "call"},
   {"address": "0xd80", "branch": "blr", "chain": [["load", 0], ["load", 32]], "demangled": "protocol witness for Protocols.Drawable.tag.modify : Swift.Int in conformance Protocols.Dot : Protocols.Drawable in Protocols", "error": false, "function": "$s9Protocols3DotVAA8DrawableA2aDP3tagSivMTW.resume.0", "kind": "coroutineResume", "line": ["<compiler-generated>", 0, 0], "self": false, "start": "0xd3c", "table": null, "throughSlot": false, "tiedBy": "call"},

@@ -9,6 +9,7 @@
   ["$s9Protocols6LoaderP4loadyS2iYaFTjTQ0_", 1]
  ],
  "jumpTables": [],
+ "openSwitches": [],
  "records": [
   {"address": "0xd94", "async": true, "branch": "br", "chain": [["asyncRecord"]], "demangled": "Protocols.Pen.load(Swift.Int) async -> Swift.Int", "error": false, "function": "$s9Protocols3PenC4loadyS2iYaF", "kind": "asyncDirect", "line": ["<compiler-generated>", 0, 0], "self": false, "start": "0xd38", "table": null, "throughSlot": false, "throws": false, "tiedBy": "call"},
   {"address": "0xdd8", "branch": "br", "chain": [["load", 0], ["load", 8]], "demangled": "Protocols.Pen.load(Swift.Int) async -> Swift.Int", "error": false, "function": "$s9Protocols3PenC4loadyS2iYaFTQ0_", "kind": "asyncReturn", "line": ["<compiler-generated>", 0, 0], "self": false, "start": "0xd98", "table": null, "throughSlot": false, "tiedBy": "line"},

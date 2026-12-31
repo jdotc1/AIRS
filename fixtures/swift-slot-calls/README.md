@@ -15,6 +15,8 @@ The images are built in `BUILD/comparison-fixtures/slot-calls`.
 | `Protocols.swift` | calls through existential, opaque and generic arguments, class-bound and inherited protocols, associated types, a conditional conformance, async and throwing requirements, an internal protocol |
 | `Values.swift` | value witness calls of unspecialized generic code: copy, destroy, assign, take, enum tags |
 | `Functions.swift` | closures, function values and C function pointers, which go through no slot |
+| `Callers.swift` | the case of an app, linked as an executable (`callers-*`, one of them for macOS 11 with rebase and bind opcodes): internal functions whose callers pass tables, types, class objects and metatypes, handing on and recursion, ways in other than a direct call, existentials, async and throwing functions, merged functions, a switch over all cases |
+| `CallersFromC.swift` | linked as an executable, too (`callers-c-*`), with structs from C through the module map in `sources/Plain`: what callers pass is known, but the runtime may use the metadata record of another image, so these sets are open |
 
 Every image is a dynamic library whose entry points are public and
 `@inline(never)`, so the optimizer cannot know the arguments. All images are
@@ -28,6 +30,22 @@ the branches of jump tables) and `irCallsWithoutBranch` (IR functions with
 indirect calls and no indirect branch), one record per line with sorted keys.
 Every indirect branch of `__TEXT,__text` is in `records`, `gaps` or
 `jumpTables`.
+
+`openSwitches` lists the tables of jumps that no check and no clamp bounds, from
+the assembly of the module: the branch (`address`), `function`, `table`, the
+number of entries (`count`), their `width` and the addresses of the `cases`.
+
+In a `callers-*` image a record whose table comes from an argument of its
+function has `passed`: `argument` (the type parameter, the parameter index or
+`self`), `kind` (`types`, `conformances` or `classes`), `list` of
+`{type, exact}`, `targets` (`[address, symbol]`), and `complete`. It is taken
+from the SIL and IR of the whole module alone: every direct call, followed back
+through parameters, struct fields and block arguments. `outsideImage` names the
+passed types whose table is not in the image, such as a class or a standard
+library type for a value witness, so that the call also reaches code outside.
+When `complete` is false, `incompleteBecause` names each cause (`why`,
+`function`, `detail`): a caller passes something that the walk does not settle,
+an entry other than a direct call, or a function that nothing calls.
 
 A record has `address`, `branch` (the mnemonic), `function`, `start`,
 `demangled`, `line` (file, line, column), `throughSlot`, `table` and `chain`.
@@ -107,7 +125,14 @@ rows through no slot, the gaps and the jump table branches.
 | `receivers-arm64e` | `-O, arm64e` | 8 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 |
 | `classes-library` | `-O, library evolution` | 37 | 0 | 8 | 1 | 0 | 4 | 9 | 1 | 0 |
 | `protocols-library` | `-O, library evolution` | 1 | 27 | 14 | 2 | 0 | 4 | 14 | 1 | 0 |
-| all | | 138 | 95 | 228 | 45 | 3 | 20 | 127 | 28 | 16 |
+| `callers-onone` | `-Onone`, executable | 28 | 22 | 11 | 50 | 1 | 0 | 15 | 2 | 4 |
+| `callers-o` | `-O`, executable | 18 | 22 | 13 | 40 | 0 | 0 | 7 | 6 | 1 |
+| `callers-osize` | `-Osize`, executable | 2 | 6 | 6 | 8 | 0 | 0 | 4 | 18 | 1 |
+| `callers-arm64e` | `-O, arm64e`, executable | 18 | 22 | 13 | 40 | 0 | 0 | 7 | 6 | 1 |
+| `callers-macos11` | `-O`, executable, macOS 11 | 18 | 22 | 13 | 40 | 0 | 0 | 7 | 27 | 1 |
+| `callers-c-onone` | `-Onone`, executable | 0 | 0 | 6 | 2 | 0 | 0 | 0 | 0 | 0 |
+| `callers-c-o` | `-O`, executable | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| all | | 222 | 189 | 292 | 225 | 4 | 20 | 167 | 87 | 24 |
 
 ## Scores
 
@@ -117,29 +142,39 @@ tests/swift_slot_calls_truth.py` scores them against `truth/`, branch by branch.
 A wrong answer fails the tests, and so does a set that is called closed and is
 not. *Untied* are proven rows at a branch that the truth has in `gaps`.
 
-Most dispatches are unknown, because a stripped image does not state the types of
-arguments: a call through a class argument, an existential or a generic argument
-has a load chain in the document but no table kind. What is proven are calls of a
-class on itself, calls that arm64e signs, and tables that the code names.
+Many dispatches are unknown, because a stripped image does not state the types
+of arguments: a call through an existential, or through an argument of a function
+that can be entered in another way than by its direct callers, has a load chain in
+the document but no table kind. What is proven are calls of a class on itself,
+calls that arm64e signs, tables that the code names, and calls on what the direct
+callers of an internal function pass to it. *Indicated* rows are calls that have
+the form of a value witness call; they are scored by themselves, never as proven.
 
 | Setting | Table | Right | Wrong | Unknown | Not found | Closed right | Closed wrong | Untied |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| onone | class | 12 | 0 | 26 | 0 | 6 | 0 | 0 |
-| onone | protocolWitness | 2 | 0 | 19 | 0 | 1 | 0 | 0 |
-| onone | valueWitness | 47 | 0 | 42 | 0 | 0 | 0 | 0 |
-| o | class | 4 | 0 | 19 | 0 | 3 | 0 | 0 |
-| o | protocolWitness | 1 | 0 | 16 | 0 | 0 | 0 | 0 |
-| o | valueWitness | 38 | 0 | 32 | 0 | 0 | 0 | 0 |
-| osize | class | 4 | 0 | 13 | 0 | 3 | 0 | 0 |
-| osize | protocolWitness | 1 | 0 | 11 | 0 | 0 | 0 | 0 |
-| osize | valueWitness | 4 | 0 | 22 | 0 | 0 | 0 | 0 |
-| osize | jumpTable | 1 | 0 | 15 | 0 | 0 | 0 | 0 |
-| arm64e | class | 15 | 0 | 7 | 0 | 3 | 0 | 1 |
-| arm64e | protocolWitness | 1 | 0 | 17 | 0 | 0 | 0 | 0 |
-| arm64e | valueWitness | 16 | 0 | 5 | 0 | 0 | 0 | 0 |
+| onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
+| onone | protocolWitness | 19 | 0 | 24 | 0 | 18 | 0 | 0 |
+| onone | valueWitness | 63 | 0 | 16 | 0 | 2 | 0 | 0 |
+| onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
+| onone | indicated | 27 | 0 | 0 | 0 | 0 | 0 | 4 |
+| o | class | 12 | 0 | 29 | 0 | 11 | 0 | 0 |
+| o | protocolWitness | 15 | 0 | 24 | 0 | 14 | 0 | 0 |
+| o | valueWitness | 44 | 0 | 18 | 0 | 0 | 0 | 0 |
+| o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| o | indicated | 23 | 0 | 0 | 0 | 0 | 0 | 0 |
+| osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
+| osize | protocolWitness | 4 | 0 | 14 | 0 | 3 | 0 | 0 |
+| osize | valueWitness | 7 | 0 | 12 | 0 | 0 | 0 | 0 |
+| osize | jumpTable | 1 | 0 | 16 | 0 | 0 | 0 | 0 |
+| osize | indicated | 13 | 0 | 0 | 0 | 0 | 0 | 2 |
+| arm64e | class | 32 | 0 | 8 | 0 | 11 | 0 | 3 |
+| arm64e | protocolWitness | 15 | 0 | 25 | 0 | 14 | 0 | 0 |
+| arm64e | valueWitness | 29 | 0 | 5 | 0 | 0 | 0 | 0 |
+| arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 38 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 26 | 0 | 0 | 0 | 0 |
-| library | valueWitness | 7 | 0 | 15 | 0 | 0 | 0 | 0 |
+| library | valueWitness | 7 | 0 | 8 | 0 | 0 | 0 | 0 |
+| library | indicated | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 ## Hand-made cases
 
@@ -148,8 +183,9 @@ class on itself, calls that arm64e signs, and tables that the code names.
 
 `cases.py` writes the synthetic images `synthetic-calls` and
 `synthetic-calls-arm64e`, with `cases_v2.py` also `synthetic-flow`,
-`synthetic-values` and `synthetic-opcode-calls`, which has fixup opcodes, and
-`cases.json`. Each of the 212 cases changes bytes of one of them and states the
+`synthetic-values` and `synthetic-opcode-calls`, which has fixup opcodes, with
+`cases_v3.py` also `synthetic-passed`, for what callers pass, open switches,
+indicated calls and addresses of the frame that move, and `cases.json`. Each of the 304 cases changes bytes of one of them and states the
 rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each image and case, and for 600 copies of the images with a few bytes
+for each image and case, and for 792 copies of the images with a few bytes
 changed. A second reader must give the same.

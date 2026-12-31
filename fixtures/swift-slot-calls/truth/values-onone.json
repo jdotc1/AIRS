@@ -9,6 +9,7 @@
   ["__swift_store_extra_inhabitant_index", 1]
  ],
  "jumpTables": [],
+ "openSwitches": [],
  "records": [
   {"address": "0x758", "async": false, "baseType": null, "branch": "blr", "chain": [["load", -8], ["load", 16]], "closed": false, "declaration": "initializeWithCopy", "demangled": "Values.duplicate<A>(A) -> (A, A)", "error": false, "exactType": false, "function": "$s6Values9duplicateyx_xtxlF", "line": ["Values.swift", 14, 6], "self": false, "slotOffset": 16, "start": "0x718", "table": "valueWitness", "targets": [["0x1198", "$s6Values6ChoiceOwcp"], ["0x18c8", "$s6Values4PairOwcp"]], "throughSlot": true, "throws": false, "tiedBy": "line"},
   {"address": "0x76c", "async": false, "baseType": null, "branch": "blr", "chain": [["load", -8], ["load", 16]], "closed": false, "declaration": "initializeWithCopy", "demangled": "Values.duplicate<A>(A) -> (A, A)", "error": false, "exactType": false, "function": "$s6Values9duplicateyx_xtxlF", "line": ["Values.swift", 14, 9], "self": false, "slotOffset": 16, "start": "0x718", "table": "valueWitness", "targets": [["0x1198", "$s6Values6ChoiceOwcp"], ["0x18c8", "$s6Values4PairOwcp"]], "throughSlot": true, "throws": false, "tiedBy": "line"},

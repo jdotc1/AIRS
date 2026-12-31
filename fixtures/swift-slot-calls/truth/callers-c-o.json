@@ -1,0 +1,11 @@
+{
+ "gaps": [],
+ "image": "callers-c-o",
+ "irCallsWithoutBranch": [],
+ "jumpTables": [],
+ "openSwitches": [],
+ "records": [
+  {"address": "0x1000008a8", "async": false, "baseType": null, "branch": "blr", "chain": [["load", -8], ["load", 16]], "closed": false, "declaration": "initializeWithCopy", "demangled": "merged CallersFromC.pairTwice<A>(A) -> (A, A)", "error": false, "exactType": false, "function": "$s12CallersFromC9pairTwiceyx_xtxlFTm", "line": [null, 0, 0], "self": false, "slotOffset": 16, "start": "0x100000870", "table": "valueWitness", "targets": [["0x100000cb8", "__swift_memcpy16_8"], ["0x100000d1c", "$s12CallersFromC3OwnVwcp"]], "throughSlot": true, "throws": false, "tiedBy": "line"},
+  {"address": "0x1000008cc", "async": false, "baseType": null, "branch": "br", "chain": [["load", -8], ["load", 16]], "closed": false, "declaration": "initializeWithCopy", "demangled": "merged CallersFromC.pairTwice<A>(A) -> (A, A)", "error": false, "exactType": false, "function": "$s12CallersFromC9pairTwiceyx_xtxlFTm", "line": [null, 0, 0], "self": false, "slotOffset": 16, "start": "0x100000870", "table": "valueWitness", "targets": [["0x100000cb8", "__swift_memcpy16_8"], ["0x100000d1c", "$s12CallersFromC3OwnVwcp"]], "throughSlot": true, "throws": false, "tiedBy": "line"}
+ ]
+}

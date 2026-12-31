@@ -18,7 +18,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'fixtures/swift-slot-calls'
 KINDS = {'classMetadata': 'class', 'protocolWitness': 'protocolWitness', 'valueWitness': 'valueWitness'}
-TABLES = ('class', 'protocolWitness', 'valueWitness', 'noSlot', 'jumpTable')
+TABLES = ('class', 'protocolWitness', 'valueWitness', 'noSlot', 'jumpTable', 'indicated')
 SETTINGS = ('onone', 'o', 'osize', 'arm64e', 'library')
 COLUMNS = ('right', 'wrong', 'unknown', 'notFound', 'closedRight', 'closedWrong', 'untied')
 
@@ -65,11 +65,13 @@ def faults(row: dict, truth: dict, names: dict) -> list:
         found.append(('table', 'table'))
     if row['offset'] != truth['slotOffset']:
         found.append(('offset', 'offset'))
-    if 'base' in row or 'baseSymbol' in row:
+    # A set of what the callers pass is held against what the callers pass, where the truth has it.
+    given = truth.get('passed') if str(row.get('basis', '')).startswith('passed') else None
+    if given is None and ('base' in row or 'baseSymbol' in row):
         stated = names.get(row.get('base'), row.get('baseSymbol'))
         if stated != truth['baseType']:
             found.append(('base', 'base %s not %s' % (stated, truth['baseType'])))
-    if 'exact' in row and row['exact'] != truth['exactType']:
+    if given is None and 'exact' in row and row['exact'] != truth['exactType']:
         found.append(('exact', 'exact'))
     record = row.get('record')
     coroutine = '!modify' in truth['declaration'] or '!read' in truth['declaration']
@@ -79,11 +81,47 @@ def faults(row: dict, truth: dict, names: dict) -> list:
     stated = set(row['targets'])
     if not stated <= wanted:
         found.append(('targets', 'targets not in truth: %s' % sorted(stated - wanted)))
-    if row['closed']:
+    if given is not None:
+        found += passed_faults(row, given, stated, names)
+    elif row['closed']:
         if stated != wanted or any(address is None for address, _ in truth['targets']):
             found.append(('closed', 'closed, truth has %s' % sorted(wanted)))
         if not truth['closed']:
             found.append(('open', 'closed, truth says open'))
+    return found
+
+
+def passed_faults(row: dict, given: dict, targets: set, names: dict) -> list:
+    """Where a row's set differs from what the callers pass."""
+    found = []
+    wanted = {item['type'] for item in given['list']}
+    bases = row.get('bases', [row['base']] if 'base' in row else [])
+    held = {names.get(base) for base in bases}
+    if bases and (not wanted <= held or given['complete'] and held != wanted):
+        found.append(('passed', 'bases %s not %s' % (sorted(map(str, held)), sorted(wanted))))
+    if row.get('exact') and not all(item['exact'] for item in given['list']):
+        found.append(('exact', 'exact'))
+    if row['closed']:
+        passed = {address for address, _ in given['targets'] if address is not None}
+        outside = given.get('outsideImage') or any(address is None for address, _ in given['targets'])
+        if not given['complete'] or outside or targets != passed:
+            found.append(('closed', 'closed, the callers give %s%s%s' % (
+                sorted(passed), '' if given['complete'] else ', not complete',
+                ', and a target outside the image' if outside else '')))
+    return found
+
+
+def indicated_faults(row: dict, truth: dict) -> list:
+    """What an indicated row states that the dispatch does not."""
+    if not truth.get('throughSlot'):
+        return ['not a slot call']
+    found = []
+    if row['table'] != KINDS.get(truth['table']):
+        found.append('table')
+    if row['offset'] != truth['slotOffset']:
+        found.append('offset')
+    if truth['async'] != (row.get('record') == 'async'):
+        found.append('record %s' % row.get('record'))
     return found
 
 
@@ -108,7 +146,7 @@ def score(document: dict, truth: dict) -> dict:
             if not found:
                 wrong.append((name, address, 'jumpTable at a branch that is none'))
         elif address in jumps:
-            if row.get('tailCall') or row['state'] == 'proven':
+            if row.get('tailCall') or row['state'] in ('proven', 'indicated'):
                 counts['jumpTable']['wrong'] += 1
                 wrong.append((name, address, 'tail call or slot call at a jump table'))
             else:
@@ -118,7 +156,13 @@ def score(document: dict, truth: dict) -> dict:
     for address, record in records.items():
         row = rows.get(address)
         table = KINDS.get(record.get('table')) if record.get('throughSlot') else 'noSlot'
-        if row is None:
+        if row is not None and row['state'] == 'indicated':
+            # Counted by itself, never as proven.
+            found = indicated_faults(row, record)
+            counts['indicated']['wrong' if found else 'right'] += 1
+            if found:
+                wrong.append((name, address, 'indicated: ' + '; '.join(found)))
+        elif row is None:
             if table != 'noSlot':
                 counts[table]['notFound'] += 1
         elif row['state'] == 'proven':
@@ -134,8 +178,11 @@ def score(document: dict, truth: dict) -> dict:
         elif table != 'noSlot':
             counts[table]['unknown'] += 1
     for address, row in rows.items():
-        if address not in records and address not in jumps and row['state'] == 'proven':
-            counts[row['table']]['untied'] += 1
+        if address not in records and address not in jumps:
+            if row['state'] == 'proven':
+                counts[row['table']]['untied'] += 1
+            elif row['state'] == 'indicated':
+                counts['indicated']['untied'] += 1
     return {'image': name, 'counts': counts, 'wrong': wrong, 'twice': twice}
 
 

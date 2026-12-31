@@ -24,6 +24,11 @@
   "0x19d4",
   "0x19f4"
  ],
+ "openSwitches": [
+  {"address": "0x18c4", "cases": ["0x18c8", "0x18d4", "0x1900", "0x1908", "0x1918"], "count": 5, "function": "$s9Protocols7WrapperVwet", "table": "0x1d60", "width": 1},
+  {"address": "0x19d4", "cases": ["0x19d8", "0x1a04", "0x1a0c", "0x1a3c", "0x1a50"], "count": 5, "function": "$s9Protocols7WrapperVwst", "table": "0x1d6a", "width": 1},
+  {"address": "0x19f4", "cases": ["0x19f8", "0x1a14", "0x1a18", "0x1a34", "0x1a50"], "count": 5, "function": "$s9Protocols7WrapperVwst", "table": "0x1d65", "width": 1}
+ ],
  "records": [
   {"address": "0xd20", "branch": "br", "chain": [["load", 8]], "demangled": "Protocols.Pen.load(Swift.Int) async -> Swift.Int", "error": false, "function": "$s9Protocols3PenC4loadyS2iYaF", "kind": "asyncReturn", "line": ["Protocols.swift", 43, 69], "self": false, "start": "0xd18", "table": null, "throughSlot": false, "tiedBy": "call"},
   {"address": "0xdc4", "branch": "br", "chain": [["load", 8]], "demangled": "Protocols.Pen.fetch(Swift.Int) async throws -> Swift.Int", "error": false, "function": "$s9Protocols3PenC5fetchyS2iYaKF", "kind": "asyncReturn", "line": ["Protocols.swift", 45, 77], "self": true, "start": "0xdb8", "table": null, "throughSlot": false, "tiedBy": "call"},

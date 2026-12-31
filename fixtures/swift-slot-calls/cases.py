@@ -746,12 +746,13 @@ def document(rows, outside=1):
               "closed": 0, "open": 0}
     for call in calls:
         for key in ("state", "reason", "table"):
-            if key in call:
+            # counts.table is of the proven rows only.
+            if key in call and (key != "table" or call["state"] == "proven"):
                 counts[key][call[key]] = counts[key].get(call[key], 0) + 1
         if "closed" in call:
             counts["closed" if call["closed"] else "open"] += 1
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v2",
-            "flowModel": "swift-slot-flow-v2", "slotModel": "swift-dispatch-slots-v2",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v3",
+            "flowModel": "swift-slot-flow-v3", "slotModel": "swift-dispatch-slots-v2",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
 
@@ -1450,6 +1451,7 @@ def build_cases():
 build_cases()
 # The cases of version 2: table jumps, tail calls, value witnesses and generic arguments.
 load("swift_slot_calls_cases_v2", HERE / "cases_v2.py").build(globals())
+load("swift_slot_calls_cases_v3", HERE / "cases_v3.py").build(globals())
 
 
 def files():

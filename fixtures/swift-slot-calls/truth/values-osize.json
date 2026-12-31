@@ -35,6 +35,20 @@
   "0x1758",
   "0x17b4"
  ],
+ "openSwitches": [
+  {"address": "0xeb0", "cases": ["0xeb4", "0xf28", "0xf38", "0xf40"], "count": 4, "function": "$s6Values6ChoiceOwet", "table": "0x1aa0", "width": 1},
+  {"address": "0x1064", "cases": ["0x1068", "0x10a8", "0x10ac", "0x10d4", "0x1128"], "count": 5, "function": "$s6Values6ChoiceOwst", "table": "0x1aa4", "width": 1},
+  {"address": "0x1108", "cases": ["0x110c", "0x1114", "0x111c", "0x1120", "0x1128"], "count": 5, "function": "$s6Values6ChoiceOwst", "table": "0x1aa9", "width": 1},
+  {"address": "0x1234", "cases": ["0x1238", "0x1240", "0x1248", "0x1250", "0x1260"], "count": 5, "function": "$s6Values4PairOwCP", "table": "0x1aae", "width": 1},
+  {"address": "0x12d0", "cases": ["0x12d4", "0x12dc", "0x12e4", "0x12ec", "0x12fc"], "count": 5, "function": "$s6Values4PairOwcp", "table": "0x1ab3", "width": 1},
+  {"address": "0x1378", "cases": ["0x137c", "0x1384", "0x138c", "0x1394", "0x13a8"], "count": 5, "function": "$s6Values4PairOwca", "table": "0x1ab8", "width": 1},
+  {"address": "0x1408", "cases": ["0x140c", "0x1414", "0x141c", "0x1424", "0x1434"], "count": 5, "function": "$s6Values4PairOwtk", "table": "0x1abd", "width": 1},
+  {"address": "0x14b8", "cases": ["0x14bc", "0x14c4", "0x14cc", "0x14d4", "0x14e8"], "count": 5, "function": "$s6Values4PairOwta", "table": "0x1ac2", "width": 1},
+  {"address": "0x1570", "cases": ["0x1574", "0x15dc", "0x15ec", "0x15f4"], "count": 4, "function": "$s6Values4PairOwet", "table": "0x1ac7", "width": 1},
+  {"address": "0x166c", "cases": ["0x1670", "0x170c", "0x1710", "0x1720", "0x1778"], "count": 5, "function": "$s6Values4PairOwst", "table": "0x1ad0", "width": 1},
+  {"address": "0x1758", "cases": ["0x175c", "0x1764", "0x176c", "0x1770", "0x1778"], "count": 5, "function": "$s6Values4PairOwst", "table": "0x1acb", "width": 1},
+  {"address": "0x17b4", "cases": ["0x17b8", "0x17c0", "0x17c8", "0x17d0", "0x17f8"], "count": 5, "function": "$s6Values4PairOwug", "table": "0x1ad5", "width": 1}
+ ],
  "records": [
   {"address": "0x750", "async": false, "baseType": null, "branch": "blr", "chain": [["load", -8], ["load", 16]], "closed": false, "declaration": "initializeWithCopy", "demangled": "Values.duplicate<A>(A) -> (A, A)", "error": false, "exactType": false, "function": "$s6Values9duplicateyx_xtxlF", "line": ["Values.swift", 14, 6], "self": false, "slotOffset": 16, "start": "0x718", "table": "valueWitness", "targets": [["0x1290", "$s6Values4PairOwcp"], ["0xb58", "$s6Values6ChoiceOwcp"]], "throughSlot": true, "throws": false, "tiedBy": "line"},
   {"address": "0x774", "async": false, "baseType": null, "branch": "br", "chain": [["load", -8], ["load", 16]], "closed": false, "declaration": "initializeWithCopy", "demangled": "Values.duplicate<A>(A) -> (A, A)", "error": false, "exactType": false, "function": "$s6Values9duplicateyx_xtxlF", "line": ["Values.swift", 14, 9], "self": false, "slotOffset": 16, "start": "0x718", "table": "valueWitness", "targets": [["0x1290", "$s6Values4PairOwcp"], ["0xb58", "$s6Values6ChoiceOwcp"]], "throughSlot": true, "throws": false, "tiedBy": "line"},
