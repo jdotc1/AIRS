@@ -136,6 +136,13 @@ struct SMPointers {
         return slots
     }
 
+    /// The format of the chain that holds a slot which `resolve` has accepted.
+    func chainFormat(_ slot: UInt64) -> Int? {
+        guard let header, let table, let index = image.segmentIndex(slot), index < table.count, table[index] != 0,
+              header.starts + table[index] <= header.size - 22 else { return nil }
+        return Int(image.u16(file: header.data + header.starts + table[index] + 6))
+    }
+
     private func chain(_ segment: SMSegment, page: Int, start: Int, format: Int) -> [UInt64] {
         var reached = [UInt64](repeating: 0, count: 0x4000 / 64)
         var position = start

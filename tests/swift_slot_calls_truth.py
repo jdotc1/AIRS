@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""The score of contract section 9 item 3 for Swift slot calls, against the compiler.
+
+    python3 swift_slot_calls_truth.py [--verbose] [IMAGE_NAME...]
+
+The truth is per branch address: fixtures/swift-slot-calls/truth/<image>.json.
+A `proven` row is right when what it states agrees with the dispatch at its
+address, else wrong; a row at an address without any truth is `untied`.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / 'fixtures/swift-slot-calls'
+KINDS = {'classMetadata': 'class', 'protocolWitness': 'protocolWitness', 'valueWitness': 'valueWitness'}
+TABLES = ('class', 'protocolWitness', 'valueWitness', 'noSlot')
+SETTINGS = ('onone', 'o', 'osize', 'arm64e', 'library')
+COLUMNS = ('right', 'wrong', 'unknown', 'notFound', 'closedRight', 'closedWrong', 'untied')
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+R = _load('swift_slot_calls_reference', ROOT / 'scripts/swift_slot_calls_reference.py')
+
+
+def image_names() -> list:
+    return sorted(path.stem for path in (FIXTURES / 'truth').glob('*.json'))
+
+
+def load_truth(name: str) -> dict:
+    return json.loads((FIXTURES / 'truth' / (name + '.json')).read_text())
+
+
+def document_of(name: str) -> dict:
+    return json.loads((FIXTURES / 'expected' / (name + '.json')).read_text())
+
+
+def type_names(name: str) -> dict:
+    metadata = R.M.read_image((FIXTURES / 'images' / (name + '.macho')).read_bytes())
+    return {entry['address']: entry.get('name', '').split('.')[-1] for entry in metadata['types']}
+
+
+def faults(row: dict, truth: dict, names: dict) -> list:
+    """What a proven row states that the dispatch does not, as (kind, text)."""
+    if not truth.get('throughSlot'):
+        return [('noSlot', 'not a slot call')]
+    found = []
+    if row['table'] != KINDS.get(truth['table']):
+        found.append(('table', 'table'))
+    if row['offset'] != truth['slotOffset']:
+        found.append(('offset', 'offset'))
+    if 'base' in row or 'baseSymbol' in row:
+        stated = names.get(row.get('base'), row.get('baseSymbol'))
+        if stated != truth['baseType']:
+            found.append(('base', 'base %s not %s' % (stated, truth['baseType'])))
+    if 'exact' in row and row['exact'] != truth['exactType']:
+        found.append(('exact', 'exact'))
+    record = row.get('record')
+    coroutine = '!modify' in truth['declaration'] or '!read' in truth['declaration']
+    if truth['async'] != (record == 'async') or record == 'coroutine' and not coroutine:
+        found.append(('record', 'record %s' % record))
+    wanted = {address for address, _ in truth['targets'] if address is not None}
+    stated = set(row['targets'])
+    if not stated <= wanted:
+        found.append(('targets', 'targets not in truth: %s' % sorted(stated - wanted)))
+    if row['closed']:
+        if stated != wanted or any(address is None for address, _ in truth['targets']):
+            found.append(('closed', 'closed, truth has %s' % sorted(wanted)))
+        if not truth['closed']:
+            found.append(('open', 'closed, truth says open'))
+    return found
+
+
+def score(document: dict, truth: dict) -> dict:
+    name = truth['image']
+    names = type_names(name)
+    rows = {row['address']: row for row in document['calls']}
+    records, twice = {}, []
+    for record in truth['records']:  # one branch has one answer: a second record is a fault of the truth
+        if record['address'] in records:
+            twice.append(record['address'])
+        else:
+            records[record['address']] = record
+    counts = {table: dict.fromkeys(COLUMNS, 0) for table in TABLES}
+    wrong = []
+    for address, record in records.items():
+        row = rows.get(address)
+        table = KINDS.get(record.get('table')) if record.get('throughSlot') else 'noSlot'
+        if row is None:
+            if table != 'noSlot':
+                counts[table]['notFound'] += 1
+        elif row['state'] == 'proven':
+            found = faults(row, record, names)
+            counts[table]['wrong' if found else 'right'] += 1
+            if row['closed']:
+                counts[table]['closedWrong' if found else 'closedRight'] += 1
+            if found:
+                wrong.append((name, address, '; '.join(text for _, text in found)))
+        elif row['state'] == 'notSlot' and table != 'noSlot':
+            counts[table]['wrong'] += 1
+            wrong.append((name, address, 'notSlot on a dispatch'))
+        elif table != 'noSlot':
+            counts[table]['unknown'] += 1
+    for address, row in rows.items():
+        if address not in records and row['state'] == 'proven':
+            counts[row['table']]['untied'] += 1
+    return {'image': name, 'counts': counts, 'wrong': wrong, 'twice': twice}
+
+
+def setting(name: str) -> str:
+    return name.rsplit('-', 1)[1]
+
+
+def table(names: list, results: dict | None = None) -> str:
+    """The score by setting and table kind, as the fixtures' README states it."""
+    results = results or {name: score(document_of(name), load_truth(name)) for name in names}
+    lines = ['| Setting | Table | Right | Wrong | Unknown | Not found | Closed right | Closed wrong | Untied |',
+             '| --- | --- | --- | --- | --- | --- | --- | --- | --- |']
+    for wanted in SETTINGS:
+        for kind in TABLES:
+            total = {column: sum(results[name]['counts'][kind][column] for name in names
+                                 if setting(name) == wanted) for column in COLUMNS}
+            if any(total.values()):
+                lines.append('| %s | %s | %s |' % (wanted, kind, ' | '.join(str(total[c]) for c in COLUMNS)))
+    return '\n'.join(lines) + '\n'
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description='Score slot call rows against the compiler.')
+    parser.add_argument('images', nargs='*', help='image names; all of them by default')
+    parser.add_argument('--verbose', action='store_true')
+    options = parser.parse_args(argv)
+    names = options.images or image_names()
+    results = {name: score(document_of(name), load_truth(name)) for name in names}
+    print(table(names, results), end='')
+    bad = [entry for name in names for entry in results[name]['wrong']]
+    for entry in bad:
+        print('WRONG', *entry)
+    for name in names:
+        if results[name]['twice']:
+            print('TRUTH', name, 'lists these addresses twice:', ' '.join(results[name]['twice']))
+    if options.verbose:
+        for name in names:
+            reasons = document_of(name)['counts']
+            print(name, reasons['sites'], reasons['reason'])
+    return 1 if bad or any(results[name]['twice'] for name in names) else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

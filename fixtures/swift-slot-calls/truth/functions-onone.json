@@ -1,0 +1,16 @@
+{
+ "gaps": [],
+ "image": "functions-onone",
+ "irCallsWithoutBranch": [],
+ "jumpTables": [],
+ "records": [
+  {"address": "0xe1c", "async": false, "branch": "blr", "chain": [], "demangled": "Functions.apply((Swift.Int) -> Swift.Int) -> Swift.Int", "error": false, "function": "$s9Functions5applyyS3iXEF", "kind": "functionValue", "line": ["Functions.swift", 15, 5], "self": true, "start": "0xde8", "table": null, "throughSlot": false, "throws": false, "tiedBy": "call"},
+  {"address": "0xe9c", "async": false, "branch": "blr", "chain": [["load", 16]], "demangled": "Functions.applyStored(Functions.Holder) -> Swift.Int", "error": false, "function": "$s9Functions11applyStoredySiAA6HolderCF", "kind": "functionValue", "line": ["Functions.swift", 18, 7], "self": true, "start": "0xe30", "table": null, "throughSlot": false, "throws": false, "tiedBy": "call"},
+  {"address": "0xf24", "async": false, "branch": "blr", "chain": [["load", 0]], "demangled": "Functions.applyElement([(Swift.Int) -> Swift.Int]) -> Swift.Int", "error": false, "function": "$s9Functions12applyElementySiSayS2icGF", "kind": "functionValue", "line": ["Functions.swift", 21, 8], "self": true, "start": "0xec4", "table": null, "throughSlot": false, "throws": false, "tiedBy": "call"},
+  {"address": "0x1000", "async": false, "branch": "blr", "chain": [], "demangled": "Functions.applyThrowing((Swift.Int) throws -> Swift.Int) throws -> Swift.Int", "error": true, "function": "$s9Functions13applyThrowingyS3iKXEKF", "kind": "functionValue", "line": ["Functions.swift", 24, 9], "self": true, "start": "0xfcc", "table": null, "throughSlot": false, "throws": true, "tiedBy": "call"},
+  {"address": "0x10ec", "async": true, "branch": "br", "chain": [["asyncRecord"]], "demangled": "Functions.applyAsync((Swift.Int) async -> Swift.Int) async -> Swift.Int", "error": false, "function": "$s9Functions10applyAsyncyS3iYaXEYaF", "kind": "functionValue", "line": ["Functions.swift", 27, 11], "self": true, "start": "0x104c", "table": null, "throughSlot": false, "throws": false, "tiedBy": "call"},
+  {"address": "0x1188", "branch": "br", "chain": [["load", 8]], "demangled": "Functions.applyAsync((Swift.Int) async -> Swift.Int) async -> Swift.Int", "error": false, "function": "$s9Functions10applyAsyncyS3iYaXEYaFTY1_", "kind": "asyncReturn", "line": ["Functions.swift", 28, 1], "self": false, "start": "0x1168", "table": null, "throughSlot": false, "tiedBy": "call"},
+  {"address": "0x11a8", "async": false, "branch": "blr", "chain": [], "demangled": "Functions.applyC(@convention(c) (Swift.Int32) -> Swift.Int32) -> Swift.Int32", "error": false, "function": "$s9Functions6applyCys5Int32VA2DXCF", "kind": "cFunctionPointer", "line": ["Functions.swift", 30, 5], "self": false, "start": "0x118c", "table": null, "throughSlot": false, "throws": false, "tiedBy": "call"},
+  {"address": "0x11d8", "async": false, "branch": "blr", "chain": [["load", 8]], "demangled": "Functions.applyTable(Swift.UnsafePointer<Functions.Table>) -> Swift.Int32", "error": false, "function": "$s9Functions10applyTableys5Int32VSPyAA0C0VGF", "kind": "cFunctionPointer", "line": ["Functions.swift", 33, 15], "self": false, "start": "0x11b8", "table": null, "throughSlot": false, "throws": false, "tiedBy": "call"}
+ ]
+}

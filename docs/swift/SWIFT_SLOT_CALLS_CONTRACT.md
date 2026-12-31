@@ -1,0 +1,335 @@
+# Swift slot calls: reader contract
+
+The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the dispatch tables of a stripped
+Swift image. This contract says which instructions call through such a table: which kind of table, which
+offset, and which functions can be reached. It covers arm64 and arm64e.
+
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v1`, flow `swift-slot-flow-v1`.
+- It builds on the slot contract, called S here, on
+  [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
+  [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
+  [SWIFT_FUNCTION_MAP_CONTRACT.md](SWIFT_FUNCTION_MAP_CONTRACT.md), called F. The image, its refusals, limits,
+  pointers and the form of a document are those of M. Functions, data words and import stubs are those of
+  D §3. Pointers, those of the stubs included, are read as S reads them. An image that M, F, S or D refuses is refused here with the same code.
+- Two readers implement it without sharing code. For any input, both must give the same document bytes
+  or the same refusal code, unless one of them refuses with `workLimit` (M §3.1).
+
+A *site* is an indirect branch: one of the words below that is in a function and is not data. `RET`, `RETAA`
+and `RETAB` are no sites. A *term* is what the flow of §3 knows about a register.
+
+| Word | `form` | Word | `form` |
+| --- | --- | --- | --- |
+| `BLR` | `blr` | `BR` | `br` |
+| `BLRAA`, `BLRAB`, `BLRAAZ`, `BLRABZ` | `blraa`, `blrab`, `blraaz`, `blrabz` | `BRAA`, `BRAB`, `BRAAZ`, `BRABZ` | `braa`, `brab`, `braaz`, `brabz` |
+
+## 1. What a row means
+
+1. Every site has exactly one row. Its `state` is `proven`, `notSlot` or `unknown`.
+2. `proven` says: the target of this branch was loaded from a table of this `table` kind at `offset`. It does
+   not say that the site is reached, or that a listed target is ever called.
+3. `base` says that the object or type at the site is that type, or with `exact` false a type that descends
+   from it.
+4. `closed` true says: `targets` holds every function that this site can reach, as long as the program
+   changes no table, no isa and no signed pointer at run time. `closed` false says that `targets`, empty or
+   not, can be incomplete. A list without `closed` true is never complete.
+5. A wrong answer is worse than none. What is not certain is `unknown`, or open, with a reason.
+
+## 2. Instructions
+
+The words and their effects are those of D §3, with these added, which D's table refuses. `d`, `n`, `m` are
+register numbers; the word is the base value with `n` × 32, `m` or `n` × 65536, and `d` added.
+
+| Words | Base value |
+| --- | --- |
+| `PACIA`, `PACIB`, `PACDA`, `PACDB` `Xd, Xn` | `0xDAC10000`, `0400`, `0800`, `0C00` |
+| `AUTIA`, `AUTIB`, `AUTDA`, `AUTDB` `Xd, Xn` | `0xDAC11000`, `1400`, `1800`, `1C00` |
+| the `Z` forms of these eight `Xd` | the same plus `0x23E0` |
+| `XPACI`, `XPACD` `Xd` | `0xDAC143E0`, `0xDAC147E0` |
+| `BLRAA`, `BLRAB` `Xn, Xm` | `0xD73F0800`, `0xD73F0C00` |
+| `BRAA`, `BRAB` `Xn, Xm` | `0xD71F0800`, `0xD71F0C00` |
+| `BLRAAZ`, `BLRABZ` `Xn` | `0xD63F081F`, `0xD63F0C1F` |
+| `BRAAZ`, `BRABZ` `Xn` | `0xD61F081F`, `0xD61F0C1F` |
+| `RETAA`, `RETAB` | `0xD65F0BFF`, `0xD65F0FFF` |
+
+Each `PAC`, `AUT` and `XPAC` word writes `Xd` only. A `BLR` form is a call, a `BR` form ends its block as
+`BR` does, `RETAA` and `RETAB` are returns. This larger table is the one meant wherever D §4 speaks of its table:
+in the flow, for the short functions and for the words of a callee (D §4.3), and for the ends of blocks (D §4.4). `AUTIA` and the other words without `Z` and the `BLRA` and
+`BRA` forms take the modifier from the register named; register 31 there is the stack pointer.
+
+## 3. Flow (`swift-slot-flow-v1`)
+
+The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
+one difference: a block that nothing reaches starts with nothing known and then passes its state on like any
+other, also to a block that had one. The lowest block without a state is taken when none is pending.
+The terms replace D's values. `page`, `address` and `stack` are D's. Two terms are equal when they are of the
+same kind with equal parts, the addresses of their loads included.
+
+**Other entries.** The flow knows only the direct branches of a function. A function can be entered in another
+way, at any word, when one of these holds:
+
+- it has a `BR` form whose term is none of `import`, `load`, `code` of a `load`, and `address(a)` with `a`
+  outside the function: it can be a jump through a table;
+- a `B`, `BL` or conditional branch of another function leads into it, but not to its start;
+- the unwind data names a handler table for it, whose landing pads the unwinder enters. These are the functions
+  that hold a function offset of the handler index of the first `__TEXT,__unwind_info`: the entries of 8 bytes,
+  a function offset u32 from `imageBase` first, from the third word of the first entry of the first-level index to that
+  of its last entry. The index has its offset u32 at 20 and its count u32 at 24, and entries of 12 bytes. When the image has a
+  `__gcc_except_tab` section with a size in any segment and this index cannot be read, it is every function. It cannot be read
+  when there is no such section, the version u32 at 0 is not 1, the count is 0, the two offsets descend or are
+  not a multiple of 8 apart, or a part is outside the section or not mapped.
+
+Every site of such a function is `unknown`, `otherEntry`, whatever its term: a switch can join its cases in a
+block that the flow reaches from one of them only.
+
+| Term | Meaning |
+| --- | --- |
+| `arg(r)` | what `r` held at the entry of the function; `r` is `x0`–`x7`, `x20` or `x22` |
+| `load(t, o, p)` | the eight bytes at `t` + `o`, loaded at `p`; `o` is a signed constant |
+| `plus(t, o)` | `t` + `o` |
+| `blend(t, k)` | `t` with `k` in its high 16 bits |
+| `import(s)` | the pointer to the imported symbol `s` |
+| `mask` | the eight bytes that `_swift_isaMask` holds |
+| `isa(t, p)` | `load(t, 0, p)` with `mask` applied |
+| `zero` | the number 0 |
+| `half(t)`, `offset(t)` | the four bytes at `t`, unsigned, and sign-extended |
+| `code(t)` | `t` plus `offset(t)`: where the relative word at `t` leads |
+| `metadata(T)`, `object(T)` | metadata of the type `T`; a new instance of exactly the class `T` |
+| `witness` | a witness table that the runtime returned |
+
+A function starts with `arg(r)` in `x0`–`x7`, `x20` and `x22`, and `stack(0)` in the stack pointer. Each kind of
+term, D's three included, is one step and holds at most one other term: a term of more than 8 steps is nothing known.
+
+**Marks.** An `AUT` word leaves the term of `Xd` and puts a mark beside it: the key (`IA`, `IB`, `DA`, `DB`) and the
+term of the modifier without its own mark, which is `zero` for the `Z` forms;
+a modifier that is nothing known leaves a mark that fits no rule. A mark is no part of a term. No rule looks at it
+except those that name it, and terms with different marks are equal. A term keeps the marks of the terms that it is built on. A later `AUT` replaces the mark; a `PAC` or
+`XPAC` word, and every other word that gives a term, drops it. A register move, a store to the frame and a load from it keep it.
+The result of `code(t)` keeps the marks of the operand that holds `t`, and that of `isa(t, p)` those inside the loaded word's term.
+A meet keeps a mark, at any step of a term, only when both sides have the same one. The loads of a modifier are not among the `loads` of a row.
+
+As in D §4.2 everything written becomes unknown and then the results are taken from the state before.
+
+| Instruction | Result |
+| --- | --- |
+| `ADRP`, `ADR`, register move, stack loads and stores | as D |
+| 64-bit `ADD`/`SUB` of an immediate | of `page`, `address`, `stack` as D; of `plus(t, a)`: `plus(t, a ± k)`; of any other term `t`: `plus(t, ± k)`, and `t` when `k` is 0 |
+| load of one or two 8-byte general registers with a constant offset | per register, at `b` = the base term and offset `a`, a `page(v)` counting as `address(v)`: of `address(v)` with `v` + `a` a pointer slot that binds the symbol `s`: `import(s)`; of `import(_swift_isaMask)` at 0: `mask`; of `address(v)` with `v` in a proven `protocolWitness` table of S that starts at `w`: `load(address(w), v − w + a, p)`; of `plus(t, c)`: `load(t, c + a, p)`; of any other term: `load(b, a, p)`. A literal load and every other load of an `address` give nothing |
+| pre- or post-indexed forms | the base register as for `ADD` |
+| `LDRSW` or `LDURSW` with a constant offset, at offset 0 of `t` | `offset(t)`; the other loads that extend the sign, `LDPSW`, `LDTRSW` and `LDAPURSW`, give nothing |
+| any other load of 32-bit general registers with a constant offset, `LDUR`, `LDAR` and `LDP` included, at offset 0 of `t` | the first register gets `half(t)` |
+| `SXTW Xd, Wn` | `offset(t)` of `half(t)` |
+| `ADD Xd, Xn, Xm, LSL #0` | `code(t)` of `offset(t)` and `t`, in either order |
+| `ADD Xd, Xn, Wm, SXTW` without shift | `code(t)` when `Xn` holds `t` and `Xm` holds `half(t)` |
+| `AND Xd, Xn, Xm, LSL #0` | `isa(t, p)` of `load(t, 0, p)` and `mask`, in either order |
+| `MOVZ Xd, #0` without a shift, 64-bit move from `XZR` | `zero` |
+| `MOVK Xd, #k, LSL #48` | `blend(t, k)` of `Xd`'s term `t` |
+| `PAC`, `AUT` and `XPAC` words | the term of `Xd` |
+
+**Calls.** D §4.3 holds, with every `BLR` form a call, and after every call, one that the flow goes through included, `x21` and `x22` become unknown too.
+A callee of the table below is never taken by the first case of D §4.3. That case passes the state through a
+short function, and `x0` is then what the flow left there; a site inside such a function takes its row from the
+flow of its own function only. After any other call, `x0` holds the first of these that applies, and otherwise nothing known:
+
+| Callee | Term in `x0` |
+| --- | --- |
+| stub of `swift_allocObject`, with `metadata(T)` or `address` of class metadata of `T` in `x0` before, `T` a class | `object(T)` |
+| the function (F §3, so no stub) that is the metadata accessor of the descriptor of a type `T`, when it is that of no other descriptor | `metadata(T)` |
+| stub of an imported symbol that begins with `$s` and ends in `Ma` | `metadata` of that symbol |
+| stub of `swift_getObjectType` or `swift_getAssociatedTypeWitness` | `metadata` of no type |
+| stub of `swift_getWitnessTable` or `swift_getAssociatedConformanceWitness` | `witness` |
+
+An `address(v)` that is an address point of metadata in S's `types`, or of a class table, is `metadata(T)`
+from the start. A `metadata(T)` of another image is of a class when its accessor's symbol ends in `CMa`.
+
+## 4. The table
+
+The site's target register holds a term `v`. The first that applies decides.
+
+| `v` | Row |
+| --- | --- |
+| `import(s)` | `notSlot`, reason `importPointer`, `symbol` |
+| `address(a)` | `notSlot`, reason `constantTarget`, `target` |
+| `load(t, o, p)` | the table is `t` |
+| `code(load(t, o, p))` | the table is `t`, and the call goes through a record: the loaded word leads to an async function pointer, or to that of a coroutine whose caller allocates its frame |
+| nothing known | `unknown`, `untracked` |
+| any other | `unknown`, `noTable` |
+
+A register offset (`LDR Xt, [Xn, Xm]`) gives no term, so such a site is `untracked`.
+
+With `t` the term of the table, the kind is proven by the first of these. Nothing else proves it: the shape of
+two loads from an argument proves nothing. An *isa mark* on the load of `u` is one with the key `DA` and the
+modifier `blend(u, 0x6AE1)`. The rows `allocation`, `receiver` and `isaMask` do not apply to a `t` with another mark.
+
+| `table` | `basis` | When |
+| --- | --- | --- |
+| `class` | `address` | `t` is `metadata(T)` of a class |
+| `class` | `allocation` | `t` is `load(object(T), 0)` or `isa(object(T))` |
+| `class` | `receiverType` | `t` is `arg(x20)`, and the function has a receiver type (§5) |
+| `class` | `receiver` | `t` is `load(arg(x20), 0)` or `isa(arg(x20))`, and the function has a receiver object (§5) |
+| `class` | `isaAuth` | `t` is `load(u, 0)` or `isa(u)` with an isa mark |
+| `class` | `isaMask` | `t` is `isa(u)` |
+| `valueWitness` | `metadata` | `t` is `load(m, -8)`, where `m` is `metadata`, or a term that a rule above proves to be class metadata |
+| `valueWitness` | `pointerAuth` | `t` is `load(u, -8)`, with a mark of the key `DA` and the modifier `blend(plus(u, -8), 0x2E3F)` |
+| `protocolWitness` | `address` | `t` is `address(w)` and S has a proven table of the kind `protocolWitness` at `w` |
+| `protocolWitness` | `runtime` | `t` is `witness` |
+
+Otherwise the row is `unknown`: `receiverNotProven` when `t` is `load(arg(x20), 0)` or `arg(x20)`, else
+`untypedTable`. A witness table taken from an existential container or from a generic argument is thus
+`untypedTable` in this model. So is self kept in the frame of an async function.
+
+`offset` is `o`. Three checks can still turn the row `unknown`. The *stated table* is that of the base (§5): its
+table of the kind `class` in S, the one with the lowest address when it has several, or, when it has none, `runtimeClass`; for a base that is a struct or enum the one that S's type key
+`valueWitnessTable` names; for `protocolWitness` with `basis` `address` the table at `w`. It counts only when S has it `proven` and
+each of its slots has an `offset`. Without one, only the first and the last part of `noSlot` apply.
+
+- `noSlot`: `o` is not a multiple of 8; or the stated table has no slot with a method, operation or requirement
+  `role` at `o`; or `table` is `valueWitness` and `o` is no function offset of S §5.
+- `recordDisagrees`: the slot of the stated table at `o` has an `asyncRecord` and `v` is
+  not a `code` term, or the reverse. A slot that holds no function of this image says nothing.
+- `discriminatorDisagrees`: on arm64e the branch authenticates with a modifier `blend(a, k)`, and the word at `o` of
+  a stated table that is not `runtimeClass` holds an authenticated chained pointer with another diversity than
+  `k` or without address diversity, or a pointer that is not authenticated.
+
+## 5. The base type
+
+A function `f` has a **receiver** of the class `K` only when all of these hold. Methods of a class are called
+with self in `x20`; these checks exclude the ways in which the same code can be run with something else there.
+
+1. Over all classes, exactly one element of F's `methods` or `overrides` has `function` `f`; `K` is its class.
+   Its kind is not `init`.
+2. No other declaration of F (witnesses, resilient witnesses, defaults, value witnesses, completion and
+   accessor functions) has `function` `f`, and every pointer slot that resolves to `f`, or to a mapped
+   address whose signed 32-bit word leads to `f` (a *record* of `f`), is a word of a table of the kind `class` in S or a method entry of a descriptor.
+3. No `B`, `BL` or conditional branch in a *code word* leads to `f`, but for one of the function that starts at `f`, and no code gives the address `a` of `f` or of a
+   record of it: no use of D §4.5 names it, no `ADR` gives it, and no function has both an `ADRP` of the page of `a` and
+   a 64-bit `ADD` of the unshifted immediate `a` mod 4096, in any order.
+4. The export trie has at most one name at `f`; a stub and its resolver at one address are one.
+
+The **code words** are the words at multiples of 4 of the sections that hold code (F §3), stubs and data words left out,
+as far as they are mapped, each once. The uses of D §4.5 are those of D's own flow with the larger table of §2.
+
+The element's `instance` says which: a receiver object when true, a receiver type when false. For an async
+method only the entry function has a receiver.
+
+| `basis` | `base` | `exact` |
+| --- | --- | --- |
+| `receiver`, `receiverType` | `K` | false |
+| `allocation`, `address`, and `metadata` with a `T` | `T` | true |
+| any other | left out, `baseReason` `notStated` | left out |
+
+`base` is the address of the descriptor. A `T` of another image gives `baseSymbol`, the accessor's symbol.
+
+## 6. Targets, closed and open
+
+**Export trie.** It is the data of the first load command that is `LC_DYLD_EXPORTS_TRIE` (`0x80000033`, file offset
+u32 at 8 and size u32 at 12) or `LC_DYLD_INFO` or `LC_DYLD_INFO_ONLY` (`0x22`, `0x80000022`, at 40 and 44). A size of
+0 at an offset inside the file is a trie without names. The root is at 0. A node is a ULEB128 size, that many bytes of an export when it is not 0, a
+u8 number of children, and for each child a label that ends with a zero byte and the ULEB128 offset of its node.
+An export is, within its size, ULEB128 flags and then: with the flag 8 a re-export, which has no address here; with the flag 16 the two
+offsets, ULEB128 from `imageBase`, of a stub and its resolver; else one such offset, which is no address of the image when the low two bits of
+the flags are 2. Each node is read once. The trie is declined as a whole when the command is shorter than its
+fields, the data lies outside the file, a node is reached twice, a ULEB128 has more than 10 bytes or passes 2^64, or a
+number or a label runs past its end, or an export past its size. Each byte of the trie counts as one value of work (M §3.1).
+
+A class `C` is **exported** when the export trie has a name at the address of its descriptor, its metadata, or
+its metadata accessor. Without such a command, or when the trie is declined, every class is exported, and
+condition 4 of §5 fails. The **family** of `K` is `K` and every class of the image whose S `chain` holds `K`.
+
+**Candidates.** For `table` `class` with a `base`: the slot at `offset` of every table of the kinds `class` and
+`runtimeClass` of each class of the family, or of the base alone when `exact`. For `valueWitness` with an exact
+struct or enum: the slot of the stated table. For `protocolWitness` with
+`basis` `address`: the slot of the stated table. Otherwise there are none. `targets` lists, ascending and each once,
+the `function` of each candidate, then the `symbol` of each import.
+
+**Closed.** `closed` is true only when the first matching reason below does not exist. `openReason` is it.
+
+| Reason | When |
+| --- | --- |
+| `baseUnknown` | `table` is `class` or `valueWitness` without a base |
+| `runtimeTable` | `basis` is `runtime`; or any table of the candidates is `provisional` or `runtimeClass`, or is that of a generic struct or enum |
+| `outsideImage` | the base is of another image; or a candidate is an import |
+| `candidateUnknown` | there is no candidate; or a table of the family is `unknown`, or lacks a proven `function` or `import` at `offset` |
+| `hierarchyUnknown` | the base is not exact, and some class table of S is `unknown`, has `chainBroken`, or ends outside with an `outside` that is neither an imported symbol nor begins with `So`; or S's `sections` do not show that every type was read: `__swift5_types` or `__swift5_types2` has a `declined`, or `read` below `records` |
+| `exportedClass` | the base is not exact, and a class of the family is exported |
+
+So a class call with a base that is not exact is closed only when no class that descends from it has a name that
+another image can link to. A stripped file does not say `final`, `open` or `public`: without that proof it is
+open. An executable or library that exports its classes, a public class that nothing subclasses included, is
+open. A witness call with `basis` `address` reads one table of this image and is closed unless that table is
+provisional; a conformance that another image declares is another table and cannot be at that address.
+
+## 7. Self, error and record
+
+- `self` is true when `table` is `class` and `x20` at the site holds the term that the table was taken from: `u`
+  of an isa load, `t` itself for the basis `receiverType`. Otherwise it is left out. That does not say that the call has no self.
+- `errorCleared` is true when `x21` holds `zero` at the site.
+- `errorTested` is true for a `BLR` form when a 64-bit `CBZ` or `CBNZ` of `x21` stands after it in its block, or ends it,
+  with no call, no data word, no refused word and no word that writes `x21` between.
+- `record` is `async` or `coroutine` when `v` is a `code` term. An async function is called by a jump, since its
+  caller ends there, and a coroutine by a call: `async` for a `BR` form, `coroutine` for a `BLR` form. The key is left out for every
+  other target: this model does not say that a call is synchronous.
+
+Neither error key says that the callee throws.
+
+## 8. Document
+
+```
+document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
+call      address! function! form! state! reason table basis offset base baseSymbol baseReason exact loads
+          targets closed openReason record self errorCleared errorTested discriminator symbol target
+load      address! kind! offset!
+counts    sites! outsideFunctions! state! reason! table! closed! open!
+```
+
+| Key | Value |
+| --- | --- |
+| `calls` | one object for each site, ascending by `address` |
+| `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one; the loads of `mask` and of `half` are not listed. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
+| `table`, `basis`, `offset`, `targets`, `closed` | of a `proven` row only. `targets` is written also when empty. The base keys of §5 are of a `proven` row, too |
+| `openReason` | when `closed` is false |
+| `reason` | of a row that is not `proven` |
+| `discriminator` | of a row whose branch takes its modifier from a register: the constant `k` of a modifier `blend(a, k)` of the branch |
+| `counts.sites` | the number of rows |
+| `counts.outsideFunctions` | indirect branches among the code words (§5) that are in no function |
+| `counts.state`, `counts.reason`, `counts.table` | objects from each value that occurs to its number of rows |
+| `counts.closed`, `counts.open` | `proven` rows with `closed` true and false |
+
+A row has the error keys in every state, but a row with `otherEntry` has only `address`, `function`, `form`,
+`state` and `reason`. Lines are as in S §7, with `row` `image` and `call`.
+Limits are those of M §3.1, an item being an element of any list.
+
+## 9. Checks
+
+1. **Owned fixtures.** Sources of this contract's own are compiled at `-Onone`, `-O` and `-Osize`, and once for
+   arm64e, with a line table in the unstripped twin. They hold, each on a line of its own: calls on an internal
+   hierarchy (closed), on a public and an open one (open), on an allocation, in a method and in a free
+   function, through existentials and generic arguments (unknown here), value witness calls, async and
+   throwing calls, a method that is also called directly, two methods that the compiler merges, and a switch over a
+   jump table whose cases allocate different subclasses before one call.
+2. **Toolchain truth.** For each indirect branch of the unstripped twin, SIL (`class_method`, `witness_method`)
+   and IR give the dispatch: kind, declaring type and member, and from the sources' access levels whether its set is closed. IR and the
+   linker map give offsets and implementations. The branch is tied to its IR call, where that fails to its
+   function and source line, and otherwise it is a gap without an answer. No reader takes part.
+3. **Score.** A `proven` row is *right* when `table`, `offset`, `base`, `exact` and `record`, as far as the row
+   states them, agree with the dispatch of its branch, every target is one of the truth's candidates, and, with
+   `closed` true, the truth's set is closed and the targets are exactly those. Any other `proven` row is
+   *wrong*, one at a branch that is no dispatch included, and so is a `notSlot` row at a dispatch. A dispatch whose
+   row is `unknown` is *unknown*, one without a row *not found*. A proven row at a gap is *untied* and counts for
+   nothing. The fixtures' README states these numbers by setting and table kind, and apart from them
+   the closed rows, right and wrong. A wrong row fails the tests.
+4. **Two readers** give the same bytes for every fixture, every case and a table of changed copies.
+5. **Cases.** Hand-made changes of small images break each condition of §5, each reason of §6 and each kind of other entry of §3 once.
+6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
+   finds outside data; every one has one row.
+
+## 10. What the reader does not claim
+
+- It does not claim to find all dynamic calls: a devirtualized or inlined call has no site, and `objc_msgSend`,
+  closures and function values are not slots. Their sites are rows that are not `proven`.
+- It does not follow values through memory other than the frame, through other functions, or through the
+  context of an async function. It has no types for arguments.
+- `closed` does not cover a program that rewrites tables, changes the class of an object, or forges signed
+  pointers at run time, or code injected into the process.
+- It does not read jump tables: a function that has one has no `proven` row.
+- A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
+- An open set says nothing about how large the true set is.
