@@ -33,6 +33,7 @@ struct SwiftViewTreeSlots {
         "swift_setDeallocating": 1, "swift_initStackObject": 2, "swift_allocBox": 1, "swift_projectBox": 1,
         "swift_beginAccess": 4, "swift_endAccess": 1, "swift_once": 3, "swift_slowAlloc": 2, "swift_slowDealloc": 3,
         "memcpy": 3, "memmove": 3, "memset": 3, "bzero": 2,
+        "$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC": 2,  // LocalizedStringKey(stringLiteral:)
     ]
     /// The imported functions, besides the tuple ones and accessors, that give metadata in x0.
     private static let givesMetadata: Set = [

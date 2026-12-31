@@ -85,7 +85,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
                                            requirements: [], conditionalProtocols: [])
         let stubs: [UInt64: String] = [
             0x5000: "swift_getTupleTypeMetadata2", 0x5004: "swift_getWitnessTable", 0x5008: "swift_retain",
-            0x500c: "objc_msgSend", 0x6000: Self.initializer, 0x7000: Self.modifier,
+            0x500c: "objc_msgSend", 0x5010: "_$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC", 0x6000: Self.initializer, 0x7000: Self.modifier,
         ]
         let bytes = try Data(contentsOf: Self.folder.appendingPathComponent("images/slots-o.macho"))
         var read = try SwiftFunctionMapReader().readResolving(Array(bytes))
@@ -153,6 +153,16 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         var f = Function.tuple()
         f.element(); f.element(0x30); f.emit(Self.mov(0, 21), Self.mov(1, 20)); f.call(0x5004); f.emit(Self.ret)
         XCTAssertEqual(try outcomes(f), ["slot 0 T", "slot 1 T"])
+    }
+
+    func testTitleInitializerIsListed() throws {
+        // x0 and x1 are received, x2 is not.
+        for (register, expected) in [(1, "usedByCall"), (2, "slot 0 T")] {
+            var f = Function.tuple()
+            f.element(); f.emit(Self.mov(0, 31), Self.mov(1, 31), Self.mov(register, 21)); f.call(0x5010)
+            f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected], "\(register)")
+        }
     }
 
     func testGenericAccessor() throws {
