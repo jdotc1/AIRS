@@ -251,3 +251,27 @@ jumps, and `cases.json`. Each of the 362 cases changes bytes of one of them and 
 rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
 for each image and case, and for 1296 copies of the images with a few bytes
 changed. A second reader must give the same.
+
+## Closures images
+
+`sources/Closures.swift`, images `closures-{o,osize,onone,arm64e,o-macos11,o-nowmo}`; `o-nowmo` is `-O` without
+whole-module optimization. Beside the slot calls, their truth states for each indirect branch one of:
+
+- `function`: a call of a function value. `call` is `swift` (context in `x20`), `block` (context in `x0`) or
+  `unstated` (a C or thin pointer); `async` says whether it passes an async context. `set` is `closed`, `open` or
+  `unsettled`, `targets` the functions that the walk found and `why` the reason when the set is not closed.
+  `open`: something outside the walked code can put a function there, such as a caller of an exported function
+  or a value from memory. `unsettled`: the walk over the IR cannot say, so a closed row there counts as untied.
+- `asyncReturn`, and `asyncDirect` with `target`: the jumps of async functions.
+
+The walk goes over the IR through direct calls, parameters, `phi`, `select`, aggregates, returned values and
+stack slots that do not escape. `nil` adds no function. A closed set can hold more than 64 functions, which the
+reader does not state (`crowd` has 65). `truth.py` has `score_functions` for the rows of these branches (§9.3),
+which changes no number of the score of the slot calls. A branch whose source line gives IR calls that differ,
+in kind or in set, is a gap, as is one of a body that serves functions with different calls.
+
+Identical functions are folded (`thinThen` into `after`, `thinValue` with `cValue`), and the compiler removes the
+pair of functions that only call each other. The cases that need hand-made words are not in these images.
+
+
+The stack probe of arm64e, a call through a signed import pointer, is stated as `stackProbe` in these images.

@@ -1127,6 +1127,7 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
         return {"gap": f"not explained: callee {origin[0]}, {len(slots)} slot and {len(values)} value applies"}
 
     records, gaps = [], []
+    ties: dict[int, list] = {}
     for symbol in sorted(machine, key=lambda item: machine[item][0][0]):
         calls = ir.calls.get(symbol[1:], [])
         for address, mnemonic, start, where in machine[symbol]:
@@ -1134,6 +1135,7 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
                          [c for c in calls if c["where"] == where] or \
                          [c for c in calls if c["where"][:2] == where[:2]] or \
                          (calls if len(calls) == len(machine[symbol]) else [])
+            ties[address] = candidates
             if address in probes:
                 head = {"address": hex(address), "branch": mnemonic, "function": symbol[1:], "start": hex(start),
                         "line": [where[0], where[1], where[2]], "tiedBy": "code",
@@ -1171,10 +1173,14 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
     for address, source in unsettled:
         print(f"{name} {address}: the type is not settled: {source}", file=sys.stderr)
     lost = sorted([symbol, len(calls)] for symbol, calls in ir.calls.items() if "_" + symbol not in machine)
-    return {"image": name, "openSwitches": open_switches(folder, name),
-            "records": sorted(records, key=lambda r: int(r["address"], 16)),
-            "gaps": sorted(gaps, key=lambda r: int(r["address"], 16)),
-            "jumpTables": [hex(address) for address, _ in jumps], "irCallsWithoutBranch": lost}
+    document = {"image": name, "openSwitches": open_switches(folder, name),
+                "records": sorted(records, key=lambda r: int(r["address"], 16)),
+                "gaps": sorted(gaps, key=lambda r: int(r["address"], 16)),
+                "jumpTables": [hex(address) for address, _ in jumps], "irCallsWithoutBranch": lost}
+    if not name.startswith("closures-"):
+        return document
+    probes_through_pointer(twin, document)
+    return closure_records(folder, name, document, ties, linked)
 
 
 # ---------------------------------------------------------------- the stacks images
@@ -1427,6 +1433,459 @@ def stacks_records(folder: Path, name: str, document: dict) -> dict:
         if why:
             record["why"] = why
     return document
+
+
+# ---------------------------------------------------------------- the closures images
+# What a branch of these images is beside the slot calls: a call of a function value and how it passes its
+# context, an async return, or a direct async call. For a function value the functions that can arrive are
+# followed in the IR (README, "Closures images"). A set is `closed`, `open` with a reason when something outside
+# the walked code can put a function there, or `unsettled` when the walk cannot say.
+LOCAL = r'%(?:\x22[^\x22]*\x22|[\w.$-]+)'
+NAMED = r'@(?:\x22[^\x22]*\x22|[\w.$]+)'
+
+
+def arguments_of(text: str) -> list:
+    """The arguments that follow the opening parenthesis of `text`, split at the top level."""
+    depth, start, found = 0, 0, []
+    for index, char in enumerate(text):
+        if char in "([{<":
+            depth += 1
+        elif char in ")]}>":
+            if depth == 0:
+                found.append(text[start:index])
+                return [item.strip() for item in found if item.strip()]
+            depth -= 1
+        elif char == "," and depth == 0:
+            found.append(text[start:index])
+            start = index + 1
+    return [item.strip() for item in found if item.strip()]
+
+
+def operand_of(argument: str) -> str:
+    """The value of one argument, without its type and attributes."""
+    if match := re.search(rf"(?:ptrauth|ptrtoint) \(ptr ({NAMED})", argument):
+        return match[1]
+    found = re.findall(rf"(?:{LOCAL}|{NAMED}|\bnull\b|\bundef\b|\bpoison\b|-?\d+)$", argument)
+    return found[0] if found else argument
+
+
+def called(line: str) -> tuple | None:
+    """(callee operand, argument texts) of the call that a line of IR makes."""
+    start = re.search(r"\b(?:call|invoke) ", line)
+    if not start:
+        return None
+    match = re.compile(rf"(?<=\s)({LOCAL}|{NAMED})\(").search(line, start.end())
+    return (match[1], arguments_of(line[match.end():])) if match else None
+
+
+def plain_name(value: str) -> str:
+    return value[1:].strip('"')
+
+
+class Flow:
+    """The functions of one IR module, followed for where a function value comes from."""
+
+    def __init__(self, text: str) -> None:
+        self.functions, self.declared, self.signed = {}, set(), {}
+        taken, current = set(), None
+        # Functions that are also called through their async record, with arguments that no site here shows.
+        self.recorded = set()
+        lines = text.splitlines()
+        self.lines = lines
+        for number, line in enumerate(lines):
+            if line.startswith("define "):
+                match = re.search(rf"({NAMED})\(", line)
+                name = plain_name(match[1])
+                parameters = [operand_of(item) for item in arguments_of(line[match.end():])]
+                current = self.functions[name] = {
+                    "name": name, "header": line, "parameters": parameters, "values": {}, "returns": [],
+                    "stores": defaultdict(list), "calls": [],
+                    "local": bool(re.match(r"define (?:\w+ )*?(?:internal|private|hidden|linkonce_odr hidden) ", line))}
+                continue
+            if line == "}":
+                current = None
+                continue
+            body = line.strip()
+            if current is None:
+                if body.startswith("declare "):
+                    self.declared.add(plain_name(re.search(rf"({NAMED})\(", body)[1]))
+                    continue
+                if match := re.match(rf"({NAMED}) = .*constant \{{ ptr, i32, i64, i64 \}} \{{ ptr ({NAMED}),", body):
+                    self.signed[plain_name(match[1])] = plain_name(match[2])
+                    continue
+                if body.startswith(("!", "@llvm.", "attributes ")):
+                    continue
+                own = re.match(rf"({NAMED}) = ", body)
+                for item in re.findall(NAMED, body[own.end():] if own else body):
+                    # The relative word of a function's own async record is no way to reach it from outside.
+                    if not (own and plain_name(own[1]) == plain_name(item) + "Tu"):
+                        taken.add(plain_name(item).removesuffix("Tu"))
+                continue
+            if body.startswith(("#dbg", "call void @llvm.dbg")):
+                continue
+            current["calls"].append((number, body)) if re.search(r"\b(?:call|invoke) ", body) else None
+            if match := re.match(rf"({LOCAL}) = (.*)$", body):
+                current["values"][match[1]] = match[2]
+            if match := re.match(rf"store (?:volatile )?\S+ ({LOCAL}|{NAMED}|null), ptr ({LOCAL})", body):
+                current["stores"][match[2]].append(match[1])
+            if match := re.match(r"ret (.*?)(?:, !dbg !\d+)?$", body):
+                current["returns"].append(match[1])
+            # Any use of a function but as the callee of a direct call takes its address.
+            found = called(body)
+            used = re.findall(NAMED, body)
+            if found and found[0].startswith("@") and found[0] in used:
+                used.remove(found[0])
+            if not re.match(rf"{LOCAL} = load i32, ptr ", body):  # the size that stands in a record
+                for item in map(plain_name, used):
+                    if item.endswith("Tu") and re.match(rf"{LOCAL} = add i64 ", body):
+                        self.recorded.add(item[:-2])
+                    else:
+                        taken.add(item.removesuffix("Tu"))
+        self.taken = taken | {self.signed[name] for name in taken if name in self.signed}
+        self.sites = defaultdict(list)
+        for name, function in self.functions.items():
+            for number, body in function["calls"]:
+                found = called(body)
+                if found and found[0].startswith("@"):
+                    self.sites[plain_name(found[0])].append((name, found[1]))
+
+    def strip(self, function: dict, value: str) -> str:
+        casts = (rf"(?:inttoptr|bitcast|ptrtoint) \S+ ({LOCAL}) to",
+                 rf"(?:tail )?call i64 @llvm\.ptrauth\.(?:auth|strip|sign|resign)(?:\.\w+)*\(i64 ({LOCAL})")
+        while match := next((m for m in (re.match(c, function["values"].get(value, "")) for c in casts) if m), None):
+            value = match[1]
+        return value
+
+    def pointer(self, function: dict, value: str) -> tuple:
+        """(base, byte offset or None) of an address, for the offsets that these rules need."""
+        value = self.strip(function, value)
+        text = function["values"].get(value, "")
+        if match := re.match(rf"getelementptr (?:inbounds |nuw |nusw )*(.+?), ptr ({LOCAL}), (.*?)(?:, !dbg.*)?$", text):
+            indices = re.findall(r"i\d+ (-?\d+)", match[3])
+            if match[1] == "i8" and len(indices) == 1:
+                return self.strip(function, match[2]), int(indices[0])
+            if match[1] in ("%swift.context", "<{ ptr, ptr }>") and indices == ["0", "1"]:
+                return self.strip(function, match[2]), 8
+            path = re.findall(r"i\d+ (-?\d+|%[\w.]+)", match[3])
+            if all(index == "0" for index in path):
+                return self.pointer(function, match[2])
+            # A field of a structure: the path of indices stands for the offset.
+            return self.strip(function, match[2]), tuple(path) if match[1] != "i8" else None
+        return value, 0
+
+    def escapes(self, function: dict, base: str) -> bool:
+        """Whether the address of a stack slot goes where a store can be missed: anything but a load, a store
+        into it, an address computed from it and a marker of its life."""
+        names = {base} | {name for name in function["values"] if self.pointer(function, name)[0] == base}
+        for _, body in function["calls"]:
+            found = called(body)
+            if found and "@llvm.lifetime" not in body and "@llvm.dbg" not in body \
+                    and any(operand_of(argument) in names for argument in found[1]):
+                return True
+        return any(value in names for items in function["stores"].values() for value in items)
+
+    def loaded(self, function: dict, value: str) -> tuple | None:
+        match = re.match(rf"load (?:atomic )?(?:volatile )?(?:ptr|i64), ptr ({LOCAL}|{NAMED})",
+                         function["values"].get(self.strip(function, value), ""))
+        return self.pointer(function, match[1]) if match else None
+
+    def same(self, function: dict, one: str, other: str) -> bool:
+        """Two names of one value, or two loads of one address, as the unoptimized code writes a context."""
+        def address(value: str) -> str:
+            match = re.match(rf"load ptr, ptr ({LOCAL})", function["values"].get(value, ""))
+            return match[1] if match else value
+
+        return one == other or address(one) == address(other) != other
+
+    def record_of(self, function: dict, value: str) -> str | None:
+        """The async function pointer record from which a callee is computed: a local or a global."""
+        text = function["values"].get(self.strip(function, value), "")
+        if match := re.match(rf"add i64 (?:{LOCAL}, )?ptrtoint \(ptr ({NAMED}) to i64\)", text):
+            return match[1]
+        if match := re.match(rf"add i64 ({LOCAL}), ({LOCAL})", text):
+            for item in match.groups():
+                if found := re.match(rf"ptrtoint ptr ({LOCAL}) to", function["values"].get(item, "")):
+                    return found[1]
+        return None
+
+    def of(self, function: dict, value: str, index: int | None, seen: frozenset) -> tuple[set, set, set]:
+        """(functions, reasons why the set is open, reasons why the walk cannot say) of a value, or of the
+        element `index` of an aggregate."""
+        nothing: tuple = (set(), set(), set())
+
+        def known(name: str):
+            return {name}, set(), set()
+
+        def open_(why: str):
+            return set(), {why}, set()
+
+        def unsettled(why: str):
+            return set(), set(), {why}
+
+        def union(items):
+            out = (set(), set(), set())
+            for item in items:
+                for into, part in zip(out, item):
+                    into |= part
+            return out
+
+        if value in ("null", "undef", "poison", "zeroinitializer") or re.fullmatch(r"-?\d+", value):
+            return nothing
+        if match := re.search(rf"(?:ptrauth|ptrtoint) \(ptr ({NAMED})", value):
+            value = match[1]
+        if value.startswith("{"):
+            items = arguments_of(value[1:].strip() )
+            if index is None or index >= len(items):
+                return unsettled("a constant aggregate")
+            return self.of(function, operand_of(items[index]), None, seen)
+        if value.startswith("@"):
+            name = plain_name(value)
+            name = self.signed.get(name, name)
+            if name.endswith("Tu"):
+                name = name[:-2]
+            if name in self.functions:
+                return known(name)
+            return open_("a function of another image") if name in self.declared else open_("a pointer of a global")
+        value = self.strip(function, value)
+        key = (function["name"], value, index)
+        if key in seen:
+            return nothing
+        if len(seen) > 400:
+            return unsettled("too deep")
+        seen |= {key}
+        if value in function["parameters"]:
+            position = function["parameters"].index(value)
+            name = function["name"]
+            if not function["local"]:
+                return open_("an argument of an exported function")
+            if name in self.taken:
+                return open_("an argument of a function whose address is stored or passed")
+            if name in self.recorded:
+                return unsettled("an argument of a function that is also called through its record")
+            if index is not None:
+                return unsettled("an aggregate argument")
+            sites = self.sites.get(name, [])
+            if not sites:
+                return open_("an argument of a function that nothing calls")
+            return union(self.of(self.functions[caller], operand_of(args[position]), None, seen)
+                         if position < len(args) else unsettled("a call with other arguments")
+                         for caller, args in sites)
+        text = function["values"].get(value)
+        if text and text.startswith("getelementptr") and self.pointer(function, value)[1] == 0:
+            return self.of(function, self.pointer(function, value)[0], index, seen)
+        if text is None:
+            return unsettled("a value without a definition")
+        if match := re.match(rf"extractvalue .*? ({LOCAL}), (\d+)(?:, !dbg.*)?$", text):
+            return self.of(function, match[1], int(match[2]), seen)
+        if match := re.match(rf"insertvalue .*? ({LOCAL}|undef|poison|zeroinitializer|\{{.*\}}), \S+ "
+                             rf"({LOCAL}|{NAMED}|null|ptrauth \(.*?\)|ptrtoint \(.*? to i64\)|-?\d+), (\d+)(?:, !dbg.*)?$", text):
+            if index == int(match[3]):
+                return self.of(function, match[2], None, seen)
+            return self.of(function, match[1], index, seen)
+        if text.startswith("phi "):
+            return union(self.of(function, item, index, seen)
+                         for item in re.findall(rf"\[ ({LOCAL}|{NAMED}|null|undef|poison|ptrauth \(.*?\)|ptrtoint \(.*? to i64\)|-?\d+), %", text))
+        if text.startswith("select "):
+            items = arguments_of(text[len("select "):] + ")")
+            return union(self.of(function, operand_of(item), index, seen) for item in items[1:3])
+        if re.match(r"(?:tail |musttail |notail )?call ", text):
+            found = called(text)
+            if not found:
+                return unsettled("a call that the walk does not read")
+            if not found[0].startswith("@"):
+                return open_("a result of a call through a pointer")
+            name = plain_name(found[0])
+            if name not in self.functions:
+                return open_("a result of a function of another image")
+            callee = self.functions[name]
+            if "swifttailcc" in callee["header"]:
+                return unsettled("a result of an async function")
+            out = []
+            for item in callee["returns"]:
+                written = re.match(r"(\{[^{}]*\}|\[[^\]]*\]|\S+) (.*)$", item)
+                out.append(self.of(callee, written[2], index, seen) if written else unsettled("a return"))
+            return union(out)
+        if match := re.match(rf"load (?:atomic )?(?:volatile )?\S+, ptr ({LOCAL}|{NAMED}|getelementptr)", text):
+            if match[1].startswith("@") or match[1] == "getelementptr":
+                return open_("a value from a global")
+            base, offset = self.pointer(function, match[1])
+            if function["values"].get(base, "").startswith("alloca"):
+                stored = [item for where, items in function["stores"].items()
+                          if self.pointer(function, where) == (base, offset) for item in items]
+                if stored and offset is not None and not self.escapes(function, base):
+                    return union(self.of(function, item, index, seen) for item in stored)
+                return unsettled("a value that was copied through the frame")
+            if "swiftasync" in function["header"] and (base in function["parameters"] or ".reload" in value
+                                                       or "reload" in match[1]):
+                return unsettled("a value that an async function kept in its context")
+            return open_("a value from memory")
+        return unsettled(f"an instruction that the walk does not follow: {text.split()[0]}")
+
+    def branch(self, name: str, number: int) -> tuple:
+        """What the indirect call at one line of the IR is."""
+        function, line = self.functions[name], self.lines[number].strip()
+        callee, args = called(line)
+        context = next((operand_of(a) for a in args if re.search(r"\bswiftself\b", a)), None)
+        frame = next((operand_of(a) for a in args if re.search(r"\bswiftasync\b", a)), None)
+        musttail = "musttail" in line
+        asynchronous = frame is not None
+        slot = self.loaded(function, callee)
+        if musttail and slot and slot[1] == 8 and frame is not None \
+                and self.same(function, self.strip(function, frame), slot[0]):
+            return ("asyncReturn",)
+        # A block: its invoke pointer at offset 16, the block itself the first argument. A C pointer at that
+        # offset has the same form, so the block must be one that the IR shows to be a block.
+        field = self.loaded(function, callee)
+        if field and args and self.strip(function, operand_of(args[0])) == field[0]:
+            made = function["values"].get(field[0], "")
+            typed = any("%objc_block" in text for text in function["values"].values())
+            if "@_Block_copy(" in made or typed and field[1] is not None:
+                return ("value", "block", "x0", asynchronous, set(), {"a block"}, set())
+        record = self.record_of(function, callee)
+        if record and record.startswith("@"):
+            return ("asyncDirect", plain_name(record)[:-2])
+        convention = ("swift", "x20") if context is not None else ("unstated", None)
+        if record:
+            found = self.of(function, record, None, frozenset())
+            return ("value", *convention, True, *found)
+        if slot and slot[0] in function["values"]:  # out of a table: no function value
+            table = self.loaded(function, slot[0])
+            if table and table[1] == -8:
+                return ("table",)
+        return ("value", *convention, asynchronous, *self.of(function, callee, None, frozenset()))
+
+
+def closure_records(folder: Path, name: str, document: dict, ties: dict, linked) -> dict:
+    """State for each branch of a closures image that is no slot call what it is."""
+    flow = Flow((folder / f"{name}.ll").read_text(errors="replace"))
+    records, gaps = [], []
+    # Functions with the same code can share one body. It then does what each of them does.
+    at = defaultdict(set)
+    for where, symbol in linked.symbols:
+        if symbol[1:] in flow.functions:
+            at[where].add(symbol[1:])
+
+    def every(f: tuple) -> tuple:
+        return (*f[:4], *map(frozenset, f[4:])) if f[0] == "value" else f
+
+    def shared(owner: str, kind: tuple) -> bool:
+        """Whether each function that shares the body of `owner` has a call that is this one."""
+        others = next((names - {owner} for names in at.values() if owner in names), set())
+        return all(any(called(flow.lines[number].strip())[0][0] == "%"
+                       and every(flow.branch(other, number)) == kind
+                       for number, body in flow.functions[other]["calls"] if called(body))
+                   for other in others)
+    head = ("address", "branch", "function", "start", "line", "demangled", "tiedBy")
+    for item in sorted(document["records"] + document["gaps"], key=lambda r: int(r["address"], 16)):
+        address = int(item["address"], 16)
+        gap = "reason" in item
+        if not gap and (item.get("throughSlot") or item.get("kind") in ("stackProbe", "coroutineResume")):
+            records.append(item)
+            continue
+        owner = item["function"]
+        found = []
+        for candidate in ties.get(address, []):
+            if owner in flow.functions and called(flow.lines[candidate["text"]].strip()):
+                found.append(flow.branch(owner, candidate["text"]))
+        # Candidates of one source line must agree in everything, their sets too: no union is guessed.
+        kinds = {every(f) for f in found}
+        if len(kinds) != 1 or next(iter(kinds))[0] == "table":
+            if gap:
+                gaps.append(item)
+            elif item.get("table"):
+                records.append(item)
+            else:  # the SIL names a kind that the IR line of this branch does not settle
+                why = "the IR calls of this source line differ" if kinds else "no IR call can be tied to this branch"
+                gaps.append({**{key: item[key] for key in head if key in item}, "reason": why})
+            continue
+        kind = next(iter(kinds))
+        if not shared(owner, kind):
+            gaps.append({**{key: item[key] for key in head if key in item},
+                         "reason": "one body serves functions whose calls differ"})
+            continue
+        base = {**{key: item[key] for key in head if key in item}, "throughSlot": False, "table": None, "chain": []}
+        if kind[0] == "asyncReturn":
+            records.append({**base, "kind": "asyncReturn"})
+        elif kind[0] == "asyncDirect":
+            target = linked.names.get("_" + kind[1])
+            if target is None:
+                gaps.append({**{key: item[key] for key in head if key in item},
+                             "reason": "the record's function is not in the linker map"})
+                continue
+            records.append({**base, "kind": "asyncDirect", "target": hex(target), "targetSymbol": kind[1],
+                            "record": "async"})
+        else:
+            functions, opened, unsettled = (set(part) for part in kind[4:])
+            missing = [symbol for symbol in functions if linked.names.get("_" + symbol) is None]
+            if missing:
+                unsettled.add("a function that is not in the linker map")
+            if not functions and not opened and not unsettled:
+                opened.add("no function reaches it")
+            state = "open" if opened else "unsettled" if unsettled else "closed"
+            record = {**base, "kind": "function", "call": kind[1], "context": kind[2], "async": kind[3],
+                      "set": state, "closed": state == "closed",
+                      "targets": sorted((hex(linked.names["_" + symbol]) for symbol in functions
+                                         if symbol not in missing), key=lambda a: int(a, 16))}
+            if state != "closed":
+                record["why"] = sorted(opened or unsettled)
+            records.append(record)
+    return {**document, "records": records, "gaps": gaps}
+
+
+def score_functions(document: dict, truth: dict) -> dict:
+    """The score of the rows of version 6 that are no slot calls (contract, §9.3), beside the score of the slot
+    calls, which this does not change. A closed row that holds more than the truth's set counts as `wider`, one
+    that lacks a member as wrong. A row whose set the truth leaves unsettled is `untied` when closed."""
+    counts = dict.fromkeys(("right", "wider", "wrong", "unknown", "notFound", "untied"), 0)
+    wrong, wider = [], []
+    rows = {row["address"]: row for row in document["calls"]}
+
+    def bad(address: str, why: str) -> None:
+        counts["wrong"] += 1
+        wrong.append((address, why))
+
+    for record in truth["records"]:
+        kind = record.get("kind")
+        if kind not in ("function", "asyncReturn", "asyncDirect"):
+            continue
+        address = record["address"]
+        row = rows.get(address)
+        if row is None:
+            counts["notFound"] += 1
+            continue
+        state, reason = row["state"], row.get("reason")
+        if state == "notSlot" and reason in ("asyncReturn", "constantTarget"):
+            wanted = "asyncReturn" if reason == "asyncReturn" else "asyncDirect"
+            if kind != wanted:
+                bad(address, f"{reason} at a {kind}")
+            elif kind == "asyncDirect" and row.get("target") != record["target"]:
+                bad(address, "another target")
+            else:
+                counts["right"] += 1
+        elif state == "function":
+            if kind != "function":
+                bad(address, f"a function value at an {kind}")
+            elif (row.get("call"), row.get("context")) != (record["call"], record["context"]) \
+                    and not (row.get("call") == "unstated" and row.get("context") is None):
+                bad(address, f'{row.get("call")} {row.get("context")} at a {record["call"]} call')
+            elif not row.get("closed"):
+                counts["right"] += 1
+            elif record["set"] == "unsettled":
+                counts["untied"] += 1
+            elif record["set"] == "open":
+                bad(address, "closed, the truth's set is open")
+            elif not set(record["targets"]) <= set(row.get("targets", [])):
+                bad(address, "a target is missing")
+            elif set(row["targets"]) != set(record["targets"]):
+                counts["wider"] += 1
+                wider.append(address)
+            else:
+                counts["right"] += 1
+        elif state in ("proven", "indicated", "convention"):
+            bad(address, f"{state} at a {kind}")
+        else:
+            counts["unknown"] += 1
+    return {"counts": counts, "wrong": wrong, "wider": wider}
 
 
 def main() -> int:
