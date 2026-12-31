@@ -7,7 +7,7 @@ private struct SCExtent {
     let record: SCExtentRecord?
 }
 
-private struct SCExtentRecord: Hashable {
+struct SCExtentRecord: Hashable {
     let kind: UInt8
     let address: UInt64
 
@@ -34,7 +34,7 @@ extension SCBuilding {
             try resolver.work.add(values: 1)
             let record = SCExtentRecord(kind: SCExtentRecord.type, address: type.address)
             let size: UInt64 = type.kind == "class" ? 44 : 28
-            add(type.address, size, record)
+            add(type.address, recordEnd(SCExtentRecord.type, type.address) &- type.address, record)
             if let fields = direct(type.address &+ 16), image.isMapped(fields, 16),
                let stride = try? image.half(fields &+ 10), let count = try? image.word(fields &+ 12) {
                 add(fields, 16 &+ UInt64(stride) &* UInt64(count),
@@ -46,15 +46,13 @@ extension SCBuilding {
         }
         for item in metadata.protocols {
             try resolver.work.add(values: 1)
-            guard let signature = try? image.word(item.address &+ 12),
-                  let requirements = try? image.word(item.address &+ 16) else { continue }
-            add(item.address, 24 + 12 * UInt64(signature) + 8 * UInt64(requirements),
+            add(item.address, recordEnd(SCExtentRecord.protocolKind, item.address) &- item.address,
                 SCExtentRecord(kind: SCExtentRecord.protocolKind, address: item.address))
         }
         for item in metadata.conformances {
             try resolver.work.add(values: 1)
             let record = SCExtentRecord(kind: SCExtentRecord.conformance, address: item.address)
-            add(item.address, 16, record)
+            add(item.address, recordEnd(SCExtentRecord.conformance, item.address) &- item.address, record)
             if let length = try conformanceLength(item, held, bound, &targets) {
                 proven.append(SCExtent(start: item.address, end: item.address &+ length, record: record))
             }
@@ -77,7 +75,9 @@ extension SCBuilding {
                 let value = Int32(bitPattern: word)
                 var target: UInt64? = entry &+ UInt64(bitPattern: Int64(value & ~3))
                 if value & 3 != 0 { target = target.flatMap { held[$0] } }
-                if value != 0, let target { add(target, 1, SCExtentRecord(kind: kind, address: target)) }
+                if value != 0, let target { 
+                    add(target, recordEnd(kind, target) &- target, SCExtentRecord(kind: kind, address: target))
+                }
             }
         }
         for slot in slots { add(slot, 8, nil) }
