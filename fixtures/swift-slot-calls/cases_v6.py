@@ -72,7 +72,9 @@ def build(G):
         unwind.u32(0, 0, 52, 0x100000, 0, 60)
         unwind.label("handled").u32(0, 0)
         got = section("__DATA_CONST", "__got", 8)
-        section("__DATA", "__data", 8).label("plain.word").u64(0)
+        data = section("__DATA", "__data", 8)
+        data.label("plain.word").u64(0)
+        data.label("writable").bind("_swift_getDynamicType")
         for name in ORDER:
             text.label(name)
             text.raw(encoded(name, BODIES.get(name, TAKE if name == "take" else [RET]), at.get(name, 0), at))
@@ -372,6 +374,33 @@ def build(G):
     made("sixty-four-functions", "the limit holds them", rows=takes(closed(*FILLERS[:64])), many=many(64))
     made("sixty-five-functions", "over the limit nothing is known", rows=takes(opened("callerUnknown")),
          many=many(65))
+
+    # ------------------------------------------------------------------ version 11: every caller states the pointer
+
+    def taken(row):
+        """A taker with no second argument in x20, so that no convention of §3.4 applies."""
+        return {"rows": {}, "take": [site(blr(0), "blr", row), RET]}
+
+    def stated(*targets, symbols=("other",)):
+        return taken({"state": "function", "call": "unstated", "closed": True, "targets": list(targets),
+                      "symbols": list(symbols), "basis": "arguments", "loads": []})
+
+    def word(register, name="ext"):
+        return [adrp(8, f"slot.{name}"), G["ldr_lo"](register, 8, f"slot.{name}")]
+
+    importing = [*word(0), b("take")]
+    made("v11-callers-that-pass-an-import-and-a-function", "both are stated", c1=passes(), c2=importing,
+         **stated("g1"))
+    made("v11-import-handed-on", "through a second internal function", c1=[*word(0), b("c2")], c2=[b("take")],
+         **stated())
+    made("v11-import-and-either-of-two-functions", "a select of two addresses is stated", c1=importing,
+         c2=[adr(8, "g1"), adr(9, "g2"), CMP, csel(0, 8, 9), b("take")], **stated("g1", "g2"))
+    open_row = taken(unknown("noTable"))
+    made("v11-one-caller-passes-a-field", "a loaded word is not stated", c1=importing, c2=[ldr(0, 1, 8), b("take")],
+         **open_row)
+    made("v11-import-that-a-writable-slot-binds", "the word that was read can have been written",
+         c1=[*word(0, "dyn"), b("take")], **open_row)
+    made("v11-stated-over-the-limit", "64 functions and one symbol", c1=importing, many=many(64), **open_row)
 
     # ------------------------------------------------------------------ landing pads
 

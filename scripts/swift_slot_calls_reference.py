@@ -4248,6 +4248,42 @@ class Reader:
             break
         return found
 
+    def stated_by_callers(self, flow, function, register):
+        """§5.4, a pointer that every caller states: the keys `targets` and `symbols` when the values
+        of `register` at every entry of `function` are imported symbols and functions, one symbol at
+        least; else None."""
+        targets, symbols = set(), set()
+        seen, pending = set(), [(function, register)]
+        while pending:
+            node = pending.pop()
+            if node in seen:
+                continue
+            seen.add(node)
+            f, r = node
+            if f not in self.internal or r not in PASSED_REGISTERS:
+                return None
+            for source, caller in self.internal[f]:
+                terms = [flow.calls[source].get(r)]
+                while terms:
+                    self.m.work(1)
+                    term = terms.pop()
+                    if term is None or marked_within(term) or any(True for _ in words_of(term)):
+                        return None
+                    if term[0] == 'either':
+                        terms += term[3:]
+                    elif term[0] == 'import' and self.fixed(term[1]):
+                        symbols.add(term[1])
+                    elif term[0] == 'a' and self.is_function(flow, term[1]):
+                        targets.add(term[1])
+                    elif term[0] == 'arg':
+                        pending.append((flow.base + 4 * flow.starts[caller], term[1]))
+                    else:
+                        return None
+        if not symbols or len(targets) + len(symbols) > 64:
+            return None
+        return {'targets': [hexadecimal(a) for a in sorted(targets)], 'symbols': sorted(symbols),
+                'basis': 'arguments'}
+
     def function_row(self, flow, index, number, regs, raw, form):
         """§5.4: the keys of a `function` row at the site, or None."""
         function = flow.base + 4 * flow.starts[number]
@@ -4263,6 +4299,11 @@ class Reader:
                     and self.x20_set(flow, index, number, raw, x):
                 found = {'call': 'swift', 'context': 'x20', 'pair': pair[1]}
         mark = mark_of(raw)
+        if found is None and raw[0] == 'arg' and mark is None and form in ('blr', 'br') \
+                and not self.closed_set(flow, raw, function)['closed']:
+            stated = self.stated_by_callers(flow, function, raw[1])
+            if stated is not None:
+                return {'call': 'unstated', 'closed': True, **stated}
         if raw[0] in ('arg', 'returned', 'either') and (mark is None or mark[0] == 'IA'):
             held = self.closed_set(flow, raw, function)
             if found is not None:
@@ -4423,7 +4464,7 @@ class Reader:
         row['self'] = self.rule_self(proven, basis, t, regs.get(20))
         row['errorCleared'] = self.rule_error_cleared(regs.get(21))
         row['errorTested'] = self.rule_error_tested(flow, index, number, form)
-        keep = tuple(key for key in ('exact', 'closed', 'targets', 'bases', 'convention') if key in row)
+        keep = tuple(key for key in ('exact', 'closed', 'targets', 'symbols', 'bases', 'convention') if key in row)
         return compact(row, keep)
 
     def bound_symbol(self, slot):
@@ -4573,7 +4614,7 @@ class Reader:
             # No pointer was read: the call was not looked at with the tables of the image.
             if unread and row['state'] not in ('proven', 'indicated', 'jumpTable', 'convention', 'function'):
                 row['reason'] = 'pointersNotRead'
-            items += 1 + sum(len(row.get(key, ())) for key in ('loads', 'targets', 'bases'))
+            items += 1 + sum(len(row.get(key, ())) for key in ('loads', 'targets', 'symbols', 'bases'))
             if items > M.ITEM_LIMIT:
                 raise Refusal('documentLimit')
             calls.append(row)

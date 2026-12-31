@@ -815,7 +815,18 @@ is nothing known, and `candidateUnknown` when there is no such leaf:
   `context` `none`: what `x20` holds does not matter for this call. Else, when at least one takes a context and the form is not `blraaz`, `blrabz`, `braaz` or
   `brabz`, `call` is `swift`, `context` `x20` and `contextBy` `targets`, with no `pair`; such a row is a
   **context row**. Else `call` is `unstated` and there is no `context`.
-- Neither applies and the row would be open: the row stays as §4 and §3.1 say (`untracked`, `noTable`).
+- Neither applies, the row would be open, the form is `blr` or `br`, `v` is an `arg(q)` without a mark and **every caller
+  states the pointer** (below): `state` `function`, `call` `unstated`, `closed` true, `basis` `arguments`, `targets`
+  and `symbols`, and no `context`.
+- Neither applies and the row would be open otherwise: the row stays as §4 and §3.1 say (`untracked`, `noTable`).
+
+Every caller states the pointer of `arg(q)` of `g` when `g` is internal, `q` is a register of §5.2, and each call of
+`g` has in `q` a term that is, or is an `either` whose arms are all: an `import(s)` with `s` fixed (§5.3); the address
+of a function of F that is no stub and no data word; or `arg(q')` of the caller, for which the same holds. A term with
+a mark or a `word` in it states nothing, nor does anything else. A circle of callers adds nothing of its own.
+`symbols` lists the `s`, ascending, at least one, and `targets` the functions; the two together hold at most 64.
+Without a symbol the row is that of the sets above. A row with `symbols` says nothing about `x20`: what an import
+reads of it is not known here.
 
 `basis` is `arguments` when `closed` is true and a leaf of `v` is `arg`, `returned` when `closed` is true and
 none is; else left out. `function` rows stand after the lines of §4 that prove a table kind, and before
@@ -896,7 +907,7 @@ Neither error key says that the callee throws.
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
 call      address! function! form! state! tailCall reason pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
-          jumpTable targets closed openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target
+          jumpTable targets symbols closed openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target
 convention  role! origin! stackSize register! metadataFrom! kept!
 metadataFrom  root! register slot symbol function address loads!
 kept      value! slot! stores! load!
@@ -909,6 +920,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `calls` | one object for each site, ascending by `address` |
 | `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one; the loads of `mask` and of `half` are not listed. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
 | `table`, `basis`, `offset`, `targets`, `closed` | of a `proven` row; the first three also of an `indicated` one, the last three also of a `function` row (§5.4). `targets` is written also when empty. The base keys of §5 are of a `proven` row, too |
+| `symbols` | of a `function` row where every caller states the pointer and one states an import (§5.4): the names, as `symbol` writes them |
 | `tailCall` | true for a `BR` form that is a tail call (§3), in every state but `otherEntry` rows |
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
