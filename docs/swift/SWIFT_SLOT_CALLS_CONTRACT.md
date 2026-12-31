@@ -169,6 +169,11 @@ that of any tail call, and the jump gives its function no other entry.
   at the start of the function. 64-bit register moves and `PAC`, `AUT` and `XPAC` words are followed. Any other writer
   fails it, a refused or data word too, and so does a path that ends in a word that nothing leads to.
 
+A load that the flow takes from a callee it goes through (D §4.3) is none of these loads, as a term and as `code` of it, whatever its base:
+the callee can load from the frame of its caller. When nothing is known of the target, a `BL` to such a callee sets neither `x0` nor `x1`, and the
+path fails there, as the words of the callee say what they set. The same holds for the load of the second case of the list above
+(a loaded term, closed inside).
+
 **A base that holds a frame address.** `SP` does, and `x29` does at the start. Over the direct branches, fall-through,
 table jumps and open switches of the function, from its start and from every word that nothing leads to, a register can
 hold one after a word that writes it when the word is an `ADD` or `SUB` (immediate or extended register) of `SP`; or is

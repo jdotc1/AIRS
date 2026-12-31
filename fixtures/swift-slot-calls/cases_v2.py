@@ -369,6 +369,38 @@ def build(G):
              site(br(16), "br", shut), At("L", adr(9, "other")), site(blr(9), "blr", shut), RET]
     flow("v12-own-start-from-a-walked-callee", "3 closed inside", "the callee hands the start back", probe,
          {("probe", 7): shut, ("probe", 9): shut}, helper)
+
+    def from_callee(name, why, given, middle):
+        """`other` gives x0 for the BR of `probe`; `middle` stands between the prologue and the epilogue."""
+        words = [push, *middle, pop, cbz(5, "L"), site(br(0), "br", shut), At("L", adr(9, "other")),
+                 site(blr(9), "blr", shut), RET]
+        at = {("probe", len(middle) + 3): shut, ("probe", len(middle) + 5): shut}
+        flow(name, "3 jumps with a whole target", why, words, at, Full([*given, *[NOP] * (15 - len(given)), RET]))
+
+    lower, raise_, spilled = 0xD10043FF, 0x910043FF, [add(0, 20, 1), G["str_"](0, SP)]  # sub, add sp, sp, #16
+    from_callee("v12-target-loaded-in-a-walked-callee", "the load is none of the function's own", [ldr(0, 20, 16)],
+                [bl("other")])
+    from_callee("v12-sum-spilled-for-a-walked-callee", "the callee loads the sum from the frame of its caller",
+                [ldr(0, SP)], [lower, *spilled, bl("other"), raise_])
+    from_callee("v12-walked-callee-loads-from-the-frame-of-its-caller", "what stands there is not known",
+                [ldr(0, SP, 8)], [bl("other")])
+    from_callee("v12-walked-callee-loads-through-a-passed-frame-address", "x0 is an address in the frame",
+                [ldr(0, 0)], [G["addi"](0, SP, 8), bl("other")])
+    from_callee("v12-walked-callee-sets-the-target-on-one-of-two-paths", "no call sets it: the callee loads the sum",
+                [ldr(0, SP)], [lower, *spilled, cbz(2, "call"), ldr(0, 20, 16), G["b"]("on"),
+                               At("call", bl("other")), At("on", raise_)])
+    from_callee("v12-sum-of-a-walked-callee", "no call sets it: the callee adds", [add(0, 20, 1)], [bl("other")])
+
+    # A pointer slot that resolves to the start of `probe`, which the words of `probe` load.
+    own = [f.rebase("spare", "probe")]
+    slot = lambda r: [adrp(r, "spare"), G["ldr_lo"](r, r, "spare")]
+    flow("v12-own-start-from-a-pointer-slot", "3 closed inside", "a use of a slot gives the start",
+         [cbz(5, "L"), *slot(9), site(br(9), "br", shut), At("L", adr(9, "other")), site(blr(9), "blr", shut), RET],
+         {("probe", 3): shut, ("probe", 5): shut}, edits=own)
+    flow("v12-own-start-from-a-pointer-slot-and-a-walked-callee", "3 closed inside", "the callee adds 8 to the start",
+         [push, *slot(0), bl("other"), pop, cbz(5, "L"), site(br(0), "br", shut), At("L", adr(9, "other")),
+          site(blr(9), "blr", shut), RET], {("probe", 6): shut, ("probe", 8): shut},
+         Full([0xD2800101, add(0, 0, 1), *[NOP] * 13, RET]), edits=own)
     between("v9-anchor-register-stored-by-casp", "CASP x4, x5, x8, x9 stores x9, which no field names", 0x48247C08)
 
     # The form of arm64e: the anchor is the ADR itself, and the ADD leaves its register.

@@ -2418,8 +2418,15 @@ class Reader:
             return False
         if loaded:
             taken = v[1] if v[0] == 'code' else v
-            return (taken[3] - flow.base) // 4 not in self.frame_based(flow, number)
+            return self.unframed(flow, number, taken[3])
         return True
+
+    def unframed(self, flow, number, address):
+        """§3: whether the load at an address is one of the function's own whose base holds no frame address.
+        A load that the flow takes from a callee is none: nothing is said of its base."""
+        index = (address - flow.base) // 4
+        return (flow.starts[number] <= index < flow.ends[number]
+                and index not in self.frame_based(flow, number))
 
     def frame_based(self, flow, number):
         """§3: the loads of the function whose base can hold a frame address. A register can when a
@@ -2492,23 +2499,27 @@ class Reader:
             taken = v[1] if v[0] == 'code' else v
             if taken[0] == 'word':
                 # A word of the frame can be a sum that was spilled.
-                if (taken[1] - flow.base) // 4 in self.frame_based(flow, number):
+                if not self.unframed(flow, number, taken[1]):
                     return False
             elif taken[0] not in ('arg', 'stackArg', 'returned', 'load'):
                 return False
-            elif taken[0] == 'load' and (taken[3] - flow.base) // 4 in self.frame_based(flow, number):
+            elif taken[0] == 'load' and not self.unframed(flow, number, taken[3]):
                 return False
         return self.restored(flow, index, number, preds)
 
     @staticmethod
-    def walked_from(flow, number):
+    def goes_through(flow, target):
+        """Whether the flow goes through the function at an address (D §4.3)."""
+        return (target in flow.function and flow.short(target) is not None
+                and not flow.result(target, None)[0])
+
+    def walked_from(self, flow, number):
         """The numbers of the functions that the flow of a function walks through (D §4.3)."""
         found, front = set(), {number}
         for _ in range(D.SHORT_DEPTH):
             called = {op[3] for n in front for op in flow.ops[flow.starts[n]:flow.ends[n]]
-                      if op[0] in (D.BL, D.B, D.COND) and op[3] in flow.function}
-            front = {flow.function[target] for target in called
-                     if flow.short(target) is not None and not flow.result(target, None)[0]} - found
+                      if op[0] in (D.BL, D.B, D.COND)}
+            front = {flow.function[target] for target in called if self.goes_through(flow, target)} - found
             found |= front
         return found
 
@@ -2566,11 +2577,12 @@ class Reader:
                     continue
                 seen.add((i, register))
                 self.m.work(1)
-                what, effect, written, writeback = flow.ops[i]
+                op = what, effect, written, writeback = flow.ops[i]
                 word = flow.words[i]
                 if what in (D.BL, D.BLR):
                     if register <= 17 or register == 30:
-                        if register > 1:
+                        # What a callee that the flow goes through does to the register is known: no call sets it.
+                        if register > 1 or what == D.BL and self.goes_through(flow, op[3]):
                             return False
                     else:
                         stack.append((i, register))
