@@ -341,7 +341,7 @@ def common(mine, theirs):
             a = kept
         parts.append(a)
     mark = mark_of(mine)
-    if mark != mark_of(theirs):
+    if mark is not None and mark != mark_of(theirs):  # a mark that only `theirs` has changes nothing
         mark, changed = None, True
     return with_mark(parts, mark) if changed else mine
 
@@ -407,9 +407,10 @@ def writes_flags(word):
         or word & 0x3FE00000 == 0x3A400000  # CCMN, CCMP
         or word & 0xFF20FC07 == 0x1E202000  # FCMP
         or word & 0xFF200C00 == 0x1E200400  # FCCMP
-        or word & 0xFFFFFFE0 == 0xD51B4200  # MSR NZCV
-        or word & 0xFFFFFC1F in (0x3A00080D, 0x3A00480D) or word & 0xFFE07C10 == 0xBA000400  # SETF, RMIF
-        or word in (0xD500401F, 0xD500403F, 0xD500405F))  # CFINV, XAFLAG, AXFLAG
+        or word & 0xFFF00000 == 0xD5100000 or word & 0xFFF8F01F == 0xD500401F  # every MSR
+        or word & 0xFFFFFFE0 in (0xD53B2400, 0xD53B2420)  # MRS of RNDR and RNDRRS
+        or word & 0xFFFFFC00 == 0x1E7E0000  # FJCVTZS
+        or word & 0xFFFFFC1F in (0x3A00080D, 0x3A00480D) or word & 0xFFE07C10 == 0xBA000400)  # SETF, RMIF
 
 
 def computes(word):
@@ -773,7 +774,7 @@ class Flow(D.Flow):
             return None
         arms = [('zero',) if r == 31 else take(r) for r in (n, m)]
         for arm in arms:
-            if arm is None or arm[0] not in ('arg', 'a', 'zero', 'load', 's', 'returned', 'either'):
+            if arm is None or mark_of(arm) is not None or arm[0] not in ('arg', 'a', 'zero', 'load', 's', 'returned', 'either'):
                 return None
             if arm[0] == 'either' and any(inner[0] == 'either' for inner in arm[3:]):
                 return None
@@ -814,7 +815,7 @@ class Flow(D.Flow):
             # §3, two-register loads: what an earlier run of this word read is another value.
             drop(state, ('load', 'isa', 'word'), place)
         if eights:
-            if regs.get(rn) is not None and regs[rn][0] in ('s', 'block'):
+            if regs.get(rn) is not None and regs[rn][0] == 's':
                 self.framed.add(place)
             # §3, loaded words: an older result of this word is another value.
             if self.walking:
@@ -1507,6 +1508,7 @@ class Reader:
         self.async_marked: dict = {}
         self.predecessors: dict = {}
         self.context_memo: dict = {}
+        self.transparent_memo: dict = {}  # a value witness call: whether its row has a convention
         self.takes_memo: dict = {}
         # §5.4: the starts at which x20 can hold an error.
         self.async_parts = {int(e['function'], 16) for key in ('asyncContinuations', 'asyncReturns')
@@ -2268,7 +2270,7 @@ class Reader:
             term = flow.sites.get(flow.base + 4 * index, {}).get(register)
             if term is None or term[0] not in ('returned', 'either'):
                 continue
-            for leaf in self.leaves(term):
+            for leaf in self.leaves(tuple(term)):  # as the site asks: a mark of the whole term is left out
                 if leaf[0] == 'returned':
                     wanted += [node for _, node in self.function_set(flow, leaf, starts[number]) if node]
         while wanted:
@@ -2301,17 +2303,31 @@ class Reader:
             if value != values[node]:
                 values[node] = value
                 pending += dependents.get(node, ())
+        # §5.4: what has no answer at the end is nothing known, also as one arm of an `either`.
+        # A cycle of passed tables that nothing feeds adds nothing, as before; only a set of functions is asked so.
+        unanswered = {held for found in inputs.values() for strict, held in found
+                      if held and strict is True and values[held] is None}
+        for node in unanswered:
+            values[node] = NOTHING
+        pending = [held for node in unanswered for held in dependents.get(node, ())]
+        while pending:
+            node = pending.pop()
+            value = join(values[node], self.contribution(inputs[node], values))
+            self.m.work(1 + len(inputs[node]))
+            if value != values[node]:
+                values[node] = value
+                pending += dependents.get(node, ())
         self.values = values
         return {node[1:]: value for node, value in values.items()
                 if node[0] == 'p' and value is not None and value != NOTHING}
 
     @staticmethod
-    def contribution(inputs, values):
+    def contribution(inputs, values, final=False):
         found = None
         for value, node in inputs:
             if node:
                 strict, value = value, values[node]
-                if strict and value is not None and value[0] != 'functions':
+                if strict and (value[0] != 'functions' if value is not None else final):
                     value = NOTHING
             if value is not None:
                 found = join(found, value)
@@ -3347,8 +3363,11 @@ class Reader:
             return term[1] in C_FUNCTIONS
         if not witness_form(term):
             return False
-        number = bisect_right(flow.starts, index) - 1
-        return 'convention' in self.row(flow, index, number, self.other)
+        found = self.transparent_memo.get(index)
+        if found is None:
+            number = bisect_right(flow.starts, index) - 1
+            found = self.transparent_memo[index] = 'convention' in self.row(flow, index, number, self.other)
+        return found
 
     def takes_nothing(self, flow, target, needed=None):
         """A call or jump to `target` that takes nothing in x20 by form 1 or 2."""
@@ -3395,19 +3414,25 @@ class Reader:
         after, _ = self.graph(number)
         self.m.work(end - first)
         saves = self.saves(flow, number)
-        needed, seen, pending = set(), set(), [first] if first < end else []
+        saved = {d for i in saves for d in self.saved_at(flow, i)}
+        # A node is a word and whether x20 is replaced there: in a function with a save it can hold another
+        # value between a write and a reload, and what is read, called or left for then is no context read.
+        needed, seen, pending = set(), set(), [(first, False)] if first < end else []
         while pending:
-            i = pending.pop()
-            if i in seen:
+            node = pending.pop()
+            if node in seen:
                 continue
-            seen.add(i)
+            seen.add(node)
+            i, replaced = node
             self.m.work(1)
             what, effect, written, _ = flow.ops[i]
-            if i in flow.data or what in (D.DATA, D.REFUSED) or effect is None:
+            if i in flow.data or what in (D.DATA, D.REFUSED) or effect is None or i in self.open_switches:
                 return None
             if what in (D.RET, D.TRAP):
                 continue
-            if what in (D.BL, D.BLR):
+            if replaced:
+                pass
+            elif what in (D.BL, D.BLR):
                 if not self.transparent(flow, i, needed):
                     return None
             elif what == D.BR:
@@ -3415,6 +3440,8 @@ class Reader:
                     return None
             elif what in (D.B, D.COND):
                 target = flow.ops[i][3]
+                if what == D.COND and 20 in source_registers(flow.words[i], effect):
+                    return None  # CBZ, CBNZ, TBZ and TBNZ of x20 read it
                 if not first <= (target - flow.base) // 4 < end and not self.takes_nothing(flow, target, needed):
                     return None
             elif 20 in source_registers(flow.words[i], effect) and i not in saves:
@@ -3422,9 +3449,29 @@ class Reader:
             if i == end - 1 and what not in (D.B, D.BL, D.BR, D.RET, D.TRAP):
                 return None  # a way runs past the last word; a call there does not return
             if what not in (D.BL, D.BLR) and 20 in written and not effect.vector:
-                continue
-            pending += [j for j in after[i] if j is not None]
+                if self.reloads(flow, i, saved):
+                    replaced = False
+                elif saves:
+                    replaced = True
+                else:
+                    continue
+            pending += [(j, replaced) for j in after[i] if j is not None]
         return needed
+
+    def reloads(self, flow, index, saved):
+        """§5.4, a reload: behind it x20 holds again what it held at the start."""
+        effect = flow.ops[index][1]
+        if effect.kind != 'load' or effect.vector or effect.width != 8 or 20 not in effect.registers:
+            return False
+        access = flow.accessed.get(flow.base + 4 * index)
+        if access is None:  # an address that the flow does not know
+            return flow.words[index] >> 5 & 31 in (29, 31)
+        return access[1] + 8 * list(access[2]).index(20) in saved
+
+    def saved_at(self, flow, index):
+        """The `d` of each stack(d) at which the save at `index` keeps x20."""
+        _, at, registers, _, _ = flow.accessed[flow.base + 4 * index]
+        return [at + 8 * n for n, register in enumerate(registers) if register == 20]
 
     def takes_context(self, flow, number):
         """§5.4: whether a way from the start of the function reaches a context use."""
@@ -3506,7 +3553,7 @@ class Reader:
                 continue
             _, at, registers, width, vector = access
             places = [at + 8 * n for n, register in enumerate(registers) if register == 20]
-            if width == 8 and not vector and places and all(
+            if width == 8 and not vector and len(places) == 1 and all(
                     d in restored and not any(low < d + 8 and d < high for low, high in spoiled) for d in places):
                 found.add(i)
         return found
@@ -3521,7 +3568,7 @@ class Reader:
     def closed_set(self, flow, v, function):
         """§5.4, the site: the keys `targets`, `closed`, `openReason`, `openDetail` and `basis`."""
         term = tuple(v)  # the IA mark of the site is left out
-        value = self.contribution(self.function_set(flow, term, function), self.values)
+        value = self.contribution(self.function_set(flow, term, function), self.values, final=True)
         leaves = self.leaves(term)
         if value is not None and value[0] == 'functions':
             found = {'targets': [hexadecimal(a) for a in sorted(value[1])], 'closed': True}
@@ -3709,6 +3756,8 @@ class Reader:
 
         if row['state'] == 'function' and v is None and raw[0] == 'load' and raw[1][0] == 'returned':
             v = given = raw  # §3: the rule of §5.4 explains it, so its load is listed
+        if v is None and index in self.async_returns:
+            v = given = raw  # §3: an async return lists its loads also when the context is a `word`
         chain = self.loads(v)
         if chain:
             last = len(chain) - 1 if given is not None and given[0] in ('load', 'isa') else None
