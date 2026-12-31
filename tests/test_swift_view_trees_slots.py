@@ -286,6 +286,15 @@ class AModifierAndARegisterOffset(unittest.TestCase):
                          ['notATupleElement', 'writtenOver'])
 
 
+class ListedLoadsAndStores(unittest.TestCase):
+    def test_another_word_on_memory_is_not_modelled(self):
+        for word in (0xC8DFFC41, 0xC85F7C41, 0xF8210041, 0xA8000440):    # ldar, ldxr, ldadd, stnp
+            body = PAIR + SECOND + built(19) + built(21) + [mov(0, 31), word]
+            self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'], hex(word))
+        body = PAIR + SECOND + built(19) + built(21) + [mov(0, 31), 0xF9800040]    # prfm, a hint
+        self.assertEqual([element(o) for o in flow(body)], [0, 1])
+
+
 class Fixtures(unittest.TestCase):
     """Where a slot is stated, the element index and the shared instances agree with the source."""
 

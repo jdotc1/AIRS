@@ -558,6 +558,11 @@ Only these calls give metadata in `x0`:
   stored outside the frame, or that makes its region unsafe, takes them with it. Another store to the
   place before the body ends loses them. A store that fails any of this, and the same words in F itself,
   follow the rule of the store above.
+- The **loads and stores** of these rules are all forms of `LDR`, `LDUR`, `LDP`, `LDPSW`, `LDRS*`, the
+  literal forms, `STR`, `STUR` and `STP` (byte and halfword forms included), of general and vector
+  registers, with every addressing form. Every other word that touches memory (exclusives, acquire and
+  release forms, atomics, vector structure loads and stores, `LDNP`, `STNP`, `LDTR`, `STTR`) is a word
+  that is **not modelled**. A prefetch is a hint.
 - Hints and the signing and authentication words keep every register. Every other word forgets the
   registers it writes; a word whose effect is not modelled forgets `x0` to `x30`.
 - A word that reads a register holding an address and whose result is none of those above (`ADD` of an
@@ -690,7 +695,8 @@ sense. A value returned in registers is not stated.
 `unlikeOnPaths`, `resultNotFollowed`) say how a value is lost; which loss comes first can depend on the
 way that a reader takes, so no row states it.
 
-**Evidence**, appended to the row's, before `sharedFunction`: `slot:` the word that last moved the value,
+**Evidence**, appended to the row's, before `sharedFunction`: `slot:` the word that last moved the value
+(also when that word is in a function that is read through),
 and for `slot` with j > 0, `offset:` the lowest 32-bit load of (M, 0x20 + 16·j) in F.
 
 **Limits.** More than 1,024 live values, or 1,024 dynamic regions, is `flowLimit` for every row of F.

@@ -107,6 +107,22 @@ def sources(word, kind):
     return general(rn, rm)
 
 
+def modelled_access(word):
+    """Is this load or store one of the listed ones: `LDR`, `LDUR`, `LDP`, `LDPSW`, `LDRS*`, the literal
+    forms, `STR`, `STUR` and `STP`, of general or vector registers, with any addressing form?"""
+    if word & 0x3B000000 == 0x18000000:  # literal
+        return True
+    if word & 0x3A000000 == 0x28000000:  # pair; not the non-temporal LDNP and STNP
+        return word >> 23 & 3 != 0
+    if word & 0x3A000000 != 0x38000000:  # exclusives, ordered forms, vector structures
+        return False
+    if word >> 24 & 1:  # unsigned offset
+        return True
+    if word >> 21 & 1:  # register offset; not atomics
+        return word >> 10 & 3 == 2
+    return word >> 10 & 3 != 2  # not the unprivileged LDTR and STTR
+
+
 def address(region, constant=0, loaded=()):
     """('a', region, constant, loaded offsets): `region` is 'res', 'frame' or ('dynamic', word)."""
     return ('a', region, constant, loaded)
@@ -394,6 +410,12 @@ class FunctionFlow:
                 return []
 
     def word(self, state, what, effect, place, depth):
+        self.moving = place  # the word that moves a value, in F or in a body read through
+        if effect is not None and effect.kind in ('load', 'store', 'update') \
+                and not modelled_access(self.image.word(place)):
+            if effect.writes_sp:
+                state.regs.pop(31, None)
+            effect = None
         kind = effect.kind if effect is not None else None
         if kind == 'call':
             self.call(state, effect.target, place, depth)
@@ -563,6 +585,7 @@ class FunctionFlow:
 
     def call(self, state, target, place, depth):
         image, regs = self.image, state.regs
+        self.moving = place
         name = image.symbol(target)
         if place in self.places:
             for at, value in list(state.live.items()):
@@ -592,7 +615,7 @@ class FunctionFlow:
                 self.taken(state, RECEIVED)
                 self.clobber(state)
                 regs[20] = x20
-                self.put(state, x8, (value[0], value[1] + ('modifier:' + name,), self.at))
+                self.put(state, x8, (value[0], value[1] + ('modifier:' + name,), self.moving))
             else:
                 self.taken(state, RECEIVED)
                 self.clobber(state)
@@ -650,7 +673,8 @@ class FunctionFlow:
             what, later = self.image.decode(at)
             if what == D.RET or later is not None and later.kind in ('return', 'branch'):
                 break
-            if later is None:
+            if later is None or later.kind in ('load', 'store', 'update') \
+                    and not modelled_access(self.image.word(at)):
                 word = self.image.word(at)
                 if not (word & 0xFFFFF01F == 0xD503201F or word >> 16 == 0xDAC1):
                     return False
@@ -762,7 +786,7 @@ class FunctionFlow:
             if x0 and x0[0] == 'a':
                 self.written_by_call(state, x0)
                 if value:
-                    self.put(state, x0, (value[0], value[1], self.at))
+                    self.put(state, x0, (value[0], value[1], self.moving))
                 else:
                     self.drop(state, x0, 'writtenOver')
                     self.write(state, x0)
