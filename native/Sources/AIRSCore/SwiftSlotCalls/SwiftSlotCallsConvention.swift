@@ -40,6 +40,10 @@ extension SCBuilding {
             guard mark != 0, flow.marks[Int(mark)].key == 2, front != 0,
                   case .blend(let of, 0x2e3f) = flow.terms[flow.marks[Int(mark)].modifier], of == front
             else { call.conventionReason = "typeNotProven"; return }
+        } else if site.target.marks[1] != 0 {
+            // Outside arm64e the table carries no mark.
+            call.conventionReason = "typeNotProven"
+            return
         }
 
         let own = valueWitnesses[start]
