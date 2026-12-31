@@ -100,12 +100,10 @@ struct SCReloads {
     }
 }
 
-/// Where a `metadata` or `witness` term came from: an address, or one call, by its place, of a function.
+/// Where a `metadata` or `witness` term came from: an address, or one call, by its place, of a function. The
+/// place of a call in a callee that is walked through is a number for the call word together with the `BL`s that
+/// lead to it, with the highest bit set.
 enum SCSource: Hashable {
-    /// The bit of a place that says that the call is one of a callee that is walked through: such a call has no
-    /// place in the function, so what it gave is never the same value as anything.
-    static let walked: UInt64 = 1 << 63
-
     case address(UInt64)
     case symbol(String, at: UInt64)
     case function(UInt64, at: UInt64)
