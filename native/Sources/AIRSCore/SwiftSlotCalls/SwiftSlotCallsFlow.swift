@@ -626,6 +626,7 @@ struct SCFlow {
                 flagPlace = nil
                 try call(effect.target, symbol: symbol, depth: 0, word: address, linked: true, chain: [], &state,
                          &resolver)
+                flagPlace = nil
             } else if SCStack.writesFlags(instruction.word) {
                 flagPlace = address
             }
@@ -777,7 +778,7 @@ struct SCFlow {
 
     /// §3, selects: a 64-bit `CSEL`.
     private mutating func select(_ word: UInt32, _ state: inout State) -> SCValue {
-        guard !inCallee, let flags = flagPlace else { return SCValue() }
+        guard let flags = flagPlace else { return SCValue() }
         func arm(_ register: Int) -> SCValue {
             register == 31 ? SCValue(term: terms.number(.zero)) : state.registers[register]
         }
@@ -1276,6 +1277,17 @@ struct SCFlow {
             for position in body.instructions.indices where SCStack.isBlockWord(body, position, straight) {
                 blockWords.insert(body.address(position))
             }
+            // Where the callee's instruction blocks begin, for the selects of §3.
+            var leads: Set<Int> = [0]
+            for (position, instruction) in body.instructions.enumerated() {
+                guard let effect = instruction.effect, !instruction.isData else { leads.insert(position + 1); continue }
+                switch effect.kind {
+                case .branch, .branchIf, .branchRegister, .return, .trap:
+                    leads.insert(position + 1)
+                    if let at = effect.target.flatMap({ body.index(of: $0) }) { leads.insert(at) }
+                default: break
+                }
+            }
             let outer = inCallee
             if !outer { walkedCall = false }
             inCallee = true
@@ -1283,9 +1295,12 @@ struct SCFlow {
             for (position, instruction) in body.instructions.enumerated() {
                 let symbol = imported(instruction, state)
                 if records { uses(instruction, symbol, self.position(of: callPlace), state) }
+                // The words of the callee have blocks of their own, for the selects of §3.
+                if leads.contains(position) { flagPlace = nil }
                 try step(instruction, body.address(position), &state, &resolver)
                 guard let effect = instruction.effect else { continue }
-                if effect.kind == .call || effect.kind == .callRegister { walkedCall = true }
+                if effect.kind == .call || effect.kind == .callRegister { walkedCall = true; flagPlace = nil }
+                else if SCStack.writesFlags(instruction.word) { flagPlace = body.address(position) }
                 if effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch {
                     // A `B` on the way is no `BL`.
                     try call(effect.target, symbol: symbol, depth: depth + 1, word: body.address(position),
