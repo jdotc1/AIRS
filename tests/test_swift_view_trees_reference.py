@@ -14,6 +14,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import swift_view_trees_reference as V  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+import test_swift_view_trees_literals as LITERALS  # noqa: E402
 
 FIXTURES = ROOT / "fixtures" / "swift-view-trees"
 NAMES = [f"{stem}-{level}" for stem in ("views", "shelf", "words", "forms") for level in ("onone", "o", "osize", "arm64e")]
@@ -23,6 +25,11 @@ MODIFIERS = {"_PaddingLayout": {"padding"}, "_BackgroundStyleModifier": {"backgr
              "_OverlayModifier": {"border", "overlay"}, "_AppearanceActionModifier": {"onAppear", "onDisappear"}}
 # Children that an initializer of the sources makes without their being written.
 IMPLIED = {("Button", "label"), ("Toggle", "label"), ("Label", "label"), ("Label", "icon")}
+
+
+# (right, not checked) of the `literal` rows of each build, at -Onone, -O, -Osize and arm64e.
+COUNTS = {"views": [(10, 1), (10, 1), (9, 2), (9, 2)], "shelf": [(7, 0), (10, 0), (10, 0), (6, 4)],
+          "words": [(9, 0), (8, 0), (8, 0), (8, 0)], "forms": [(15, 2), (18, 2), (13, 1), (13, 7)]}
 
 
 def base(text: str) -> str:
@@ -161,36 +168,51 @@ def strings(node) -> set[str]:
 
 
 def compare_literals(name: str) -> dict:
-    """§8.5: a row's `value` must stand in the sources of its own root, or in a helper's call."""
+    """§8.5 and §8.6: `literal` rows as right, not checked or wrong.
+
+    A title or an id is right when the call that makes its parent row has that text in the truth, and not
+    checked when the parent has no function to find the call by. A row under a root is judged at its call by
+    `judge` of the literal reader's tests: not checked for a function or a callee that the truth cannot name,
+    and for a text that only a helper is given. Such a text must still stand in the sources of its root or in
+    a helper's call."""
     document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
     truth = json.loads((FIXTURES / "truth" / f"{name}.json").read_text())
     helpers = {text for _, _, text in truth["unplaced"]}
     of = {v["type"]: strings(v["content"]) for v in truth["views"]}
     of[truth["app"]["type"]] = strings(truth["app"])
-    result = {"wrong": [], "right": 0, "tied": 0}
+    result = {"right": 0, "not checked": 0, "wrong": []}
     built = truth["app"]["scenes"] + truth["app"].get("dropped", [])
+    stated = []
     for row in document["rows"]:
-        if row["kind"] == "literal" and row["role"] != "literal":
-            # A title or an id stands under the row of its own initializer call: the same one in the truth.
-            parent = document["rows"][row["parent"]]
-            function = parent.get("function")
-            if parent["kind"] == "closure":
-                given = [s.get(row["role"]) for s in built if function in (s.get("closure"), s.get("forwarder"))]
+        if row["kind"] != "literal":
+            continue
+        parent = document["rows"][row["parent"]]
+        if row["role"] == "literal":
+            said = dict(entry.split(":", 1) for entry in row["evidence"] if ":" in entry and not entry.startswith("word:"))
+            stated.append(((said["function"], int(row["address"], 16), LITERALS.IMPORTS.get(said["symbol"]),
+                            int(said["register"][1:]), row["value"]), parent["type"]))
+            continue
+        function = parent.get("function")
+        if function is None:
+            result["not checked"] += 1
+            continue
+        if parent["kind"] == "closure":
+            given = [s.get(row["role"]) for s in built if function in (s.get("closure"), s.get("forwarder"))]
+        else:
+            given = [text for b in buttons(truth) if function in (b["action"].get("address"),
+                     b["action"].get("forwarder")) for text in b["literals"][:1]]
+        if given == [row["value"]]:
+            result["right"] += 1
+        else:
+            result["wrong"].append((parent["kind"], row["role"], row["value"], given))
+    stated.sort(key=lambda pair: pair[0][:2])
+    roots = {row: root for row, root in stated}
+    for verdict, rows in LITERALS.judge([row for row, _ in stated], LITERALS.expected(truth)).items():
+        for row in rows:
+            if verdict == "wrong" or row[4] not in of.get(roots[row], set()) | helpers:
+                result["wrong"].append((roots[row], row[2], row[4]))
             else:
-                given = [text for b in buttons(truth) if function in (b["action"].get("address"),
-                         b["action"].get("forwarder")) for text in b["literals"][:1]]
-            if function is None:  # no function to find the call by: the text must be some call's
-                given = [row["value"]] if row["value"] in strings(truth) else []
-            if given == [row["value"]]:
-                result["tied"] += 1
-            else:
-                result["wrong"].append((parent["kind"], row["role"], row["value"], given))
-        elif row["kind"] == "literal":
-            root = document["rows"][row["parent"]]["type"]
-            if row["value"] in of.get(root, set()) | helpers:
-                result["right"] += 1
-            else:
-                result["wrong"].append((root, row["value"], row["evidence"][1]))
+                result[verdict] += 1
     return result
 
 
@@ -280,8 +302,11 @@ class ViewTreeReaderTests(unittest.TestCase):
             self.assertEqual(compare_code(name)["wrong"], [], name)
 
     def test_no_literal_row_is_wrong(self):
-        for name in NAMES:
-            self.assertEqual(compare_literals(name)["wrong"], [], name)
+        expected = [pair for stem in ("views", "shelf", "words", "forms") for pair in COUNTS[stem]]
+        for name, counts in zip(NAMES, expected):
+            result = compare_literals(name)
+            self.assertEqual(result["wrong"], [], name)
+            self.assertEqual((result["right"], result["not checked"]), counts, name)
 
     def test_every_node_has_its_unknown_edges(self):
         for name in NAMES:
