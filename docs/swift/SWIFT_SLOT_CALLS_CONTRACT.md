@@ -201,6 +201,11 @@ holds at most one level of `either` inside it (at most 4 leaves). Two are equal 
 the flow passes the word at `f`, every term built on an `either` of `f` becomes nothing known. A meet adds no
 union.
 
+**Loads out of a result.** A load out of a term that is a `returned` or an `either`, or is built on one, gives
+`word(p, i)` as if nothing were known of its base: what a function returned is an object like any other, and §5.3
+follows what is loaded out of it. The one exception is the load at offset 16 out of `returned(p, 0)`, `p` a `BL` to
+a stub of `__Block_copy`, which gives the `load` that `block` (§5.4) asks for.
+
 **Two-register loads.** Before a load of two 8-byte general registers at `p` gives its terms, every register and
 slot whose term is built on a `load(…, p)` or a `word(p, …)` becomes nothing known.
 
@@ -535,7 +540,7 @@ the flow. A path ends at a return, a tail call, a trap and the last word of the 
 - A *transparent call* cannot be what `x20` was set for, because it takes nothing there. It is one of these:
   1. a `BL` to a stub of a *C function* below, or a `BLR` form whose term is the `import` of one;
   2. a `BL` to the start of a function of F that *takes no context* (below), or to a stub of a type metadata accessor,
-     an import that the table of calls in §3 gives `metadata` for;
+     an import whose symbol begins with `$s` and ends in `Ma`;
   3. a `BLR` form whose row has a `convention` (§5.3), whatever the `origin`: a function of a value witness table
      has the C convention.
 - The *C functions* are `_swift_retain`, `_swift_release`, `_swift_retain_n`, `_swift_release_n`,
