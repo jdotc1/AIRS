@@ -30,6 +30,7 @@ def _load():
 D = _load()
 WIDE = (1 << 64) - 1
 IMMORTAL_LARGE = 0x80  # the high byte of the object word of a string literal
+FORMED_LIMIT = 64  # the most instructions that may form one constant
 
 
 def bit_mask(word: int):
@@ -131,7 +132,9 @@ class ConstantFlow(D.Flow):
             regs.pop(rd, None)
             if formed != 'unknown':
                 value = formed[1] & (WIDE if wide else 0xFFFFFFFF)
-                state.set(rd, ('k', value, tuple(sorted(set(formed[2]) | {place}))))
+                places = set(formed[2]) | {place}
+                if len(places) <= FORMED_LIMIT:
+                    state.set(rd, ('k', value, tuple(sorted(places))))
 
     def call(self, state, target, place, facts, depth=0):
         literal = None

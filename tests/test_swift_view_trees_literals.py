@@ -125,6 +125,12 @@ class LiteralTests(unittest.TestCase):
         self.check(answer([RET] + small(b"abc")), reason="unreachedCode")
         self.check(answer(small(b"abc"), call=BASE), reason="noCall")
 
+    def test_a_word_that_many_instructions_form(self):
+        add = 0x91000000  # ADD x0, x0, #0
+        self.check(answer(small(b"abc") + [add] * 60), "abc")
+        self.check(answer(small(b"abc") + [add] * 61), reason="notConstant")
+        self.check(answer([0xD2800000] + [add] * 90 + small(b"abc")), "abc")  # formed anew
+
 
 # A callee whose String arguments the truth can name: {first register: the parameter}. `key` is a title
 # (a LocalizedStringKey), `id` a scene's; any other parameter is `label:Type`, as the truth names it.
