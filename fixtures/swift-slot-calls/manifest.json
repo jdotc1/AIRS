@@ -676,6 +676,157 @@
     "sources/Protocols.swift"
    ],
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 106096,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Callers",
+    "-g",
+    "-Onone",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-executable",
+    "-Xlinker",
+    "-reproducible"
+   ],
+   "name": "callers-onone",
+   "sdk": "27.3",
+   "sha256": "57be3bc8a9f771c5afb4af7dcaaabea95fdd352ba3b44475d06e453166c66100",
+   "sources": [
+    "sources/Callers.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 71456,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Callers",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-executable",
+    "-Xlinker",
+    "-reproducible"
+   ],
+   "name": "callers-o",
+   "sdk": "27.3",
+   "sha256": "cc0e0431565654c6257f6dc962ae9ce9d904baba4fadbd49bfa83ac9b1dfa071",
+   "sources": [
+    "sources/Callers.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 71536,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Callers",
+    "-g",
+    "-Osize",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-executable",
+    "-Xlinker",
+    "-reproducible"
+   ],
+   "name": "callers-osize",
+   "sdk": "27.3",
+   "sha256": "16574db330934dec205c3b108c9c2a98e4dd3729b846d3808732eac67c63914c",
+   "sources": [
+    "sources/Callers.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 71496,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Callers",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-executable",
+    "-Xlinker",
+    "-reproducible"
+   ],
+   "name": "callers-arm64e",
+   "sdk": "27.3",
+   "sha256": "7504633498a0786518f2158a9f5335cf716b88b54a581b094f3dad7573130851",
+   "sources": [
+    "sources/Callers.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 91608,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos11.0",
+    "-parse-as-library",
+    "-module-name",
+    "Callers",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-Xfrontend",
+    "-disable-availability-checking",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-executable",
+    "-Xlinker",
+    "-reproducible"
+   ],
+   "name": "callers-macos11",
+   "sdk": "27.3",
+   "sha256": "1539602418258aa7591505134339621f57a90d57f579a086eb8e5d55368062c6",
+   "sources": [
+    "sources/Callers.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   }
  ]
 }

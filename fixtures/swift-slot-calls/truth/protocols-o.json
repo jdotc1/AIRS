@@ -7,6 +7,7 @@
   ["$s9Protocols10ownGenericySixAA5OwnerRzlF", 1]
  ],
  "jumpTables": [],
+ "openSwitches": [],
  "records": [
   {"address": "0xdb0", "async": true, "branch": "br", "chain": [["asyncRecord"]], "demangled": "Protocols.Pen.load(Swift.Int) async -> Swift.Int", "error": false, "function": "$s9Protocols3PenC4loadyS2iYaF", "kind": "asyncDirect", "line": ["<compiler-generated>", 0, 0], "self": false, "start": "0xd54", "table": null, "throughSlot": false, "throws": false, "tiedBy": "call"},
   {"address": "0xdf4", "branch": "br", "chain": [["load", 0], ["load", 8]], "demangled": "Protocols.Pen.load(Swift.Int) async -> Swift.Int", "error": false, "function": "$s9Protocols3PenC4loadyS2iYaFTQ0_", "kind": "asyncReturn", "line": ["<compiler-generated>", 0, 0], "self": false, "start": "0xdb4", "table": null, "throughSlot": false, "tiedBy": "call"},

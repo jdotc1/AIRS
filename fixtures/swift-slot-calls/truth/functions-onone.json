@@ -3,6 +3,7 @@
  "image": "functions-onone",
  "irCallsWithoutBranch": [],
  "jumpTables": [],
+ "openSwitches": [],
  "records": [
   {"address": "0xe1c", "async": false, "branch": "blr", "chain": [], "demangled": "Functions.apply((Swift.Int) -> Swift.Int) -> Swift.Int", "error": false, "function": "$s9Functions5applyyS3iXEF", "kind": "functionValue", "line": ["Functions.swift", 15, 5], "self": true, "start": "0xde8", "table": null, "throughSlot": false, "throws": false, "tiedBy": "call"},
   {"address": "0xe9c", "async": false, "branch": "blr", "chain": [["load", 16]], "demangled": "Functions.applyStored(Functions.Holder) -> Swift.Int", "error": false, "function": "$s9Functions11applyStoredySiAA6HolderCF", "kind": "functionValue", "line": ["Functions.swift", 18, 7], "self": true, "start": "0xe30", "table": null, "throughSlot": false, "throws": false, "tiedBy": "call"},

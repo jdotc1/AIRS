@@ -36,6 +36,8 @@ def load(name: str, path: Path):
 
 tables_truth = load("swift_dispatch_slots_truth_builder", HERE.parent / "swift-dispatch-slots" / "truth.py")
 tool = tables_truth.tool
+# The truth of the static data states the tables of jumps from the assembly and compares them with the twin.
+static_truth = load("swift_static_data_truth_builder", HERE.parent / "swift-static-data" / "truth.py")
 
 VALUE_WITNESSES = {0: "initializeBufferWithCopyOfBuffer", 8: "destroy", 16: "initializeWithCopy",
                    24: "assignWithCopy", 32: "initializeWithTake", 40: "assignWithTake",
@@ -222,7 +224,7 @@ class IR:
         if pointer.startswith("@"):
             return ("symbol", pointer[1:].strip("\x22"))
         if pointer in parameters:
-            return ("own", name) if witness and pointer == parameters[-1] else ("parameter",)
+            return ("own", name) if witness and pointer == parameters[-1] else ("parameter", pointer)
         argument = self.loaded(pointer, values, stores)
         if argument and argument[1] is not None and argument[1] >= 16 and enclosing(argument[0]):
             return ("argument", argument[1])
@@ -386,11 +388,14 @@ class SIL:
         self.witnesses: list = []  # (type, protocol, {member: implementation})
         self.applies: dict[str, list] = defaultdict(list)
         self.ends: set[str] = set()
+        self.bodies: dict[str, tuple] = {}
+        self.text = text
         table = None
         function, body, signature = None, [], ""
         for line in text.splitlines():
             if function:
                 if line.startswith("} // end sil function"):
+                    self.bodies[function] = (signature, body)
                     self.function(function, signature, body)
                     function = None
                 else:
@@ -463,7 +468,8 @@ class SIL:
             entry = {"where": where, "async": "@async" in kind, "throws": "@error" in kind or match[1] == "try_apply"}
             if found := re.match(r"(class_method|super_method) (%\d+), #(\w+)\.(\S+) :", definition):
                 static, exact = follow(found[2])
-                entry.update(form="class", named=found[3], member=found[4], static=static, exact=exact)
+                entry.update(form="class", named=found[3], member=found[4], static=static, exact=exact,
+                             operand=found[2])
             elif found := re.match(r"witness_method \$(.*?), #(\w+)\.(\S+) :", definition):
                 operand = found[1]
                 if existential := re.search(r"\bany (\w+)", operand):
@@ -479,7 +485,7 @@ class SIL:
                         rf"init_existential_addr {source[1]}, \$(\w+)", row))]
                     if len(filled) == 1:
                         concrete = filled[0]
-                entry.update(form="witness", named=found[2], member=found[3], static=constraint,
+                entry.update(form="witness", named=found[2], member=found[3], static=constraint, operand=operand,
                              exact=concrete is not None, concrete=concrete)
             elif definition.startswith(("function_ref", "dynamic_function_ref", "prev_dynamic_function_ref", "builtin")):
                 continue
@@ -537,6 +543,231 @@ class SIL:
         return constraint, f"{protocol}.{member}", found, apply["exact"] or not self.protocols.get(protocol, True)
 
 
+# ---------------------------------------------------------------- what the callers pass
+def unknown(why: str, function: str, detail: str = "") -> tuple:
+    """A way in that the SIL walk does not settle, with its cause."""
+    return ("?", (why, function, detail))
+
+
+UNSETTLED = "a caller passes something that the SIL does not settle"
+ENTRY = "an entry other than a direct call"
+UNCALLED = "a function that nothing calls"
+
+
+class Callers:
+    """What every caller of a function of the module passes, followed through the SIL. A value is a set of
+    (type, exact); an item from unknown() in it says that some way in is not settled."""
+
+    def __init__(self, sil: SIL) -> None:
+        self.sil = sil
+        self.functions = {}
+        self.sites = defaultdict(list)  # callee -> [(caller, substitutions, arguments)]
+        self.escapes = defaultdict(set)  # function -> {(how, where)}
+        # A scope of the debug information names its function without being a way into it.
+        named = Counter(re.findall(r"@(\$[\w$.]+)", "\n".join(
+            line for line in sil.text.splitlines() if not line.startswith("sil_scope "))))
+        refs = Counter()
+        for name, (signature, body) in sil.bodies.items():
+            defined, blocks, branches = {}, {}, defaultdict(list)
+            for line in body:
+                if match := re.match(r"^(bb\d+)(?:\((.*)\))?:", line):
+                    blocks[match[1]] = re.findall(r"(%\d+) : ", match[2] or "")
+                elif match := re.match(r"^\s+(?:(%\d+)|\((%\d+), (%\d+)\)) = (.*)$", line):
+                    defined[match[1] or match[2]] = match[4]
+                if match := re.match(r"^\s+br (bb\d+)\((.*?)\)", line):
+                    branches[match[1]].append(re.findall(r"%\d+", match[2]))
+            generics = []
+            if match := re.search(r"<([^()]*?)(?: where [^()]*)?> \(", signature):
+                generics = [item.split(":")[0].strip() for item in match[1].split(",")]
+            self.functions[name] = {"defined": defined, "blocks": blocks, "branches": branches, "generics": generics,
+                                    "method": "@convention(method)" in signature}
+            references = {value: text.split()[1][1:] for value, text in defined.items()
+                          if text.startswith("function_ref @")}
+            refs.update(references.values())
+            for line in body:
+                text = line.split("//")[0]
+                applied = re.match(r"^\s+(?:%\d+ = |\([%\d, ]+\) = )?(?:try_apply|apply|begin_apply)(?: \[\w+\])* "
+                                   r"(%\d+)(<.*?>)?\((.*?)\)", text)
+                partial = None
+                if not applied:
+                    # The forwarder of a partial application with stated types passes those types on.
+                    partial = re.match(r"^\s+%\d+ = partial_apply(?: \[\w+\])* (%\d+)(<.*>)\((.*?)\)", text)
+                    applied = partial
+                if applied and applied[1] in references:
+                    substitutions = [item.strip() for item in split(applied[2][1:-1])] if applied[2] else []
+                    arguments = None if partial else re.findall(r"%\d+", applied[3])
+                    self.sites[references[applied[1]]].append((name, substitutions, arguments))
+                    text = text.replace(applied[1], "", 1)
+                if re.match(r"^\s+(debug_value|strong_re|release_value|retain_value)", text):
+                    continue
+                for value, callee in references.items():
+                    if re.search(rf"{value}(?!\d)", text) and not text.lstrip().startswith(f"{value} = "):
+                        how = "closure or function value"
+                        self.escapes[callee].add((how, name))
+                if "keypath $" in text:
+                    for callee in re.findall(r"@(\$[\w$.]+)", text):
+                        self.escapes[callee].add(("key path", name))
+        # A name that stands anywhere else, such as in a table, is a way in.
+        for name in self.functions:
+            if named[name] > refs[name] + 1 and not self.escapes.get(name):
+                self.escapes[name].add(("table", ""))
+
+    def generic(self, name: str, parameter: str, seen: frozenset = frozenset()) -> set:
+        function = self.functions.get(name)
+        if function is None or parameter not in function["generics"]:
+            return {unknown(UNSETTLED, name, f"no type parameter {parameter}")}
+        if (name, parameter) in seen:
+            return set()
+        seen = seen | {(name, parameter)}
+        index, found = function["generics"].index(parameter), set()
+        for caller, substitutions, _ in self.sites.get(name, []):
+            item = substitutions[index] if index < len(substitutions) else "?"
+            if item in self.functions[caller]["generics"]:
+                found |= self.generic(caller, item, seen)
+            elif re.fullmatch(r"\w+", item):
+                found.add((item, True))
+            else:
+                item = "of an opened existential" if item.startswith("@opened") else item
+                found.add(unknown(UNSETTLED, caller, f"the substitution {item}"))
+        return found | self.entries(name)
+
+    def entries(self, name: str) -> set:
+        found = {unknown(ENTRY, name, f"{how} in {where}" if where else how)
+                 for how, where in self.escapes.get(name, ())}
+        if not self.sites.get(name) and not found:
+            found.add(unknown(UNCALLED, name))
+        return found
+
+    def argument(self, name: str, index: int, seen: frozenset = frozenset()) -> set:
+        if (name, index) in seen:
+            return set()
+        seen = seen | {(name, index)}
+        found = set()
+        for caller, _, arguments in self.sites.get(name, []):
+            if arguments is None:
+                found.add(unknown(ENTRY, name, f"partial application in {caller}"))
+                continue
+            found |= self.value(caller, arguments[index], seen) if index < len(arguments) \
+                else {unknown(UNSETTLED, caller, "no such argument")}
+        return found | self.entries(name)
+
+    def origin(self, name: str, value: str) -> tuple[str, str]:
+        """The value behind casts and borrows."""
+        defined = self.functions[name]["defined"]
+        while match := re.match(r"(?:upcast|begin_borrow|move_value|copy_value|unchecked_ref_cast|end_init_let_ref)(?: \[\w+\])* (%\d+)",
+                                defined.get(value, "")):
+            value = match[1]
+        return value, defined.get(value, "")
+
+    def parameter(self, name: str, value: str) -> int | None:
+        value, _ = self.origin(name, value)
+        entry = self.functions[name]["blocks"].get("bb0", [])
+        return entry.index(value) if value in entry else None
+
+    def field(self, name: str, value: str, struct: str, member: str, seen: frozenset) -> set:
+        """The field of a struct value: the operand that built it, followed through the arguments."""
+        value, text = self.origin(name, value)
+        declared = re.search(rf"^(?:@\w+ )*struct {struct} \{{\n(.*?)^\}}", self.sil.text, re.M | re.S)
+        members = re.findall(r"^  @_hasStorage[^\n]*?(?:var|let) (\w+):", declared[1], re.M) if declared else []
+        unsettled = {unknown(UNSETTLED, name, f"the field {struct}.{member}")}
+        if member not in members:
+            return unsettled
+        if match := re.match(rf"struct \${struct} \((.*?)\)", text):
+            return self.value(name, re.findall(r"%\d+", match[1])[members.index(member)], seen)
+        if match := re.match(r"apply (%\d+)\((.*?)\)", text):  # an initializer that builds the struct from an argument
+            callee = re.match(r"function_ref @(\$\S+fC) ", self.functions[name]["defined"].get(match[1], ""))
+            inner = self.functions.get(callee[1]) if callee else None
+            built = [re.match(rf"struct \${struct} \((.*?)\)", item) for item in inner["defined"].values()] if inner else []
+            if built := [item for item in built if item]:
+                index = self.parameter(callee[1], re.findall(r"%\d+", built[0][1])[members.index(member)])
+                if index is not None:
+                    return self.value(name, re.findall(r"%\d+", match[2])[index], seen)
+            return unsettled
+        index = self.parameter(name, value)
+        if index is None:
+            return unsettled
+        if (name, index, member) in seen:
+            return set()
+        seen = seen | {(name, index, member)}
+        found = set()
+        for caller, _, arguments in self.sites.get(name, []):
+            found |= self.field(caller, arguments[index], struct, member, seen) if arguments else unsettled
+        return found | self.entries(name)
+
+    def value(self, name: str, value: str, seen: frozenset) -> set:
+        function = self.functions[name]
+        value, text = self.origin(name, value)
+        unsettled = {unknown(UNSETTLED, name, text.split(",")[0] or f"the block argument {value}")}
+        if match := re.match(r"struct_extract (%\d+), #(\w+)\.(\w+)", text):
+            return self.field(name, match[1], match[2], match[3], seen)
+        if match := re.match(r"alloc_ref(?: \[[^\]]*\])* \$(\w+)", text):
+            return {(match[1], True)}
+        if match := re.match(r"metatype \$@thick (\w+)\.Type", text):
+            return {(match[1], True)}
+        if match := re.match(r"value_metatype \$@thick [\w.]+, (%\d+)", text):
+            return self.value(name, match[1], seen)
+        if match := re.match(r"apply (%\d+).*-> @owned (\w+)", text):
+            called = function["defined"].get(match[1], "")
+            made = re.match(r"function_ref @\$\S+fC ", called)
+            # An initializer of a class (fc) gets the new object as its last argument and returns the same object.
+            passed = re.match(r"apply %\d+\((?:.*, )?(%\d+)\)", text)
+            if passed and re.match(r"function_ref @\$\S+cfc ", called):
+                return self.value(name, passed[1], seen)
+            return {(match[2], True)} if made else unsettled
+        for block, arguments in function["blocks"].items():
+            if value not in arguments:
+                continue
+            index = arguments.index(value)
+            if block == "bb0":
+                if function["method"] and index == len(arguments) - 1:  # self: its class or one below it
+                    found = re.search(rf"{value} : (?:@\w+ )*\$(?:@thick )?(\w+)", "\n".join(self.sil.bodies[name][1]))
+                    return {(found[1], False)} if found else unsettled
+                return self.argument(name, index, seen)
+            sources = function["branches"].get(block)
+            if not sources:
+                return unsettled
+            return set().union(*(self.value(name, items[index], seen) for items in sources))
+        return unsettled
+
+
+def split(text: str) -> list[str]:
+    """The items of a list of substitutions."""
+    found, depth, item = [], 0, ""
+    for character in text:
+        depth += (character in "<([") - (character in ">)]")
+        if character == "," and not depth:
+            found.append(item)
+            item = ""
+        else:
+            item += character
+    return found + [item]
+
+
+# ---------------------------------------------------------------- open switches
+def open_switches(folder: Path, name: str) -> list[dict]:
+    """The tables of jumps that no check and no clamp bounds, with the branch that reads each."""
+    linked = static_truth.Linked(folder / f"{name}.map", folder / f"{name}.full")
+    twin = static_truth.Twin(folder / f"{name}.full")
+    tables = {record["address"]: record for record in static_truth.jump_tables(folder, name, linked, twin)}
+    found = []
+    for function in static_truth.assembly(folder / f"{name}.s")[0]:
+        words = function["words"]
+        for at, text in enumerate(words):
+            if not (match := re.fullmatch(r"adrp (x\d+), (lJTI\w+)@PAGE", text)):
+                continue
+            later = words[at + 1:]
+            load = next(i for i, word in enumerate(later) if re.match(r"ldr[bhs]*[bhw]? [wx]\d+, \[x\d+, [wx]\d+", word))
+            jump = next(i for i in range(load + 1, len(later)) if later[i].startswith("br "))
+            record = tables[hex(linked.names[match[2]])]
+            if record["checked"] or record.get("clamped"):
+                continue
+            branch = linked.names[function["symbol"]] + 4 * (at + 1 + jump)
+            found.append({"address": hex(branch), "function": function["symbol"][1:], "table": record["address"],
+                          "count": record["count"], "width": record["stride"],
+                          "cases": sorted({item[1] for item in record["references"]}, key=lambda a: int(a, 16))})
+    return sorted(found, key=lambda item: int(item["address"], 16))
+
+
 # ---------------------------------------------------------------- one image
 def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
     twin = folder / f"{name}.full"
@@ -577,6 +808,22 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
     plain_names = sorted({"_" + base_function(symbol[1:]) for _, symbol in functions if symbol.startswith("_$s")})
     plain = dict(zip(plain_names, tool("swift-demangle", stdin="\n".join(plain_names) + "\n").splitlines()))
 
+    def value_tables() -> dict:
+        """The value witnesses in the image of each struct and enum of this module: {type: {offset: symbol}}.
+        A type whose metadata points to a table of the runtime has none here."""
+        text = (folder / f"{name}.ll").read_text()
+        bodies = dict(re.findall(r'^@"(\$s[^"]+WV)" = [^{]*\{ (.*) \}, align \d+$', text, re.M))
+        found = {}
+        for length, rest, table in re.findall(r'^@"\$s7Callers(\d+)([^"]+)Mf" = [^{]*<\{[^{}]*\}> <\{ ptr null, '
+                                              r'ptr @"?([^",]+)"?', text, re.M):
+            if rest[int(length):] in ("V", "O") and table in bodies:
+                items = re.findall(r'(ptr|i\d+) (?:@"?([^",]+)"?|[^,]+)', bodies[table])
+                found[rest[:int(length)]] = {8 * index: symbol for index, (kind, symbol) in enumerate(items)
+                                             if kind == "ptr" and symbol}
+        return found
+
+    types = value_tables() if name.startswith("callers-") else {}
+
     def type_of(symbol: str) -> str | None:
         """The name of the nominal type whose value witness, metadata or metadata accessor the symbol is."""
         text = tool("swift-demangle", stdin="_" + symbol + "\n").strip()
@@ -602,6 +849,77 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
     for address, mnemonic in found:
         start, symbol = function_of(address)
         machine[symbol].append((address, mnemonic, start, line_of(address)))
+
+    dispatched: dict[int, dict] = {}  # IR call id -> the SIL apply that it was tied to
+    callers = Callers(sil) if name.startswith("callers-") else None
+
+    def passed(record: dict, calls: list) -> dict | None:
+        """What the callers pass, when the table of this dispatch comes from an argument of its function."""
+        function = base_function(record["function"])
+        if function not in callers.functions:
+            return None
+        applies = [dispatched.get(c["id"]) for c in calls]
+        if record["table"] == "valueWitness":
+            names = {c["source"][1][1:] for c in calls if c["source"][0] == "parameter"}
+            if len(names) != 1 or len({c["source"] for c in calls}) != 1:
+                return None
+            parameter = next(iter(names))
+            if parameter not in callers.functions[function]["generics"]:
+                return None
+            kind, apply, found = "types", None, callers.generic(function, parameter)
+        else:
+            if not applies or None in applies:
+                return None
+            apply = applies[0]
+            if apply["form"] == "witness":
+                parameter = apply["operand"].lstrip("$")
+                if parameter not in callers.functions[function]["generics"]:
+                    return None
+                kind, found = "conformances", callers.generic(function, parameter)
+            else:
+                index = callers.parameter(function, apply["operand"])
+                if index is None:
+                    value, text = callers.origin(function, apply["operand"])
+                    inner = re.match(r"value_metatype \$@thick [\w.]+, (%\d+)", text)
+                    index = callers.parameter(function, inner[1]) if inner else None
+                subject = None
+                if index is None:  # a field of an argument
+                    _, text = callers.origin(function, apply["operand"])
+                    extract = re.match(r"struct_extract (%\d+), ", text)
+                    index = callers.parameter(function, extract[1]) if extract else None
+                    subject = apply["operand"]
+                if index is None:
+                    return None
+                entry = callers.functions[function]["blocks"]["bb0"]
+                is_self = callers.functions[function]["method"] and index == len(entry) - 1
+                parameter = "self" if is_self else index
+                kind, found = "classes", callers.value(function, subject or entry[index], frozenset())
+        known = sorted(item for item in found if item[0] != "?")
+        causes = sorted(item[1] for item in found if item[0] == "?")
+        targets, missing = set(), []
+        for type_name, exact in known:
+            if kind == "types":
+                symbol = types.get(type_name, {}).get(record["slotOffset"])
+                if symbol and (address := address_of(symbol)):
+                    targets.add((address, symbol))
+                else:
+                    missing.append(type_name)
+            else:
+                chosen = dict(apply, exact=exact, concrete=type_name) if kind == "conformances" \
+                    else dict(apply, static=type_name, exact=exact)
+                symbols = sil.targets(chosen)[2]
+                targets |= {(address_of(symbol), symbol) for symbol in symbols}
+                if not symbols:
+                    missing.append(type_name)
+        if not known and not causes:
+            causes = [(UNCALLED, function, "no caller gives a value")]
+        return {"argument": parameter, "kind": kind, "list": [{"type": t, "exact": e} for t, e in known],
+                "complete": not causes and bool(known), "targets": sorted(map(list, targets), key=str),
+                **({"incompleteBecause": [{"why": why, "function": where.removeprefix("$"),
+                                           **({"detail": detail} if detail else {})} for why, where, detail in causes]}
+                   if causes else {}),
+                # The table of these is not in the image: the call also reaches a target outside it.
+                **({"outsideImage": missing} if missing else {})}
 
     def classify(symbol: str, call: dict) -> dict:
         """The truth of one IR call, or {"gap": reason}."""
@@ -639,6 +957,7 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
             if len({(a["form"], a["named"], a["member"], a["static"], a["exact"]) for a in slots}) != 1:
                 return {"gap": "two slot calls at one source place"}
             apply = slots[0]
+            dispatched[call["id"]] = apply
             load = origin[1] if origin[0] == "async" else origin
             if load[2] is None:
                 return {"gap": "slot offset is not a constant in the IR"}
@@ -707,11 +1026,14 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
             record = {**head, **truth}
             if record.get("throughSlot"):
                 stated(record, {c["source"] for c in candidates})
+                if callers and (given := passed(record, candidates)):
+                    record["passed"] = given
             records.append(record)
     for address, source in unsettled:
         print(f"{name} {address}: the type is not settled: {source}", file=sys.stderr)
     lost = sorted([symbol, len(calls)] for symbol, calls in ir.calls.items() if "_" + symbol not in machine)
-    return {"image": name, "records": sorted(records, key=lambda r: int(r["address"], 16)),
+    return {"image": name, "openSwitches": open_switches(folder, name),
+            "records": sorted(records, key=lambda r: int(r["address"], 16)),
             "gaps": sorted(gaps, key=lambda r: int(r["address"], 16)),
             "jumpTables": [hex(address) for address, _ in jumps], "irCallsWithoutBranch": lost}
 
@@ -732,7 +1054,7 @@ def main() -> int:
             flags = image["flags"]
             level = "-O0" if "-Onone" in flags else "-Os" if "-Osize" in flags else "-O2"
             document = image_truth(folder, name, flags[flags.index("-target") + 1], level)
-        except tables_truth.TruthError as error:
+        except (tables_truth.TruthError, static_truth.TruthError) as error:
             print(f"{name}: {error}", file=sys.stderr)
             return 1
         text = tables_truth.render(document)

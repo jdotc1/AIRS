@@ -393,8 +393,14 @@ def build(G):
 
     plain = unknown("untypedTable", [("v", "load", -8), ("s", "slot", 8)])
 
+    # Without the role the register still holds the metadata that the table is loaded from: `indicated`.
+    indicated = {"state": "indicated", "table": "valueWitness", "basis": "metadataPassed", "offset": 8,
+                 "loads": [("v", "load", -8), ("s", "slot", 8)]}
+
     def lost_witness(name, why, edits=(), bodies=None, more=()):
-        values(name, "5.1", why, bodies, edits, {function: plain for function in ("w1", *more)})
+        # `w2` takes its metadata in x2, which is not the register of the function at 8.
+        rows = {"w1": indicated, **{function: plain for function in more}}
+        values(name, "5.1", why, bodies, edits, rows)
 
     values("wrong-register", "5.1", "destroy takes its metadata in x1, not x2",
            {"w1": witness_body(2, plain)})

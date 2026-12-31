@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v2"
-    public static let flowModel = "swift-slot-flow-v2"
+    public static let model = "swift-slot-calls-v3"
+    public static let flowModel = "swift-slot-flow-v3"
 
     public struct Load: Equatable, Sendable {
         public var address: UInt64
@@ -33,6 +33,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var basis: String?
         public var offset: Int64?
         public var base: UInt64?
+        /// Two or more descriptors, when what callers pass is one of them (§5.2).
+        public var bases: [UInt64] = []
         public var baseSymbol: String?
         public var baseReason: String?
         public var exact: Bool?
@@ -54,7 +56,9 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             b.address("address", address); b.address("function", function); b.put("form", .string(form))
             b.put("state", .string(state)); b.flag("tailCall", tailCall); b.text("reason", reason); b.text("table", table); b.text("basis", basis)
             if let offset { b.put("offset", SwiftSlotCalls.signed(offset)) }
-            b.address("base", base); b.text("baseSymbol", baseSymbol); b.text("baseReason", baseReason)
+            b.address("base", base)
+            b.list("bases", bases) { .string("0x" + String($0, radix: 16)) }
+            b.text("baseSymbol", baseSymbol); b.text("baseReason", baseReason)
             if let exact { b.put("exact", .bool(exact)) }
             b.list("loads", loads) { $0.json }
             b.address("jumpTable", jumpTable)

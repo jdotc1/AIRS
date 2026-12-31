@@ -20,6 +20,7 @@
   ["$s7Classes9callFetchySiAA4BaseCYaKF", 1]
  ],
  "jumpTables": [],
+ "openSwitches": [],
  "records": [
   {"address": "0xc80", "branch": "br", "chain": [["load", 8]], "demangled": "Classes.Base.load(Swift.Int) async -> Swift.Int", "error": false, "function": "$s7Classes4BaseC4loadyS2iYaFTY0_", "kind": "asyncReturn", "line": ["Classes.swift", 9, 72], "self": false, "start": "0xc40", "table": null, "throughSlot": false, "tiedBy": "call"},
   {"address": "0xccc", "branch": "br", "chain": [["load", 8]], "demangled": "Classes.Base.fetch(Swift.Int) async throws -> Swift.Int", "error": false, "function": "$s7Classes4BaseC5fetchyS2iYaKFTY0_", "kind": "asyncReturn", "line": ["Classes.swift", 10, 98], "self": true, "start": "0xc94", "table": null, "throughSlot": false, "tiedBy": "call"},

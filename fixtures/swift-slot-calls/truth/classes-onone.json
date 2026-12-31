@@ -3,6 +3,7 @@
  "image": "classes-onone",
  "irCallsWithoutBranch": [],
  "jumpTables": [],
+ "openSwitches": [],
  "records": [
   {"address": "0xc74", "async": false, "baseType": "Base", "branch": "blr", "chain": [["load", 0], ["load", 88]], "closed": false, "declaration": "Base.stored!getter", "demangled": "Classes.Base.area() -> Swift.Int", "error": false, "exactType": false, "function": "$s7Classes4BaseC4areaSiyF", "line": ["Classes.swift", 6, 46], "offsetInTables": true, "self": true, "slotOffset": 88, "start": "0xc54", "table": "classMetadata", "targets": [["0xb10", "$s7Classes4BaseC6storedSivg"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
   {"address": "0xe44", "async": false, "baseType": "Base", "branch": "blr", "chain": [["load", 48], ["load", 0], ["load", 88]], "closed": false, "declaration": "Base.stored!getter", "demangled": "Classes.Base.load(Swift.Int) async -> Swift.Int", "error": false, "exactType": false, "function": "$s7Classes4BaseC4loadyS2iYaFTY0_", "line": ["Classes.swift", 9, 65], "offsetInTables": true, "self": true, "slotOffset": 88, "start": "0xe14", "table": "classMetadata", "targets": [["0xb10", "$s7Classes4BaseC6storedSivg"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
