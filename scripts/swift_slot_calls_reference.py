@@ -1524,6 +1524,10 @@ def join(a, b):
     return NOTHING
 
 
+# §5.2: what the witness of a requirement is, by the end of the symbol of the requirement and by its kind.
+WITNESS_SYMBOLS = {'Tq': 'function', 'Tl': 'type', 'Tb': 'conformance', 'Tn': 'conformance'}
+WITNESS_KINDS = {0: 'conformance', **dict.fromkeys(range(1, 7), 'function'), 7: 'type', 8: 'conformance'}
+
 # §5.3, imported metadata: the names that state a type, at the symbol or 8 bytes behind it.
 FULL_RECORDS = re.compile(r'\$s(ytN|ypN|yXlN|B[A-Za-z0-9_]+N)')
 ADDRESS_POINTS = re.compile(r'\$s(S[JSWbdfisuvw]N|(?!B)[A-Za-z0-9_]*(VN|ON|CN))')
@@ -1657,6 +1661,7 @@ class Reader:
         self.based: dict = {}
         self.open_functions: dict = {}
         self.words_inside = None
+        self.own_read = None  # the words that count from their own address alone
         self.anchors_formed = None
         self.tails: set = set()  # word indices of the tail calls
         self.data = data
@@ -2154,7 +2159,11 @@ class Reader:
         None, or None when the reference is null or the string cannot be read to its end."""
         if not self.image.mapped(at, 4) or not self.image.i32(at):
             return None
-        position, found = at + self.image.i32(at), []
+        return self.reference_text_at(at + self.image.i32(at))
+
+    def reference_text_at(self, position):
+        """The mangled string at an address, as `reference_text` gives it."""
+        found = []
         while len(found) <= 4096:
             if position < 0 or not self.image.mapped(position, 1):
                 return None
@@ -2868,7 +2877,7 @@ class Reader:
         A word that stands in one of `slots` is part of a pointer and is passed over, as is one at a `passed` address."""
         found: set = set()
         image = self.image
-        raw = self.s.f.targets.sections.raw
+        raw, own = self.s.f.targets.sections.raw, self.own_words()
         for segment in image.segments:
             for (name, _, _), (address, size, flags) in zip(segment.sections, raw[id(segment)]):
                 typeref = name == b'__swift5_typeref'
@@ -2888,14 +2897,204 @@ class Reader:
                     if (start + at) & ~7 in slots or start + at in passed:
                         continue
                     value = int.from_bytes(blob[at:at + 4], 'little', signed=True)
-                    targets = [(start + at + value) & MASK, (image.base + value) & MASK]
-                    before = bisect_right(named, start + at) - 1
-                    if before >= 0 and named[before] >= address:  # relative to a table that starts there
-                        targets.append((named[before] + value) & MASK)
+                    targets = [(start + at + value) & MASK]
+                    if start + at not in own:
+                        targets.append((image.base + value) & MASK)
+                        before = bisect_right(named, start + at) - 1
+                        if before >= 0 and named[before] >= address:  # relative to a table that starts there
+                            targets.append((named[before] + value) & MASK)
                     for target in targets:
                         if target in candidates:
                             found.add(target)
         return found
+
+    # §5.2 condition 3: the words that count from their own address alone -------
+
+    def own_words(self):
+        """§5.2: the addresses of the words of proven records, which count from their own address alone."""
+        if self.own_read is None:
+            self.own_read = self.words_of_records()
+        return self.own_read
+
+    def words_of_records(self):
+        document, image = self.s.metadata, self.image
+        slots = dict(self.entry_pointers())
+        proven, extents, starts = [], [], set()
+        for known in document['types']:
+            at = int(known['address'], 16)
+            size = 44 if known['kind'] == 'class' else 28
+            extents.append((at, at + size, at))
+            fields = image.direct(at + 16)
+            if fields is not None and image.mapped(fields, 16):
+                extents.append((fields, fields + 16 + image.u16(fields + 10) * image.u32(fields + 12), fields))
+            size = self.type_header(known, at, size)
+            if size:
+                proven.append((at, at + size))
+        for known in document['protocols']:
+            at = int(known['address'], 16)
+            extents.append((at, at + 24 + 12 * image.u32(at + 12) + 8 * image.u32(at + 16), at))
+        for known in document['conformances']:
+            at = int(known['address'], 16)
+            extents.append((at, at + 16, at))
+            size = self.conformance_size(known, at, slots)
+            if size:
+                proven.append((at, at + size))
+        for name, (address, size) in image.record_sections.items():
+            extents.append((address, address + size, None))
+        for slot in slots:
+            extents.append((slot, slot + 8, None))
+        pending = [document]
+        while pending:
+            item = pending.pop()
+            self.m.work(1)
+            if isinstance(item, dict):
+                if isinstance(item.get('address'), str):
+                    at = int(item['address'], 16)
+                    extents.append((at, at + 1, at))
+                pending.extend(item.values())
+            elif isinstance(item, list):
+                pending.extend(item)
+        extents += [(start, end, start) for start, end in proven]
+        extents.sort(key=lambda extent: extent[:2])
+        found: set = set()
+        refused, reach, before = set(), -1, None
+        # Two extents that share a byte refuse both, unless they begin at one address as one record.
+        for start, end, record in extents:
+            if start < reach and record != before:
+                refused.update((record, before))
+            if end > reach or start >= reach:
+                reach, before = max(end, reach), record
+        for start, end in proven:
+            if start not in refused:
+                self.m.work((end - start) // 4)
+                found.update(range(start, end, 4))
+        return found
+
+    def in_data(self, address, writable=False):
+        """Whether 4 aligned bytes stand in a section without code, or in a data segment behind its bytes in the file;
+        with `writable` in a data segment."""
+        if address is None or address % 4:
+            return False
+        for segment in self.image.segments:
+            if segment.address <= address and address + 4 <= segment.address + segment.size:
+                data = segment.name.startswith(b'__DATA')
+                if not self.image.mapped(address, 4):
+                    return data
+                flags = self.s.f.targets.sections.flags(address)
+                return flags is not None and not flags & F.INSTRUCTIONS and (data or not writable)
+        return False
+
+    def leads_to_code(self, at, null=True):
+        """Whether the direct word at `at` is null or leads to a function or an async record."""
+        if self.image.direct(at) is None:
+            return null
+        return 'function' in self.s.f.targets.word(at)
+
+    @staticmethod
+    def without_refusal(item):
+        pending = [item]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, dict):
+                if 'declined' in item:
+                    return False
+                pending.extend(item.values())
+            elif isinstance(item, list):
+                pending.extend(item)
+        return True
+
+    def type_header(self, known, at, size):
+        """§5.2: the length of the fixed part of a type descriptor and the two pointers behind it, or 0."""
+        image, traits = self.image, known.get('traits', ())
+        if (known.get('declined') or known.get('unrecognizedFlags') or not known.get('module')
+                or not image.i32(at + 4) or not image.i32(at + 8) or not self.leads_to_code(at + 12)):
+            return 0
+        if image.i32(at + 16) and known['fieldMetadata'] != 'read':
+            return 0
+        if known['kind'] == 'class':
+            if image.i32(at + 20) and not self.without_refusal(known.get('superclass', {'declined': ''})):
+                return 0
+            if 'resilientSuperclass' in traits and (
+                    not self.in_data(image.direct(at + 24)) or image.u32(at + 28) > 1):
+                return 0
+        if 'generic' in traits:
+            pattern = image.direct(at + size + 4)
+            if (not self.in_data(image.direct(at + size), True) or not self.in_data(pattern)
+                    or not image.mapped(pattern, 8) or not self.leads_to_code(pattern, False)
+                    or not self.leads_to_code(pattern + 4)):
+                return 0
+            size += 8
+        elif 'singletonInitialization' in traits and 'resilientSuperclass' not in traits:
+            # A cache, the incomplete metadata or its pattern, and the function that completes it.
+            if (not image.mapped(at + size, 12) or not self.in_data(image.direct(at + size), True)
+                    or not self.in_data(image.direct(at + size + 4)) or not self.leads_to_code(at + size + 8, False)):
+                return 0
+            size += 12
+        return size
+
+    def conformance_size(self, known, at, slots):
+        """§5.2: the length of a conformance descriptor whose every word is proven, or 0."""
+        image, flags = self.image, known['flags']
+        if not self.without_refusal(known) or known.get('unrecognizedFlags') or flags >> 24 or flags & 0x80000:
+            return 0
+        table = image.direct(at + 8)
+        if table is not None and slots.get(table) != ('local', at):
+            return 0
+        position = at + 16 + (4 if flags & 0x40 else 0) + 12 * (flags >> 8 & 0xFF)
+        if flags & 0x10000:
+            if not image.mapped(position, 4):
+                return 0
+            count = image.u32(position)
+            position += 4
+            if not image.mapped(position, 8 * count):
+                return 0
+            self.m.work(count)
+            for pair in range(position, position + 8 * count, 8):
+                if not self.witness_word(self.requirement_kind(known, pair), pair + 4):
+                    return 0
+            position += 8 * count
+        if flags & 0x20000:
+            if not image.mapped(position, 12) or not self.leads_to_code(position + 4):
+                return 0
+            private = image.direct(position + 8)
+            if private is not None and not self.in_data(private, True):
+                return 0
+            position += 12
+        return position - at
+
+    def requirement_kind(self, known, at):
+        """What the requirement asks for that the word at `at` leads to, by the symbol that its slot binds or by its
+        place in the protocol of the image: `function`, `type`, `conformance` or None."""
+        value, image = self.image.i32(at), self.image
+        if value & 1:
+            try:
+                found = self.fixups.resolve(at + (value & ~1))
+            except D.M.Declined:
+                return None
+            return WITNESS_SYMBOLS.get(found[1][-2:]) if found[0] == 'import' else None
+        protocol = known['protocol']
+        if not value or protocol.get('form') != 'direct' or 'address' not in protocol:
+            return None
+        start = int(protocol['address'], 16)
+        if not image.mapped(start, 24):
+            return None
+        first = start + 24 + 12 * image.u32(start + 12)
+        if not first <= at + value < first + 8 * image.u32(start + 16) or (at + value - first) % 8:
+            return None
+        return WITNESS_KINDS.get(image.u32(at + value) & 15) if image.mapped(at + value, 4) else None
+
+    def witness_word(self, kind, at):
+        """Whether the word at `at` is a witness of this kind."""
+        if kind == 'function':
+            return self.leads_to_code(at)
+        target, image = self.image.direct(at), self.image
+        if kind is None or target is None or not target & 1:
+            return False
+        target -= 1  # the low bit marks a name
+        if kind == 'type':
+            return bool(self.reference_text_at(target))
+        return (image.mapped(target, 6) and image.read(target, 2) == b'\xff\x07'
+                and self.leads_to_code(target + 2, False))
 
     def passes(self, flow, sites):
         """§5.2 and §5.4: {(start of an internal function, register): what is passed}, solved together
