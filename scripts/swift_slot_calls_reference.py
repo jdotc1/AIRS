@@ -1665,6 +1665,7 @@ class Reader:
         self.async_parts = {int(e['function'], 16) for key in ('asyncContinuations', 'asyncReturns')
                             for e in mapped.get(key, ()) if 'function' in e}
         self.destroyers: dict = {}  # box destroyer: the metadata words of its context
+        self.led_methods = None  # the receiver functions that a relative word leads to
         self.receiver_memo: dict = {}  # class: the offsets of its metadata that hold a type
         self.unfixed = None  # the symbols that a slot binds which can be written after load
         self.internal: dict = {}
@@ -2104,10 +2105,22 @@ class Reader:
         found = self.receivers.get(function)
         if not found or not found[1] or not self.class_of(('type', found[0])):
             return False
+        if self.led_methods is None:
+            self.led_methods = self.methods_led()
+        if function in self.led_methods:
+            return False
         words = self.receiver_memo.get(found[0])
         if words is None:
             words = self.receiver_memo[found[0]] = self.argument_words(found[0])
         return t[2] in words
+
+    def methods_led(self):
+        """§5.3: the receiver functions that a relative word other than a method or override entry leads to."""
+        entries = {int(element['address'], 16) + size
+                   for known in self.s.map['types']
+                   for key, size in (('methods', 4), ('overrides', 8)) for element in known.get(key, ())}
+        self.m.work(len(entries))
+        return self.word_led(self.receivers, dict(self.entry_pointers()), entries)
 
     def argument_words(self, identity):
         """§5.3: the offsets in the metadata of an object of class `identity` that hold a type."""
@@ -2538,9 +2551,9 @@ class Reader:
             position += size
         return entries, thread
 
-    def word_led(self, candidates, slots=()):
+    def word_led(self, candidates, slots=(), passed=()):
         """§5.2 condition 3: the candidates that a signed 32-bit word outside the code leads to.
-        A word that stands in one of `slots` is part of a pointer and is passed over."""
+        A word that stands in one of `slots` is part of a pointer and is passed over, as is one at a `passed` address."""
         found: set = set()
         image = self.image
         raw = self.s.f.targets.sections.raw
@@ -2560,7 +2573,7 @@ class Reader:
                 self.m.work((end - start) // step)
                 blob = image.read(start, end - start)
                 for at in range(0, len(blob) - 3, step):
-                    if (start + at) & ~7 in slots:
+                    if (start + at) & ~7 in slots or start + at in passed:
                         continue
                     value = int.from_bytes(blob[at:at + 4], 'little', signed=True)
                     for target in ((start + at + value) & MASK, (image.base + value) & MASK):

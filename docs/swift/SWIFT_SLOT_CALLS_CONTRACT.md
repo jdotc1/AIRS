@@ -564,11 +564,15 @@ with one `d` are one value: a binding is written once, before the context is use
 **The arguments of self.** A class `A` of the image with a generic context has *readable arguments* when none of its
 parameters is a pack, no requirement of its context is declined (an `objcProtocolReference` adds no word and stays
 readable), and the number `g` = 8 × (metadataPositiveSizeInWords − numImmediateMembers), the u32 at +28 and at +32 of
-its descriptor, is at least 16. The word `g + 8 i` of class metadata holds the `i`-th key parameter of `A`, and the key
+its descriptor, is at least 16 and at most 8 × 2^20. The word `g + 8 i` of class metadata holds the `i`-th key parameter of `A`, and the key
 witness tables follow them. In a function with a receiver object of a class `K` (§5), `K` and the classes of the chain
 above `K` are *its classes*; `a` is an *argument word* when one of them with readable arguments has a key parameter of
-the kind `type` at `a` and none has another of its words there. No class of the image has an argument word when one of
-its classes is not a class of the image or has `resilientSuperclass` or `negativeImmediateMembers` among its traits.
+the kind `type` at `a` and none has another of its words there. Each offset comes from the descriptor of its class; the
+chain ends in front of a class outside the image, and the classes above its end add no argument words. A resilient
+ancestor there is told by `resilientSuperclass` on the class itself. No offset is an argument word of `K` when one of its
+classes is no class of S or has `resilientSuperclass` or `negativeImmediateMembers` among its traits. No load is metadata
+in a method that a signed 32-bit word outside the code and the pointer slots leads to (as condition 3 of §5.2), other
+than the implementation words of the method and override entries of the class descriptors.
 `load(c, a)` is metadata when `c` is `load(arg(x20), 0)` or `isa(arg(x20))`, with no mark but that of an isa, and `a` is
 an argument word. It is one value: the arguments of a class do not change. For `metadataFrom`, `isa` is a load at 0.
 A final method has no entry in a vtable, so a function has a receiver only as the vtable or override table of a class
