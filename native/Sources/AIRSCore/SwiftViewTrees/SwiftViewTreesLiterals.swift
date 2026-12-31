@@ -194,7 +194,8 @@ struct SwiftViewTreeLiterals {
         for instruction in body.instructions {
             guard let effect = instruction.effect, effect.kind == .call || effect.kind == .branch,
                   let inner = effect.target else { continue }
-            if effect.kind == .call, let callee = program.function(at: inner) {
+            // A branch out of a short function loses what the function that it goes on to does.
+            if let callee = program.function(at: inner) {
                 lostByTarget[inner] = try lostByCall(callee, &work)
             }
             try lostInside(inner, depth: depth + 1, &work)
@@ -240,7 +241,9 @@ struct SwiftViewTreeLiterals {
             if let known = lostByBody[current] {
                 mask |= known
             } else {
-                let own = try SDAddressFlow.lostRegisters(program, current, &work)
+                var own = try SDAddressFlow.lostRegisters(program, current, &work)
+                // §8.5: a function that holds a refused word keeps none of x19 to x28.
+                if program.body(current).holdsRefusedWord { own |= 0x1ff8_0000 }
                 lostByBody[current] = own
                 mask |= own
             }
@@ -487,4 +490,9 @@ struct SwiftViewTreeLiterals {
         }
         return Literal(value: value, form: "large", words: words.union([start]).sorted())
     }
+}
+
+extension SDBody {
+    /// Whether a word that is not data has an effect that is not known.
+    var holdsRefusedWord: Bool { instructions.contains { !$0.isData && $0.effect == nil } }
 }
