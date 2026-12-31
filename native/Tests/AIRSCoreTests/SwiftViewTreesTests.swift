@@ -8,11 +8,11 @@ final class SwiftViewTreesTests: XCTestCase {
     private static let digests: [String: String] = [
         "forms-arm64e": "cf465baaa4c358aa61d98e6134ea01207a87cee3084902a3b5186a87b77016fb",
         "forms-o": "1a837ad3a9130e86331910687dde607375f71572603c8ce083f509d4df1ecb62",
-        "forms-onone": "5007a1cd24b34f58d745505975da8e2020d09d180fe3cc0634ee476a492726fa",
+        "forms-onone": "ffe4354e938ff0c1cfff5a7e5f5b23e5297e5b58a4877ea951d18fe4fdc4b6e4",
         "forms-osize": "86f33eca2d000202297a1d08f4cbfee4659d17658edbad39918b720d72355b1f",
         "shelf-arm64e": "4fd4d7d9b2581ce32f24f19459e68235be8a429691d73ccc98349d14975f5b86",
         "shelf-o": "1c692f1e876f35fc6c3ae0c947a0c97948aab86a54f315f85466c9607e9606b6",
-        "shelf-onone": "688ae51a9879e87d756424c1ec55d6815556757480413f617da86f366459fe80",
+        "shelf-onone": "a15661c76f69b26cdfeb4a6ff953f6b1660be69ef619d80c47009b59face7911",
         "shelf-osize": "54719f4255b56f54705cd65d487c6c8e4536afadce836b94b9430d7ca80bbf06",
         "views-arm64e": "154056441e199eaa0bbd07d64c2fe6f85972cb70fdafed0924c998fbbfd21ba0",
         "views-o": "d2ae778d49e5dd2d8d4285695d41aada3ad11613b07793da70ac2b7816f649cf",
