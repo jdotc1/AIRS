@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v5`, flow `swift-slot-flow-v5`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v6`, flow `swift-slot-flow-v6`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -24,7 +24,7 @@ and `RETAB` are no sites. A *term* is what the flow of §3 knows about a registe
 
 ## 1. What a row means
 
-1. Every site has exactly one row. Its `state` is `proven`, `indicated`, `notSlot`, `jumpTable` or `unknown`.
+1. Every site has exactly one row. Its `state` is `proven`, `convention`, `function`, `indicated`, `notSlot`, `jumpTable` or `unknown`.
 2. `proven` says: the target of this branch was loaded from a table of this `table` kind at `offset`. It does
    not say that the site is reached, or that a listed target is ever called.
 3. `base` says that the object or type at the site is that type, or with `exact` false a type that descends
@@ -34,7 +34,9 @@ and `RETAB` are no sites. A *term* is what the flow of §3 knows about a registe
    not, can be incomplete. A list without `closed` true is never complete.
 5. `indicated` says that the call has the form that the compiler gives to a call through this kind of table, and that code of another origin could have it too. It is no proof, has no
    targets, and counts apart from `proven` everywhere.
-6. A wrong answer is worse than none. What is not certain is `unknown`, or open, with a reason.
+6. `function` says that the call goes through a function value and no table (§5.4): how the call is made, which functions it can reach, or both. It counts apart from `proven`.
+   A closed set of such a row never lacks a function that the site can reach, but it may hold one that no path really passes. Nobody may infer a signature from one member.
+7. A wrong answer is worse than none. What is not certain is `unknown`, or open, with a reason.
 
 ## 2. Instructions
 
@@ -58,7 +60,7 @@ Each `PAC`, `AUT` and `XPAC` word writes `Xd` only. A `BLR` form is a call, a `B
 in the flow, for the short functions and for the words of a callee (D §4.3), and for the ends of blocks (D §4.4). `AUTIA` and the other words without `Z` and the `BLRA` and
 `BRA` forms take the modifier from the register named; register 31 there is the stack pointer.
 
-## 3. Flow (`swift-slot-flow-v5`)
+## 3. Flow (`swift-slot-flow-v6`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
 two differences. One is stated under *Addresses that move*. The other: a block that nothing reaches starts with nothing known and then passes its state on like any
@@ -105,11 +107,13 @@ so that a call, and a store that cannot be placed, forget all of them. This happ
 - a load or store changes a base that holds a `stack(d)` by a register;
 - where paths meet, a register other than `x29` and `SP`, or a slot, holds a `stack(d)` on one and not the same on the other.
 
-**Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in three cases:
+**Tail calls.** Any other `BR` form is a *tail call*, a jump that leaves the function, in five cases:
 
 - its term is `import`, or `address(a)` with `a` outside the function;
 - its term is `load` or `code` of a `load`, or it is a *pointer jump*, and its function is *closed inside*;
-- it is a **witness jump** (below).
+- it is a **witness jump** (below);
+- it is an **async return** (below);
+- it is a **direct async call** (below).
 
 A pointer jump takes a pointer that was loaded as a whole. It is looked for backwards from the `BR` in its block, with the last write of D §4.6,
 beginning with the target register: a 64-bit register move leads on to its source; a `PAC`, `AUT` or `XPAC` word leads on to the last write of
@@ -118,7 +122,39 @@ neither `x29` nor the stack pointer, ends the search and makes it a pointer jump
 post-indexed form writes back. Everything else, and the start of the block, ends it without one.
 
 A witness jump is a `BR` form whose term is `load(load(m, -8), o)` with the `o` of a function witness (S §5), in a function that has *released its frame* there: the function stores `x29` and `x30` nowhere, or it loads both again in the 16 words before the `BR`, in one word, with no branch, call or return between.
-All of §5.3 (a) to (c) must hold for its own row, with an `origin` other than `passed`, which rests on what other functions do. In this check, which is that of the whole row, the checks of §4 and the reasons of §3 included, an argument that has the origin `passed` alone has none. The function has another entry (D §4) if one such `BR` of it fails this; otherwise these jumps give it none. A `BR` that is a tail call by one of the other two cases needs none of this and is no witness jump. A store of `x29` or of `x30` alone counts as one of both. The shape alone proves nothing: a computed jump in a function written by hand can look the same.
+All of §5.3 (a) to (c) must hold for its own row, with an `origin` other than `passed`, which rests on what other functions do. In this check, which is that of the whole row, the checks of §4 and the reasons of §3 included, an argument that has the origin `passed` alone has none. The function has another entry (D §4) if one such `BR` of it fails this; otherwise these jumps give it none. A `BR` that is a tail call by one of the other cases needs none of this and is no witness jump. A store of `x29` or of `x30` alone counts as one of both. The shape alone proves nothing: a computed jump in a function written by hand can look the same.
+
+**Async returns.** A function **is async** when F gives it an `asyncRecord`, or its address is an element of `asyncEntries`,
+`asyncReturns` or `asyncContinuations`, or one of its words is `0xB24403BD`
+(`ORR X29, X29, #0x1000000000000000`).
+
+A `BR` form whose term is no `import` and no `address` is an **async return** when all of this holds (its row
+comes before the lines of §4, whatever the term is):
+
+1. The function is async and has released its frame there (as for a witness jump).
+2. **The load.** Looking backwards from the branch in its instruction block, beginning with the target register
+   and led on by 64-bit register moves and `PAC`, `AUT` and `XPAC` words as for a pointer jump, the search ends at
+   `LDR Xt, [Xb, #8]` (64-bit, unsigned offset) or `LDR Xt, [Xb, #8]!` (64-bit, pre-indexed). `Xb` is neither
+   `x29` nor `SP`.
+3. **The context.** One of these, with no call between the first word that it names and the branch:
+   a. `Xb` is `x22`, the form is the unsigned offset, and no word after the load writes `x22`;
+   b. `Xb` is not `x22`, its last write before the load in the block is `MOV Xb, X22`, and no word from that move
+      to the branch writes `x22`;
+   c. `Xb` is not `x22`, the form is the unsigned offset, one word after the load is `MOV X22, Xb`, no word
+      between the load and that move writes `Xb`, and no word after the move writes `x22`.
+4. In an arm64 image the form is `br`. In an arm64e image it is `braa`, and the last write of its modifier
+   register in the block is `MOVK Xm, #0xD707, LSL #48`.
+
+Row: `state` `notSlot`, `reason` `asyncReturn`, `tailCall` true. The jump gives its function no other entry.
+The other causes of another entry stay, and `otherEntry` comes first.
+
+**Direct async calls.** A `BR` form is a direct async call when its term is `code(address(r))`, F or D proves an async function pointer
+record at `r` whose function is a function of this image, and the function has released its frame there. (A
+32-bit load at offset 0 of an `address(r)` gives `half(address(r))`, as at offset 0 of any term.) On arm64e the
+form is `br`.
+
+Row (before the lines of §4): `state` `notSlot`, `reason` `constantTarget`, `target` the function of the record,
+`record` `async`, `tailCall` true. No other entry from it.
 
 A function is closed inside when nothing in the image states an address in it other than its start: no pointer slot resolves to one, no use of D §4.5
 names one, no `ADR` gives one, and no function of the code has both an `ADRP` of a page and a 64-bit `ADD` of an unshifted immediate, in any order,
@@ -135,6 +171,8 @@ record of F in this contract is that of F read so, not that of F's own document 
 | `plus(t, o)` | `t` + `o` |
 | `blend(t, k)` | `t` with `k` in its high 16 bits |
 | `word(p, i)` | what the load at `p` gave its register number `i` (0 or 1, in the order of the word), when no other rule says anything of it |
+| `returned(p, i)` | what the `BL` at `p` left in `x`i, `i` 0 or 1 |
+| `either(f, n, a, b)` | `a` when condition `n` holds for the flags of the word at `f`, else `b` |
 | `import(s)` | the pointer to the imported symbol `s` |
 | `mask` | the eight bytes that `_swift_isaMask` holds |
 | `isa(t, p)` | `load(t, 0, p)` with `mask` applied |
@@ -151,6 +189,28 @@ term, D's three included, is one step and holds at most one other term: a term o
 names twice or writes back as its base. Before the word gives its terms, every register and every slot whose term is built on a `word(p, 0)` or `word(p, 1)` of the same `p`, at any depth or as the modifier of a mark, becomes nothing known: an older result of the same word is another value.
 A load word is **once** when it lies on no cycle of the graph of the function whose flow is walked, whose edges are those of the flow: its direct branches, its table jumps and its open switches. A load that the flow takes from a callee that it walks through (D §4.3) is never once.
 A `word` is no address and no argument: D's rules and §5.1 and §5.2 say nothing about it, and what is passed as a `word`, or as a term built on one, is nothing known. An atomic word that both reads and writes memory, a swap, a compare and swap or a read-modify-write, gives none; `LDXR`, `LDAR` and `LDAPR` are loads. A site whose `v` is a `word`, or whose `t` in §4 is one, is `untracked` as one with nothing known, and has no `loads`.
+
+**Results of calls.** The `BL` at `p` is a word of the function whose flow is walked, never a word of a walk through a
+callee (D §4.3). Its target is the start of a function `h` of F that the flow does not walk through, or a stub of
+`__Block_copy`. `x0` holds `returned(p, 0)` when no line of the callee table of §3 gives it a term. `x1` holds
+`returned(p, 1)` when the target is a function of F. A stub gives `returned(p, 0)` only. Before this `BL` gives
+its terms, every register and slot whose term is built on a `returned` of the same `p`, at any depth or as the
+modifier of a mark, becomes nothing known.
+
+**Selects.** A 64-bit `CSEL Xd, Xn, Xm, cond`. `f` is the last word before it in its instruction block that
+writes the flags, with no call between; without one there is no term. `n` is `cond`. `a` and `b` are the terms of
+`Xn` and `Xm` (the zero register holds `zero`), each of the kind `arg`, `address`, `zero`, `load`, `stack`,
+`returned` or `either`; with another, nothing known. When `a` and `b` are equal the result is `a`. An `either`
+holds at most one level of `either` inside it (at most 4 leaves). Two are equal when all parts are equal. When
+the flow passes the word at `f`, every term built on an `either` of `f` becomes nothing known. A meet adds no
+union.
+
+**Two-register loads.** Before a load of two 8-byte general registers at `p` gives its terms, every register and
+slot whose term is built on a `load(…, p)` or a `word(p, …)` becomes nothing known.
+
+**Elsewhere.** A site whose `v`, or whose `t` in §4, is a `returned` or an `either`, and that no rule below
+proves, is reported as one with nothing known (`untracked`, no `loads`). §5.3 treats both as nothing known. In
+§5.2 they give only what §3.5 says.
 
 **Marks.** An `AUT` word leaves the term of `Xd` and puts a mark beside it: the key (`IA`, `IB`, `DA`, `DB`) and the
 term of the modifier without its own mark, which is `zero` for the `Z` forms;
@@ -243,8 +303,8 @@ The site's target register holds a term `v`. The first that applies decides.
 | `address(a)` | `notSlot`, reason `constantTarget`, `target` |
 | `load(t, o, p)` | the table is `t` |
 | `code(load(t, o, p))` | the table is `t`, and the call goes through a record: the loaded word leads to an async function pointer, or to that of a coroutine whose caller allocates its frame |
-| nothing known | `unknown`, `untracked` |
-| any other | `unknown`, `noTable` |
+| nothing known, a `returned` or an `either` | `function` when §5.4 says so, else `unknown`, `untracked` |
+| any other | `function` when §5.4 says so, else `unknown`, `noTable` |
 
 A register offset (`LDR Xt, [Xn, Xm]`) gives no term, so such a site is `untracked`.
 
@@ -271,6 +331,8 @@ modifier `blend(u, 0x6AE1)`. The rows `allocation`, `receiver` and `isaMask` do 
 | `protocolWitness` | `runtime` | `t` is `witness` |
 | `protocolWitness` | `genericArgument` | `t` is a generic argument that is a witness table (§5.1) |
 | `protocolWitness` | `passedTable` | `t` is `arg(r)`, and what is passed in `r` is `tables` or `witness` (§5.2) |
+
+Otherwise the row has the state `function` when §5.4 gives it one.
 
 Otherwise the row is `indicated`, with `table` `valueWitness` and `basis` `metadataPassed`, when all of this holds: `v` is `load(t, o, p)`; `t` is `load(m, -8)`, without a mark or with that of the basis `pointerAuth`, and `m` is an `arg`, a `load` or a `word`;
 `o` is the function offset in S §5 of a role of §5.1; and at the site the register of that role holds the term `m`. A value witness gets as its last argument the metadata from which its table was taken.
@@ -368,6 +430,7 @@ What is **passed** to `f` in a register `r` of `x0`–`x7` and `x20` is one of t
 | `witness` | a witness table |
 | `types(Y)` | metadata; `Y` holds types of this image, each exact or not, or it is only `other`: some type that is not known |
 | `objects(Y)` | an instance of one of the classes `Y` of this image, each exact or not |
+| `functions(F)` | one of the functions at the addresses `F` (§5.4) |
 
 A type that is not exact stands for itself and every class that descends from it. Each call of `f` gives for `r` what the term of `r` says in the state before the branch,
 in the flow of the function that holds the branch and never in that of a walk through it (D §4.3):
@@ -375,6 +438,7 @@ in the flow of the function that holds the branch and never in that of a walk th
 | Term | Gives |
 | --- | --- |
 | `address(w)`, `w` the start of a proven `protocolWitness` table of S | `tables({w})` |
+| `address(a)`, `a` the start of a function of F that is no stub and no data word; `either`; `returned` | `Set` of the term (§5.4) |
 | `witness`, and a generic argument that is a witness table | `witness` |
 | `metadata(T)` of this image | `types({T, exact})` |
 | any other `metadata`, and a generic argument that is metadata | `types({other})` |
@@ -444,6 +508,124 @@ term for it: `root` is `argument` with `register`, `stackArgument` with `slot`, 
 A row that a check of §4 or a reason of §3 makes `unknown` has none and says no `conventionReason`. A row with a `convention` that no line of the table in §4 proves has the state `convention`: the kind of the table, the slot and the passing of the type are proven, the target is open. It has `table`, `offset`, `convention` and `loads`, never `targets` or `closed`, and is counted apart from `proven` and from `indicated`. A `proven` value witness row can have the key as well; that adds nothing to its set.
 A value witness call that has none says why in `conventionReason`, the first that holds: `slotNotAFunction`, `typeNotProven`, `typeNotPassed`.
 
+### 5.4 Function values
+
+A Swift function value is two words: the function and its context. A call passes the context in `x20`.
+
+**Siblings.** The target term `v` and the term `x` that `x20` holds at the site are siblings when one line holds.
+`v` can have an `IA` mark; neither has another mark.
+
+| `pair` | `v` | `x` |
+| --- | --- | --- |
+| `arguments` | `arg(x`i`)`, `i` 0 to 6 | `arg(x`i+1`)` |
+| `stackArguments` | `stackArg(d)` | `stackArg(d + 8)` |
+| `loaded` | `load(t, o, p)` | `load(t, o + 8, p)`, `p` a two-register load |
+| `loaded` | `word(p, 0)` | `word(p, 1)`, when the base register of `p` is neither `SP` nor `x29` and holds no `stack(d)` |
+| `returned` | `returned(p, 0)` | `returned(p, 1)` |
+| that of the arms | `either(f, n, a, b)` | `either(f, n, a', b')` |
+
+In the last line `(a, a')` and `(b, b')` are each siblings by a line above, or `a` is an `address` and `a'` is
+`zero`, a `stack` or a `returned`. `pair` is that of the first pair of arms that is one by a line above, in the
+order `a`, `b`; with none it is left out.
+
+**`x20` is set for this call.** All words below are words of the site's function, and paths follow the edges of
+the flow.
+
+- A *write* is a word that writes `x20` or `w20`.
+- The *writes of the site* are found backwards from the site: the first write on each path. There is none, and
+  the condition fails, when a path reaches the start of the function, or a block without a predecessor, first.
+- A *pair call* is the site, or a `BLR` form, or a `BR` form that is a tail call, whose target register is not
+  `x20` and holds a term equal to `v`, while `x20` holds a term equal to `x`.
+- A *transparent call* is a `BL` (1) to a stub of `_swift_retain`, `_swift_release`, `_swift_retain_n`,
+  `_swift_release_n`, `_swift_bridgeObjectRetain`, `_swift_bridgeObjectRelease`, `_swift_unknownObjectRetain`,
+  `_swift_unknownObjectRelease`, `_swift_errorRetain`, `_swift_errorRelease`, `_swift_allocObject`,
+  `_swift_beginAccess`, `_swift_endAccess`, `___chkstk_darwin` or `___stack_chk_fail`; or (2) to the start of a
+  function of F all of whose words are accepted by the table and are no data, none of which reads or writes
+  `x20` or `w20`, none of which is a `BL`, a `BLR` form, a `BR` form or a branch out of the function, and whose
+  last word is `RET`.
+- A *user* of a write is a word that a path from the write reaches without passing another write (that other
+  write included, when it also reads) and that either reads `x20` or `w20`, or is a `BL`, a `BLR` form, a `BR`
+  form that is no table jump and no open switch, a `RET` form, or a `B` or conditional branch that leaves the
+  function or leads to its start.
+- A word *reads* `x20` when the architecture gives it `X20` or `W20` as a source operand (a stored register, a
+  base, an index, the kept bits of `MOVK` and `BFM`, both arms of a select). A call or jump does not count as a
+  read; it is a user by the line above. A word that the table of effects refuses reads it.
+
+The condition holds when there is at least one write of the site and every user of each of them is a pair call or
+a transparent call.
+
+**Row.** `block` (below) comes first. When §4 proves no table kind, `v` does not have the form of §5.3 (a) and (b), `v` and `x` are siblings
+and `x20` is set for this call: `state` `function`, `call` `swift`, `context` `x20`, `pair`. It says: the branch
+passes in `x20` the word that stands beside its target, and nothing else in the function uses that value. It does
+not say that the callee reads it. A function with another entry has `otherEntry` rows as before; a `BR` form
+that is no tail call by §3 gives its function another entry, so P applies to `BLR` forms and tail calls.
+
+**`block`.** `v` is `load(returned(p, 0), 16, q)`, `p` a `BL` to a stub of `__Block_copy`, and `x0` holds
+`returned(p, 0)` at the site. Row: `state` `function`, `call` `block`, `context` `x0`. It needs no other
+condition.
+
+**Kind.** `functions(F)` is one more kind of what is passed (§5.2): one of the functions at the addresses `F`.
+
+**What a term gives** as a function value, `Set(t)`, in the flow of the function `g` that holds the word:
+
+| `t` | `Set(t)` |
+| --- | --- |
+| `address(a)`, `a` the start of a function of F that is no stub and no data word | `functions({a})` |
+| `either(f, n, a, b)` | the union of `Set(a)` and `Set(b)` |
+| `arg(q)`, `q` one of `x0`–`x7`, `x20`, `g` internal | what is passed to `g` in `q` |
+| `returned(p, i)`, the target of `p` a function `h` of F | `results(h, i)` |
+| any other | nothing known |
+
+A term with a mark, or built on one, gives nothing known, as in §5.2.
+
+**Passed.** The table of §5.2 gets these lines: `address(a)` of a function, `either` and `returned` give
+`Set(t)`; `arg(q)` of an internal `g` gives what is passed to `g`, whatever its kind, as before. An `either`
+whose arms are not both function values gives nothing known. `functions` unites only with `functions`; with any
+other kind, or with more than 64 addresses, the result is nothing known.
+
+**Results.** `results(h, i)` is the union over the exits of `h` of `Set` of the term in `x`i there. It is
+`functions` or nothing known. An exit is
+
+- a `RET` form;
+- a `B` or conditional branch that leaves `h` for the start of another function `h'` of F, which gives
+  `results(h', i)`. A branch to the start of `h` itself gives nothing to the union.
+
+It is nothing known when `h` has another entry (§3), has any `BR` form, has a branch that leaves it for a stub or
+for an address that is no function start, or can run past its last word (a last word that is no `RET`, `B` or
+trap). A trap gives nothing to the union. `h` need not be internal.
+
+**Least solution.** `passed` and `results` are solved together: every internal function and every `results`
+begins without an answer; what has none gives nothing to a union; this is repeated until nothing changes. What
+has no answer at the end is nothing known.
+
+**Site.** `v` is `arg`, `returned` or `either` (with at most an `IA` mark, which `Set` disregards at the site
+only). The row is *closed* when `Set(v)`, with the mark left out, is `functions(F)`: `targets` is `F`, ascending,
+`closed` true. Otherwise `closed` is false and `targets` is empty. The *leaves* of `v` are `v` itself, or the
+arms of its `either`s, in the order `a`, `b`, depth first. `openReason` is that of the first leaf whose own `Set`
+is nothing known, and `candidateUnknown` when there is no such leaf:
+
+| `openReason` | Leaf | `openDetail` |
+| --- | --- | --- |
+| `notInternal` | `arg(q)`, `g` not internal | the number of the lowest condition of §5.2 that fails |
+| `callerUnknown` | `arg(q)`, `g` internal | the lowest address of a call of `g` whose own contribution is nothing known or another kind; left out when there is none |
+| `resultUnknown` | `returned(p, i)` | `p` |
+| `candidateUnknown` | a leaf of another kind (`zero`, `load`, `stack`), or no leaf is nothing known and the union has no element or more than 64 | none |
+
+**Which rows.**
+
+- P or `block` applies: the row of §3.4. When `v` is `arg`, `returned` or `either` it also has `targets`,
+  `closed`, and `openReason`/`openDetail` when open.
+- Neither applies, `v` is `arg`, `returned` or `either`, and the row would be closed: `state` `function`,
+  `call` `unstated`, no `context`, with `targets` and `closed` true.
+- Neither applies and the row would be open: the row stays as §4 and §3.1 say (`untracked`, `noTable`).
+
+`basis` is `arguments` when `closed` is true and a leaf of `v` is `arg`, `returned` when `closed` is true and
+none is; else left out. `function` rows stand after the lines of §4 that prove a table kind, and before
+`indicated` and `unknown`. A `convention` row stays.
+
+**What a closed set says.** It may hold a function that no path really passes; it never lacks one. A consumer
+must not infer a signature from one member.
+
 ## 6. Targets, closed and open
 
 **Export trie.** It is the data of the first load command that is `LC_DYLD_EXPORTS_TRIE` (`0x80000033`, file offset
@@ -504,33 +686,36 @@ Neither error key says that the callee throws.
 
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
-call      address! function! form! state! tailCall reason table basis offset base bases baseSymbol baseReason exact loads
-          jumpTable targets closed openReason convention conventionReason record self errorCleared errorTested discriminator symbol target
+call      address! function! form! state! tailCall reason pair call context table basis offset base bases baseSymbol baseReason exact loads
+          jumpTable targets closed openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target
 convention  role! origin! stackSize register! metadataFrom! kept!
 metadataFrom  root! register slot symbol function address loads!
 kept      value! slot! stores! load!
 load      address! kind! offset!
-counts    sites! outsideFunctions! state! reason! table! closed! open!
+counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen!
 ```
 
 | Key | Value |
 | --- | --- |
 | `calls` | one object for each site, ascending by `address` |
 | `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one; the loads of `mask` and of `half` are not listed. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
-| `table`, `basis`, `offset`, `targets`, `closed` | of a `proven` row only; the first three also of an `indicated` one. `targets` is written also when empty. The base keys of §5 are of a `proven` row, too |
+| `table`, `basis`, `offset`, `targets`, `closed` | of a `proven` row; the first three also of an `indicated` one, the last three also of a `function` row (§5.4). `targets` is written also when empty. The base keys of §5 are of a `proven` row, too |
 | `tailCall` | true for a `BR` form that is a tail call (§3), in every state but `otherEntry` rows |
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
+| `pair`, `call`, `context`, `openDetail` | of a `function` row, §5.4. `pair` is `arguments`, `stackArguments`, `loaded` or `returned`; `call` is `swift`, `block` or `unstated`; `context` is `x20` for `swift`, `x0` for `block` and left out for `unstated`. `openDetail` is a number for `notInternal` and an address otherwise |
 | `convention`, `conventionReason` | §5.3, one of the two in each row whose target has the form of (a) and (b) there, whatever proves it. A row with the `state` `convention` has `table`, `offset` and `loads` too, and no `basis`, `targets`, `closed` or base keys |
 | `slot` of `kept` | the distance `d` from `SP` at the entry of the function, a signed number |
 | `bases` | §5.2; more than one descriptor |
 | `image` | as S writes it, `pointers` included: with `declined` there, no pointer of the image was read |
-| `reason` | of a row that is neither `proven`, `convention`, `indicated` nor `jumpTable`. In an image whose `pointers` have `declined` it is `pointersNotRead` in every such row, whatever it would be otherwise: the call was not looked at with the tables of the image |
+| `reason` | of a row that is neither `proven`, `convention`, `function`, `indicated` nor `jumpTable`. In an image whose `pointers` have `declined` it is `pointersNotRead` in every such row, whatever it would be otherwise: the call was not looked at with the tables of the image |
 | `discriminator` | of a row whose branch takes its modifier from a register: the constant `k` of a modifier `blend(a, k)` of the branch |
 | `counts.sites` | the number of rows |
 | `counts.outsideFunctions` | indirect branches among the code words (§5) that are in no function |
 | `counts.state`, `counts.reason`, `counts.table` | objects from each value that occurs to its number of rows, `counts.table` of the `proven` rows only |
 | `counts.closed`, `counts.open` | `proven` rows with `closed` true and false |
+| `counts.function` | from each `call` that occurs to its number of `function` rows |
+| `counts.functionClosed`, `counts.functionOpen` | `function` rows with `closed` true and false |
 
 A row has the error keys in every state but `jumpTable`, and a row with `otherEntry` has only `address`, `function`, `form`,
 `state` and `reason`. Lines are as in S §7, with `row` `image` and `call`.
@@ -555,6 +740,7 @@ Limits are those of M §3.1, an item being an element of any list.
    row is `unknown` is *unknown*, one without a row *not found*. A proven row at a gap is *untied* and counts for
    nothing. The fixtures' README states these numbers by setting and table kind, and apart from them
    the closed rows, right and wrong. A wrong row fails the tests.
+   A `function` row is right when the truth's call at its branch is one of a function value with the same `call` and `context`, and, with `closed` true, the truth's set is closed and `targets` holds all of it. A target more than that counts apart, as *wider*, and only a fixture that declares it may have one.
    A `convention` is right when the truth's value witness call at its branch has the same role, register and source of the metadata; any other is a wrong row.
 4. **Two readers** give the same bytes for every fixture, every case and a table of changed copies.
 5. **Cases.** Hand-made changes of small images break each condition of §5, each reason of §6 and each kind of other entry of §3 once.
@@ -564,7 +750,7 @@ Limits are those of M §3.1, an item being an element of any list.
 ## 10. What the reader does not claim
 
 - It does not claim to find all dynamic calls: a devirtualized or inlined call has no site, and `objc_msgSend`,
-  closures and function values are not slots. Their sites are rows that are not `proven`.
+  closures and function values are not slots. Their sites are rows that are not `proven`; §5.4 explains some.
 - It does not follow values through memory other than the frame, through other functions, or through the
   context of an async function. It has no types for arguments, but for those of §5.1 and §5.2.
 - `closed` does not cover a program that rewrites tables, changes the class of an object, or forges signed
@@ -579,3 +765,11 @@ Limits are those of M §3.1, an item being an element of any list.
 - An open set says nothing about how large the true set is.
 - That a callee stays above an address in the middle of an array that it is given is what compilers write; it is not shown.
 - That the amount of a stack block is no negative number, and that code stays inside its block, is what compilers write; it is not shown.
+- A function writes `x20` with a value that nothing but a call of one pair uses only to pass it to that call.
+- The listed runtime functions and C library functions take nothing in `x20`.
+- A pair read by one instruction, passed in two adjacent argument registers or returned in `x0` and `x1`, and
+  split at a call into target and `x20`, is a Swift function value.
+- A closed set through arguments or results can hold a function that no path passes; it never lacks one.
+- A jump of an async function through the word at +8 of its context is its return.
+- A direct `BL` inside an image is not rebound.
+- No computed entry into a function, no patched code, no forged signed pointer (as before).
