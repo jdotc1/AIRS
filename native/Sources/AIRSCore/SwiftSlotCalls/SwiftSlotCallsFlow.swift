@@ -937,7 +937,7 @@ struct SCFlow {
                 add(rd, state.registers[rn].replaced(terms.number(.offset(of))))
             }
             // MOVK Xd, #k, LSL #48.
-            if word & 0xffe0_0000 == 0xf2e0_0000, general(rd) != 0, !terms[general(rd)].isLeafOnly {
+            if word & 0xffe0_0000 == 0xf2e0_0000, general(rd) != 0 {
                 add(rd, state.registers[rd].under(terms.number(.blend(general(rd), UInt64(word >> 5 & 0xffff)))))
             }
             // PAC, AUT and XPAC words.

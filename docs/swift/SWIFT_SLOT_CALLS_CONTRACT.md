@@ -273,7 +273,8 @@ register `r`; a vector register of the same number is another one. `h` **restore
    base `SP` has an offset or a size that is not known from the word.
 8. Each `BL` of `h` goes to a stub, or to a function of F that **leaves its caller's frame alone**. That function is
    followed from its first word, a `B` being followed, up to its first call, `RET` or branch other than a `B`. On
-   that way it has no store with base `x29`, no store with base `SP` that reaches the distance 0 or higher or whose
+   that way no word reads `x29`, but a store of the pair `x29`, `x30` with base `SP`: `x29` can hold an address in the
+   frame of `h`. It has no store with base `SP` that reaches the distance 0 or higher or whose
    offset or size is unknown, no word that writes `SP` other than those of 2, and no word that makes a value from `SP`
    other than those that 2 and 3 allow. At a `RET` that the way reaches, what its words added to `SP` sums to zero,
    and so it does at a `B` to a stub, which ends the way. The way fails at a word that the table refuses, a data word,

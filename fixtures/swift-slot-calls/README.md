@@ -181,7 +181,7 @@ rows through no slot, the gaps and the jump table branches.
 | `callers-c-o` | `-O`, executable | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | all | | 222 | 189 | 292 | 225 | 4 | 20 | 167 | 87 | 24 |
 
-The images `*-o-macos11`, `callers-onone-macos11`, `*-o-opcodes`, `stacks-*` and `origins-*` are not in this table; their records are in `truth/` as well.
+The images `*-o-macos11`, `callers-onone-macos11`, `*-o-opcodes`, `stacks-*`, `origins-*` and `kept-*` are not in this table; their records are in `truth/` as well.
 
 ## Scores
 
@@ -203,22 +203,22 @@ the form of a value witness call; they are scored by themselves, never as proven
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
 | onone | protocolWitness | 20 | 0 | 23 | 0 | 19 | 0 | 0 |
-| onone | valueWitness | 70 | 0 | 100 | 0 | 2 | 0 | 0 |
+| onone | valueWitness | 70 | 0 | 88 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
-| onone | indicated | 68 | 0 | 0 | 0 | 0 | 0 | 4 |
+| onone | indicated | 80 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 13 | 0 | 28 | 0 | 12 | 0 | 0 |
 | o | protocolWitness | 20 | 0 | 25 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 233 | 0 | 296 | 0 | 0 | 0 | 0 |
+| o | valueWitness | 233 | 0 | 348 | 0 | 0 | 0 | 0 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | o | indicated | 71 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 15 | 0 | 5 | 0 | 0 |
-| osize | valueWitness | 54 | 0 | 98 | 0 | 0 | 0 | 0 |
+| osize | valueWitness | 54 | 0 | 109 | 0 | 0 | 0 | 0 |
 | osize | jumpTable | 1 | 0 | 26 | 0 | 0 | 0 | 0 |
 | osize | indicated | 52 | 0 | 0 | 0 | 0 | 0 | 5 |
 | arm64e | class | 33 | 0 | 7 | 0 | 12 | 0 | 3 |
 | arm64e | protocolWitness | 20 | 0 | 26 | 0 | 19 | 0 | 0 |
-| arm64e | valueWitness | 534 | 0 | 14 | 0 | 0 | 0 | 0 |
+| arm64e | valueWitness | 586 | 0 | 14 | 0 | 0 | 0 | 0 |
 | arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 39 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 35 | 0 | 0 | 0 | 0 |
@@ -251,9 +251,10 @@ uses in a callee that is walked through, the mangled name helper and witness
 jumps, with `cases_v6.py` also `synthetic-functions` and `synthetic-functions-arm64e`, for calls of function
 values, async returns and direct async calls, the check of the return address, values of an earlier run and
 landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contexts-arm64e`, for closed sets that
-state their context by what their targets read, and `cases.json`. Each of the <!--cases-->585<!--/--> cases changes bytes of one of
+state their context by what their targets read, with `cases_v8.py` also `synthetic-restored` and
+`synthetic-restored-arm64e`, for registers that a walked callee restores or does not, and `cases.json`. Each of the <!--cases-->608<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->69<!--/--> images and each case, and for <!--copies-->1656<!--/--> copies of the images with a few bytes
+for each of the <!--images-->74<!--/--> images and each case, and for <!--copies-->1656<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.
 
 ## Closures images

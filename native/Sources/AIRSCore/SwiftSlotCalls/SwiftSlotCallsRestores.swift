@@ -55,7 +55,9 @@ struct SCRestores {
         while position < body.instructions.count {
             try resolver.work.add(1)
             let instruction = body.instructions[position]
-            guard !instruction.isData, let effect = instruction.effect else { return false }
+            // x29 can hold an address in the frame of the caller.
+            guard !instruction.isData, let effect = instruction.effect, !readsFramePointer(instruction, effect)
+            else { return false }
             switch effect.kind {
             case .call, .callRegister, .branchIf, .branchRegister: return true
             case .return: return delta == 0
@@ -69,8 +71,6 @@ struct SCRestores {
                 body = program.body(other)
                 position = 0
             default:
-                let memory = effect.kind == .store || effect.kind == .update
-                if memory && effect.rn == 29 { return false }
                 guard let found = self.word(instruction, effect) else { return false }
                 if let stored = found.stored, delta + stored.offset + Int64(stored.size) > 0 { return false }
                 delta += found.step

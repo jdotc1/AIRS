@@ -44,7 +44,7 @@ enum SCTerm: Hashable {
     case constant(UInt64)
     case aligned(Int32)
 
-    /// Whether no other term can be built on this one.
+    /// Whether no other term than a `blend` can be built on this one.
     var isLeafOnly: Bool {
         switch self {
         case .block, .constant, .aligned: true
@@ -105,7 +105,7 @@ struct SCTerms {
     /// A term of more than 8 steps is nothing known, and so is one that holds nothing known.
     mutating func number(_ term: SCTerm) -> Int32 {
         if term == .unknown || term.child == 0 { return 0 }
-        if let child = term.child, values[Int(child)].isLeafOnly { return 0 }
+        if case .blend = term {} else if let child = term.child, values[Int(child)].isLeafOnly { return 0 }
         if let known = positions[term] { return known }
         var depth = 1 + (term.child.map { depths[Int($0)] } ?? 0)
         if case .either(_, _, let first, let second) = term {

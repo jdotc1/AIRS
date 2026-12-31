@@ -1230,8 +1230,7 @@ class Flow(D.Flow):
             if what == D.RET:
                 if word & 0xFFFFFC1F == 0xD65F0000 and word >> 5 & 31 == 29:
                     return ()
-            elif 29 in source_registers(word, effect) and not (
-                    effect.kind == 'store' and effect.rn == 31 and tuple(effect.registers) == (29, 30)):
+            elif self.reads_frame_register(word, effect):
                 return ()
         if sp:
             return ()
@@ -1252,6 +1251,13 @@ class Flow(D.Flow):
                 found.append(r)
                 break
         return tuple(found)
+
+    @staticmethod
+    def reads_frame_register(word, effect):
+        """Whether the word reads x29 and is no store of the pair x29, x30 with base SP."""
+        return 29 in source_registers(word, effect) and not (
+            effect.kind == 'store' and effect.rn == 31 and not effect.vector
+            and tuple(effect.registers) == (29, 30))
 
     @staticmethod
     def stack_moved(word, effect):
@@ -1305,6 +1311,8 @@ class Flow(D.Flow):
                 if effect.rn == 31 and (effect.offset is None or not effect.size
                                         or sp + effect.offset + effect.size > 0):
                     return False
+            if self.reads_frame_register(word, effect):
+                return False
             if 31 in writes or effect.writes_sp:
                 moved = self.stack_moved(word, effect)
                 if moved is None:
