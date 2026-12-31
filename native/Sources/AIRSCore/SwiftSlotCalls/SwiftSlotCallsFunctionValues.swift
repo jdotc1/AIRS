@@ -301,7 +301,10 @@ extension SCBuilding {
         if case .imported(let symbol) = flow.terms[call.target.term], Self.takingNothing.contains(symbol) {
             return true
         }
-        return try row(call, start, open: false, uses, &flow).convention != nil
+        if let known = transparentSites[call.address] { return known }
+        let answer = try row(call, start, open: false, uses, &flow).convention != nil
+        transparentSites[call.address] = answer
+        return answer
     }
 
     /// A word that reads x20 other than to store it in the frame.
@@ -368,12 +371,14 @@ extension SCBuilding {
         return false
     }
 
-    /// The positions of the saves of x20 in the function.
-    private func saves(_ body: SDBody, _ graph: SCGraph, _ accesses: [SCAccess]) -> Set<Int> {
+    /// The positions of the saves of x20 in the function, and their slots.
+    private func saves(_ body: SDBody, _ graph: SCGraph, _ accesses: [SCAccess]) -> (words: Set<Int>, slots: Set<Int64>) {
         var found = Set<Int>()
+        var slots = Set<Int64>()
         let first = graph.end(of: 0)
         for access in accesses where !access.load && !access.vector && access.width == 8 && access.framed {
-            guard let index = access.registers.firstIndex(of: 20), let at = graph.position(of: access.address),
+            guard access.registers.count(where: { $0 == 20 }) == 1,
+                  let index = access.registers.firstIndex(of: 20), let at = graph.position(of: access.address),
                   at < first, !(0..<at).contains(where: {
                       let kind = body.instructions[$0].effect?.kind
                       return kind == .call || kind == .callRegister
@@ -388,9 +393,19 @@ extension SCBuilding {
                     else { other = true }
                 }
             }
-            if back && !other { found.insert(at) }
+            if back && !other { found.insert(at); slots.insert(slot) }
         }
-        return found
+        return (found, slots)
+    }
+
+    /// A load of 8 bytes into x20 from the slot of a save, or from the frame at an address that the flow does
+    /// not know: behind it x20 holds what it held at the start.
+    private func isReload(_ effect: ARM64Effect, _ access: SCAccess?, _ slots: Set<Int64>) -> Bool {
+        guard effect.kind == .load, !effect.vector, effect.width == 8,
+              let index = (0..<Int(effect.registerCount)).first(where: { effect.register($0) == 20 })
+        else { return false }
+        guard let access else { return effect.rn == 29 || effect.rn == 31 }
+        return slots.contains(access.offset &+ Int64(index * 8))
     }
 
     /// Whether a way from the start of the function reaches a context read of its own, and the functions that
@@ -401,6 +416,8 @@ extension SCBuilding {
         let graph = uses.graph
         if body.instructions.isEmpty { return (true, []) }
         let saved = saves(body, graph, accesses)
+        var framed: [UInt64: SCAccess] = [:]
+        for access in accesses where access.load { framed[access.address] = access }
         var calls: [UInt64] = []
         /// Notes a `BL` or a branch that leaves; false when it is a context read.
         func leads(_ target: UInt64?) -> Bool {
@@ -420,13 +437,16 @@ extension SCBuilding {
                 let instruction = body.instructions[position]
                 guard !instruction.isData, let effect = instruction.effect else { return (true, []) }
                 let address = body.address(position)
-                if readsContext(instruction) && !saved.contains(position) { return (true, []) }
+                if readsContext(instruction) && !saved.words.contains(position) { return (true, []) }
                 switch effect.kind {
                 case .call:
                     if !leads(effect.target) { return (true, []) }
                 case .callRegister:
-                    guard !entered, let site = sites.first(where: { $0.address == address }),
-                          try takesNothing(site, start, uses, &flow) else { return (true, []) }
+                    guard let site = sites.first(where: { $0.address == address }) else { return (true, []) }
+                    if case .imported(let symbol) = flow.terms[site.target.term], Self.takingNothing.contains(symbol) {
+                        break
+                    }
+                    guard !entered, try takesNothing(site, start, uses, &flow) else { return (true, []) }
                 case .branch, .branchIf:
                     if let target = effect.target, target != body.address(0), body.index(of: target) == nil,
                        !leads(target) { return (true, []) }
@@ -436,7 +456,8 @@ extension SCBuilding {
                 default:
                     break
                 }
-                if writesContext(effect) || effect.kind == .return || effect.kind == .trap {
+                if writesContext(effect) && !isReload(effect, framed[address], saved.slots)
+                    || effect.kind == .return || effect.kind == .trap {
                     ended = true
                     break
                 }

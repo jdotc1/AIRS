@@ -1103,7 +1103,11 @@ struct SCFlow {
                     let value = try loaded(base, offset, at: address, &resolver)
                     if value.term != 0 { results.add(effect.register(index), value) }
                 }
-            } else if displacement == 0, base.term != 0, effect.firstRegister != 31 {
+            } else if displacement == 0, base.term != 0, effect.firstRegister != 31,
+                      // Out of a result nothing is known of the base.
+                      !terms.contains(base.term, {
+                          if case .returned = $0 { true } else if case .either = $0 { true } else { false }
+                      }) {
                 let first = Int(effect.firstRegister)
                 // LDRSW and LDURSW, then the loads that do not extend the sign: not LDPSW, LDTRSW and LDAPURSW.
                 if word & 0xff80_0000 == 0xb980_0000 || word & 0xff80_0000 == 0xb880_0000 && word & 0xc00 != 0x800 {
