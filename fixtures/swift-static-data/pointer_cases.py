@@ -305,7 +305,8 @@ REBASE = ("rebase",)
 
 def state():
     """As built: which slot has which fixup."""
-    return {"p": set(P), "q": {i: REBASE for i in Q}, "get": True, "back": True, "declined": None}
+    return {"p": set(P), "q": {i: REBASE for i in Q}, "get": True, "back": True, "declined": None,
+            "written": ()}
 
 
 def symbolic_name(i, found):
@@ -347,7 +348,10 @@ def model_of(now):
         facts += [(cell, "formed", f"{tag}.cell", 0), ("refA", "formed", f"{tag}.ref", 1)]
         if leads and not now["declined"]:
             facts += [(cell, "cell", f"{tag}.call", 0), ("refA", "reference", f"{tag}.call", 1)]
-            proven[cell] = H.record("typeNameCell", 8, proof=[f"{tag}.call", "refA"], lookup=hex(AT["refA"]))
+            if cell in now["written"]:
+                reasons[cell] = "cellNotZero"
+            else:
+                proven[cell] = H.record("typeNameCell", 8, proof=[f"{tag}.call", "refA"], lookup=hex(AT["refA"]))
             lookups += 1
         cells.append(cell)
     if now["declined"]:
@@ -365,10 +369,12 @@ def document():
     return H.document(H.BASE)
 
 
-def case(name, rule, streams=None, edits=(), p=None, q=None, get=True, back=True, declined=None):
-    """`p` is the set of rebased p slots; `q` changes what the q slots have, None for no fixup."""
+def case(name, rule, streams=None, edits=(), p=None, q=None, get=True, back=True, declined=None,
+         written=()):
+    """`p` is the set of rebased p slots; `q` changes what the q slots have, None for no fixup; the loader writes
+    to the cells in `written`."""
     now = state()
-    now.update(get=get, back=back, declined=declined)
+    now.update(get=get, back=back, declined=declined, written=written)
     if p is not None:
         now["p"] = set(p)
     for i, found in (q or {}).items():
@@ -608,6 +614,18 @@ def chains():
 
 case("chained-fixups-beside-the-opcodes", "M 4.2 the chains hold; 7", edits=chains(),
      p=[], q={i: no("slotNotAFixup") for i in Q}, get=False, back=False)
+
+# ------------------------------------------------------------------ zero bytes that the loader replaces (2)
+
+case("cell-that-is-bound", "2 a slot that the image binds is not zero, though the file holds zeros",
+     {"bind": binds(bound(SYMBOLS[0], "cellA"))}, written=("cellA",))
+case("cell-that-is-bound-weakly", "2 nor is one of a weak bind", {"weak": bound(SYMBOLS[2], "cellB") + DONE},
+     written=("cellB",))
+case("fixup-across-two-cells", "2 a fixup less than 8 bytes away writes to both",
+     {"rebase": R.type() + b"".join(R.segment(*where(label)) + R.times(1) for label in ALL_P + ALL_Q)
+      + R.segment(*where("cellA", 4)) + R.times(1) + DONE}, written=("cellA", "cellB"))
+case("fixup-next-to-a-cell", "2 one 8 bytes away does not", {"bind": binds(bound(SYMBOLS[0], "cellB"))},
+     written=("cellB",))
 
 # ------------------------------------------------------------------ stubs (3.2)
 

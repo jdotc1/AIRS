@@ -20,6 +20,8 @@ private struct SDBuilding {
     var resolver: SMResolver
     var result: SwiftStaticData
     let places: SDPlaces
+    /// The pointer slots that the image states.
+    private let slots: [UInt64]
     var shapes: SDShapes
     /// Every reached address with the ways it is reached; `offset` is filled in when the rows are written.
     private var reached: [UInt64: Set<SwiftStaticData.Use>] = [:]
@@ -51,7 +53,8 @@ private struct SDBuilding {
         self.resolver = resolver
         result = SwiftStaticData(image: info)
         places = try SDPlaces(resolver.image, &self.resolver.work)
-        shapes = SDShapes(image: resolver.image, places: places)
+        slots = try self.resolver.pointers.slots(&self.resolver.work)
+        shapes = SDShapes(image: resolver.image, places: places, slots: slots)
     }
 
     var image: SMImage { resolver.image }
@@ -72,7 +75,7 @@ private struct SDBuilding {
         result.code = .init(functions: code.functions, words: code.words, refused: code.refused, data: code.data,
                             lookupFunctions: code.lookupFunctions, declined: code.declined)
         for use in code.uses { try reach(use.address, use.by, from: use.from, register: use.register) }
-        for slot in try resolver.pointers.slots(&resolver.work) {
+        for slot in slots {
             do {
                 if case .local(let target) = try resolver.resolve(slot) { try reach(target, .pointer, from: slot) }
             } catch is SMDeclined {}

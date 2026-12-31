@@ -57,7 +57,9 @@ it. The **names** are the first section `__swift5_typeref` of `__TEXT` and the *
 `__swift5_capture` of it, when they are data places.
 
 Eight bytes are **zero** when they are mapped (M §2) and all zero, or lie in one section, inside one
-segment's memory range and wholly past its file-backed part.
+segment's memory range and wholly past its file-backed part. They are not zero when the image states a
+fixup (M §4) less than 8 bytes from their start: the loader writes there, and the file can hold zeros for a
+slot that it binds.
 
 ## 3. Instructions
 
@@ -342,9 +344,9 @@ its kind and bits 0–23 its payload.
   clear, an indirectable reference must lead into a segment; with bit 0 set, to a pointer slot that
   resolves.
 
-A **`keyPathOnceToken`** is eight zero bytes at a multiple of 8. A **`keyPathArgumentWitnesses`** is four
+A **`keyPathOnceToken`** is eight zero bytes (§2) at a multiple of 8. A **`keyPathArgumentWitnesses`** is four
 pointer slots at a multiple of 8, each of which resolves to a code address or a symbol; the first may be
-eight zero bytes. These two and a `genericEnvironment` are tried only where a pattern refers to them. A
+eight zero bytes (§2). These two and a `genericEnvironment` are tried only where a pattern refers to them. A
 pattern is recognized only when its token and its witnesses are, whether or not its environment is.
 
 ### 5.5 Generic environments
@@ -378,11 +380,11 @@ the `addressPoint`.
 | Offset | Content | Rule |
 | --- | --- | --- |
 | 0 | destructor | a pointer slot that resolves to a code address |
-| 8 | value witnesses, eight bytes | zero |
+| 8 | value witnesses, eight bytes | zero (§2) |
 | 16 | kind, eight bytes | `0x400` |
 | 24 | offset of the first capture, u32 | 0 or at least 16 |
 | 28 | u32 | zero |
-| 32 | capture descriptor | a pointer slot that resolves to a recognized `captureDescriptor`, or eight zero bytes |
+| 32 | capture descriptor | a pointer slot that resolves to a recognized `captureDescriptor`, or eight zero bytes (§2) |
 
 With zero at 32, the address point must be `allocated` (§4.5), too. The compiler shares one metadata
 between boxes of one layout, so the capture descriptor is that of one of them, not of every one.

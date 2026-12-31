@@ -1050,6 +1050,13 @@ def digests():
         groups = M.interesting(data) + code_words(data) * 2
         lines += [json.dumps(row, separators=(",", ":")) + ","
                   for row in M.changed_copies(reader, name, data, groups, ROWS)]
+    # A weak bind moved to eight bytes that the file holds as zeros: the value witnesses of a box, and the first of
+    # the argument witnesses of a key path.
+    for name, offset in (("closures-macos11", 0x48), ("keypaths-macos11", 0x40)):
+        opcodes = b"@__ZdlPv\0Qq"
+        at, written = images[name].index(opcodes) + len(opcodes), bytes((offset | 0x80, 0))
+        row = [name, at, written.hex(), M.outcome(reader, images[name][:at] + written + images[name][at + 2:])[0]]
+        lines.append(json.dumps(row, separators=(",", ":")) + ",")
     lines[-1] = lines[-1][:-1] + "]}"
     return ("\n".join(lines) + "\n").encode()
 

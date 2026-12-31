@@ -547,6 +547,7 @@ class Reader:
         self.m = M.Reader(data, pointers=2)
         self.metadata = self.m.document()
         self.image, self.fixups = self.m.image, self.m.fixups
+        self.fixed = None       # every address with a fixup, in order, once asked for
         self.commands()
         self.uses: dict[int, set] = {}
         self.queue: list[int] = []
@@ -612,7 +613,11 @@ class Reader:
         return None
 
     def zero(self, address: int) -> bool:
-        """§2: eight bytes are zero."""
+        """§2: eight bytes are zero, and the loader writes to none of them."""
+        if self.fixed is None:
+            self.fixed = sorted(self.fixups.all())
+        if bisect_right(self.fixed, address + 7) > bisect_right(self.fixed, address - 8):
+            return False
         if self.image.mapped(address, 8):
             return self.image.read(address, 8) == bytes(8)
         if any(start <= address and address + 8 <= end for start, end in self.sections):
@@ -1253,8 +1258,8 @@ class Reader:
         place = self.place(address, 40)
         if place is None or address % 8 or place.segment == b'__TEXT' or not self.image.mapped(address, 40):
             return
-        _, witnesses, kind, first, rest, _ = struct.unpack('<3Q2IQ', self.image.read(address, 40))
-        if witnesses or kind != 0x400 or rest or 0 < first < 16:
+        kind, first, rest = struct.unpack('<Q2I', self.image.read(address + 16, 16))
+        if not self.zero(address + 8) or kind != 0x400 or rest or 0 < first < 16:
             return
         destructor = self.resolved(address)
         if destructor is None or destructor.get('targetKind') != 'code':
