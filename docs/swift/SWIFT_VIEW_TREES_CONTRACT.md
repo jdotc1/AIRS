@@ -193,8 +193,10 @@ for actions, closures, captures, titles and ids.
 - `forwarder`: `function` again, when the context is a box for captures (§8.4): it is entered through a
   forwarder of the compiler's.
 - `branchesTo`: the function start where a forwarder goes, when it does nothing but load from its
-  context, move registers and branch there; there may be no load and no move, only the branch. It is not stated as the closure: a closure that was inlined into its forwarder
-  and ends in a call looks the same.
+  context (64-bit `LDR` and `LDP` from `x20` while it holds the context), move 64-bit registers and
+  branch to another function, with at most 31 words before the branch and no data among them; there may
+  be no load and no move, only the branch. It is not stated as the closure: a closure that was inlined into its forwarder and ends in a
+  call looks the same.
 
 A signed function pointer (`arm64e`) is no address to the flow: the row then has none of these.
 
@@ -348,7 +350,8 @@ instructions form it, moves included, and the same ones on every path; a functio
 none. A call keeps `x19` to `x28` and the frame, except what outlined code writes (§8.6). The `word:`
 entries are the instructions that form the two words, moves included, ascending, then the address of
 the bytes for the large and initializer forms; for the initializer form they are those of `x0` and `x1`
-and the initializer's call, and later moves of its result are not listed.
+and the initializer's call, and later moves of its result are not listed. Only a 64-bit move, store
+or load carries a word of such a result.
 
 The `evidence` is `call:`, `symbol:`, `function:`, `register:`, `form:` (how the string is built) and
 `word:` entries, the addresses that make it; `sharedFunction` as in §8.1.

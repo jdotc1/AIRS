@@ -57,6 +57,8 @@ struct SwiftViewTreeLiterals {
     /// What a call of each function does not keep, and what each function writes itself, for the whole image.
     private var lostByCallee: [Int: UInt32] = [:]
     private var lostByBody: [Int: UInt32] = [:]
+    /// The same for the calls inside the short functions that are gone through, by target.
+    private var lostByTarget: [UInt64: UInt32] = [:]
 
     init(program: SDProgram, image: SMImage, symbols: [UInt64: String]) {
         self.program = program
@@ -66,7 +68,8 @@ struct SwiftViewTreeLiterals {
 
     /// The calls of imported symbols in the function that starts at `function`, each with the strings at
     /// the registers of `wanted`. Empty when no constant of the function is stated.
-    mutating func calls(_ function: UInt64, wanted: [String: [Int]], _ work: inout SMWork) throws -> [Call] {
+    mutating func calls(_ function: UInt64, wanted: [String: [Int]], tails: [UInt64: SwiftViewTreeTails.Tail] = [:],
+                        _ work: inout SMWork) throws -> [Call] {
         guard let index = program.function(at: function) else { return [] }
         let body = program.body(index)
         let count = body.instructions.count
@@ -79,6 +82,11 @@ struct SwiftViewTreeLiterals {
             guard instruction.effect?.kind == .call, let target = instruction.effect?.target,
                   let callee = program.function(at: target) else { continue }
             lost[position] = try lostByCall(callee, &work)
+        }
+        for instruction in body.instructions where !instruction.isData {
+            guard let effect = instruction.effect, effect.kind == .call || effect.kind == .branch,
+                  let target = effect.target else { continue }
+            try lostInside(target, depth: 0, &work)
         }
 
         var leaders: Set<Int> = [0]
@@ -136,22 +144,90 @@ struct SwiftViewTreeLiterals {
         for start in starts {
             guard var state = states[start] else { continue }
             for position in start..<ends[start]! {
+                if let tail = tails[body.address(position)] {
+                    found.append(reader.call(tail, body.address(position), state, wanted: wanted))
+                }
                 reader.step(body, position, &state, lost[position] ?? 0) { address, symbol, before in
                     var call = Call(address: address, symbol: symbol)
-                    for register in wanted[symbol] ?? [] {
-                        if let literal = reader.string(before.registers[register], before.registers[register + 1]) {
-                            call.strings[register] = literal
-                        }
-                    }
-                    if case .key(let site, 0) = before.registers[0],
-                       (1..<4).allSatisfy({ before.registers[$0] == .key(call: site, index: $0) }) {
-                        call.keyCall = site
-                    }
+                    reader.read(before, wanted: wanted[symbol] ?? [], into: &call)
                     found.append(call)
                 }
             }
         }
         return found
+    }
+
+    private func read(_ state: State, wanted: [Int], into call: inout Call) {
+        for register in wanted {
+            if let literal = string(state.registers[register], state.registers[register + 1]) {
+                call.strings[register] = literal
+            }
+        }
+        if case .key(let site, 0) = state.registers[0],
+           (1..<4).allSatisfy({ state.registers[$0] == .key(call: site, index: $0) }) {
+            call.keyCall = site
+        }
+    }
+
+    /// §8.8: what the initializer's call inside a tail is given, from what the call at `site` starts with. It
+    /// stands under `site`; a tail that changes one of x0 to x3 gives no key.
+    private func call(_ tail: SwiftViewTreeTails.Tail, _ site: UInt64, _ state: State,
+                      wanted: [String: [Int]]) -> Call {
+        var state = state
+        var writes: UInt32 = 0
+        for link in tail.links {
+            for at in 0..<link.call {
+                writes |= link.body.instructions[at].effect?.writes ?? .max
+                step(link.body, at, &state, 0, nil)
+            }
+        }
+        var call = Call(address: site, symbol: tail.symbol)
+        read(state, wanted: wanted[tail.symbol] ?? [], into: &call)
+        if writes & 0xf != 0 { call.keyCall = nil }
+        return call
+    }
+
+    /// What the calls inside a short function do not keep.
+    private mutating func lostInside(_ target: UInt64, depth: Int, _ work: inout SMWork) throws {
+        guard depth < 4, let body = short(target) else { return }
+        try work.add(body.instructions.count)
+        for instruction in body.instructions {
+            guard let effect = instruction.effect, effect.kind == .call || effect.kind == .branch,
+                  let inner = effect.target else { continue }
+            if effect.kind == .call, let callee = program.function(at: inner) {
+                lostByTarget[inner] = try lostByCall(callee, &work)
+            }
+            try lostInside(inner, depth: depth + 1, &work)
+        }
+    }
+
+    /// The function at `target` when it is one of the image that the static data contract's flow goes through.
+    private func short(_ target: UInt64) -> SDBody? {
+        guard symbols[target] == nil, let index = program.function(at: target) else { return nil }
+        let body = program.body(index)
+        return SDAddressFlow.isShort(body) ? body : nil
+    }
+
+    /// Of x19 to x28, what a function saves in a frame of its own before it writes it and loads back.
+    private static func restored(_ body: SDBody) -> (registers: [Int], framed: Bool) {
+        var written: UInt32 = 0, stored: UInt32 = 0, loaded: UInt32 = 0
+        var framed = false
+        for instruction in body.instructions {
+            let word = instruction.word
+            framed = framed || instruction.effect?.writesSP == true
+            let pair = word & 0xfc00_0000 == 0xa800_0000
+            let single = word & 0xffc0_0000 == 0xf900_0000 || word & 0xffc0_0000 == 0xf940_0000
+                || word & 0xffa0_0000 == 0xf800_0000
+            let base = word >> 5 & 31
+            if (pair || single) && (base == 29 || base == 31) {
+                var mask: UInt32 = 1 << (word & 31)
+                if pair { mask |= 1 << (word >> 10 & 31) }
+                if word >> 22 & 1 == 1 { loaded |= mask } else { stored |= mask & ~written }
+            }
+            written |= instruction.effect?.writes ?? 0
+        }
+        let both = framed ? stored & loaded : 0
+        return ((19..<29).filter { both >> UInt32($0) & 1 != 0 }, framed)
     }
 
     /// §8.6: what the function writes and does not save, with what a straight one branches to at its end.
@@ -213,7 +289,7 @@ struct SwiftViewTreeLiterals {
     // MARK: One word
 
     private func step(_ body: SDBody, _ position: Int, _ state: inout State, _ lost: UInt32,
-                      _ visit: ((UInt64, String, State) -> Void)?) {
+                      _ visit: ((UInt64, String, State) -> Void)?, depth: Int = 0) {
         let instruction = body.instructions[position]
         if instruction.isData { return }
         let word = instruction.word, address = body.address(position)
@@ -230,7 +306,7 @@ struct SwiftViewTreeLiterals {
         if let effect = instruction.effect,
            effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch {
             let inside = effect.kind == .branch && effect.target.flatMap { body.index(of: $0) } != nil
-            if !inside { call(effect.target, address, &state, lost, visit) }
+            if !inside { call(effect.target, address, &state, lost, visit, depth: depth) }
             return
         }
         if word & 0x1f80_0000 == 0x1280_0000 {  // MOVN, MOVZ, MOVK
@@ -249,7 +325,7 @@ struct SwiftViewTreeLiterals {
             let operation = word >> 29 & 3
             let source = read(rn)
             guard operation < 2, let immediate = Self.bitMask(word) else { return write(.unknown) }
-            if operation == 0, immediate == 1, case .key(_, 2) = source { return write(source) }
+            if !wide, operation == 0, immediate == 1, case .key(_, 2) = source { return write(source) }
             guard case .number(let held, let from) = source else { return write(.unknown) }
             return write(constant(operation == 0 ? held & immediate : held | immediate, from))
         }
@@ -258,7 +334,8 @@ struct SwiftViewTreeLiterals {
             if rn == 31, shift == 0, amount == 0 {
                 switch read(rm) {
                 case .number(let held, let from): return write(constant(held, from))
-                case let other: return write(other)
+                // A 32-bit move clears the upper half: only a 64-bit one carries a part of a result.
+                case let other: return write(wide ? other : .unknown)
                 }
             }
             guard shift == 0, case .number(let first, let one) = read(rn),
@@ -308,7 +385,14 @@ struct SwiftViewTreeLiterals {
     }
 
     private func call(_ target: UInt64?, _ address: UInt64, _ state: inout State, _ lost: UInt32,
-                      _ visit: ((UInt64, String, State) -> Void)?) {
+                      _ visit: ((UInt64, String, State) -> Void)?, depth: Int) {
+        // §8.5: the words of a short function are gone through, so what it does not write is kept.
+        if depth < 4, let target, let body = short(target) {
+            goThrough(body, &state, depth: depth + 1)
+            // §8.6: a key survives a call in x19 to x28 only, a short one included.
+            for register in 0...18 { if case .key = state.registers[register] { state.registers[register] = .unknown } }
+            return
+        }
         let symbol = target.flatMap { symbols[$0] }
         let before = state
         if let symbol { visit?(address, symbol, before) }
@@ -326,6 +410,26 @@ struct SwiftViewTreeLiterals {
             state.registers[0] = .half(literal, call: address, second: false, words)
             state.registers[1] = .half(literal, call: address, second: true, words)
         }
+    }
+
+    private func goThrough(_ body: SDBody, _ state: inout State, depth: Int) {
+        let (restored, framed) = Self.restored(body)
+        let held = restored.map { state.registers[$0] }
+        // A function with a frame of its own reads and writes below the caller's.
+        let slots = state.slots
+        if framed { state.slots = [:] }
+        for (position, instruction) in body.instructions.enumerated() {
+            let effect = instruction.effect
+            if effect?.kind == .return { break }
+            if effect?.kind == .call || effect?.kind == .callRegister || effect?.kind == .branch {
+                let lost = effect?.target.flatMap { lostByTarget[$0] } ?? 0
+                call(effect?.target, body.address(position), &state, lost, nil, depth: depth)
+            } else {
+                step(body, position, &state, 0, nil, depth: depth)
+            }
+        }
+        if framed { state.slots = slots }
+        for (register, value) in zip(restored, held) { state.registers[register] = value }
     }
 
     static func bitMask(_ word: UInt32) -> UInt64? {
