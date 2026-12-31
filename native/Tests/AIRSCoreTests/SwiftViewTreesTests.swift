@@ -4,13 +4,21 @@ import XCTest
 @testable import AIRSCore
 
 /// The native view tree reader against the digests of the documents of the images of
-/// `fixtures/swift-view-trees`, which the Python reader writes byte for byte the same.
+/// `fixtures/swift-view-trees`, which the Python reader writes byte for byte the same but for captured values.
 final class SwiftViewTreesTests: XCTestCase {
     private static let digests: [String: String] = [
         "forms-arm64e": "18c224038384000b3e3150d4d36c3552f2d586c4acc7dea5d62fafc3bfdf635d",
         "forms-o": "b098b42246c0adaa0367d0c6a2a479aac503bab486947a893921bc0d83506c9e",
         "forms-onone": "d6fe20f4436d23c3050a6bfd49e48ab7f6b2727e6449f3f7ba3da9681a812cdb",
         "forms-osize": "2f81e51587d266714d64abbca6bcddedd58d6fd5665999d57c982ef8f944a1e2",
+        "kept-arm64e": "11e52f1ffd0e0ab2504ee598eb0db0c28a65434a7636173a1e0697f714dcf4b1",
+        "kept-o": "0057440a997a50b1e1b252d320cc4b86b8fb27699fd0bfe5949bc76aedf289ac",
+        "kept-onone": "e11ebc6a750359a598d83972b56e8e8b794215420dff721fee466d81548f706c",
+        "kept-osize": "344ca28443d4d6a44996f7c6c36e9e6d76dd8d2e462523d3048f6d93869e7429",
+        "paths-arm64e": "f3c8dba9f83a5f90e13deabccf9b31b26b05202e8768b3ac1f28aae9df38f9bd",
+        "paths-o": "a5fd6423bfd9e0c4d1ade3265955b501eb36a9a895519a4ea978006a913067d4",
+        "paths-onone": "3377bbdcdf2f759d015a52caba51fb578e673e46c620c26b4cdff3854473872d",
+        "paths-osize": "ceff016fb2e8985ea5a0a76678879279fc4456b1cd11daeac4d2697401db3046",
         "shelf-arm64e": "cadb015fea757b106349d9f838c70287e177da646ad0ee918f931d199da9e23b",
         "shelf-o": "5339c06f2b6fdd8dfd8b202e583c016017965b0bcabd2405ad15c267669511de",
         "shelf-onone": "84eb7c2e035b418e95281521b3695e3242df910b220304fc9948c3261619b60f",

@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftViewTrees: Sendable {
     public static let kind = "airs.swift-view-trees"
     public static let schemaVersion = 1
-    public static let model = "swift-view-trees-v1"
+    public static let model = AnalysisModels.swiftViewTrees
 
     public struct Row: Sendable {
         public var kind: String
