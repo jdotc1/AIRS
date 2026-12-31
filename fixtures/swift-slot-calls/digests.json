@@ -283,6 +283,8 @@
 "v12-return-address-stored-and-loaded-by-a-callee":"590a347035fe1d2fb835f85656d17534bb980c94b37a67c91a754347247b5358",
 "v12-return-address-of-an-own-call":"4524aae71a563d63ba525862ef0966cb569ab61af5229f676da1b668db58987b",
 "v12-return-address-kept-by-a-callee":"336021b6059459f3fb733aca705d615df5d6fdf60db6c8a92b85009c6ed90c8f",
+"v12-return-address-tested-by-a-callee":"36ba2dfc05f7a160b41d35ccb9f1593a628ebc179afad500a275d5c6ba81f047",
+"v12-callee-with-a-condition":"7e5fcaa44be1063ffcd3e2f2b37a953a629f9adc8e25a797a3132a630d513ccf",
 "v12-return-address-from-behind-a-branch":"a806afb898d5faaa673d21655beb86649193bbf4850f2e8cedb4c686e2ecf08e",
 "v12-blr-to-an-address-inside":"93a2a7dae4975d9c04b4797888e3c3d9458ff2c1620844331089c48dcadaa35a",
 "v12-blr-to-an-address-inside-another-function":"bca8cabba8bf9efcd31db2c6571cc42e7fc8dc2a9908c9f426da95f146b89cb7",

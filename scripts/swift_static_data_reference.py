@@ -443,6 +443,7 @@ class Flow:
         self.shorts: dict = {}
         self.summaries: dict = {}
         self.givers = None  # §4.4: the functions that hand out their return address
+        self.entries = None  # §4.4: {number of a function: the words at which another one enters it}
         self.refused = 0
         for index in range(self.starts[0] if self.starts else len(words), len(words)):
             self.ops[index] = self.decode(index)
@@ -975,7 +976,7 @@ class Flow:
         """How a word reads x30: 0 not, or for a use that hands it to nobody, 1 to store it in the frame, 2 otherwise."""
         what, effect = self.ops[index][:2]
         word = self.words[index]
-        if what in (DATA, RET, B, COND, BL, TRAP) or word == CHECK_WORD:
+        if what in (DATA, RET, B, BL, TRAP) or word == CHECK_WORD:
             return 0
         if what in (BR, BLR):  # the target, and the modifier of the signed forms
             return 2 if word >> 5 & 31 == 30 or word >> 24 & 1 and word & 31 == 30 else 0
@@ -1012,7 +1013,9 @@ class Flow:
         """{word: (what SP holds before it, what x29 holds)}, each as its distance from SP at the start, None when it
         is not known, or for x29 'other' when it holds the frame register of a caller."""
         first = self.starts[number]
-        ways, places, pending = self.link_ways(number, False), {first: (0, 'other')}, [first]
+        ways, entered = self.link_ways(number, False), self.entered_words(number)
+        places = {first: (0, 'other'), **{i: (None, None) for i in entered}}
+        pending = [first, *entered]
         while pending:
             i = pending.pop()
             sp, fp = places[i]
@@ -1084,6 +1087,18 @@ class Flow:
                     return True
         return False
 
+    def entered_words(self, number):
+        """§4.4: the words behind the start of a function to which a `B`, `BL` or conditional branch of another leads."""
+        if self.entries is None:
+            self.entries = {}
+            for source, first in enumerate(self.starts):
+                for op in self.ops[first:self.ends[source]]:
+                    if op[0] in (B, BL, COND):
+                        into, target = self.number_of(op[3]), (op[3] - self.base) // 4
+                        if into is not None and into != source and target != self.starts[into]:
+                            self.entries.setdefault(into, set()).add(target)
+        return self.entries.get(number, frozenset())
+
     def number_of(self, address):
         """The number of the function in which an address of code stands, or None."""
         index = (address - self.base) // 4
@@ -1117,10 +1132,12 @@ class Flow:
         return next((self.base + 4 * i for i in sorted(self.behind_calls(number)) if self.link_read(i)), None)
 
     def behind_calls(self, number):
-        """§4.4: the words of a function before which x30 can hold what one of its own calls put there."""
+        """§4.4: the words of a function before which x30 can hold what one of its own calls put there. Where another
+        function enters it, nothing is known of x30."""
         calls = [i for i in range(self.starts[number], self.ends[number]) if self.ops[i][0] in (BL, BLR)]
-        ways = self.link_ways(number, True) if calls else {}
-        pending, seen = [j for i in calls for j in ways[i]], set()
+        entered = self.entered_words(number)
+        ways = self.link_ways(number, True) if calls or entered else {}
+        pending, seen = [*(j for i in calls for j in ways[i]), *entered], set()
         while pending:
             i = pending.pop()
             if i in seen:
@@ -1180,7 +1197,8 @@ class Flow:
 
     def follow(self, number: int, edges=None, alone=False, first_look=False, loose=()) -> list[Facts]:
         """The facts from the states that stand at the end. `edges` lead from a `BR` to words,
-        where blocks begin, too; from a `BR` in `loose` they are entries with nothing known; `alone` says that nothing passes from one word to the next.
+        where blocks begin, too; from a `BR` in `loose` they are entries with nothing known, as the words are at which
+        another function enters this one; `alone` says that nothing passes from one word to the next.
         `first_look` keeps what a block that nothing reaches passes on from those reached before."""
         edges = edges or {}
         first, end = self.starts[number], self.ends[number]
@@ -1196,6 +1214,9 @@ class Flow:
                 if (what == B or what == COND) and low_address <= ops[index][3] < high_address:
                     leaders.add((ops[index][3] - base) // 4)
                     targets.add((ops[index][3] - base) // 4)
+        entered = self.entered_words(number)
+        leaders |= entered
+        targets |= entered
         leaders.update(range(first, end) if alone else set().union(*edges.values()))
         leaders.discard(end)
         order = sorted(leaders)
@@ -1207,8 +1228,9 @@ class Flow:
         # §4.5: for a block with a call, the state that each block before it passes on.
         shared = {block for block in order if self.calls_out(block, limits[block], low_address, high_address)}
         incoming: dict = {}
-        if not first_look and not alone:
-            for entry in sorted(set().union(*(edges.get(branch, ()) for branch in loose))):
+        if not alone:
+            nothing = set().union(*(edges.get(branch, ()) for branch in loose)) if not first_look else set()
+            for entry in sorted(nothing | entered):
                 if entry < end:
                     if entry in states:
                         states[entry].meet(State())
@@ -1216,6 +1238,7 @@ class Flow:
                         states[entry] = State()
                         pending.append(entry)
                         queued.add(entry)
+                        fresh.append(entry)
             heapq.heapify(pending)
         while True:
             while pending:

@@ -243,7 +243,7 @@ hold `name(r)` and `length(r)`, also when a function starts at the stub:
 
 Here a branch is a `B`, a conditional branch (`B.cond`, `BC.cond`, `CBZ`, `CBNZ`, `TBZ`, `TBNZ`) or a
 `BR`, not a `BL` or `BLR`. Blocks begin at the function's start, at every target of a `B` or a
-conditional branch inside the function and after every branch, return, trap and data word. A block ends
+conditional branch inside the function, at every *word entered from outside* and after every branch, return, trap and data word. A block ends
 before the next one begins, and at the end of the function.
 
 A block passes its state on to the target of the `B` or conditional branch at its end, and to the next
@@ -256,7 +256,11 @@ only and passes nothing on; a conditional branch to it is an ordinary one. A bra
 function is a call (§4.3); of a conditional one,
 the state passed to the next block is the one before that call.
 
-The order is fixed. The first block holds the state of §4.1 and is pending. The pending block with the
+A word entered from outside is one behind the function's start to which a `B`, `BL` or conditional branch of another function
+leads, in a function with or without a `BR`. Its block is an entry with nothing known, which is met with what else reaches it, in both readings below. For point 5 of
+§4.6 such a branch counts like one of the function's own.
+
+The order is fixed. The first block holds the state of §4.1 and is pending, and so is each block that is an entry with nothing known. The pending block with the
 lowest address is always taken next. The first state that reaches a block is copied; a later one is met
 with what the block holds: a value stays only if both agree, and `low` is the lower, or below every slot when an address moves between the two (§4.2). A block that is
 copied into, or whose state changes by a meet, becomes pending.
@@ -287,8 +291,9 @@ the function still reads:
   counts when a slot holds it or another word forms it.
 
 A function without such an address is taken to have no other way into it than the entries of its tables, so its other `BR`s
-leave it. Not seen: an address inside the function that a function computes through which the flow does not go, and one that is
-kept with a constant added.
+leave it. Not seen: an address inside the function that a function computes through which the flow does not go, one that is
+kept with a constant added, and a `BR` or `BLR` of another function whose target is a constant address inside this one. Nor is a `BL` of the function to a word of
+its own behind its start an entry.
 
 **The return address.** A `BL` or `BLR` puts the address of the next word into `x30`: an address inside the function that no
 word states. It *becomes a value* when
@@ -303,7 +308,8 @@ A function hands out its return address when
   register than `x30` and `XZR`, or can: its offset is a register, or what its base or that of the store holds is not known; or
 - a `B` or a conditional branch of it goes to another function, by any of its words, that hands out its return address.
 
-A word *reads `x30`* when it is one of the general registers that the architecture gives the word as source operands. A `BR` or
+A word *reads `x30`* when it is one of the general registers that the architecture gives the word as source operands, as `x30` or `w30`: `CBZ`, `CBNZ`,
+`TBZ` and `TBNZ` read the register that they test, `B.cond` and `BC.cond` read none. A `BR` or
 `BLR` form reads its target and its modifier. A refused word reads it when one of its 5-bit fields at bits 0, 5, 10 and 16 holds 30.
 These read it for nobody: `RET`, `RETAA` and `RETAB`; a `PAC`, `AUT` or `XPAC` word that changes `x30` itself, with another
 register or none as its modifier; `CA1E07D0` (`EOR X16, X30, X30, LSL #1`), of the check of the return address; a data word.
@@ -314,7 +320,8 @@ What a base holds is the distance from `SP` at the start of the function. It is 
 Any other word that writes one of them, and two paths that differ, make it unknown. `x29` holds the frame of a caller
 at the start and after a load of general registers that writes it; what is loaded from there does not count. The paths of
 this rule are the direct branches inside the function and fall-through, also from a `BL` and `BLR` to the next word; a `BR`
-leads to every word that no other word leads to; for the second case above, not for the distances, a `BL` into the function itself also leads to its target.
+leads to every word that no other word leads to. At a word entered from outside (above) nothing is known of `SP` and `x29`, and `x30` can
+hold what one of the function's own calls put there. For the second case above, not for the distances, a `BL` into the function itself also leads to its target.
 
 Not seen: a return address that a callee of a `BLR` or an import hands out, one that a function reads from its frame through
 another base than `SP` and `x29`, and one that it reads from the frame of its caller.
@@ -416,7 +423,7 @@ the `CSEL` is in the same block and is a 64-bit `CMP Xm, #n`, unshifted. The com
 
 **Checked.** The table is not clamped, and
 
-5. the block starts after a `B.HI` or `B.HS` that is not a data word, no direct branch of the function leads to its start, and the word before
+5. the block starts after a `B.HI` or `B.HS` that is not a data word, no direct branch of the function leads to its start, none of another function either, and the word before
    that branch is in the same block as the branch and is a `CMP` of a register `Ri` and an unshifted immediate `n`;
 6. the index of the load is `Ri`, not written in the block before the load; or its last write there is a register move from `Ri`, and `Ri`
    is not written in the block before that move;

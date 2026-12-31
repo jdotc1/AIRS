@@ -408,6 +408,10 @@ def build(G):
                 [bl("other"), G["str_"](30, 1), ldr(0, 20, 16)], inner)
     from_callee("v12-return-address-kept-by-a-callee", "a prologue and an epilogue hand x30 to nobody", [push, pop],
                 [mov(9, 30), bl("other"), mov(30, 9), At("l", ldr(0, 20, 16))], inner, kept)
+    from_callee("v12-return-address-tested-by-a-callee", "TBZ reads x30", [0x36000020 | 30], [bl("other"), ldr(0, 20, 16)],
+                inner)  # tbz w30, #0 to the next word
+    from_callee("v12-callee-with-a-condition", "B.cond reads no register", [0x54000020],
+                [bl("other"), At("l", ldr(0, 20, 16))], inner, kept)
     from_callee("v12-return-address-from-behind-a-branch", "the callee leaves to a function that copies x30",
                 [*branch, NOP, G["b"]("probe")], [bl("other"), mov(9, 30), mov(30, 9), ldr(0, 20, 16)], inner)
 

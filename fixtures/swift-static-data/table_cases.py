@@ -548,6 +548,20 @@ case("second-table-behind-a-return-address", "4.4: the BR comes back behind the 
       word("sw.load", load("B", 11, 19, 8)), adr_at("sw.c0", 19, "tbl2"), word("sw.c1", br(12))], extent(),
      less("sw.t"), less("sw.load"), fact("tbl", "formed", "sw.p", 19), fact("tbl", "table", "sw.load", 19),
      fact("tbl2", "formed", "sw.c0", 19))
+TEST_LINK = 0xB400003E  # cbz x30 to the next word
+case("return-address-tested-behind-an-own-call", "4.4: CBZ reads x30",
+     [word("sw.p", H.bl("leaf")), word("sw.c3", TEST_LINK), word("sw.out", br(12))], extent())
+case("condition-behind-an-own-call", "4.4: B.cond reads no register",
+     [word("sw.p", H.bl("leaf")), word("sw.c3", b_if(EQ, "sw.out")), word("sw.out", br(12))])
+# A branch of another function to a word behind the start of `sw`.
+for name, target, opcode, change in (
+        ("b-behind-the-check", "sw.t", 0x14000000, [extent()]), ("bl-behind-the-check", "sw.t", 0x94000000, [extent()]),
+        ("b-to-the-word-behind-the-check", "sw.a", 0x14000000, [extent()]),
+        ("b-to-the-b-hi", "sw.bhi", 0x14000000, [extent()]), ("b-before-the-check", "sw.cmp", 0x14000000, [])):
+    case(f"another-function-enters-by-{name}", "4.4: a block begins there, with nothing known",
+         [word("reach.a", H.jump(opcode, AT[target], AT["reach.a"]))], *change)
+case("another-function-enters-by-b-cond-behind-the-check", "4.4: a block begins there, with nothing known",
+     [word("reach.a", b_if(EQ, "sw.t"))], extent())
 case("call-between-check-and-move", "4.6: a BL writes every register", [call_leaf("sw.a")], extent())
 case("refused-word-between-check-and-move", "4.6: a refused word writes every register", [word("sw.a", REFUSED)],
      extent(), code_count("refused", 5))
@@ -840,6 +854,8 @@ def function_word(label, target, more=0):
 
 case("async-target-that-is-no-function-start", "5.13 the start of a function",
      [function_word("ap.create", "fn.body", 4)], no_pointer("ap.create"))
+case("another-function-enters-one-without-a-br", "4.4: x3 is not known behind the entry",
+     [word("reach.a", H.jump(0x14000000, AT["create.s"], AT["reach.a"]))], no_pointer("ap.create"), less("create.call"))
 case("async-target-outside-the-code", "5.13 a code reference", [function_word("ap.create", "tbl")],
      no_pointer("ap.create"))
 case("async-null-target", "5.13 not null", [bytes_at("ap.create", bytes(4))], no_pointer("ap.create"))
