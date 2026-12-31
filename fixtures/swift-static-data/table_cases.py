@@ -529,6 +529,48 @@ case("index-written-between", "4.6 point 6: the last write is no move",
 case("entry-behind-the-check-from-a-walked-callee", "4.4: the callee gives the BR an address behind the check",
      [word("sw.p", H.bl("reach")), adr_at("reach.a", 12, "sw.t"), word("sw.out", br(12))], extent(),
      fact("sw.t", "formed", "reach.a", 12))
+# The return address of a call is an address inside the function, too.
+PUSH_LINK, POP_LINK = 0xA9BF7BFD, 0xA8C17BFD  # stp x29, x30, [sp, #-16]!; ldp x29, x30, [sp], #16
+BACK = [word("sw.p", H.bl("reach")), word("sw.out", br(12))]
+case("return-address-from-a-walked-callee", "4.4: the callee copies x30", [*BACK, word("reach.a", H.mov(12, 30))],
+     extent())
+case("return-address-from-a-callee-not-walked", "4.4: a branch in the callee: the flow does not go through it",
+     [*BACK, word("reach.a", H.mov(12, 30)), word("reach.b", b_if(EQ, "reach.b"))], extent())
+case("return-address-stored-and-loaded-by-a-callee", "4.4: the callee loads the frame word that holds x30",
+     [*BACK, word("reach.a", 0xF81F0FFE), word("reach.b", 0xF84107EC)], extent())  # str x30, [sp, #-16]!; ldr x12, [sp], #16
+case("return-address-of-an-own-call", "4.4: the function reads x30 behind its call",
+     [word("sw.p", H.bl("leaf")), word("sw.c3", H.mov(12, 30)), word("sw.out", br(12))], extent())
+case("return-address-kept-by-a-callee", "4.4: a prologue and an epilogue hand x30 to nobody",
+     [*BACK, word("reach.a", PUSH_LINK), word("reach.b", POP_LINK)])
+case("second-table-behind-a-return-address", "4.4: the BR comes back behind the call with another table in x19",
+     [adr_at("sw.p", 19, "tbl"), word("sw.cmp", H.bl("reach")), word("reach.a", H.mov(12, 30)),
+      word("sw.bhi", cmp_w(0, 3)), word("sw.a", b_if(HI, "sw.out")), word("sw.t", NOP),
+      word("sw.load", load("B", 11, 19, 8)), adr_at("sw.c0", 19, "tbl2"), word("sw.c1", br(12))], extent(),
+     less("sw.t"), less("sw.load"), fact("tbl", "formed", "sw.p", 19), fact("tbl", "table", "sw.load", 19),
+     fact("tbl2", "formed", "sw.c0", 19))
+TEST_LINK = 0xB400003E  # cbz x30 to the next word
+case("return-address-tested-behind-an-own-call", "4.4: CBZ reads x30",
+     [word("sw.p", H.bl("leaf")), word("sw.c3", TEST_LINK), word("sw.out", br(12))], extent())
+case("condition-behind-an-own-call", "4.4: B.cond reads no register",
+     [word("sw.p", H.bl("leaf")), word("sw.c3", b_if(EQ, "sw.out")), word("sw.out", br(12))])
+# A branch of another function to a word behind the start of `sw`.
+for name, target, opcode, change in (
+        ("b-behind-the-check", "sw.t", 0x14000000, [extent()]), ("bl-behind-the-check", "sw.t", 0x94000000, [extent()]),
+        ("b-to-the-word-behind-the-check", "sw.a", 0x14000000, [extent()]),
+        ("b-to-the-b-hi", "sw.bhi", 0x14000000, [extent()]), ("b-before-the-check", "sw.cmp", 0x14000000, [])):
+    case(f"another-function-enters-by-{name}", "4.4: a block begins there, with nothing known",
+         [word("reach.a", H.jump(opcode, AT[target], AT["reach.a"]))], *change)
+# PAC, AUT, XPAC and hints leave the address in x30: a path goes on behind them.
+case("another-function-enters-at-a-pacibsp", "4.4: the STP behind it reads x30, of which nothing is known",
+     [word("reach.a", H.jump(0x14000000, AT["sw.c1"], AT["reach.a"])), word("sw.c1", 0xD503237F),
+      word("sw.c2", PUSH_LINK)], extent())
+for name, hint in (("an-unnamed-hint", 0xD503201F | 127 << 5), ("xpaclri", 0xD50320FF)):
+    case(f"return-address-read-behind-{name}", "4.4: the word leaves the address of the own call in x30",
+         [word("sw.p", H.bl("leaf")), word("sw.c2", hint), word("sw.c3", H.mov(12, 30)), word("sw.out", br(12))], extent())
+case("own-bl-behind-the-check", "4.4: a BL of the function itself enters it there, with nothing known",
+     [word("sw.p", H.bl("sw.t"))], extent())
+case("another-function-enters-by-b-cond-behind-the-check", "4.4: a block begins there, with nothing known",
+     [word("reach.a", b_if(EQ, "sw.t"))], extent())
 case("call-between-check-and-move", "4.6: a BL writes every register", [call_leaf("sw.a")], extent())
 case("refused-word-between-check-and-move", "4.6: a refused word writes every register", [word("sw.a", REFUSED)],
      extent(), code_count("refused", 5))
@@ -821,6 +863,8 @@ def function_word(label, target, more=0):
 
 case("async-target-that-is-no-function-start", "5.13 the start of a function",
      [function_word("ap.create", "fn.body", 4)], no_pointer("ap.create"))
+case("another-function-enters-one-without-a-br", "4.4: x3 is not known behind the entry",
+     [word("reach.a", H.jump(0x14000000, AT["create.s"], AT["reach.a"]))], no_pointer("ap.create"), less("create.call"))
 case("async-target-outside-the-code", "5.13 a code reference", [function_word("ap.create", "tbl")],
      no_pointer("ap.create"))
 case("async-null-target", "5.13 not null", [bytes_at("ap.create", bytes(4))], no_pointer("ap.create"))

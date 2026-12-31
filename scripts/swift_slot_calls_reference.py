@@ -223,63 +223,6 @@ def read_registers(word, effect):
     return (n, m, a)
 
 
-def source_registers(word, effect):
-    """§5.4: the general registers that the architecture gives a word as source operands, 31 for SP and the
-    zero register alike. The registers of a call or a jump are none: such a word does not count as a read."""
-    d, n, a, m = word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31
-    group = word >> 25 & 15
-    if effect.kind == 'trap':  # UDF
-        return ()
-    if group in (8, 9):  # an immediate
-        family = word >> 23 & 7
-        if family in (0, 1):  # ADR, ADRP
-            return ()
-        if family == 5:  # MOVK keeps bits of Rd; MOVN and MOVZ read nothing
-            return (d,) if word >> 29 & 3 == 3 else ()
-        if family == 6:  # BFM keeps bits of Rd
-            return (n, d) if word >> 29 & 3 == 1 else (n,)
-        return (n, m) if family == 7 else (n,)  # EXTR
-    if group in (5, 13):  # registers
-        if word >> 28 & 1 == 0:
-            return (n, m)
-        if word >> 24 & 1:  # Ra of SMULH and UMULH is no operand
-            return (n, m) if word >> 21 & 3 == 2 else (n, m, a)
-        family = word >> 21 & 7
-        if family == 2 and word >> 11 & 1:  # CCMP and CCMN of an immediate
-            return (n,)
-        if family == 6 and word >> 30 & 1:  # one source; the PAC, AUT and XPAC words change Rd
-            return (n, d) if m == 1 else (n,)
-        return (n, m)
-    if group in (7, 15):  # a vector register, or from a general one: SCVTF, UCVTF, FMOV, DUP, INS
-        if word & 0x5F000000 == 0x1E000000:
-            if not word >> 21 & 1:
-                return (n,) if word >> 16 & 31 in (2, 3) else ()
-            return (n,) if word >> 10 & 63 == 0 and word >> 16 & 31 in (2, 3, 7, 15) else ()
-        lane = m & 15
-        if word & 0xBFE0FC00 == 0x0E000C00:
-            return (n,) if lane and (lane != 8 or word >> 30 & 1) else ()
-        return (n,) if word & 0xFFE0FC00 == 0x4E001C00 and lane else ()
-    if group in (10, 11):  # CBZ, CBNZ, TBZ, TBNZ and MSR
-        return (d,) if word & 0x7C000000 == 0x34000000 or word >> 20 == 0xD51 else ()
-    family, vector = word >> 27 & 7, word >> 26 & 1
-    if family == 3 and not word >> 24 & 1:  # a literal
-        return ()
-    given = () if vector or effect.kind != 'store' else effect.registers
-    if family == 7 and word >> 21 & 1 and not word >> 24 & 1:
-        if word >> 10 & 3 == 2:  # a register offset
-            return (n, m, *given)
-        return (n, m) if effect.kind == 'update' else (n,)  # an atomic memory operation
-    if family == 1 and vector:  # a structure, after which the base is changed by a register
-        return (n, m) if word >> 23 & 1 else (n,)
-    if effect.kind == 'update':
-        if word >> 23 & 1:  # CAS
-            return (n, m, d)
-        if word >> 21 & 1 and word >> 31 == 0:  # CASP
-            return (n, m, m + 1, d, d + 1)
-        return (n, d, a) if word >> 21 & 1 else (n, d)  # STXP and STXR; Rs is the status
-    return (n, *given)
-
-
 # §3 Terms ---------------------------------------------------------------------
 
 class Marked(tuple):
@@ -1283,7 +1226,7 @@ class Flow(D.Flow):
     @staticmethod
     def reads_frame_register(word, effect):
         """Whether the word reads x29 and is no store of the pair x29, x30 with base SP."""
-        return 29 in source_registers(word, effect) and not (
+        return 29 in D.source_registers(word, effect) and not (
             effect.kind == 'store' and effect.rn == 31 and not effect.vector
             and tuple(effect.registers) == (29, 30))
 
@@ -2049,7 +1992,7 @@ class Reader:
         self.pointed, self.given = led_all, given
         ordered = sorted(stated)
         unread = self.unread = self.pointers_unread()
-        self.m.work(len(ordered) + len(flow.starts) + len(self.edges))
+        self.m.work(len(ordered) + len(flow.starts) + len(self.edges) + len(flow.words))
         for number, start in enumerate(starts):
             end = flow.base + 4 * flow.ends[number]
             index = bisect_right(ordered, start)
@@ -2057,6 +2000,10 @@ class Reader:
                 self.open_functions[number] = None if unread else ordered[index]
             elif start in starts_given[number] or any(start in starts_given[n] for n in self.walked_from(flow, number)):
                 self.open_functions[number] = start
+            elif any(flow.ops[i][0] == D.BR for i in range(flow.starts[number], flow.ends[number])):
+                back = flow.own_return(number)  # only a BR asks whether the function is closed inside
+                if back is not None:
+                    self.open_functions[number] = back
 
         def conditions(function):
             """§5: conditions 3 and 4 of a receiver."""
@@ -2381,7 +2328,8 @@ class Reader:
                 self.tails.add(index)
                 self.direct[index] = found_record
                 continue
-            leaves = v is not None and (v[0] == 'import' or v[0] == 'a' and not low <= v[1] < high)
+            leaves = (v is not None and (v[0] == 'import' or v[0] == 'a' and not low <= v[1] < high)
+                      and regs.get(31) == ('s', 0) and index not in flow.behind_calls(number))
             loaded = v is not None and (v[0] == 'load' or v[0] == 'code' and v[1][0] == 'load')
             if leaves or number not in self.open_functions and self.loaded_jump(flow, index, number, v, loaded):
                 self.tails.add(index)
@@ -2393,16 +2341,21 @@ class Reader:
                 self.tails.add(index)
             else:
                 found.setdefault(number, []).append(('br', index, None if v is None else v[0]))
+        for index, _ in sites:  # a constant target behind the start of a function
+            register = branch_form(flow.words[index])[1]
+            v = None if register == 31 else flow.sites.get(flow.base + 4 * index, {}).get(register)
+            v = v[1] if v is not None and v[0] == 'code' else v
+            into = flow.number_of(v[1]) if v is not None and v[0] == 'a' else None
+            if into is not None and v[1] != flow.base + 4 * flow.starts[into]:
+                found.setdefault(into, []).append(('middle', index, None))
         for number, start in enumerate(flow.starts):
             for index in range(start, flow.ends[number]):
                 op = flow.ops[index]
                 if op[0] not in (D.B, D.BL, D.COND):
                     continue
                 target = (op[3] - flow.base) // 4
-                if not flow.starts[0] <= target < len(flow.words):
-                    continue
-                into = bisect_right(flow.starts, target) - 1
-                if into != number and target != flow.starts[into]:
+                into = flow.number_of(op[3])
+                if into is not None and (into != number or op[0] == D.BL) and target != flow.starts[into]:
                     found.setdefault(into, []).append(('middle', index, None))
         for number in self.handler_functions(flow):
             found.setdefault(number, []).append(('handler', None, None))
@@ -2418,8 +2371,15 @@ class Reader:
             return False
         if loaded:
             taken = v[1] if v[0] == 'code' else v
-            return (taken[3] - flow.base) // 4 not in self.frame_based(flow, number)
+            return self.unframed(flow, number, taken[3])
         return True
+
+    def unframed(self, flow, number, address):
+        """§3: whether the load at an address is one of the function's own whose base holds no frame address.
+        A load that the flow takes from a callee is none: nothing is said of its base."""
+        index = (address - flow.base) // 4
+        return (flow.starts[number] <= index < flow.ends[number]
+                and index not in self.frame_based(flow, number))
 
     def frame_based(self, flow, number):
         """§3: the loads of the function whose base can hold a frame address. A register can when a
@@ -2492,23 +2452,27 @@ class Reader:
             taken = v[1] if v[0] == 'code' else v
             if taken[0] == 'word':
                 # A word of the frame can be a sum that was spilled.
-                if (taken[1] - flow.base) // 4 in self.frame_based(flow, number):
+                if not self.unframed(flow, number, taken[1]):
                     return False
             elif taken[0] not in ('arg', 'stackArg', 'returned', 'load'):
                 return False
-            elif taken[0] == 'load' and (taken[3] - flow.base) // 4 in self.frame_based(flow, number):
+            elif taken[0] == 'load' and not self.unframed(flow, number, taken[3]):
                 return False
         return self.restored(flow, index, number, preds)
 
     @staticmethod
-    def walked_from(flow, number):
+    def goes_through(flow, target):
+        """Whether the flow goes through the function at an address (D §4.3)."""
+        return (target in flow.function and flow.short(target) is not None
+                and not flow.result(target, None)[0])
+
+    def walked_from(self, flow, number):
         """The numbers of the functions that the flow of a function walks through (D §4.3)."""
         found, front = set(), {number}
         for _ in range(D.SHORT_DEPTH):
             called = {op[3] for n in front for op in flow.ops[flow.starts[n]:flow.ends[n]]
-                      if op[0] in (D.BL, D.B, D.COND) and op[3] in flow.function}
-            front = {flow.function[target] for target in called
-                     if flow.short(target) is not None and not flow.result(target, None)[0]} - found
+                      if op[0] in (D.BL, D.B, D.COND)}
+            front = {flow.function[target] for target in called if self.goes_through(flow, target)} - found
             found |= front
         return found
 
@@ -2566,11 +2530,12 @@ class Reader:
                     continue
                 seen.add((i, register))
                 self.m.work(1)
-                what, effect, written, writeback = flow.ops[i]
+                op = what, effect, written, writeback = flow.ops[i]
                 word = flow.words[i]
                 if what in (D.BL, D.BLR):
                     if register <= 17 or register == 30:
-                        if register > 1:
+                        # What a callee that the flow goes through does to the register is known: no call sets it.
+                        if register > 1 or what == D.BL and self.goes_through(flow, op[3]):
                             return False
                     else:
                         stack.append((i, register))
@@ -4327,7 +4292,7 @@ class Reader:
 
         def user(i):
             what, effect, _, _ = flow.ops[i]
-            if effect is None or what == D.REFUSED or 20 in source_registers(flow.words[i], effect):
+            if effect is None or what == D.REFUSED or 20 in D.source_registers(flow.words[i], effect):
                 return True
             if what in (D.BL, D.BLR, D.RET):
                 return True
@@ -4443,11 +4408,11 @@ class Reader:
                     return None
             elif what in (D.B, D.COND):
                 target = flow.ops[i][3]
-                if what == D.COND and 20 in source_registers(flow.words[i], effect):
+                if what == D.COND and 20 in D.source_registers(flow.words[i], effect):
                     return None  # CBZ, CBNZ, TBZ and TBNZ of x20 read it
                 if not first <= (target - flow.base) // 4 < end and not self.takes_nothing(flow, target, needed):
                     return None
-            elif 20 in source_registers(flow.words[i], effect):
+            elif 20 in D.source_registers(flow.words[i], effect):
                 return None
             elif effect.kind in ('load', 'update') and not effect.vector and 20 in written \
                     and flow.words[i] >> 5 & 31 in (29, 31):
@@ -4480,7 +4445,7 @@ class Reader:
             word = flow.words[i]
             # In a store to the frame the stored registers do not count: read as a load, it has none.
             framed = effect.kind == 'store' and word >> 5 & 31 in (29, 31)
-            if 20 in source_registers(word, effect._replace(kind='load') if framed else effect):
+            if 20 in D.source_registers(word, effect._replace(kind='load') if framed else effect):
                 return True
             if 20 in written:
                 continue

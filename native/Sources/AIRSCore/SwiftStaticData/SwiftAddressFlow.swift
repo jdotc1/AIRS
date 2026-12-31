@@ -136,6 +136,8 @@ struct SDProgram {
     var symbols: [UInt64: String] = [:]
     /// What each pointer slot that resolves in the image resolves to.
     var slotTargets: [UInt64: UInt64] = [:]
+    let returnGivers = SDReturnGivers()
+    let outsideEntries = SDOutsideEntries()
     /// The little-endian number of so many bytes at an address, nil where nothing is mapped (§4.4).
     var number: (UInt64, Int) -> UInt64? = { _, _ in nil }
     /// The stubs that lead to the initializer of a `String` from a literal, and where the strings are (§2).
@@ -164,6 +166,37 @@ struct SDProgram {
         guard low > 0 else { return nil }
         let body = body(low - 1)
         return body.index(of: address).map { body.instructions[$0] }
+    }
+}
+
+/// The words behind the start of each function that are entered: by a direct branch of another function, or by a
+/// `BL` of any function, its own included. Found once.
+final class SDOutsideEntries {
+    var found: [Int: Set<Int>]?
+}
+
+extension SDProgram {
+    /// The positions in the function at `index` to which a `B` or conditional branch of another or a `BL` of any
+    /// leads, its start left out.
+    func enteredFromOutside(_ index: Int, _ work: inout SMWork) throws -> Set<Int> {
+        if let found = outsideEntries.found { return found[index] ?? [] }
+        var found: [Int: Set<Int>] = [:]
+        for from in starts.indices {
+            let body = body(from)
+            try work.add(body.instructions.count)
+            for instruction in body.instructions {
+                guard let effect = instruction.effect,
+                      effect.kind == .branch || effect.kind == .branchIf || effect.kind == .call,
+                      let target = effect.target, effect.kind == .call || body.index(of: target) == nil,
+                      let other = number(holding: target) else { continue }
+                let into = self.body(other)
+                if let at = into.index(of: target), at > 0 {
+                    found[other, default: []].insert(at)
+                }
+            }
+        }
+        outsideEntries.found = found
+        return found[index] ?? []
     }
 }
 
@@ -490,7 +523,10 @@ struct SDAddressFlow {
             default: break
             }
         }
+        // §4.4: and at a word entered another way, nothing is known.
+        let outside = try program.enteredFromOutside(current, &work)
         for at in ways.begun { leader[at] = true }
+        for at in outside { leader[at] = true }
         var starts: [Int] = []
         var block = [Int](repeating: 0, count: count)
         for position in 0..<count {
@@ -519,6 +555,12 @@ struct SDAddressFlow {
         }
         var frozen = [Bool](repeating: false, count: blocks)
         var fresh = [0]
+        for position in outside.sorted() {
+            let at = block[position]
+            if states[at] == nil { fresh.append(at) }
+            states[at] = State()
+            mark(at)
+        }
         var unreached = 1
         var paths = [Int: [Int: State]?]()
         for at in 0..<blocks where Self.callsByName(body, starts[at]..<starts[at + 1]) { paths[at] = .some([:]) }
@@ -644,6 +686,8 @@ struct SDAddressFlow {
             if !tables.contains(held[low]) { return true }
             low += 1
         }
+        // And so does the return address of one of its calls that becomes a value.
+        if try program.returnBecomesValue(current, &work) { return true }
         try work.add(probed.count)
         // The words of a callee that the walk goes through (§4.3) count like the function's own.
         for use in probed {
@@ -848,7 +892,7 @@ struct SDAddressFlow {
               let compare = Self.word(body, compareAt), compare & 0x7fc0_001f == 0x7100_001f else { return nil }
         if targets == nil {
             try work.add(body.instructions.count)
-            var found = Set<Int>()
+            var found = try program.enteredFromOutside(current, &work)
             for instruction in body.instructions {
                 guard let effect = instruction.effect, effect.kind == .branch || effect.kind == .branchIf,
                       let target = effect.target, let at = body.index(of: target) else { continue }

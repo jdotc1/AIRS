@@ -151,7 +151,7 @@ struct SCFlow {
         let restores: UInt32
     }
 
-    private let program: SDProgram
+    let program: SDProgram
     /// The metadata accessors of the descriptors, the symbols of the stubs and the metadata addresses.
     private let accessors: [UInt64: SCType?]
     private let stubs: [UInt64: String]
@@ -1136,6 +1136,12 @@ struct SCFlow {
 
     // MARK: Calls
 
+    /// Whether the flow goes through the function at `target` (D §4.3): it is short and the table does not list it.
+    mutating func goesThrough(_ target: UInt64, _ resolver: inout SMResolver) throws -> Bool {
+        guard let other = program.function(at: target), returned(target, 0, 0).listed != true else { return false }
+        return try callee(other, &resolver).short != nil
+    }
+
     /// The words of the functions that the flow of the function at `index` walks through (D §4.3).
     mutating func walkedFrom(_ index: Int, _ resolver: inout SMResolver) throws -> [Range<UInt64>] {
         var found = Set<Int>(), front = [index]
@@ -1148,7 +1154,7 @@ struct SCFlow {
                     guard let effect = instruction.effect, let target = effect.target,
                           effect.kind == .call || effect.kind == .branch || effect.kind == .branchIf,
                           let other = program.function(at: target), !found.contains(other),
-                          returned(target, 0, 0).listed != true, try callee(other, &resolver).short != nil
+                          try goesThrough(target, &resolver)
                     else { continue }
                     found.insert(other)
                     next.append(other)
