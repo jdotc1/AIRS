@@ -77,7 +77,8 @@ class Module:
                     self.aliases[unescape(match[1] or match[2])] = unescape(match[3] or match[4])
                 elif match := GLOBAL.match(line):
                     words = match[3].split()
-                    if "external" in words:
+                    # A weak import is a declaration as well; an older target imports newer symbols so.
+                    if "external" in words or "extern_weak" in words:
                         continue
                     name = unescape(match[1] or match[2])
                     section = re.search(r'", section "([^"]*)"|, section "([^"]*)"', match[5])
@@ -243,6 +244,10 @@ class Linked:
         self.symbols: set[tuple[int, str]] = set()
         self.size: dict[int, int] = defaultdict(int)
         mode = None
+        # An image for an older target links back-deployment libraries. What a member of an archive
+        # brings in is not from the owned source and is left out of the symbols.
+        archived: set[int] = set()
+        foreign: list[tuple[int, int, str]] = []
         for line in map_path.read_text(errors="replace").split("\n"):
             if line.startswith("# "):
                 if line.startswith("# Sections"):
@@ -252,33 +257,54 @@ class Linked:
                 elif line.startswith("# Dead"):
                     mode = None
                 continue
+            if m := re.match(r"\[ *(\d+)\] .*\.a\([^)]*\)$", line):
+                archived.add(int(m[1]))
             if mode == "sections" and (m := re.match(r"0x([0-9A-F]+)\t0x([0-9A-F]+)\t(\S+)\t(\S+)", line)):
                 self.sections.append((int(m[1], 16), int(m[2], 16), m[3], m[4]))
-            elif mode == "symbols" and (m := re.match(r"0x([0-9A-F]+)\t0x([0-9A-F]+)\t\[ *\d+\] (.*)$", line)):
-                address, size, name = int(m[1], 16), int(m[2], 16), m[3]
+            elif mode == "symbols" and (m := re.match(r"0x([0-9A-F]+)\t0x([0-9A-F]+)\t\[ *(\d+)\] (.*)$", line)):
+                address, size, name = int(m[1], 16), int(m[2], 16), m[4]
+                if int(m[3]) in archived:
+                    foreign.append((address, size, name))
+                    continue
                 self.names.setdefault(name, address)
                 self.symbols.add((address, name))
                 self.size[address] = max(self.size[address], size)
         for line in tool("nm", str(twin)).splitlines():
             if (m := re.match(r"([0-9a-f]{16}) (\S) (.*)$", line)) and m[2] not in "Uu-":
                 address, name = int(m[1], 16), m[3]
+                if any(start <= address < start + max(size, 1) for start, size, _ in foreign):
+                    continue
                 if self.names.setdefault(name, address) != address and name.startswith("_$s"):
                     raise TruthError(f"nm and the map place {name} differently")
                 self.symbols.add((address, name))
+        # A reference to a library's symbol still has its address; the owned names come first.
+        for address, _, name in foreign:
+            self.names.setdefault(name, address)
         # The slots of the global offset table have no names in the map; the fixups name their targets.
         self.slots: dict[str, set[int]] = defaultdict(set)
         # What the loader writes at each address: the hex address or the imported symbol.
         self.targets: dict[int, str] = {}
+        # An image with rebase and bind opcodes lists a lazy pointer twice: rebased, because it first
+        # points into the stub helper, and bound. The bind says what the slot holds. A slot with a
+        # weak bind is listed again after all binds, and dyld_info can print another symbol's name
+        # there (the weak stream itself names the symbol of the first bind), so the first bind stands.
+        bound: set[int] = set()
+        pointer_slots: set[int] = set()
         for line in tool("dyld_info", "-fixups", str(twin)).splitlines():
             words = line.split()
-            if len(words) >= 5 and words[2].startswith("0x") and words[3].endswith(("bind", "rebase")):
-                self.targets[int(words[2], 16)] = (words[4].split("/", 1)[-1] if words[3].endswith("bind")
-                                                   else hex(int(words[4], 16)))
-            if len(words) >= 5 and words[1] in ("__got", "__auth_got", "__auth_ptr") and words[2].startswith("0x"):
-                if words[3].endswith("bind"):
-                    self.slots[words[4].split("/", 1)[-1]].add(int(words[2], 16))
-                elif words[3].endswith("rebase"):
-                    self.slots[hex(int(words[4], 16))].add(int(words[2], 16))
+            if len(words) < 5 or not words[2].startswith("0x") or not words[3].endswith(("bind", "rebase")):
+                continue
+            address = int(words[2], 16)
+            if words[1] in ("__got", "__auth_got", "__auth_ptr"):
+                pointer_slots.add(address)
+            if words[3].endswith("bind"):
+                if address not in bound:
+                    self.targets[address] = words[4].split("/", 1)[-1]
+                bound.add(address)
+            elif address not in bound:
+                self.targets[address] = hex(int(words[4], 16))
+        for address in pointer_slots:
+            self.slots[self.targets[address]].add(address)
         if not self.sections or not self.size:
             raise TruthError(f"{map_path.name}: map not read")
 

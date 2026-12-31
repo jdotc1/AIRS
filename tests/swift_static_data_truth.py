@@ -167,7 +167,7 @@ def score(document: dict, truth: dict) -> dict:
 
 
 def setting_of(name: str) -> str:
-    return next(title for title, end in SETTINGS if name.endswith(end))
+    return next(title for title, end in SETTINGS if (OLDER if OLDER in name else name).endswith(end))
 
 
 def table(names: list[str]) -> str:
@@ -191,7 +191,8 @@ def table(names: list[str]) -> str:
 # does not say it.
 NAMED = (
     (re.compile(r"Tu\)?$"), "async function pointer"),
-    (re.compile(r"Tv_r$"), "static array object"),
+    (re.compile(r"Tv\d*_r$"), "static array object"),
+    (re.compile(r"Tv\d*_$"), "static object"),
     (re.compile(r"TL$"), "protocol requirements base"),
     (re.compile(r"QOMQ$"), "opaque type descriptor"),
     (re.compile(r"^l_type_layout_"), "layout string"),
@@ -202,16 +203,23 @@ NAMED = (
     (re.compile(r"^_associated conformance "), "name of an associated conformance"),
     (re.compile(r"^_OBJC_(META)?CLASS_\$_"), "Objective-C class"),
     (re.compile(r"^__OBJC_PROTOCOL_\$_"), "Objective-C protocol"),
+    (re.compile(r"vpZ?(\.\d+)?$"), "global variable"),
+    (re.compile(r"_Wz$"), "once token of a global variable"),
+    (re.compile(r"^__MergedGlobals\.\d+$"), "merged globals"),
 )
+OLDER = "-macos11"  # any setting, for a system whose images state their pointers as opcodes
 SETTINGS = (("-Onone", "-onone"), ("-O", "-o"), ("-Osize", "-osize"), ("-O, arm64e", "-arm64e"),
-            ("-O, library evolution", "-library"))
+            ("-O, library evolution", "-library"), ("macOS 11", OLDER))
 
 
-def standing(address: int, symbols: list[tuple[int, dict]]) -> str:
+def standing(address: int, section: str, symbols: list[tuple[int, dict]]) -> str:
     """What the compiler put at an address, and whether the address lies inside it."""
     index = bisect.bisect_right(symbols, address, key=lambda item: item[0])
     start = symbols[index - 1][0]
     same = [symbol for at, symbol in symbols[max(0, index - 8):index] if at == start]
+    if all(symbol["section"] != section for symbol in same):
+        # The truth names no symbol of the libraries that the linker adds for an older system.
+        return "data of a linked library"
     names = {name for symbol in same for form, name in NAMED if form.search(symbol["symbol"])}
     kinds = names or {symbol["kind"] for symbol in same} - {"other", "other swift symbol"}
     if len(kinds) != 1:
@@ -229,7 +237,7 @@ def unknown_table(names: list[str]) -> str:
         setting = setting_of(name)
         for record in document["records"]:
             if record["state"] == "unknown":
-                found.setdefault(standing(int(record["address"], 16), symbols), Counter())[setting] += 1
+                found.setdefault(standing(int(record["address"], 16), record["section"], symbols), Counter())[setting] += 1
     titles = [title for title, _ in SETTINGS]
     lines = ["| What stands there | " + " | ".join(f"`{title}`" for title in titles) + " |",
              "| --- |" + " ---: |" * len(titles)]

@@ -29,6 +29,8 @@ HERE = Path(__file__).resolve().parent
 METADATA = HERE.parent / "swift-runtime-metadata"
 TARGET = "arm64-apple-macos27.0"
 ARM64E = "arm64e-apple-macos27.0"
+# An older target states pointers as rebase and bind opcodes and not as chained fixups.
+OLDER = "arm64-apple-macos11.0"
 JOBS = 3
 
 sys.dont_write_bytecode = True  # loading the other script must leave no cache beside it
@@ -53,6 +55,7 @@ class Image:
     module: str
     options: tuple[str, ...]
     target: str = TARGET
+    main: str | None = None  # a second source with the entry point; the image is then an executable
 
 
 ONONE = ("-Onone",)
@@ -70,6 +73,23 @@ IMAGES = tuple(
     Image("shapes-library", "Shapes.swift", "Shapes", (*OPTIMIZED, "-enable-library-evolution")),
     Image("conformances-library", "Conformances.swift", "Conformances", (*OPTIMIZED, "-enable-library-evolution")),
     Image("conformances-arm64e", "Conformances.swift", "Conformances", OPTIMIZED, ARM64E),
+)
+
+
+def older(stem: str, source: str, module: str, options: tuple[str, ...], main: str | None = None) -> Image:
+    """An image for the older target. Newer features are used without an availability check."""
+    return Image(stem, source, module, (*options, "-Xfrontend", "-disable-availability-checking"), OLDER, main)
+
+
+IMAGES += tuple(
+    older(f"{stem}-macos11", f"{module}.swift", module, OPTIMIZED)
+    for stem, module in (("typenames", "TypeNames"), ("closures", "Closures"), ("keypaths", "KeyPaths"),
+                         ("shapes", "Shapes"), ("conformances", "Conformances"))
+) + (
+    older("closures-macos11-onone", "Closures.swift", "Closures", ONONE),
+    older("closures-macos11-osize", "Closures.swift", "Closures", SIZE),
+    older("conformances-macos11-onone", "Conformances.swift", "Conformances", ONONE),
+    older("closures-macos11-executable", "Closures.swift", "Closures", OPTIMIZED, "ClosuresMain.swift"),
 )
 BY_NAME = {image.name: image for image in IMAGES}
 
@@ -89,8 +109,16 @@ def compile_arguments(image: Image, output: Path) -> list[str]:
             "-file-prefix-map", f"{HERE}=."]
 
 
+def source_paths(image: Image) -> list[str]:
+    return [f"sources/{name}" for name in (image.source, image.main) if name]
+
+
+def output_kind(image: Image) -> str:
+    return "-emit-executable" if image.main else "-emit-library"
+
+
 def link_arguments(image: Image) -> list[str]:
-    linker = ["-reproducible", "-install_name", f"@rpath/{image.name}"]
+    linker = ["-reproducible"] if image.main else ["-reproducible", "-install_name", f"@rpath/{image.name}"]
     return [item for value in linker for item in ("-Xlinker", value)]
 
 
@@ -98,7 +126,7 @@ def published_flags(image: Image) -> list[str]:
     """The same command with placeholders where a local folder would appear."""
     flags = [value.replace(str(HERE), "@FIXTURES@")
              for value in compile_arguments(image, Path("@OUTPUT@"))[1:]]
-    return [*flags, "-emit-library", *link_arguments(image)]
+    return [*flags, output_kind(image), *link_arguments(image)]
 
 
 def merged_module(text: str) -> str:
@@ -117,8 +145,9 @@ def build_one(image: Image, output: Path) -> None:
     # The leaf name is the identifier of the linker's ad-hoc signature.
     linked = work / image.name
     common = compile_arguments(image, output)
+    # IR, the printed module and the assembly are those of the first source; the second holds only the entry point.
     source = f"sources/{image.source}"
-    run([*common, "-emit-library", source, *link_arguments(image),
+    run([*common, output_kind(image), *source_paths(image), *link_arguments(image),
          "-Xlinker", "-map", "-Xlinker", str(output / f"{image.name}.map"), "-o", str(linked)])
     run([*common, "-emit-ir", source, "-o", str(output / f"{image.name}.ll")])
     merged = ""
@@ -144,7 +173,7 @@ def describe(image: Image, output: Path, toolchain: str, sdk: str) -> dict:
     data = (output / f"{image.name}.macho").read_bytes()
     return {
         "name": image.name,
-        "sources": [f"sources/{image.source}"],
+        "sources": source_paths(image),
         "flags": published_flags(image),
         "bytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),

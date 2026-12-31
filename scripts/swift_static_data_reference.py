@@ -544,7 +544,7 @@ class Place:
 class Reader:
     def __init__(self, data: bytes):
         # M reads first: an image that it refuses is refused here with the same code.
-        self.m = M.Reader(data)
+        self.m = M.Reader(data, pointers=2)
         self.metadata = self.m.document()
         self.image, self.fixups = self.m.image, self.m.fixups
         self.commands()
@@ -698,6 +698,10 @@ class Reader:
     @staticmethod
     def stub_slot(words, address):
         register = words[0] & 31
+        if words[0] == 0xD503201F and len(words) == 3 and words[1] & 0xFF00001F == 0x58000010 \
+                and words[2] == 0xD61F0200:
+            distance = words[1] >> 5 & 0x7FFFF
+            return (address + 4 + 4 * (distance - (distance >> 18 << 19))) & MASK
         if words[0] & 0x9F000000 != 0x90000000 or register == 31:
             return None
         page = A.decode_effect(words[0], address).value
@@ -719,32 +723,14 @@ class Reader:
         held.add((by, source, register))
 
     def slots(self):
-        """§5: every slot of every chain of the image."""
-        fixups, image = self.fixups, self.image
-        if fixups.failure or fixups.table is None:
-            return
-        blob = fixups.blob
-        for segment, at in zip(image.segments, fixups.table):
-            if not at or at + 22 > len(blob):
+        """§5: every pointer slot that the image states."""
+        for slot in self.fixups.all():
+            try:
+                kind, target = self.fixups.resolve(slot)
+            except Declined:
                 continue
-            form, pages = struct.unpack_from('<H', blob, at + 6)[0], struct.unpack_from('<H', blob, at + 20)[0]
-            if at + 22 + 2 * pages > len(blob) or form not in (2, 6, 12):
-                continue
-            for page in range(min(pages, (segment.mapped + 0x3FFF) // 0x4000)):
-                start = struct.unpack_from('<H', blob, at + 22 + 2 * page)[0]
-                if start & 0x8000:
-                    continue
-                try:
-                    positions = fixups._chain(segment, page, start, form)
-                except Declined:
-                    continue
-                for position in sorted(positions):
-                    try:
-                        kind, target = fixups.resolve(segment.address + position)
-                    except Declined:
-                        continue
-                    if kind == 'local':
-                        self.reach(target, 'pointer', segment.address + position)
+            if kind == 'local':
+                self.reach(target, 'pointer', slot)
 
     def name_end(self, address: int):
         """The address after the zero byte of the name at `address`, or None when it is no name."""
@@ -1759,6 +1745,8 @@ class Reader:
                     reason = 'lookupsDisagree'
                 elif looked and kept.get(next(iter(looked)), {}).get('kind') != 'typeNameReference':
                     reason = 'lookupReference'
+                elif self.fixups.failure:
+                    reason = 'pointersNotRead'
                 else:
                     reason = 'notRecognized'
                 entry.update(state='unknown', reason=reason)

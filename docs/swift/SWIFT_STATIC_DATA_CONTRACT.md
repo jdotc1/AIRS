@@ -16,7 +16,8 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
   here. These parts of M hold as they stand there: the order of checks and the arithmetic (M §1), the
-  image and its refusals (M §2), limits (M §3.1), pointers (M §4), text (M §5), type references
+  image and its refusals (M §2), limits (M §3.1), pointers (M §4, with the pointer slots of M §4.2,
+  `swift-metadata-pointer-v2`, wherever this contract or a part of M that it uses speaks of one), text (M §5), type references
   (M §6, §8) and the form of a document (M §12.1). An image that M refuses is refused here with the
   same code.
 - Layout authority: the compiler and runtime sources at `swift-6.4.4-RELEASE`
@@ -88,9 +89,10 @@ order that holds the address, at a multiple of the section's `reserved2` from it
 the size of the entry, 12 or 16, and its words are those of one of these:
 
 - 12: `ADRP Xa`; `LDR X16, [Xa, #i]`; `BR X16`
+- 12: `NOP`; `LDR X16`, a literal; `BR X16`
 - 16: `ADRP Xa`; `ADD Xa, Xa, #i`; `LDR X16, [Xa]`; `BRAA X16, Xa`
 
-The stub leads to the symbol in the pointer slot that they name (M §4.1). Any other entry, one that is
+The stub leads to the symbol in the pointer slot that they name (M §4.2). Any other entry, one that is
 not wholly mapped by the segment that maps the first byte of the section, and a slot that does not
 resolve to a symbol, lead to nothing.
 
@@ -226,7 +228,7 @@ the flow went through a short function to reach it (§4.3).
 ## 5. Records
 
 A record is tried only at an address in a data place that is reached: used by code (§4.5), the target
-of a pointer slot of the image (M §4.1; every slot of every chain of the image is tried), given by the
+of a pointer slot of the image (M §4.2; every slot of every chain and every fixup of the opcodes is tried), given by the
 walk of §5.2, named by a metadata section (§5.3), or named by a reference of a recognized record. A
 `boxMetadata` is tried at 16 bytes before each such address, too. That alone does not make its start a
 reached address: nothing else is tried there, and it has no unknown row.
@@ -564,6 +566,7 @@ other, the records and the words of metadata sections that refer to it.
 | `cellNotZero` | a lookup has it as the cell, but it is not eight zero bytes at a multiple of 8 in one data place outside `__TEXT` |
 | `lookupsDisagree` | its lookups have different references |
 | `lookupReference` | its lookups have one reference that is not a proven `typeNameReference` |
+| `pointersNotRead` | any other, in an image whose `pointers` have `declined`: no slot resolves, so nothing that holds a pointer can be recognized, and no call of an imported function |
 | `notRecognized` | any other |
 
 ### 6.2 References
@@ -671,7 +674,9 @@ start      address! kind!
 
 | Key | Value |
 | --- | --- |
-| `metadataModel`, `pointerModel`, `image` | as M writes `model`, `pointerModel` and `image` |
+| `metadataModel`, `image` | as M writes `model` and `image`, but for `pointers` |
+| `pointerModel` | `swift-metadata-pointer-v2` |
+| `pointers` of `image` | as M writes them. The `encoding` is also `opcodes`, when there is no command for chained fixups and at least one with opcodes; `none` means neither. `declined` is there when one reason declines every slot: `fixupHeader`, or `fixupSegment` for the table of the segments, with chained fixups (M §4.1), and `noFixups` or `fixupOpcodes` without them (M §4.2) |
 | `functions`, `words`, `data`, `refused` | functions read, all their words, those that are data, and those that are not data and that the table refuses. When the code is declined, `code` holds only `declined`; otherwise it holds the five numbers |
 | `lookupFunctions` | functions with at least one role |
 | `captures` of the document | §5.2; `proven` counts proven records. Both are 0 without captures |
@@ -702,7 +707,8 @@ that the document does not.
 
 ## 8. Checks
 
-1. **Toolchain truth.** Five owned sources are each compiled at `-Onone`, `-O` and `-Osize`. The
+1. **Toolchain truth.** Five owned sources are each compiled at `-Onone`, `-O` and `-Osize`, and again for
+   macOS 11, for which the linker writes rebase and bind opcodes instead of chained fixups. The
    linker map and the compiler's IR of the unstripped twin say what stands at every address, its size
    and its references, without a reader. Every proven record and every reference must agree. For every
    setting the fixtures' README states, for the kinds of this model, the right, wrong and unknown
