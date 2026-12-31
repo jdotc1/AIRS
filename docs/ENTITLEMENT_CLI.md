@@ -86,6 +86,24 @@ unknown rows do not count.
 airs-entitlements swift-slot-calls --input Example.app --arch arm64e --lines --output example-swift-slot-calls.jsonl
 ```
 
+## SwiftUI view trees
+
+`swift-view-trees` reads which types stand where in the static type of each SwiftUI `body` of one
+ARM64 slice: the scenes of the app, the views of each body, their modifiers, and the branches of a
+condition. From the code of those bodies it adds the actions of buttons and the content closures of
+scenes where it can prove them. It prints one canonical `airs.swift-view-trees` JSON document
+([reader contract](swift/SWIFT_VIEW_TREES_CONTRACT.md)). It reads the input the way `swift-metadata`
+does and refuses the same destinations; it has no `--lines`.
+
+A row does not say what is on the screen or that code runs, and what the types and the code do not
+say is an `unknown` row. The command does not yet write the literal strings of the contract (sections
+8.5 and 8.6). Exit status 0 means that the document was written whole; 2 that a body was declined,
+with the reason in the document, or that reading or writing failed.
+
+```sh
+airs-entitlements swift-view-trees --input Example.app --arch arm64e --output example-swift-view-trees.json
+```
+
 ## Swift comparison
 
 `swift-compare` compares what two builds record about their Swift types, protocols,

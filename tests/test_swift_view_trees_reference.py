@@ -293,6 +293,10 @@ def compare(name: str) -> Compared:
 
 
 class ViewTreeReaderTests(unittest.TestCase):
+    def test_the_model_is_the_registered_one(self):
+        registry = json.loads((ROOT / "registry" / "models.json").read_text())
+        self.assertEqual(V.MODEL, registry["swift_view_trees_model"])
+
     def test_no_row_is_wrong(self):
         for name in NAMES:
             self.assertEqual(compare(name).wrong, [], name)
