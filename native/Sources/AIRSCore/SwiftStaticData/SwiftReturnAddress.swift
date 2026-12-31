@@ -12,25 +12,29 @@ extension SDProgram {
     func returnBecomesValue(_ index: Int, _ work: inout SMWork) throws -> Bool {
         let body = body(index)
         try work.add(body.instructions.count)
-        let calls = body.instructions.indices.filter { position in
-            let kind = body.instructions[position].effect?.kind
-            return kind == .call || kind == .callRegister
-        }
+        let calls = Self.calls(body)
         if calls.isEmpty { return false }
         let givers = try returnAddressGivers(&work)
         for position in calls where body.instructions[position].effect?.kind == .call {
             if let target = body.instructions[position].effect?.target, let other = number(holding: target),
                givers.contains(other) { return true }
         }
+        let behind = try behindCalls(body, &work)
+        return body.instructions.indices.contains { behind[$0] && Self.linkRead(body.instructions[$0]) != .none }
+    }
+
+    /// The words of a function before which x30 can hold what one of its own calls put there.
+    func behindCalls(_ body: SDBody, _ work: inout SMWork) throws -> [Bool] {
+        var seen = [Bool](repeating: false, count: body.instructions.count)
+        let calls = Self.calls(body)
+        if calls.isEmpty { return seen }
         let ways = Self.ways(body, intoCalls: true)
         var pending = calls.flatMap { ways[$0] }
-        var seen = [Bool](repeating: false, count: body.instructions.count)
         while let position = pending.popLast() {
             if seen[position] { continue }
             seen[position] = true
             try work.add(1)
             let instruction = body.instructions[position]
-            if Self.linkRead(instruction) != .none { return true }
             if let effect = instruction.effect {
                 if effect.kind == .call || effect.kind == .callRegister { continue }
                 // A `PAC`, `AUT` or `XPAC` word of x30 writes it with the same address.
@@ -38,7 +42,14 @@ extension SDProgram {
             }
             pending += ways[position]
         }
-        return false
+        return seen
+    }
+
+    private static func calls(_ body: SDBody) -> [Int] {
+        body.instructions.indices.filter { position in
+            let kind = body.instructions[position].effect?.kind
+            return kind == .call || kind == .callRegister
+        }
     }
 
     /// The function that holds `address`.

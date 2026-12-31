@@ -323,6 +323,8 @@ struct SCBuilding {
                 try resolver.work.add(values: program.body(index).instructions.count)
                 SCFormingWords.add(program.body(index), site.address, to: &silent)
             }
+            /// The words that a call of the function leads to with x30 as it left it.
+            var behind: [Bool]?
             for position in result.sites.indices where result.sites[position].isJump {
                 let site = result.sites[position]
                 if site.form == "br", tableJumps[site.address] != nil || flow.openSwitches.contains(site.address) {
@@ -352,6 +354,13 @@ struct SCBuilding {
                 case .load(_, _, let at): taken = at
                 case .code(let term): if case .load(_, _, let at) = flow.terms[term] { taken = at }
                 default: break
+                }
+                // A constant or imported target: the stack pointer and x30 have to be those of the start, else
+                // the callee comes back behind a call of the function.
+                if leaves {
+                    let body = program.body(index)
+                    if behind == nil { behind = try program.behindCalls(body, &resolver.work) }
+                    leaves = site.stackAtStart && !(body.index(of: site.address).map { behind![$0] } ?? true)
                 }
                 if !leaves, site.stackAtStart, let load = taken ?? site.pointerLoad {
                     leaves = try isUnframed(load, program.body(index), result.uses.graph)
@@ -383,6 +392,18 @@ struct SCBuilding {
         var strict = Set<Int>()
         while true {
             entered = others.union(reads.indices.filter { reads[$0].entered })
+            // §3: a call or jump through a register to an address behind the start of a function enters it there.
+            for read in reads {
+                try resolver.work.add(values: read.sites.count)
+                for site in read.sites {
+                    var term = site.target.term
+                    if case .code(let of) = flow.terms[term] { term = of }
+                    if case .address(let address) = flow.terms[term],
+                       let other = Self.function(containing: address, program, end), program.starts[other] != address {
+                        entered.insert(other)
+                    }
+                }
+            }
             // §5.2: a function is internal when no call of it is in a function with another entry.
             internalStarts = Set(callers.filter { $0.value.isDisjoint(with: entered) }.keys)
             var calls: [(caller: UInt64, call: SCCall)] = []
