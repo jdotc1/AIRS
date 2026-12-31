@@ -272,14 +272,13 @@ struct SCBuilding {
                 case .code(let term): if case .load = flow.terms[term] { loaded = true }
                 default: break
                 }
-                // A witness jump is one only with a row that proves it, and then it gives no other entry.
-                if site.form.hasPrefix("br"), try isWitnessJump(site, start, flow) {
+                if !leaves && loaded { leaves = try isClosedInside(start, next, own) }
+                // What neither case makes a tail call can be a witness jump, which only its row proves.
+                if !leaves, try isWitnessJump(site, start, flow) {
                     var row = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
                     try convention(&row, site, start, result.uses, jump: true, &flow)
-                    if row.convention == nil { result.entered = true } else { result.tails.insert(site.address) }
-                    continue
+                    leaves = row.convention != nil
                 }
-                if !leaves && loaded { leaves = try isClosedInside(start, next, own) }
                 if leaves { result.tails.insert(site.address) } else { result.entered = true }
             }
             return result
