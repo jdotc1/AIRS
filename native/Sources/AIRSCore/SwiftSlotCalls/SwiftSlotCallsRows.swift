@@ -268,8 +268,11 @@ extension SCBuilding {
             call.state = "notSlot"; call.reason = "constantTarget"; call.target = address
         case .load: gave = v
         case .code(let term):
-            isCode = true
-            if case .load = flow.terms[term] { gave = term; steps = 2 } else { call.reason = "noTable" }
+            switch flow.terms[term] {
+            case .word, .returned, .either: call.reason = "untracked"
+            case .load: isCode = true; gave = term; steps = 2
+            default: isCode = true; call.reason = "noTable"
+            }
         case .unknown, .constant, .aligned, .word, .returned, .either: call.reason = "untracked"
         case .isa: call.reason = "noTable"
         default: call.reason = "noTable"
@@ -294,6 +297,7 @@ extension SCBuilding {
             switch flow.terms[base] {
             case .word, .returned, .either:
                 call.reason = "untracked"
+                call.record = nil
                 opaque = true
             default: break
             }

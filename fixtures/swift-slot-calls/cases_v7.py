@@ -455,6 +455,18 @@ def build(G):
                        site(blr(16), "blr", other_entry()), cbz(0, "jump"), mov(0, 20), RET,
                        At("jump", site(br(3), "br", other_entry()))])
 
+    # A pointer out of a record whose place is a `word`, or a load out of one, is as one with nothing known.
+    record = [G["ldp_w"](10, 12, 9), G["add_sxtw"](11, 9, 10)]
+    made("v7-code-out-of-a-word", "a code term of a word: no record", rule="4 7",
+         probe=[ldr(9, 19), *record, site(blr(11), "blr", lost), RET])
+    made("v7-code-out-of-a-load-out-of-a-word", "a code term of a load out of a word: no record", rule="4 7",
+         probe=[ldr(9, 19), ldr(9, 9, 8), *record, site(br(11), "br", unknown("untracked", tailCall=True))])
+    made("v7-modifier-out-of-a-block", "MOVK of a stack block gives a blend: the row has its discriminator",
+         rule="3 8", image=SIGNED, probe=[
+             0x910003E9, 0xCB010135, 0x910002BF, mov(17, 21), G["movk48"](17, 0x1234), At("s", ldr(16, 0)),
+             site(blraa(16, 17), "blraa", unknown("untypedTable", loads=[("s", "slot", 0)], discriminator=0x1234)),
+             RET])
+
     # ------------------------------------------------------------------ x20 given and replaced
 
     # The reader is called with the new value of x20, which reads nothing of the caller's.
