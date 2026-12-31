@@ -123,7 +123,7 @@ enum SCStack {
 
     /// Whether the function has released its frame at `position` (§3): it stores x29 and x30 nowhere, or loads
     /// both again in one word of the 16 in front, with no branch, call or return between.
-    static func released(_ body: SDBody, _ position: Int, _ resolver: inout SMResolver) -> Bool {
+    static func released(_ body: SDBody, _ position: Int, _ checks: Set<Int>, _ resolver: inout SMResolver) -> Bool {
         var stored = false
         for instruction in body.instructions where !instruction.isData {
             guard let effect = instruction.effect, effect.kind == .store || effect.kind == .update, !effect.vector
@@ -131,7 +131,12 @@ enum SCStack {
             if effect.registers.contains(29) || effect.registers.contains(30) { stored = true }
         }
         if !stored { return true }
-        for back in stride(from: position - 1, through: max(position - 16, 0), by: -1) {
+        var back = position, counted = 0
+        while back > 0 && counted < 16 {
+            back -= 1
+            // The words of a check of the return address count for no number.
+            if checks.contains(back) { continue }
+            counted += 1
             let instruction = body.instructions[back]
             guard !instruction.isData, let effect = instruction.effect else { return false }
             switch effect.kind {
@@ -145,7 +150,8 @@ enum SCStack {
     }
 
     /// The words of an async return (§3, 2 to 4) in the block of the `BR` form at `site`.
-    static func asyncReturn(_ body: SDBody, _ site: Int, _ leader: [Bool], arm64e: Bool) -> Bool {
+    static func asyncReturn(_ body: SDBody, _ site: Int, _ leader: [Bool], _ checks: Set<Int>, arm64e: Bool)
+        -> Bool {
         let branch = body.instructions[site].word
         var first = site
         while first > 0 && !leader[first] { first -= 1 }
@@ -158,14 +164,22 @@ enum SCStack {
         }
         /// Whether no word of the range writes the register, and each is understood and is no call.
         func keeps(_ range: Range<Int>, _ register: Int) -> Bool {
-            range.allSatisfy { effect($0).map { $0.writes & (1 << UInt32(register)) == 0 } ?? false }
+            range.allSatisfy { position in
+                if checks.contains(position) { return register != 16 }
+                return effect(position).map { $0.writes & (1 << UInt32(register)) == 0 } ?? false
+            }
         }
 
         if arm64e {
             guard branch & 0xffff_fc00 == 0xd71f_0800 else { return false }
             let modifier = Int(branch & 31)
             var position = site - 1
-            while position >= first, let found = effect(position), found.writes & (1 << UInt32(modifier)) == 0 {
+            while position >= first {
+                if checks.contains(position) {
+                    if modifier == 16 { return false }
+                } else {
+                    guard let found = effect(position), found.writes & (1 << UInt32(modifier)) == 0 else { break }
+                }
                 position -= 1
             }
             guard position >= first, body.instructions[position].word == 0xf2fa_e0e0 | UInt32(modifier) else {
@@ -179,6 +193,11 @@ enum SCStack {
         var position = site - 1
         var load: (position: Int, base: Int, unsigned: Bool)?
         while position >= first, register != 31 {
+            if checks.contains(position) {
+                if register == 16 { return false }
+                position -= 1
+                continue
+            }
             guard let found = effect(position) else { return false }
             let word = body.instructions[position].word, operation = word >> 10 & 63
             let pointerWord = word >> 16 == 0xdac1 && operation <= 17 && (operation < 8 || word >> 5 & 31 == 31)
@@ -199,7 +218,14 @@ enum SCStack {
         if load.base == 22 { return load.unsigned && keeps(after, 22) }
         // b: the base was the context.
         var back = load.position - 1
-        while back >= first, let found = effect(back), found.writes & (1 << UInt32(load.base)) == 0 { back -= 1 }
+        while back >= first {
+            if checks.contains(back) {
+                if load.base == 16 { back = first - 1; break }
+            } else {
+                guard let found = effect(back), found.writes & (1 << UInt32(load.base)) == 0 else { break }
+            }
+            back -= 1
+        }
         if back >= first, body.instructions[back].word == 0xaa16_03e0 | UInt32(load.base),
            keeps(back + 1..<site, 22) { return true }
         // c: the base is the context from here on.

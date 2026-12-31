@@ -373,6 +373,7 @@ struct SCFlow {
             opened = []
         }
         openSwitches.formUnion(opened)
+        (checks, behind) = returnChecks(body, leader, Set(listed.values.joined()))
         isAsync = asynchronous.contains(body.address(0))
         returnsAsync = isAsync || body.instructions.contains { !$0.isData && $0.word == 0xb244_03bd }
         exits = []
@@ -507,12 +508,50 @@ struct SCFlow {
 
     /// §3: looked for backwards from the jump in its block, whether its target is a pointer that was loaded
     /// as a whole.
+    /// The words of the checks of the return address that are passed over, and the blocks as the backward
+    /// searches see them, in the function at hand.
+    private var checks = Set<Int>()
+    private var behind: [Bool] = []
+
+    /// §3, the check of the return address: the positions of its words where the backward searches pass them
+    /// over, and the blocks as those searches see them.
+    private func returnChecks(_ body: SDBody, _ leader: [Bool], _ cases: Set<Int>) -> (words: Set<Int>, open: [Bool]) {
+        var words = Set<Int>(), open = leader
+        let check: [UInt32] = [0xd503_23ff, 0xca1e_07d0, 0xb6f0_0050, 0xd438_8e20]
+        let count = body.instructions.count
+        guard arm64e, count >= 4 else { return (words, open) }
+        func matches(_ first: Int) -> Bool {
+            (0..<4).allSatisfy { !body.instructions[first + $0].isData && body.instructions[first + $0].word == check[$0] }
+        }
+        let found = (0...count - 4).filter(matches)
+        if found.isEmpty { return (words, open) }
+        // Where the branches lead, but for the one inside a check.
+        var entered = cases
+        for (position, instruction) in body.instructions.enumerated() where !instruction.isData {
+            guard let effect = instruction.effect, effect.kind == .branch || effect.kind == .branchIf,
+                  let target = effect.target, let at = body.index(of: target) else { continue }
+            if instruction.word == check[2] && position >= 2 && position - 2 <= count - 4 && matches(position - 2) {
+                continue
+            }
+            entered.insert(at)
+        }
+        for first in found where !(first...first + 4).contains(where: entered.contains) {
+            words.formUnion(first..<first + 4)
+            for position in first + 1...min(first + 4, count) { open[position] = false }
+        }
+        return (words, open)
+    }
+
     private func pointerJump(_ body: SDBody, _ site: Int, _ leader: [Bool], _ resolver: inout SMResolver) throws -> Bool {
         var register = Int(body.instructions[site].word >> 5 & 31)
         var position = site
         while register != 31, !leader[position] {
             position -= 1
             try resolver.work.add(1)
+            if checks.contains(position) {
+                if register == 16 { return false }
+                continue
+            }
             let instruction = body.instructions[position]
             // A data word, a refused word and a call write every register, and none of them leads on.
             guard !instruction.isData, let effect = instruction.effect,
@@ -556,12 +595,12 @@ struct SCFlow {
                 site.x20 = state.registers[20].term
                 site.x20Marked = state.registers[20].marks != SIMD8<Int32>()
                 site.x21 = state.registers[21].term
-                if site.isJump { site.pointerJump = try pointerJump(body, position, leader, &resolver) }
+                if site.isJump { site.pointerJump = try pointerJump(body, position, behind, &resolver) }
                 if site.isJump {
                     try resolver.work.add(range.count)
-                    site.released = SCStack.released(body, position, &resolver)
+                    site.released = SCStack.released(body, position, checks, &resolver)
                     site.asyncReturn = returnsAsync && site.released
-                        && SCStack.asyncReturn(body, position, leader, arm64e: arm64e)
+                        && SCStack.asyncReturn(body, position, behind, checks, arm64e: arm64e)
                 }
                 if !site.isJump { site.errorTested = try tested(body, position, leader, &resolver) }
                 sites.append(site)
