@@ -95,7 +95,8 @@ struct SCBuilding {
     var staticRecords: [UInt64: Set<UInt64>] = [:]
     /// The starts of functions that are no stub and no data word, and for each the leaf test of §5.4.
     var functionAddresses = Set<UInt64>()
-    var leaves: [UInt64: Bool] = [:]
+    /// The functions that take no context (§5.4).
+    var contextFree = Set<UInt64>()
     /// The calls of each internal function, for the detail of an open row.
     var passingCalls: [UInt64: [(caller: UInt64, call: SCCall)]] = [:]
     /// Every address that a pointer slot, a use, an ADR or an ADRP and ADD states, ascending.
@@ -268,6 +269,7 @@ struct SCBuilding {
             var entered = false
             var spared: [UInt64] = []
             var exits: [SCExit] = []
+            var accesses: [SCAccess] = []
             /// Whether the function can give no function value: it has a `BR` form or can run past its end.
             var opaque = false
         }
@@ -279,6 +281,7 @@ struct SCBuilding {
             result.calls = flow.calls
             result.spared = flow.witnessSpared
             result.exits = flow.exits
+            result.accesses = flow.accesses
             result.opaque = result.sites.contains { $0.isJump }
                 || !(program.body(index).instructions.last.map {
                     !$0.isData && [.return, .branch, .trap].contains($0.effect?.kind)
@@ -369,6 +372,21 @@ struct SCBuilding {
         }
 
                 var items = 0
+        // §5.4: which functions take no context. A function that leads to one that takes one takes one itself.
+        var direct = Set<UInt64>(), callers: [UInt64: [UInt64]] = [:]
+        for index in program.starts.indices {
+            let start = program.starts[index]
+            let needs = try contextNeeds(program.body(index), start, reads[index].sites, reads[index].uses,
+                                         reads[index].accesses, entered: entered.contains(index), &flow,
+                                         stubs: reader.stubSymbols)
+            if needs.read { direct.insert(start) }
+            for target in needs.calls { callers[target, default: []].append(start) }
+        }
+        var taking = Array(direct)
+        while let target = taking.popLast() {
+            for caller in callers[target] ?? [] where direct.insert(caller).inserted { taking.append(caller) }
+        }
+        contextFree = functionAddresses.subtracting(direct)
         for index in program.starts.indices {
             let start = program.starts[index]
             var sites = reads[index].sites
