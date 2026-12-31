@@ -87,6 +87,21 @@ def chooses_values(statement: dict) -> bool:
         and not re.search(r'\$__builder|"build[A-Z][A-Za-z]*"', json.dumps(statement)) and not returns(statement)
 
 
+SLOTTED = ("Slots", "Stored")  # the programs whose truth also states places among neighbours and stored actions
+
+
+def called(expression: dict) -> str | None:
+    """The name of the function or type that a call calls."""
+    return next((one["decl"]["base_name"] for one in nodes(expression.get("fn", {})) if "decl" in one
+                 and isinstance(one["decl"].get("base_name"), str)), None)
+
+
+def local(expression: dict) -> str | None:
+    """The name that an expression reads, when it only reads one declaration."""
+    one = unwrap(expression)
+    return one.get("decl", {}).get("base_name") if one.get("_kind") == "declref_expr" else None
+
+
 class Program:
     def __init__(self, module: str, tree: dict, symbols: str):
         self.module, self.tree = module, tree
@@ -102,6 +117,10 @@ class Program:
         self.parameters: list = []  # the generic parameters of the struct being walked
         self.locals: dict = {}
         self.generic: dict = {}  # view name: its generic parameters, as the source declares them
+        self.slotted = module in SLOTTED
+        self.owner_type, self.properties = "", {}  # of the struct being walked: name: is its type optional
+        self.either: dict = {}  # a local that holds one of two values: the two expressions
+        self.assigned: dict = {}  # a local that branches give a closure: those closures
 
     def declared(self, usr: str) -> str:
         """The name of the type whose initializer a USR names."""
@@ -199,6 +218,12 @@ class Program:
 
     def component(self, expression: dict, owner: str, path: tuple) -> list:
         name, arguments = self.built(expression)
+        read = local(arguments[0]["expr"] if name == "buildExpression" else expression)
+        if read in self.either:
+            return [{"kind": "either", "local": True,
+                     "of": [self.view(one, owner, ()) for one in self.either[read]]}]
+        if self.slotted and read in self.bound:  # made where the `let` or `var` stands, only read here
+            return [{**self.view(self.bound[read], owner, ()), "local": True}]
         if name is None:
             expression, path = self.read(expression, path)
             return [self.view(expression, owner, path)]
@@ -319,6 +344,31 @@ class Program:
                         found += self.passes(one)
         return found
 
+    def returns_nothing(self, mangled: str) -> bool:
+        return subprocess.run(["xcrun", "swift-demangle", "--compact", mangled], capture_output=True, text=True,
+                              check=True).stdout.strip().endswith("-> ()")
+
+    def held(self, value: dict) -> dict | None:
+        """The stored property that an action is read from: its type, its name, and the properties of
+        `self` that lead to a value of that type."""
+        read = local(value)
+        if read in self.properties:  # `if let name`
+            return {"form": "stored", "type": self.owner_type, "field": read, "optional": self.properties[read]}
+        if read in self.assigned:
+            return {"form": "either", "addresses": [one["address"] for one in self.assigned[read]]}
+        one, chain = unwrap(value), []
+        while one.get("_kind") == "member_ref_expr":
+            chain.append((one["decl"]["base_name"], one["base"]))
+            one = unwrap(one["base"])
+        if not chain or local(one) != "self":
+            return None
+        field, base = chain[0]
+        holder = self.owner_type if len(chain) == 1 else self.shown(unwrap_type(base)).split("<")[0]
+        holder = holder if holder.startswith(f"{self.module}.") else f"{self.module}.{holder}"
+        return {"form": "stored", "type": holder, "field": field,
+                "optional": len(chain) == 1 and self.properties.get(field, False),
+                **({"through": [name for name, _ in reversed(chain[1:])]} if len(chain) > 1 else {})}
+
     def view(self, expression: dict, owner: str, path: tuple) -> dict:
         expression = unwrap(expression)
         node = {"kind": "view", "name": None, "literals": [], "labels": {}, "captures": [], "modifiers": []}
@@ -363,6 +413,19 @@ class Program:
             label, value = argument.get("label", ""), unwrap(argument["expr"])
             while value["_kind"] == "function_conversion_expr":
                 value = value["sub_expr"]
+            if self.slotted and label == "action" and (given := self.held(value)):
+                target["action"] = given
+                continue
+            if self.slotted and node["name"] == "TupleView" and value["_kind"] == "tuple_expr":
+                node["children"] = [self.view(*self.read(one, path)[:1], owner, self.read(one, path)[1])
+                                    for one in value["elements"]]
+                continue
+            if self.slotted and label != "action" and value["_kind"] in ("closure_expr", "capture_list"):
+                inner = value["closure_body"] if value["_kind"] == "capture_list" else value
+                if self.returns_nothing(inner["type"]):  # a closure to keep, not content
+                    given = self.closure(value, owner, path)
+                    node.setdefault("given", {})[label] = given["address"]
+                    continue
             function_value = value["_kind"] == "declref_expr" and label == "action"
             held = self.stored(value) if value["_kind"] == "member_ref_expr" and label != "action" else None
             if held and unwrap(held[2]).get("_kind") == "closure_expr":  # a closure that a property holds
@@ -394,11 +457,98 @@ class Program:
                     target["action"] = given
                     node["captures"] += given.get("captures", [])
                 continue
+            if self.slotted and node["kind"] == "call" and value["_kind"] == "call_expr" \
+                    and unwrap(value["fn"])["_kind"] == "constructor_ref_call_expr":
+                node.setdefault("handed", []).append(self.view(value, owner, path))
+                continue
             found = literals(value)
             target["literals"] += found
             if found and label and target is node:
                 node["labels"][label] = found[0]
         return node
+
+    def statements(self, struct: dict, owner: str, brace: dict) -> dict:
+        """Follow the locals of a body in the order of its statements, and give the calls that stand in
+        no block of a builder: those thrown away and those made in a loop."""
+        self.owner_type = f"{self.module}.{owner}"
+        self.properties = {name_of(one): one.get("interface_type", "").endswith("SgD")
+                           for one in struct.get("members", []) if one["_kind"] == "var_decl" and name_of(one) != "body"}
+        self.either, self.assigned, found = {}, {}, {"discarded": [], "looped": []}
+
+        def give(name: str, source: dict):
+            if unwrap(source).get("_kind") == "call_expr":
+                self.bound[name] = source
+            elif local(source) in self.bound:
+                self.bound[name] = self.bound[local(source)]
+
+        for element in brace.get("elements", []):
+            kind = element["_kind"]
+            if kind == "pattern_binding_decl":
+                for entry in element["pattern_entries"]:
+                    named = [n for n in nodes(entry.get("pattern", {})) if n["_kind"] == "decl_name"]
+                    initial = entry.get("processed_init", entry.get("original_init"))
+                    if named and initial:
+                        give(named[0]["base_name"]["name"], initial)
+            elif kind == "assign_expr" and element["dest"]["_kind"] == "discard_assignment_expr":
+                found["discarded"].append(element["src"])
+            elif kind == "assign_expr" and local(element["dest"]):
+                give(local(element["dest"]), element["src"])
+            elif kind == "for_each_stmt":
+                found["looped"] += [one for one in nodes(element) if one["_kind"] == "call_expr"
+                                    and unwrap(one["fn"])["_kind"] == "constructor_ref_call_expr"
+                                    and self.declared(unwrap(one["fn"])["fn"]["decl"]["decl_usr"]) == "Button"]
+            elif kind == "if_stmt":
+                for one in nodes(element):
+                    if one["_kind"] == "call_expr" and called(one) == "swap":
+                        names = [local(n) for a in one["args"]["args"] for n in nodes(a)
+                                 if n["_kind"] == "declref_expr"]
+                        values = [self.bound[n] for n in names]
+                        self.either.update({names[0]: values, names[1]: values[::-1]})
+                    elif one["_kind"] == "assign_expr" and local(one["dest"]):
+                        source = unwrap(one["src"])
+                        while source["_kind"] == "function_conversion_expr":
+                            source = source["sub_expr"]
+                        if source["_kind"] in ("closure_expr", "capture_list"):
+                            self.assigned.setdefault(local(one["dest"]), []).append(self.closure(source, owner, ()))
+        return found
+
+    def groups(self, content: list, path: str, function: str | None, repeated: bool) -> list:
+        """Each block of a builder, or tuple that the source writes, with its elements in order. A block
+        of one element makes no tuple: that element is all that the block gives."""
+        found, elements = [], []
+        inner = []
+        for index, node in enumerate(content):
+            here = f"{path}/{index}"
+            one = {"index": index, "kind": node["kind"]}
+            one.update({key: node[key] for key in ("name", "type", "literals", "local", "given", "passes") if node.get(key)})
+            if node.get("handed"):  # built here and given to a function of the program
+                one["handed"] = [{key: each[key] for key in ("name", "literals") if key in each} | {
+                    "action": each["action"].get("address")} for each in node["handed"]]
+            if node.get("modifiers"):
+                one["modifiers"] = [each["name"] for each in node["modifiers"]]
+            if "action" in node:
+                one["action"] = {key: value for key, value in node["action"].items()
+                                 if key in ("form", "type", "field", "optional", "through", "address", "addresses",
+                                            "forwarder", "function")}
+            if node["kind"] == "either":
+                one["of"] = [{key: each[key] for key in ("name", "literals", "action") if key in each}
+                             for each in node["of"]]
+                for each in one["of"]:
+                    each.get("action", {}).pop("captured", None)
+                    each.get("action", {}).pop("captures", None)
+            elements.append(one)
+            if node["kind"] == "if":
+                inner += self.groups(node["then"], f"{here}/then", function, repeated)
+                inner += self.groups(node["else"], f"{here}/else", function, repeated)
+            if node.get("children"):
+                inside = node.get("closure") or node.get("labelClosure")
+                if node.get("name") == "TupleView":  # the source writes the tuple: it stands where its `let` does
+                    inside = self.made
+                inner += self.groups(node["children"], here, inside, repeated or node.get("name") == "ForEach")
+        if elements:
+            found.append({"group": path, "function": function, "count": len(elements),
+                          **({"repeated": True} if repeated else {}), "elements": elements})
+        return found + inner
 
     def body(self, struct: dict):
         """The brace of `var body`, or None."""
@@ -461,6 +611,8 @@ class Program:
                         if initial and named and unwrap(initial).get("_kind") == "call_expr":
                             self.bound[named[0]["base_name"]["name"]] = initial
             name, brace = qualified, self.body(struct)
+            if self.slotted:
+                outside = self.statements(struct, qualified, brace)
             record = {"type": f"{self.module}.{name}", "witness": self.witness(name),
                       "body": self.address(name, ())}
             is_app = any(one.get("protocol") == "s:7SwiftUI3AppP"
@@ -493,15 +645,28 @@ class Program:
                 if kept:
                     record["literals"] = kept
                 views.append({**record, "content": self.block(brace, name, ())})
-        return {"model": "swift-view-trees-v1", "image": image, "module": self.module, "app": app, "views": views,
+                if self.slotted:
+                    views[-1].update({key: [self.view(one, name, ()) for one in found]
+                                      for key, found in outside.items() if found})
+                    self.made = record["body"]
+                    views[-1]["groups"] = self.groups(views[-1]["content"], "body", record["body"], False)
+        return {"model": "swift-view-trees-v2" if self.slotted else "swift-view-trees-v1", "image": image, "module": self.module, "app": app, "views": views,
                 "unplaced": unplaced}
+
+
+def unwrap_type(expression: dict) -> str:
+    return unwrap(expression).get("type") or expression["type"]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--build", type=Path, required=True)
-    folder = parser.parse_args().build.resolve()
+    parser.add_argument("--modules", nargs="+", help="write only the truth of these modules")
+    arguments = parser.parse_args()
+    folder = arguments.build.resolve()
     for record in json.loads((HERE / "manifest.json").read_text())["images"]:
+        if arguments.modules and record["module"] not in arguments.modules:
+            continue
         name = record["name"]
         program = Program(record["module"], json.loads((folder / f"{name}.ast.json").read_text()),
                           (folder / f"{name}.symbols").read_text())
