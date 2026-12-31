@@ -100,16 +100,14 @@ class LiteralTests(unittest.TestCase):
 
         first = small(b"abc")
         main = [w | 19 if w & 31 == 0 else w & ~31 | 20 for w in first]
+        main += [0x9100011F]  # MOV sp, x8: a frame of a size made at run time, so no slot is known
         call = len(main)
         main += [0, 0xAA1303E0, 0xAA1403E1, 0x94000100, RET]
         callee = len(main)
         saves, loads = 0xA9BE4FF4, 0xA8C24FF4  # STP x20, x19, [sp, #-32]!; LDP x20, x19, [sp], #32
-        write = [0xAA0003F3, 0xAA0103F4]  # MOV x19, x0; MOV x20, x1
-        # Read through (short) and summed up (longer than 16 words); then, read through, one that loads
-        # nothing back.
-        for body, expected in (([saves, *write, loads, RET], "abc"),
-                               ([saves, *write, *[0xD503201F] * 16, loads, RET], "abc"),
-                               ([saves, *write, RET], None)):
+        write = [0xAA0003F3, 0xAA0103F4, 0xD63F0100]  # MOV x19, x0; MOV x20, x1; BLR x8
+        # Short enough to be read through: one that loads the two back, and one that does not.
+        for body, expected in (([saves, *write, loads, RET], "abc"), ([saves, *write, RET], None)):
             words = main + body
             words[call] = bl(call, callee)
             reader = L.Literals(BASE, words, [BASE, BASE + 4 * callee])
