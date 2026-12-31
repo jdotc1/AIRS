@@ -51,6 +51,7 @@ front ends without coupling analysis to a window lifecycle.
 | [types.py](../src/airs/types.py) | Frozen internal records, preferred-address conventions, limits, input errors, issues, and analysis outcomes. |
 | [macho.py](../src/airs/macho.py) | Bounded final-image/FAT parsing, slice identity, sections, symbols, and independently derived function boundaries. |
 | [compact.py](../src/airs/compact.py) | Compact-unwind page/table parsing and ordered metadata ranges, including no-rule and DWARF-reference ranges. Exact repeats are read once and noted. |
+| [unwind_rules.py](../src/airs/unwind_rules.py) | Compact and DWARF rules in one form, including d8 to d15; shared with Swift and not yet used by the audit. See [UNWIND_REGISTER_RULES.md](UNWIND_REGISTER_RULES.md) |
 | [arm64.py](../src/airs/arm64.py) | Explicit instruction decoding and symbolic integer/stack state; unknown instruction effects raise model errors. |
 | [audit.py](../src/airs/audit.py) | Complete-function eligibility, modeled observations, caller recovery, uncertainty precedence, and evidence retention. |
 | [engine.py](../src/airs/engine.py) | Input resolution, function/rule joins, global budgets, deterministic finding identities, and report assembly. |
