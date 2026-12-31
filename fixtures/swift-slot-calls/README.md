@@ -17,6 +17,7 @@ The images are built in `BUILD/comparison-fixtures/slot-calls`.
 | `Functions.swift` | closures, function values and C function pointers, which go through no slot |
 | `Callers.swift` | the case of an app, linked as an executable (`callers-*`, one of them for macOS 11 with rebase and bind opcodes): internal functions whose callers pass tables, types, class objects and metatypes, handing on and recursion, ways in other than a direct call, existentials, async and throwing functions, merged functions, a switch over all cases |
 | `Stacks.swift` | unspecialized generic code that keeps values of generic types in stack blocks of run-time size, and a struct and an enum imported from C (`sources/Imported`) passed as metadata (`stacks-*`) |
+| `Origins.swift` | value witness calls in speed- and size-optimized code whose metadata is an argument, a capture of a closure, a global, a returned value or is kept in a context (`origins-*`) |
 | `CallersFromC.swift` | linked as an executable, too (`callers-c-*`), with structs from C through the module map in `sources/Plain`: what callers pass is known, but the runtime may use the metadata record of another image, so these sets are open |
 
 Every image is a dynamic library whose entry points are public and
@@ -122,6 +123,23 @@ stack at `8 * (n - 8)`. A type imported from C is never complete, since the runt
 record of it for all images. The truth does not list a reload of an argument that was passed on the stack, which the
 reader states as an entry of `kept` with empty `stores`.
 
+## Origins images
+
+A value witness record of an `origins-*` image has `source`, `types`, `complete` and `why` as in the stacks
+images, and `origin`, read from the compiler IR: where the metadata, and with it the table and the witness,
+comes from.
+
+| `origin` | The metadata is |
+| --- | --- |
+| `argument` | a parameter of an ordinary function, or loaded from one |
+| `closure` | a parameter or a load in a closure body or a partial apply forwarder |
+| `global` | read from a global, from a temporary that an outlined copy filled from one, or from the cache of `__swift_instantiateConcreteTypeFromMangledName` |
+| `returned` | the result of any other call: a metadata accessor, an associated type witness, an allocation |
+| `context` | reached from `self` of a class, a key path, or an async context or coroutine frame, also when the split kept the table or the function pointer there |
+
+`several` stands for more than one of these. The stack probes of arm64e, which call through a signed import
+pointer, are stated as `stackProbe`.
+
 ## Counts
 
 Rows through a slot by table, how many of them are closed, exact and async, the
@@ -158,7 +176,7 @@ rows through no slot, the gaps and the jump table branches.
 | `callers-c-o` | `-O`, executable | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | all | | 222 | 189 | 292 | 225 | 4 | 20 | 167 | 87 | 24 |
 
-The images `*-o-macos11`, `callers-onone-macos11`, `*-o-opcodes` and `stacks-*` are not in this table; their records are in `truth/` as well.
+The images `*-o-macos11`, `callers-onone-macos11`, `*-o-opcodes`, `stacks-*` and `origins-*` are not in this table; their records are in `truth/` as well.
 
 ## Scores
 
