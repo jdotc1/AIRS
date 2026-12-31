@@ -6,7 +6,7 @@ import AIRSEntitlements
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments == ["--help"] {
-    do { try FileHandle.standardOutput.write(contentsOf: Data((ComparisonCommand.usage.replacingOccurrences(of: "entitlementdiff-cli", with: "airs-entitlements") + "\n\n" + EntitlementBatchCommand.usage + "\n\n" + ReviewPolicyCommand.usage + "\n\n" + PolicyAcknowledgementCommand.usage + "\n\n" + PortableProjectCommand.usage + "\n\n" + PortableSettledProjectCommand.usage + "\n\n" + SwiftMetadataCommand.usage + "\n\n" + SwiftFunctionMapCommand.usage + "\n\n" + SwiftStaticDataCommand.usage + "\n\n" + SwiftCompareCommand.usage + "\n").utf8)) }
+    do { try FileHandle.standardOutput.write(contentsOf: Data((ComparisonCommand.usage.replacingOccurrences(of: "entitlementdiff-cli", with: "airs-entitlements") + "\n\n" + EntitlementBatchCommand.usage + "\n\n" + ReviewPolicyCommand.usage + "\n\n" + PolicyAcknowledgementCommand.usage + "\n\n" + PortableProjectCommand.usage + "\n\n" + PortableSettledProjectCommand.usage + "\n\n" + SwiftMetadataCommand.usage + "\n\n" + SwiftFunctionMapCommand.usage + "\n\n" + SwiftStaticDataCommand.usage + "\n\n" + SwiftDispatchSlotsCommand.usage + "\n\n" + SwiftCompareCommand.usage + "\n").utf8)) }
     catch { exit(2) }
     exit(0)
 }
@@ -47,6 +47,7 @@ do {
         "swift-metadata": (SwiftMetadataCommand.usage, { try SwiftMetadataCommand(arguments:$0).run() }),
         "swift-functions": (SwiftFunctionMapCommand.usage, { try SwiftFunctionMapCommand(arguments:$0).run() }),
         "swift-static-data": (SwiftStaticDataCommand.usage, { try SwiftStaticDataCommand(arguments:$0).run() }),
+        "swift-dispatch-slots": (SwiftDispatchSlotsCommand.usage, { try SwiftDispatchSlotsCommand(arguments:$0).run() }),
         "swift-compare": (SwiftCompareCommand.usage, { try SwiftCompareCommand(arguments:$0).run() }),
     ]
     if let name = arguments.first, let command = swiftCommands[name] {
