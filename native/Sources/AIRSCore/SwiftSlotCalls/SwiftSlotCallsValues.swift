@@ -164,8 +164,12 @@ struct SCTableJump {
     /// by its branches, as are their texts.
     let targets: [UInt64]
     let text: [String]
-    /// The table and anchor of its record, which state no computed jump (§3).
-    let own: Set<UInt64>
+}
+
+/// An address that the image states, and the words of the code that alone state it: none for a pointer slot.
+struct SCStated {
+    let address: UInt64
+    let words: [UInt64]
 }
 
 /// A direct branch to a function whose callers can say what it is passed (§5.2), with the terms of x0 to x7
