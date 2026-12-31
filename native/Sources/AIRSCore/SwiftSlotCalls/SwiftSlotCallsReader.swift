@@ -85,6 +85,8 @@ struct SCBuilding {
     var metadataImports = SCMetadataImports()
     /// Each box destroyer with the offsets in its object of the metadata words of every record that names it.
     var destroyers: [UInt64: Set<Int64>] = [:]
+    /// Each method with a receiver object with the offsets in its class metadata that hold generic arguments.
+    var selfArguments: [UInt64: Set<Int64>] = [:]
     var tableJumps: [UInt64: SCTableJump] = [:]
     /// The table branches of D and where D's records start, ascending.
     var branches: Set<SDCode.TableBranch> = []
@@ -506,7 +508,9 @@ struct SCBuilding {
     private func genericAccessors(_ accessors: [UInt64: SCType?]) -> [UInt64: Int] {
         var result: [UInt64: Int] = [:]
         for type in metadata.types {
-            guard let accessor = type.accessor, accessors[accessor] != nil, let context = type.generic,
+            // The arguments of §5.1 are those of a struct or an enum.
+            guard type.kind == "struct" || type.kind == "enum",
+                  let accessor = type.accessor, accessors[accessor] != nil, let context = type.generic,
                   !type.declined.contains(where: { $0.hasPrefix("generic:") }),
                   context.parameters.allSatisfy({ $0.kind == "type" }),
                   context.requirements.allSatisfy({
@@ -853,6 +857,7 @@ struct SCBuilding {
                   !taken.contains(f), !pointed.contains(f), exports[f] ?? 0 <= 1 else { continue }
             receivers[f] = receiver
         }
+        try findSelfArguments(program, end, data, pointerSlots: pointerSlots)
         let free = witnessed.filter {
             declared[$0] == nil && !other.contains($0) && !taken.contains($0) && !pointedBesides.contains($0)
                 && exports[$0] ?? 0 <= 1
@@ -914,10 +919,10 @@ struct SCBuilding {
     }
 
     /// The functions that a signed 32-bit word outside the code words leads to, from its own address or from
-    /// `imageBase`.
-    private mutating func worded(_ candidates: Set<UInt64>, _ program: SDProgram, _ end: UInt64,
-                                 _ data: [(start: UInt64, end: UInt64)],
-                                 but slots: [UInt64] = []) throws -> Set<UInt64> {
+    /// `imageBase`. A word that holds a byte of one of `slots`, or stands at one of `left`, is not asked.
+    mutating func worded(_ candidates: Set<UInt64>, _ program: SDProgram, _ end: UInt64,
+                         _ data: [(start: UInt64, end: UInt64)],
+                         but slots: [UInt64] = [], except left: Set<UInt64> = []) throws -> Set<UInt64> {
         var found = Set<UInt64>()
         /// Whether the four bytes hold a byte of a pointer slot.
         func isPointer(_ address: UInt64) -> Bool {
@@ -944,7 +949,8 @@ struct SCBuilding {
             for position in stride(from: first, through: length - 4, by: everywhere ? 1 : 4) {
                 let value = UInt64(bitPattern: Int64(Int32(bitPattern: image.u32(file: region.offset + position))))
                 for target in [section.address &+ UInt64(position) &+ value, image.imageBase &+ value]
-                where candidates.contains(target) && !isPointer(section.address &+ UInt64(position)) {
+                where candidates.contains(target) && !isPointer(section.address &+ UInt64(position))
+                    && !left.contains(section.address &+ UInt64(position)) {
                     found.insert(target)
                 }
             }
