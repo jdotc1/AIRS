@@ -203,14 +203,14 @@ the form of a value witness call; they are scored by themselves, never as proven
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
 | onone | protocolWitness | 20 | 0 | 23 | 0 | 19 | 0 | 0 |
-| onone | valueWitness | 72 | 0 | 88 | 0 | 2 | 0 | 0 |
+| onone | valueWitness | 72 | 0 | 92 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
-| onone | indicated | 78 | 0 | 0 | 0 | 0 | 0 | 4 |
+| onone | indicated | 74 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 13 | 0 | 28 | 0 | 12 | 0 | 0 |
 | o | protocolWitness | 20 | 0 | 29 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 250 | 0 | 359 | 0 | 0 | 0 | 0 |
+| o | valueWitness | 250 | 0 | 362 | 0 | 0 | 0 | 0 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| o | indicated | 81 | 0 | 0 | 0 | 0 | 0 | 0 |
+| o | indicated | 78 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 16 | 0 | 5 | 0 | 0 |
 | osize | valueWitness | 62 | 0 | 113 | 0 | 0 | 0 | 2 |
@@ -226,14 +226,14 @@ the form of a value witness call; they are scored by themselves, never as proven
 | library | indicated | 49 | 0 | 0 | 0 | 0 | 0 | 0 |
 | macos11 | class | 18 | 0 | 51 | 0 | 17 | 0 | 0 |
 | macos11 | protocolWitness | 38 | 0 | 29 | 0 | 37 | 0 | 0 |
-| macos11 | valueWitness | 244 | 0 | 281 | 0 | 0 | 0 | 1 |
+| macos11 | valueWitness | 244 | 0 | 283 | 0 | 0 | 0 | 1 |
 | macos11 | jumpTable | 4 | 0 | 1 | 0 | 0 | 0 | 0 |
-| macos11 | indicated | 66 | 0 | 0 | 0 | 0 | 0 | 30 |
+| macos11 | indicated | 64 | 0 | 0 | 0 | 0 | 0 | 30 |
 | opcodes | class | 9 | 0 | 24 | 0 | 9 | 0 | 0 |
 | opcodes | protocolWitness | 20 | 0 | 19 | 0 | 19 | 0 | 0 |
-| opcodes | valueWitness | 30 | 0 | 158 | 0 | 0 | 0 | 0 |
+| opcodes | valueWitness | 30 | 0 | 160 | 0 | 0 | 0 | 0 |
 | opcodes | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| opcodes | indicated | 14 | 0 | 0 | 0 | 0 | 0 | 0 |
+| opcodes | indicated | 12 | 0 | 0 | 0 | 0 | 0 | 0 |
 | nowmo | valueWitness | 3 | 0 | 1 | 0 | 0 | 0 | 0 |
 
 ## Hand-made cases
@@ -254,9 +254,10 @@ landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contex
 state their context by what their targets read, with `cases_v8.py` also `synthetic-restored` and
 `synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
-the context of a box destroyer, and `cases.json`. Each of the <!--cases-->681<!--/--> cases changes bytes of one of
+the context of a box destroyer, with `cases_v10.py` also `synthetic-family`, for the generic arguments that a method
+reads from the class of its receiver and of the classes above it, and `cases.json`. Each of the <!--cases-->681<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->80<!--/--> images and each case, and for <!--copies-->1896<!--/--> copies of the images with a few bytes
+for each of the <!--images-->80<!--/--> images and each case, and for <!--copies-->1920<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph from the files. A second reader must give the same.
 
 ## Closures images
