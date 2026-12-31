@@ -38,8 +38,9 @@ extension SDProgram {
             let instruction = body.instructions[position]
             if let effect = instruction.effect {
                 if effect.kind == .call || effect.kind == .callRegister { continue }
-                // A `PAC`, `AUT` or `XPAC` word of x30 writes it with the same address.
-                if effect.writes & (1 << 30) != 0 && instruction.word >> 16 != 0xdac1 { continue }
+                // A `PAC`, `AUT` or `XPAC` word of x30, a hint too, writes it with the same address.
+                let signs = instruction.word >> 16 == 0xdac1 || instruction.word & 0xffff_f01f == 0xd503_201f
+                if effect.writes & (1 << 30) != 0 && !signs { continue }
             }
             pending += ways[position]
         }
