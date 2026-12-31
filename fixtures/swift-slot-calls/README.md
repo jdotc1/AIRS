@@ -132,3 +132,14 @@ class on itself, calls that arm64e signs, and tables that the code names.
 | library | protocolWitness | 1 | 0 | 26 | 0 | 0 | 0 | 0 |
 | library | valueWitness | 1 | 0 | 21 | 0 | 0 | 0 | 0 |
 
+## Hand-made cases
+
+    python3 -B cases.py
+    python3 -B cases.py --digests
+
+`cases.py` writes two synthetic images, `synthetic-calls` and
+`synthetic-calls-arm64e`, and `cases.json`. Each of the 166 cases changes bytes
+of one of them and states the rows that follow from the contract; the reader is
+not asked. `digests.json` holds the SHA-256 of the reference reader's document
+for each image and case, and for 528 copies of the images with a few bytes
+changed. A second reader must give the same.
