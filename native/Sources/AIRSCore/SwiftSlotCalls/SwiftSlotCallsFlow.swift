@@ -68,19 +68,6 @@ struct SCFlow {
                 || other.slots.contains { differ($0.value, slot($0.offset)?.value ?? SCValue()) }
         }
 
-        /// An address of the frame that moves between the two states (§3).
-        private func moves(to other: State, _ terms: SCTerms) -> Bool {
-            func differ(_ mine: SCValue, _ theirs: SCValue) -> Bool {
-                if mine.term == theirs.term { return false }
-                if case .stack = terms[mine.term] { return true }
-                if case .stack = terms[theirs.term] { return true }
-                return false
-            }
-            return (0..<31).contains { $0 != 29 && differ(registers[$0], other.registers[$0]) }
-                || slots.contains { differ($0.value, other.slot($0.offset)) }
-                || other.slots.contains { differ($0.value, slot($0.offset)) }
-        }
-
         /// Keeps what both states say. True when this state changed.
         mutating func meet(_ other: State, _ reloads: inout SCReloads, _ terms: SCTerms) -> Bool {
             var changed = false

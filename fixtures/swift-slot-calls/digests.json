@@ -359,7 +359,8 @@
 "moved-then-a-call":"8a29eeb42c24db6c4ee1d297063a66570ed5d5c733f87b85ebcbb3741685acf3",
 "moved-store-with-a-register-offset":"22676fe5b03ae274a2c91cfb708b12a78acb886d8b255083802333c6fdc31932",
 "moved-in-a-loop":"2bc2036fdc512903c1ba46d7d9e4b07c685d0f22c29f0d475f6ddf5e0313fe29",
-"moved-by-a-mask-into-sp":"541dfc9204a704f579b016aae5c5a5d506c6e238c0741adcc561514f84700fb2",
+"moved-by-a-mask-into-sp":"9ebcc8b1d3bda451e2dedb283e2a4c4cb939922523c0d19ca499aeb77d63e992",
+"moved-by-a-sum-into-sp":"00acd7ed954bd6e2798013ad329484a32b2942e83a692a53bf0f56f49aef817e",
 "moved-on-one-path":"994832e4079cf1d7b28192196d6039d063fad9bb7bf2534480435836f9e98975",
 "moved-in-a-slot":"f407992d6ca9017a0b83834477d1586c58e5f72a8a97a17e77b3037d146e44af"},
 "changed":[

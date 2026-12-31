@@ -127,11 +127,11 @@ def added(word: int):
         return SXTW, compute, written, (d, n)
     if word & 0xFFE0FC00 == 0x8B000000:
         return SUM, compute, written, (d, n, m)
-    if word & 0xFFE0FC00 == 0x8B20C000:  # ADD Xd, Xn, Wm, SXTW
+    if word & 0xFFE0FC00 == 0x8B20C000 and d != 31:  # ADD Xd, Xn, Wm, SXTW; 31 is SP, which D forgets
         return SUM_SIGNED, compute, written, (d, n, m)
     if word & 0xFFE0FC00 == 0x8A000000:
         return AND, compute, written, (d, n, m)
-    if word & 0xFFFFFC00 == 0x927CEC00:  # AND Xd, Xn, #~15
+    if word & 0xFFFFFC00 == 0x927CEC00 and d != 31:  # AND Xd, Xn, #~15; 31 is SP, which D forgets
         return ROUND, compute, written, (d, n)
     # SUB or SUBS Xd, Xn, Xm{, shift} (31 as Xn is XZR) and the extended forms (31 is SP).
     if word & 0xDF200000 == 0xCB000000 and n != 31 or word & 0xDFE00000 == 0xCB200000:
