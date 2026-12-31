@@ -166,14 +166,24 @@ def score(document: dict, truth: dict) -> dict:
     return {"counts": counts, "wrong": wrong, "elsewhere": elsewhere}
 
 
+def setting_of(name: str) -> str:
+    return next(title for title, end in SETTINGS if name.endswith(end))
+
+
 def table(names: list[str]) -> str:
-    """The table of the fixtures' README."""
-    lines = ["| Image | Kind | Right | Wrong | Unknown | Unreached |", "| --- | --- | ---: | ---: | ---: | ---: |"]
+    """The table of the fixtures' README: right, wrong, unknown and unreached records of each kind."""
+    sums: dict[str, dict[str, Counter]] = {}
     for name in names:
         counts = score(json.loads((EXPECTED / f"{name}.json").read_text()), load_truth(name))["counts"]
         for kind, answers in counts.items():
-            if answers:
-                lines.append(f"| `{name}` | `{kind}` | " + " | ".join(str(answers[answer]) for answer in ANSWERS) + " |")
+            sums.setdefault(kind, {}).setdefault(setting_of(name), Counter()).update(answers)
+    titles = [title for title, _ in SETTINGS]
+    lines = ["| Kind | " + " | ".join(f"`{title}`" for title in titles) + " |", "| --- |" + " ---: |" * len(titles)]
+    for kind, by in sums.items():
+        cells = [" / ".join(str(by[title][answer]) for answer in ANSWERS) if sum(by.get(title, Counter()).values()) else ""
+                 for title in titles]
+        if any(cells):
+            lines.append(f"| `{kind}` | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -188,6 +198,10 @@ NAMED = (
     (re.compile(r"^l?_?lJTI|^lJTI"), "jump table"),
     (re.compile(r"-byte-literal$"), "vector literal"),
     (re.compile(r"^l_\.str\."), "string literal"),
+    (re.compile(r"McMK$"), "private data of a generic witness table"),
+    (re.compile(r"^_associated conformance "), "name of an associated conformance"),
+    (re.compile(r"^_OBJC_(META)?CLASS_\$_"), "Objective-C class"),
+    (re.compile(r"^__OBJC_PROTOCOL_\$_"), "Objective-C protocol"),
 )
 SETTINGS = (("-Onone", "-onone"), ("-O", "-o"), ("-Osize", "-osize"), ("-O, arm64e", "-arm64e"),
             ("-O, library evolution", "-library"))
@@ -212,7 +226,7 @@ def unknown_table(names: list[str]) -> str:
         document = json.loads((EXPECTED / f"{name}.json").read_text())
         symbols = sorted(((int(symbol["address"], 16), symbol) for symbol in load_truth(name)["symbols"]),
                          key=lambda item: item[0])
-        setting = next(title for title, end in SETTINGS if name.endswith(end))
+        setting = setting_of(name)
         for record in document["records"]:
             if record["state"] == "unknown":
                 found.setdefault(standing(int(record["address"], 16), symbols), Counter())[setting] += 1

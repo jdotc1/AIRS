@@ -686,7 +686,8 @@ start      address! kind!
 | `addressPoint`, `firstCapture` | of a `boxMetadata`: its start plus 16, and the word at 24 |
 | `components` | of a `keyPathPattern` that has any, in order: `offset` in the record, `kind` as in §5.4, `header` in hexadecimal |
 | `flags`, `signatures` | of a shape: its flags in hexadecimal; the counts of the requirement signature and, with `0x100`, of the generalization signature, in this order |
-| `parameters`, `requirements` of a record | the two counts of a `genericEnvironment` |
+| `parameters`, `requirements` of a record | the two counts of a `genericEnvironment`; `requirements` also of a `conformanceDescriptor`, §5.9 |
+| `traits`, `packs`, `witnesses`, `instantiation` | of a `conformanceDescriptor`, §5.9 |
 | `name` | of a `typeName`: the typeRef of M §8, with its `declined` when the program fails |
 | `text` | of a `metadataSource`: the string |
 | `form` | `relative`, `absolute` or `bind` |
@@ -701,7 +702,7 @@ that the document does not.
 
 ## 8. Checks
 
-1. **Toolchain truth.** Three owned sources are each compiled at `-Onone`, `-O` and `-Osize`. The
+1. **Toolchain truth.** Five owned sources are each compiled at `-Onone`, `-O` and `-Osize`. The
    linker map and the compiler's IR of the unstripped twin say what stands at every address, its size
    and its references, without a reader. Every proven record and every reference must agree. For every
    setting the fixtures' README states, for the kinds of this model, the right, wrong and unknown
