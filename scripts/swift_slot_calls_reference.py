@@ -43,7 +43,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v22'
+MODEL = 'swift-slot-calls-v23'
 FLOW_MODEL = 'swift-slot-flow-v13'
 
 # What §3 adds to D's instruction kinds.
@@ -121,6 +121,8 @@ BASE_KEYS = ('base', 'bases', 'baseSymbol', 'baseReason', 'exact')
 # §5.5: where the ways differ in a key of a group, each of `ways` states all that it has of the group.
 WAY_KEYS = (('targets',), ('closed', 'openReason'), ('basis',), BASE_KEYS, ('convention', 'conventionReason'),
             ('loads',))
+# §3, async returns: the blocks that a stretch can hold, and the stretches of one branch.
+STRETCH_BLOCKS, STRETCH_LIMIT = 12, 16
 # §5.4: the C functions of a transparent call, which take nothing in x20. The list is closed:
 # swift_willThrow takes x20, and so does a retain or release that is named after that register.
 C_FUNCTIONS = frozenset("""swift_retain swift_release swift_retain_n swift_release_n swift_bridgeObjectRetain
@@ -3005,11 +3007,12 @@ class Reader:
             class Inside:
                 def __contains__(_, target):
                     number = bisect_right(starts, target) - 1
-                    if number >= 0 and starts[number] < target < ends[number]:
+                    # §3: an instruction stands at a multiple of 4 only.
+                    if number >= 0 and starts[number] < target < ends[number] and not target % 4:
                         found.add(number)
                     return False
 
-            self.word_led(Inside(), () if own else dict(self.entry_pointers()), from_base=not own)
+            self.word_led(Inside(), () if own else dict(self.entry_pointers()), from_base=not own, behind=True)
         return found
 
     def ways_into(self, flow, number):
@@ -3206,18 +3209,22 @@ class Reader:
                         and not (writeback and register == effect.rn))
         return False
 
+    def stores_frame(self, flow, number):
+        """§3: whether a word of the function stores x29 or x30."""
+        first, end = flow.starts[number], flow.ends[number]
+        self.m.work(end - first)
+        for i in range(first, end):
+            what, effect, _, _ = flow.ops[i]
+            if (what == D.MEMORY and effect.kind != 'load' and not effect.vector
+                    and (29 in effect.registers or 30 in effect.registers)):
+                return True
+        return False
+
     def frame_released(self, flow, index, number):
         """§3, witness jumps: the function stores x29 and x30 nowhere, or loads both again, in one
         word, in the 16 words before the BR, with no branch, call or return between."""
-        first, end = flow.starts[number], flow.ends[number]
-        self.m.work(end - first)
-
-        def stores(i):
-            what, effect, _, _ = flow.ops[i]
-            return (what == D.MEMORY and effect.kind != 'load' and not effect.vector
-                    and (29 in effect.registers or 30 in effect.registers))
-
-        if not any(stores(i) for i in range(first, end)):
+        first = flow.starts[number]
+        if not self.stores_frame(flow, number):
             return True
         checks, i, counted = self.return_checks(flow), index, 0
         while counted < 16 and i > first:
@@ -3246,91 +3253,165 @@ class Reader:
                 flow.words[i] == FRAME_MARK and i not in flow.data for i in range(first, end))
         return found
 
-    def stretch_of(self, flow, index, number):
-        """§3: the first word of the stretch of the branch at `index`: its block, and each block in front that
-        ends in the one conditional branch by which the next one is reached."""
-        first = flow.starts[number]
-        block = self.block_of(flow, index, first)
-        into = None
-        # Without all the pointers, no address is known to be stated by nothing.
-        while (block > first and flow.ops[block - 1][0] == D.COND and not self.unread
-               and flow.base + 4 * block not in self.stated):
-            if into is None:
-                into = self.ways_into(flow, number)
-            if set(into.get(block, ())) != {block - 1}:
-                break
-            block = self.block_of(flow, block - 1, first)
-        return block
-
     def async_return(self, flow, index, number, v):
-        """§3, async returns."""
-        form, register, modifier = branch_form(flow.words[index])
+        """§3, async returns: every stretch back from the branch meets conditions 1 to 4."""
+        register = branch_form(flow.words[index])[1]
         if v is not None and v[0] in ('import', 'a') or register == 31:
             return False
-        if not self.is_async(flow, number) or not self.frame_released(flow, index, number):
+        if not self.is_async(flow, number):
             return False
-        block = self.stretch_of(flow, index, number)
-        self.m.work(index - block + 1)
-        target, before = register, index
-        while True:
-            before = self.written(flow, target, before, block)
-            if before is None:
+        first, stores = flow.starts[number], self.stores_frame(flow, number)
+        block = self.block_of(flow, index, first)
+        # [(the words of a stretch in the order in which they run, the first words of its blocks)]
+        pending, finished, into = [(list(range(block, index + 1)), (block,))], 0, None
+        while pending:
+            words, blocks = pending.pop()
+            self.m.work(len(words))
+            met = self.stretch_meets(flow, words, stores)
+            if met is False:
                 return False
-            what, _, _, _ = flow.ops[before]
-            word = flow.words[before]
-            if what == D.MOVE and W.moved_register_x(word) not in (None, 31):
-                target = W.moved_register_x(word)
-            elif what != PAC:
-                break
-        pre = W.is_ldr_x_pre_8(word)
-        context, load = W.rn(word), before
-        first_word, second_word = W.rd(word), W.ra(word)
-        if pre or (W.ldr_x_unsigned(word) or (0, 0, 0))[2] == 1:
-            if first_word != target:
+            if met:
+                finished += 1
+                continue
+            top = blocks[-1]
+            # Without all the pointers, no address is known to be stated by nothing.
+            if top == first or self.unread or flow.base + 4 * top in self.stated:
                 return False
-        else:
-            # One half of a pair: LDP Xt, Xo, [Xb, #8] or LDP Xo, Xt, [Xb].
-            halves = {'first': (first_word, second_word), 'second': (second_word, first_word)}
-            taken, other = halves.get(W.ldp_x_offset(word), (None, None))
-            if taken != target or other in (taken, context):
+            if into is None:
+                into = self.ways_into(flow, number)
+            ways: dict = {}  # the first word of a block with an edge to `top`: its last such word
+            for source in into.get(top, ()):
+                start = self.block_of(flow, source, first)
+                self.m.work(source - start + 1)
+                ways[start] = max(source, ways.get(start, source))
+            if not ways or len(blocks) >= STRETCH_BLOCKS or finished + len(pending) + len(ways) > STRETCH_LIMIT:
                 return False
-        if context in (29, 31):
-            return False
+            for start, source in sorted(ways.items()):
+                if start in blocks:
+                    return False
+                pending.append((list(range(start, source + 1)) + words, (*blocks, start)))
+        return True
 
-        def writes(i, r):
-            what, effect, written, _ = flow.ops[i]
-            return r in written and not (effect.vector and effect.rn != r)
+    def stretch_meets(self, flow, words, stores):
+        """§3, async returns: whether the stretch `words`, the BR last, meets conditions 1 to 4; None while it
+        does not and more words in front of it could."""
+        index = words[-1]
+        form, register, modifier = branch_form(flow.words[index])
+        checks, last = self.return_checks(flow), len(words) - 1
+
+        def written(reg, before):
+            """The position of the last write of `reg` in front of `before`: None without one, False where the
+            search ends at a check of the return address."""
+            k = before - 1
+            while k >= 0:
+                i = words[k]
+                if i - 3 in checks:
+                    if reg == 16:
+                        return False
+                    k -= 4
+                    continue
+                if flow.ops[i][0] in (D.BL, D.BLR, D.REFUSED, D.DATA) or reg in flow.ops[i][2]:
+                    return k
+                k -= 1
+            return None
+
+        def writes(k, r):
+            what, effect, out, _ = flow.ops[words[k]]
+            return r in out and not (effect.vector and effect.rn != r)
 
         def clean(start):
             """No call and nothing unknown from `start` to the branch."""
             return all(flow.ops[i][0] not in (D.BL, D.BLR, D.DATA, D.REFUSED) and flow.ops[i][1] is not None
-                       for i in range(start, index))
+                       for i in words[start:last])
 
         def kept(start):
-            return not any(writes(i, 22) for i in range(start, index))
+            return not any(writes(k, 22) for k in range(start, last))
 
-        found = False
-        if context == 22:
-            found = not pre and clean(load) and kept(load + 1)
-        else:
-            move = self.written(flow, context, load, block)
-            if (move is not None and W.moved_register_x(flow.words[move]) == 22
-                    and W.rd(flow.words[move]) == context):
-                found = clean(move) and kept(move)
-            if not found and not pre:
-                for move in range(load + 1, index):
-                    if W.moved_register_x(flow.words[move]) == context and W.rd(flow.words[move]) == 22:
-                        found = (clean(load) and kept(move + 1)
-                                 and not any(writes(i, context) for i in range(load + 1, move)))
+        def moved(k):
+            return W.moved_register_x(flow.words[words[k]])
+
+        def released():
+            """Condition 1."""
+            if not stores:
+                return True
+            k, counted = last, 0
+            while counted < 16 and k > 0:
+                k -= 1
+                if words[k] - 3 in checks:
+                    k -= 3  # the four words count for none
+                    continue
+                counted += 1
+                what, effect, _, _ = flow.ops[words[k]]
+                if what in D.ENDS or what in (D.BL, D.BLR) or branch_form(flow.words[words[k]]) is not None:
+                    return False
+                if what == D.MEMORY and effect.kind == 'load' and not effect.vector \
+                        and {29, 30} <= set(effect.registers):
+                    return True
+            return None if counted < 16 else False
+
+        def loaded():
+            """Conditions 2 and 3."""
+            target, load = register, last
+            while True:
+                load = written(target, load)
+                if load is None:
+                    return None
+                if load is False:
+                    return False
+                what = flow.ops[words[load]][0]
+                word = flow.words[words[load]]
+                if what == D.MOVE and moved(load) not in (None, 31):
+                    target = moved(load)
+                elif what != PAC:
+                    break
+            pre = W.is_ldr_x_pre_8(word)
+            context = W.rn(word)
+            first_word, second_word = W.rd(word), W.ra(word)
+            if pre or (W.ldr_x_unsigned(word) or (0, 0, 0))[2] == 1:
+                if first_word != target:
+                    return False
+            else:
+                # One half of a pair: LDP Xt, Xo, [Xb, #8] or LDP Xo, Xt, [Xb].
+                halves = {'first': (first_word, second_word), 'second': (second_word, first_word)}
+                taken, other = halves.get(W.ldp_x_offset(word), (None, None))
+                if taken != target or other in (taken, context):
+                    return False
+            if context in (29, 31):
+                return False
+            if context == 22:  # a
+                return not pre and clean(load) and kept(load + 1)
+            if not pre and clean(load):  # c
+                for k in range(load + 1, last):
+                    if moved(k) == context and W.rd(flow.words[words[k]]) == 22:
+                        if kept(k + 1):
+                            return True
                         break
-        if not found:
-            return False
-        if not self.arm64e:
-            return form == 'br'
-        if form != 'braa' or modifier == 31:
-            return False
-        at = self.written(flow, modifier, index, block)
-        return at is not None and W.movk_x_48(flow.words[at]) == (modifier, 0xD707)
+                    if writes(k, context):
+                        break
+            move = written(context, load)  # b
+            if move is None:
+                return None if clean(0) and kept(0) else False
+            return (move is not False and moved(move) == 22 and W.rd(flow.words[words[move]]) == context
+                    and clean(move) and kept(move))
+
+        def signed():
+            """Condition 4."""
+            if not self.arm64e:
+                return form == 'br'
+            if form != 'braa' or modifier == 31:
+                return False
+            at = written(modifier, last)
+            if at is None:
+                return None
+            return at is not False and W.movk_x_48(flow.words[words[at]]) == (modifier, 0xD707)
+
+        met = []
+        for condition in (signed, released, loaded):
+            found = condition()
+            if found is False:
+                return False
+            met.append(found)
+        return None if None in met else True
 
     def direct_call(self, flow, index, number, v):
         """§3, direct async calls: the function of the record, or None."""
@@ -3390,9 +3471,42 @@ class Reader:
                             yield value
             position += size
 
-    def word_led(self, candidates, slots=(), passed=(), named=(), from_base=True):
+    def names_of(self, blob):
+        """§3: [(start, end)] of the names of a __swift5_typeref section, ascending."""
+        found, failed, at, size = [], bytearray(len(blob)), 0, len(blob)
+        while at < size:
+            if not blob[at]:
+                at += 1
+                continue
+            end, seen = at, []
+            # A scan that comes to a byte of a failed one fails as that one did.
+            while end < size and not failed[end]:
+                byte = blob[end]
+                if not byte:
+                    break
+                seen.append(end)
+                if byte <= 0x17:
+                    end += 5
+                elif 0x21 <= byte <= 0x7E or byte == 0xFF:
+                    end += 1
+                else:
+                    end = size
+            self.m.work(len(seen) + 1)
+            if end < size and not blob[end] and not failed[end]:
+                found.append((at, end + 1))
+                at = end + 1
+                continue
+            for index in seen:
+                failed[index] = 1
+            zero = blob.find(0, at + 1)
+            at = size if zero < 0 else zero + 1
+        return found
+
+    def word_led(self, candidates, slots=(), passed=(), named=(), from_base=True, behind=False):
         """§5.2 condition 3: the candidates that a signed 32-bit word outside the code leads to.
         Without `from_base` each word counts from its own address alone (§5.5).
+        With `behind` (§3, words that lead behind a start) a __swift5_typeref section gives the words at a multiple
+        of 4 that are not inside a name.
         A word that stands in one of `slots` is part of a pointer and is passed over, as is one at a `passed` address. {candidate: the lowest such word}."""
         found: dict = {}
         image = self.image
@@ -3406,13 +3520,20 @@ class Reader:
                 if segment.name == b'__TEXT' and name in (b'__unwind_info', b'__eh_frame'):
                     continue
                 end = min(address + size, segment.address + segment.mapped)
+                spelled = typeref and behind
                 start = address if typeref else address + -address % 4
                 if start + 4 > end or not image.mapped(start, end - start):
                     continue
                 step = 1 if typeref else 4
                 self.m.work((end - start) // step * (2 if named else 1))
                 blob = image.read(start, end - start)
-                for at in range(0, len(blob) - 3, step):
+                positions = range(0, len(blob) - 3, step)
+                if spelled:
+                    names = self.names_of(blob)
+                    begins = [first for first, _ in names]
+                    positions = [at for at in range(-start % 4, len(blob) - 3, 4)
+                                 if not ((k := bisect_right(begins, at) - 1) >= 0 and at + 4 <= names[k][1])]
+                for at in positions:
                     if (start + at) & ~7 in slots or start + at in passed:
                         continue
                     value = int.from_bytes(blob[at:at + 4], 'little', signed=True)
@@ -5772,8 +5893,9 @@ class Reader:
             flow.sites[place], flow.reached[place] = held[0] or {}, held[1] or {}
 
     @staticmethod
-    def joined(row, ways):
-        """§5.5: the row that [(at, then, row of the way)] prove together, or None."""
+    def joined(row, ways, was_joined):
+        """§5.5: the row that [(at, then, row of the way)] prove together, or None. `was_joined`: the row had a
+        joined `v`."""
         given = [found for _, _, found in ways]
         absent = object()
 
@@ -5799,9 +5921,13 @@ class Reader:
             new.update({key: given[0][key] for key in BASE_KEYS if key in given[0]})
         else:
             new['baseReason'] = 'waysDiffer'
-        if same('convention') and same('conventionReason'):
-            new.update({key: given[0][key] for key in ('convention', 'conventionReason') if key in given[0]})
-        else:
+        if 'convention' in given[0] and same('convention'):
+            new['convention'] = given[0]['convention']
+        elif was_joined and 'convention' in row:
+            new['convention'] = row['convention']
+        elif 'conventionReason' in given[0] and same('conventionReason'):
+            new['conventionReason'] = given[0]['conventionReason']
+        elif any('convention' in g or 'conventionReason' in g for g in given):
             new['conventionReason'] = 'waysDiffer'
         if new.get('conventionReason') == 'waysDiffer' and all('convention' in g for g in given):
             roles = {g['convention']['role'] for g in given}
@@ -5865,7 +5991,8 @@ class Reader:
                 again.watch = frozenset()
                 for index, row, place in placed:
                     given = other.rows_of_ways(again, number, index, place, limits, before, reached)
-                    new = given and other.joined(row, given)
+                    new = given and other.joined(row, given, self.joined_target(
+                        flow, index, flow.sites.get(flow.base + 4 * index, {})))
                     if new:
                         found.append((row, new))
         except Refusal:

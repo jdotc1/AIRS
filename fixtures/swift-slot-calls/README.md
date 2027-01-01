@@ -256,17 +256,17 @@ open row of a slot has only `openReason`, which stands under `by` here.
 | `candidateUnknown` |  | 5 | 0 | 0 | 63 | 0 |
 | `contextNotSet` |  | 14 | 87 | 0 | 0 | 94 |
 | `exportedClass` |  | 0 | 0 | 0 | 14 | 0 |
-| `noRule` |  | 0 | 41 | 0 | 0 | 0 |
-| `noSibling` |  | 300 | 3 | 0 | 0 | 300 |
-| `notInternal` | 1 | 0 | 28 | 11 | 0 | 30 |
+| `noRule` |  | 0 | 42 | 0 | 0 | 0 |
+| `noSibling` |  | 286 | 3 | 0 | 0 | 286 |
+| `notInternal` | 1 | 0 | 29 | 11 | 0 | 31 |
 | `notInternal` | 2 | 0 | 50 | 76 | 0 | 0 |
 | `notInternal` | 5 | 0 | 0 | 3 | 0 | 0 |
 | `outsideImage` |  | 0 | 0 | 0 | 902 | 0 |
 | `resultUnknown` |  | 12 | 0 | 0 | 0 | 12 |
 | `runtimeTable` |  | 0 | 0 | 0 | 88 | 0 |
-| `targetUnknown` |  | 72 | 0 | 0 | 0 | 0 |
+| `targetUnknown` |  | 70 | 0 | 0 | 0 | 0 |
 | `waysDiffer` |  | 0 | 0 | 0 | 8 | 0 |
-| all | | 403 | 247 | 119 | 2278 | 497 |
+| all | | 387 | 249 | 119 | 2278 | 484 |
 <!--/refusals-->
 
 ## Words of proven records
@@ -295,11 +295,12 @@ state their context by what their targets read, with `cases_v8.py` also `synthet
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
 the context of a box destroyer, with `cases_v12.py` to `cases_v14.py` also `synthetic-records`, for words of proven records and for
 `refusal`, with `cases_v22.py` also `synthetic-parts` and
-`synthetic-parts-arm64e`, for value tables that the async context keeps, and `cases.json`. Each of the <!--cases-->1086<!--/--> cases changes bytes of one of
+`synthetic-parts-arm64e`, for value tables that the async context keeps, with `cases_v23.py` also `synthetic-words`,
+for the words of the data that lead behind the start of a function, and `cases.json`. Each of the <!--cases-->1134<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->96<!--/--> images and each case, and for <!--copies-->2304<!--/--> copies of the images with a few bytes
+for each of the <!--images-->97<!--/--> images and each case, and for <!--copies-->2328<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph and the table of the refusals from the files. A second reader must give the same.
 
 ## Closures images

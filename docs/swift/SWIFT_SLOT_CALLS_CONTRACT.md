@@ -27,7 +27,7 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
 - Model v22 adds `likely` under `contextKeepsTables` (§8.1), for calls in the later parts of async functions. The flow is that of v21, and every other statement of v21 stays.
 - Model v23 finds an async return behind a place where paths meet (§3, *stretches*), and takes fewer words of the data for an address inside a function
   (§3, *Words that lead behind a start*). So fewer functions have another entry, and §5.5 reads more of them. The flow is that of v21. A row that v22 proves stays proven, with the same table, offset and targets;
-  one whose `v` is joined can gain `ways`, and then has no `also`.
+  one whose `v` is joined can gain `ways`, and then has no `also`. A joined row that had a `convention` as it stood keeps it where v22 said `waysDiffer`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -158,7 +158,7 @@ All of §5.3 (a) to (c) must hold for its own row, with an `origin` other than `
 A `BR` form whose term is no `import` and no `address` is an **async return** when all of this holds (its row
 comes before the lines of §4, whatever the term is):
 
-1. The function is async, and it stores `x29` and `x30` nowhere, or in each stretch one of the last 16 words in front of the `BR` loads both again, with no branch, call or return
+1. The function is async, and it stores `x29` and `x30` nowhere, or in each stretch one of the last 16 words in front of the `BR` loads both again, with no branch (a conditional one is one here), call or return
    between it and the `BR`.
 2. **The load.** Looking backwards from the branch in each of its *stretches*, beginning with the target register
    and led on by 64-bit register moves and `PAC`, `AUT` and `XPAC` words as for a pointer jump, the search ends at
@@ -1099,7 +1099,7 @@ count together, at most 16. Where one place is refused, or one way is in the end
 | `openReason` | when `closed` is false: that of the ways that are open when they have the same one, else `waysDiffer` |
 | `basis` | that of the ways when they have the same one, else `ways` |
 | `base`, `bases`, `baseSymbol`, `baseReason`, `exact` | when all of these are the same for every way, as there; else only `baseReason` `waysDiffer` |
-| `convention`, `conventionReason` | one `convention` that is the same for every way; else, when the row had a joined `v` and a `convention` as it stood, that one; else one `conventionReason` that is the same for every way; else `conventionReason` `waysDiffer` |
+| `convention`, `conventionReason` | one `convention` that is the same for every way; else, when the row had a joined `v` and a `convention` as it stood, that one; else one `conventionReason` that is the same for every way; else neither, when no way has one of the two; else `conventionReason` `waysDiffer` |
 | `role` | when `conventionReason` is `waysDiffer` and every way has a `convention` with this one `role` |
 | `loads` | when they are the same for every way, else left out |
 | `self`, `errorCleared`, `errorTested`, `tailCall` | what the row had |
@@ -1304,7 +1304,7 @@ hold a page and an `ADD` immediate, formed apart, whose sum lies inside the func
 that `ADD` (§3, *closed inside*), so the seven rows are stated outright, at `-O` for arm64 and arm64e, and the tables test holds
 them against the unstripped twins: three name a target or a value witness's role, one more a slot of an open class set, none
 is wrong, and three name nothing (a C function pointer, and an arm64 receiver that is not proven). The compiled images still
-have nine rows with this `likely`, none at a call through a table that the truth describes.
+have eight rows with this `likely`, none at a call through a table that the truth describes.
 
 **The row.** Each function is read by itself: its `BR`s are taken as tail calls and its number is no other entry, and what the
 rest of the image says, of callers and targets too, is what it was. A row that is `unknown` with the reason `otherEntry`
@@ -1386,7 +1386,7 @@ whose ways in are not known, starts with no slot, whatever else leads to it. Eve
 Parts joined in the sense of *Slots that go out* that are more than 64, or that have more than 512 slots at one place, give no row.
 
 *The row.* A row of a part that is `unknown` with the reason `untracked` or `untypedTable`, and that no other assumption gives a `likely`, is worked out again by §4 to §7, but not §5.3 and §5.5, with the term that this reading has for its `v`. When that gives the state `proven` with the `table` `valueWitness`, the row has the `likely`, with the
-keys as under `calleeKeepsFrame`, but for two things: it has `loads` of its own, which can differ from those of the row, and no `convention` and no `conventionReason`. `asyncContext` lists the loads from a slot by which `v` or its table came in the part of the site: `load` is the address of the load, `slot` is `k`, `value` is `target` or `table`; ascending by `load`. A row for which it would be empty has no `likely` of this assumption. `importedAccessor` is true when the metadata is that of a symbol of another image (`baseSymbol`), and is left out otherwise.
+keys as under `calleeKeepsFrame`, but for two things: it has `loads` of its own, which can differ from those of the row, and no `convention` and no `conventionReason`. `asyncContext` lists the loads from a slot by which `v` or its table came in the part of the site: `load` is the address of the load, `slot` is `k`, `value` is `target` or `table`; ascending by `load`. What a load takes from a slot came by that load alone: how the value came before it was stored is not listed, in the same part neither. A row for which it would be empty has no `likely` of this assumption. `importedAccessor` is true when the metadata is that of a symbol of another image (`baseSymbol`), and is left out otherwise.
 The `loads` of the row can lie in other parts.
 
 The assumption is not checked, and it can be false. An outlined function that the flow does not walk through can store into the context of its caller. A callee can write through an address that it got earlier, or beyond 40 bytes in a large object that it was given. Metadata, class pointers, objects and witness tables are no slots here, because a
@@ -1415,16 +1415,16 @@ value that is passed `inout` over a wait can hold them, and the callee can put o
    A `function` row is right when the truth's call at its branch is one of a function value with the same `call` and `context`, and, with `closed` true, the truth's set is closed and `targets` holds all of it. A target more than that counts apart, as *wider*, and only a fixture that declares it may have one. With `complete`, `targets` holds all of the truth's set, which may be open only because of a function of another image; such rows are counted in their own column.
    A context row is scored as any other `function` row. Where the row and the truth both have `contextFrom`, the two are the same, else the row is wrong. The README counts context rows apart.
    A `convention` is right when the truth's value witness call at its branch has the same role, register and source of the metadata; any other is a wrong row.
-   A row proven by a joined load alone (§3) has `also` in an element of its `loads`, and §5.5 gives no proof of it. In `joined-o` and `joined-arm64e` §5.5 proves each call of that kind. In `meeting-o` and `meeting-arm64e` two 32-bit words of the data lead into the functions, so that §5.5 does not read them, and three calls are proven by a joined load alone: one is held by the record of the compiler, two were read in the machine code. In the AIRS app such a word is the reason in 55 of 58 rows; 12 of the 58 were read in its machine code.
+   A row proven by a joined load alone (§3) has `also` in an element of its `loads`, and §5.5 gives no proof of it. In `joined-o` and `joined-arm64e` §5.5 proves each call of that kind. In `meeting-o` and `meeting-arm64e` two 32-bit words of the data lead into the functions, so that §5.5 does not read them, and three calls are proven by a joined load alone: one is held by the record of the compiler, two were read in the machine code. In the AIRS app such a word was the reason in 55 of 58 rows up to v22, and 12 of the 58 were read in its machine code; with v23 three rows are proven by a joined load alone.
    A row can also rest on a joined load without `also`: a jump through a joined word gives its function no other entry (§3), so that the rows of the function are read. Nothing in the document marks them. In the AIRS app there are 21, in 11 functions, and in each of these §5.5 proves the jump itself on every way; three of these jumps were read in the machine code.
 4. **Two readers** give the same bytes for every fixture, every case and a table of changed copies.
 5. **Cases.** Hand-made changes of small images break each condition of §5, each reason of §6 and each kind of other entry of §3 once.
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
    finds outside data; every one has one row.
 7. **Likely** (§8.1). In the compiled images of the fixtures the 13 under `calleeKeepsFrame`, the five under `calleeKeepsSpills`, the nine under `storesKeepSpills` and the 123 under `contextKeepsTables`, all right,
-   are held against the toolchain truth, and the nine under `brIsTailCall` (§8.1) stand at no call through a table that it describes. Each case that has one says whether it is right, and these are counted apart, by assumption: under
+   are held against the toolchain truth, and the eight under `brIsTailCall` (§8.1) stand at no call through a table that it describes. Each case that has one says whether it is right, and these are counted apart, by assumption: under
    `calleeKeepsFrame` six wrong and one right, under `brIsTailCall` one wrong and 16 right, under `calleeKeepsSpills` three wrong
-   and five right, under `storesKeepSpills` one wrong and seven right, under `contextKeepsTables` one wrong and 24 right. That shows what an assumption does when it is false, and not
+   and five right, under `storesKeepSpills` one wrong and seven right, under `contextKeepsTables` one wrong and 25 right. That shows what an assumption does when it is false, and not
    how often it is.
 
 ## 10. What the reader does not claim

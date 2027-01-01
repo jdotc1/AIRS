@@ -185,10 +185,6 @@ extension SCBuilding {
                 try building.resolver.work.add(values: 1 + way.slots.slots.count)
                 if met == nil { met = way.slots } else { _ = met!.meet(way.slots, &flow.reloads, &flow.terms) }
             }
-            // The loads of a slot that `asyncContext` lists are those of the part of the site.
-            if met != nil {
-                for position in met!.slots.indices { met!.slots[position].value.kept = SIMD4<Int32>() }
-            }
             return met
         }
 

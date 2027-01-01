@@ -158,7 +158,7 @@ extension SCBuilding {
         for pointer in pointers where pointer.target > first && pointer.target < ground.end {
             targets.insert(pointer.target)
         }
-        try signedWords(ground.data, but: [], fromBase: false) { _, target in
+        try signedWords(ground.data, but: [], fromBase: false, behind: true) { _, target in
             if target > first && target < ground.end { targets.insert(target) }
         }
         try resolver.work.add(values: targets.count)
@@ -167,7 +167,7 @@ extension SCBuilding {
 
     /// The row of what is proven on every way, each with the row of that way, ascending by the address of the
     /// way and then by `then`; nil when the ways do not call through one table in one way.
-    private static func joined(_ old: SwiftSlotCalls.Call,
+    static func joined(_ old: SwiftSlotCalls.Call,
                                _ ways: [(at: UInt64, then: [UInt64], row: SwiftSlotCalls.Call)])
         -> SwiftSlotCalls.Call? {
         let rows = ways.map(\.row)
@@ -247,13 +247,21 @@ extension SCBuilding {
             }
         }
 
-        if same(\.convention) && same(\.conventionReason) {
+        // One convention of all ways; else that of a joined `v`, as the row stood; else one reason of all ways.
+        if first.convention != nil && same(\.convention) {
             call.convention = first.convention
+            call.conventionReason = same(\.conventionReason) ? first.conventionReason : nil
+        } else if isJoined(old), let kept = old.convention {
+            call.convention = kept
+            call.conventionReason = old.conventionReason
+        } else if same(\.conventionReason) && (first.conventionReason != nil || same(\.convention)) {
             call.conventionReason = first.conventionReason
         } else {
             call.conventionReason = "waysDiffer"
             let roles = Set(rows.map { $0.convention?.role })
             if roles.count == 1 { call.role = roles.first! }
+        }
+        if !(same(\.convention) && same(\.conventionReason)) {
             for (position, row) in rows.enumerated() {
                 each[position].convention = row.convention
                 each[position].conventionReason = row.conventionReason
