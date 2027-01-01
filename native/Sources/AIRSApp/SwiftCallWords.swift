@@ -58,6 +58,7 @@ enum SwiftCallWords {
         case "notInternal": "the image does not show every way into the function that passes the value"
         case "callerUnknown": "a caller passes a value that is not known"
         case "resultUnknown": "the value is what another call returned, and that is not known"
+        case "waysDiffer": "the paths that reach this call do not agree"
         default: nil
         }
     }
@@ -106,6 +107,7 @@ enum SwiftCallWords {
         switch code {
         case "calleeKeepsFrame": "a called function leaves this one's stack frame alone"
         case "brIsTailCall": "a jump through a register leaves this function for good"
+        case "calleeKeepsSpills": "a called function does not change this one's stack frame or the value tables saved in it"
         default: nil
         }
     }

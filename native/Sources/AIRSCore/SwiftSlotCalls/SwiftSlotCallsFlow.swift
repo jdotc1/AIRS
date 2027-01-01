@@ -48,9 +48,9 @@ struct SCFlow {
             forgetSlots()
         }
 
-        mutating func forgetSlotsAboveLow() {
+        mutating func forgetSlotsAboveLow(keeping kept: Set<Int64> = []) {
             guard low != .max else { return }
-            slots.removeAll { $0.offset > low &- 8 }
+            slots.removeAll { $0.offset > low &- 8 && !kept.contains($0.offset) }
             let first = low &- 8
             if arguments != 0 { forgetArguments { $0 > first } }
         }
@@ -150,6 +150,29 @@ struct SCFlow {
             }
             if lowest < low { low = lowest; changed = true }
             return changed
+        }
+
+        /// §8.1, `calleeKeepsSpills`: the slots above `low` that hold a value table, or the metadata's word in
+        /// front of which it was loaded, and whose bytes a call with these registers is not handed.
+        func spilledTables(_ registers: InlineArray<32, SCValue>, _ terms: SCTerms) -> Set<Int64> {
+            guard low != .max else { return [] }
+            var found = Set<Int64>()
+            for slot in slots where slot.offset > low &- 8 {
+                guard case .load(let base, let offset, _) = terms[slot.value.term] else { continue }
+                if offset != -8 { guard case .load(_, -8, _) = terms[base] else { continue } }
+                if !Self.isHanded(slot.offset, registers, terms) { found.insert(slot.offset) }
+            }
+            return found
+        }
+
+        /// Whether a call with these registers is handed the bytes of the slot at `offset`.
+        private static func isHanded(_ offset: Int64, _ registers: InlineArray<32, SCValue>,
+                                     _ terms: SCTerms) -> Bool {
+            for register in [0, 1, 2, 3, 4, 5, 6, 7, 20] {
+                if case .stack(let address) = terms[registers[register].term], address <= offset,
+                   address > offset &- 40 { return true }
+            }
+            return false
         }
 
         func slot(_ offset: Int64) -> Slot? {
@@ -261,6 +284,13 @@ struct SCFlow {
     private var served = Set<UInt64>()
     private var reading = Set<UInt64>()
     private var everyCallReadsX8 = false
+    /// §8.1, `calleeKeepsSpills`: whether a call leaves the spilled tables, and else the functions whose flow
+    /// asked for a call that loses one.
+    var keepsSpills = false
+    private(set) var spilled = Set<Int>()
+    /// §5.5: whether the states of the blocks of a run are kept, and those of the last one.
+    var keepsStates = false
+    private var held: (body: SDBody, states: [State?], leader: [Bool])?
     private var leaving: [Int: Bool] = [:]
     /// Of the function: the witness calls by which an address did not lower `low`.
     private(set) var witnessSpared: [UInt64] = []
@@ -513,12 +543,27 @@ struct SCFlow {
             states[unreached] = State()
             mark(unreached)
         }
+        if keepsStates { held = (body, states, leader) }
         records = true
         for at in 0..<blocks {
             var state = states[at]!
             try walk(body, starts[at]..<starts[at + 1], &state, leader, &resolver)
         }
         return sites
+    }
+
+    /// §5.5: the site at `address` as it is reached with what the block `way` of the last run passes on, through
+    /// the blocks of `chain`.
+    mutating func site(at address: UInt64, from way: Int, through chain: [Int],
+                       _ resolver: inout SMResolver) throws -> SCSite? {
+        guard let held, var state = held.states[way] else { return nil }
+        func words(_ block: Int) -> Range<Int> { graph.starts[block]..<graph.end(of: block) }
+        records = false
+        try walk(held.body, words(way), &state, held.leader, &resolver)
+        records = true
+        sites = []
+        for block in chain { try walk(held.body, words(block), &state, held.leader, &resolver) }
+        return sites.first { $0.address == address }
     }
 
     private func successors(_ body: SDBody, _ last: Int) -> [Int] {
@@ -1445,11 +1490,16 @@ struct SCFlow {
                 if !isFromWalk(value, walked[since...]) { state.registers[register] = value }
             }
         } else {
+            let passed = state.registers
             for register in 0...18 { state.registers[register] = SCValue() }
             state.registers[30] = SCValue()
             let loss = try index.map { try program.losses($0, &resolver.work) }
             if loss?.throughFrame == true { state.low = State.below }  // the frame lies below x29 and above it
-            state.forgetSlotsAboveLow()
+            // A call that loses every slot spares no table.
+            var spills = Set<Int64>()
+            if loss.map({ !$0.throughFrame && !$0.frame }) ?? true { spills = state.spilledTables(passed, terms) }
+            if !spills.isEmpty && !keepsSpills { spilled.insert(program.asked.running) }
+            state.forgetSlotsAboveLow(keeping: keepsSpills ? spills : [])
             if let loss {
                 // x21 and x22 have their own rules, below, unless a word of the callee is refused.
                 var lost = loss.refused ? loss.registers : loss.registers & ~(1 << 21 | 1 << 22)

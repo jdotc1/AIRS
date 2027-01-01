@@ -83,7 +83,9 @@ a protocol the witness tables of the protocol, limited to types that conform to
 the static constraint. An async entry is named by its function, not its record.
 `closed` is true when nothing outside the module can add a target: an exact
 type, a class with no `open` class at or below it, or a protocol that is not
-public. A value witness call is never closed; its `targets` are the entries at
+public. Where the receiver of a class method is a block argument and every value that a `br` or `cond_br` brings there
+has an exact type, through other block arguments too, `targets` are those of these types and the set is closed;
+`baseType` and `exactType` stay those of the static type. A value witness call is never closed; its `targets` are the entries at
 that offset in the value witness tables of the image, which may be none.
 `exactType` is set for an object that the function allocated, and for an
 existential that the function filled.
@@ -191,6 +193,7 @@ them as JSON lines (`python3 expected.py`). `python3
 tests/swift_slot_calls_truth.py` scores them against `truth/`, branch by branch.
 A wrong answer fails the tests, and so does a set that is called closed and is
 not. *Untied* are proven rows at a branch that the truth has in `gaps`.
+Nothing checks them. Among them are the 19 rows with `ways` of the `origins` images, all value witness calls.
 
 Many dispatches are unknown, because a stripped image does not state the types
 of arguments: a call through an existential, or through an argument of a function
@@ -207,27 +210,27 @@ the form of a value witness call; they are scored by themselves, never as proven
 | onone | valueWitness | 72 | 0 | 90 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | onone | indicated | 76 | 0 | 0 | 0 | 0 | 0 | 4 |
-| o | class | 13 | 0 | 28 | 0 | 12 | 0 | 0 |
+| o | class | 14 | 0 | 27 | 0 | 13 | 0 | 0 |
 | o | protocolWitness | 20 | 0 | 29 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 266 | 0 | 394 | 0 | 0 | 0 | 0 |
+| o | valueWitness | 266 | 0 | 394 | 0 | 0 | 0 | 5 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | o | indicated | 78 | 0 | 0 | 0 | 0 | 0 | 0 |
-| osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
+| osize | class | 7 | 0 | 12 | 0 | 6 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 16 | 0 | 5 | 0 | 0 |
 | osize | valueWitness | 62 | 0 | 112 | 0 | 0 | 0 | 2 |
 | osize | jumpTable | 1 | 0 | 29 | 0 | 0 | 0 | 0 |
 | osize | indicated | 60 | 0 | 0 | 0 | 0 | 0 | 6 |
-| arm64e | class | 33 | 0 | 7 | 0 | 12 | 0 | 3 |
+| arm64e | class | 34 | 0 | 6 | 0 | 13 | 0 | 3 |
 | arm64e | protocolWitness | 20 | 0 | 30 | 0 | 19 | 0 | 0 |
-| arm64e | valueWitness | 672 | 0 | 14 | 0 | 0 | 0 | 0 |
+| arm64e | valueWitness | 672 | 0 | 14 | 0 | 0 | 0 | 4 |
 | arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 39 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 35 | 0 | 0 | 0 | 0 |
-| library | valueWitness | 175 | 0 | 128 | 0 | 0 | 0 | 0 |
+| library | valueWitness | 175 | 0 | 128 | 0 | 0 | 0 | 5 |
 | library | indicated | 49 | 0 | 0 | 0 | 0 | 0 | 0 |
-| macos11 | class | 18 | 0 | 51 | 0 | 17 | 0 | 0 |
+| macos11 | class | 19 | 0 | 50 | 0 | 18 | 0 | 0 |
 | macos11 | protocolWitness | 38 | 0 | 29 | 0 | 37 | 0 | 0 |
-| macos11 | valueWitness | 244 | 0 | 283 | 0 | 0 | 0 | 1 |
+| macos11 | valueWitness | 244 | 0 | 283 | 0 | 0 | 0 | 6 |
 | macos11 | jumpTable | 4 | 0 | 1 | 0 | 0 | 0 | 0 |
 | macos11 | indicated | 64 | 0 | 0 | 0 | 0 | 0 | 43 |
 | opcodes | class | 9 | 0 | 24 | 0 | 9 | 0 | 0 |
@@ -245,21 +248,22 @@ open row of a slot has only `openReason`, which stands under `by` here.
 <!--refusals-->
 | `by` | Condition | `untracked` | `noTable` | Open `function` | Open slot | With `at` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `baseUnknown` |  | 0 | 0 | 0 | 1069 | 0 |
+| `baseUnknown` |  | 0 | 0 | 0 | 1072 | 0 |
 | `callerUnknown` |  | 0 | 33 | 29 | 0 | 56 |
 | `candidateUnknown` |  | 5 | 0 | 0 | 63 | 0 |
 | `contextNotSet` |  | 14 | 85 | 0 | 0 | 92 |
 | `exportedClass` |  | 0 | 0 | 0 | 14 | 0 |
 | `noRule` |  | 0 | 31 | 0 | 0 | 0 |
-| `noSibling` |  | 273 | 3 | 0 | 0 | 273 |
+| `noSibling` |  | 269 | 3 | 0 | 0 | 269 |
 | `notInternal` | 1 | 0 | 23 | 11 | 0 | 25 |
 | `notInternal` | 2 | 0 | 46 | 76 | 0 | 0 |
 | `notInternal` | 5 | 0 | 0 | 3 | 0 | 0 |
-| `outsideImage` |  | 0 | 0 | 0 | 354 | 0 |
+| `outsideImage` |  | 0 | 0 | 0 | 362 | 0 |
 | `resultUnknown` |  | 12 | 0 | 0 | 0 | 12 |
 | `runtimeTable` |  | 0 | 0 | 0 | 88 | 0 |
-| `targetUnknown` |  | 81 | 0 | 0 | 0 | 0 |
-| all | | 385 | 221 | 119 | 1588 | 458 |
+| `targetUnknown` |  | 62 | 0 | 0 | 0 | 0 |
+| `waysDiffer` |  | 0 | 0 | 0 | 8 | 0 |
+| all | | 362 | 221 | 119 | 1607 | 454 |
 <!--/refusals-->
 
 ## Words of proven records
@@ -287,7 +291,7 @@ state their context by what their targets read, with `cases_v8.py` also `synthet
 `synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
 the context of a box destroyer, with `cases_v12.py` to `cases_v14.py` also `synthetic-records`, for words of proven records and for
-`refusal`, and `cases.json`. Each of the <!--cases-->925<!--/--> cases changes bytes of one of
+`refusal`, and `cases.json`. Each of the <!--cases-->950<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document

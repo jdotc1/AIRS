@@ -43,7 +43,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v17'
+MODEL = 'swift-slot-calls-v18'
 FLOW_MODEL = 'swift-slot-flow-v12'
 
 # What §3 adds to D's instruction kinds.
@@ -109,6 +109,12 @@ LINK_SIGNS = frozenset((0xD503233F, 0xD503237F, 0xD50323BF, 0xD50323FF, 0xD50320
 FRAME_MARK = 0xB24403BD  # ORR X29, X29, #0x1000000000000000: the word of an async function
 NOP = 0xD503201F
 TAIL_ASSUMPTION = 'brIsTailCall'  # §8.1
+SPILL_ASSUMPTION = 'calleeKeepsSpills'  # §8.1
+CHAIN_LIMIT, WAY_LIMIT = 12, 16  # §5.5
+BASE_KEYS = ('base', 'bases', 'baseSymbol', 'baseReason', 'exact')
+# §5.5: where the ways differ in a key of a group, each of `ways` states all that it has of the group.
+WAY_KEYS = (('targets',), ('closed', 'openReason'), ('basis',), BASE_KEYS, ('convention', 'conventionReason'),
+            ('loads',))
 # §5.4: the C functions of a transparent call, which take nothing in x20. The list is closed:
 # swift_willThrow takes x20, and so does a retain or release that is named after that register.
 C_FUNCTIONS = frozenset("""swift_retain swift_release swift_retain_n swift_release_n swift_bridgeObjectRetain
@@ -339,6 +345,19 @@ class State(D.State):
         return changed
 
 
+def spilled_table(term):
+    """§8.1: whether a slot with this term is a spilled table, `load(m, -8)` or `load(load(m, -8), o)`."""
+    return term[0] == 'load' and (term[2] == -8 or term[1][0] == 'load' and term[1][2] == -8)
+
+
+def handed_bytes(given, d):
+    """§8.1: whether a call with these (register, term) is handed the bytes of the slot at `d`."""
+    for register, term in given:
+        if register != 8 and term is not None and term[0] == 's' and d - 40 < term[1] <= d:
+            return True
+    return False
+
+
 def isa_load(term):
     """u of `load(u, 0)` or `isa(u)`; else None."""
     if term is not None and (term[0] == 'isa' or term[0] == 'load' and term[2] == 0):
@@ -395,6 +414,10 @@ class Flow(D.Flow):
         self.restore_memo: dict = {}  # number of a function: the registers of x19-x29 that it restores
         self.taken: set = set()  # (start of the function, p): a load that it takes from such a callee
         super().__init__(base, words, starts, data, reader.stubs.stub_symbol)
+        self.spills = False  # whether the flow is that of `calleeKeepsSpills`
+        self.spilling: set = set()  # functions in which a call loses a spilled table that it is not handed
+        self.watch: frozenset = frozenset()  # §5.5: the blocks whose edges are watched
+        self.entering: dict = {}  # (block, watched block): the state that passes
         self.starting = frozenset(starts)
 
     def charge(self, words):
@@ -1071,13 +1094,23 @@ class Flow(D.Flow):
         if 22 in regs:
             if self.home in self.reader.async_functions:
                 del regs[22]
+        given = [(r, regs.get(r)) for r in (*range(9), 20)]
         for r in [r for r in regs if r <= 18 or r == 30]:
             del regs[r]
         number = None if target is None else self.function.get(target)
         lost, every, refused, _, through = D.NOTHING if number is None else self.lost_by_call(target)
         if through:
             state.low = D.BELOW
+        # §8.1: the spilled tables that stay under `calleeKeepsSpills`. A call that loses every slot keeps none.
+        spared = {}
+        if state.low is not None and not every and not through:
+            spared = {d: t for d, t in state.slots.items()
+                      if d + 8 > state.low and spilled_table(t) and not handed_bytes(given, d)}
         state.forget_above()
+        if self.spills:
+            state.slots.update(spared)
+        elif spared:
+            self.spilling.add(self.running)
         if number is not None:
             for r in lost:
                 if r not in (21, 22) or refused:
@@ -1308,11 +1341,10 @@ class Flow(D.Flow):
                 break
         self.spared_by[number] = sorted(self.spared)
 
-    def run_once(self, number):
+    def blocks(self, number):
+        """(the first words of the instruction blocks, {block: its end}, {(table, anchor): the cases})."""
         first, end = self.starts[number], self.ends[number]
-        if first == end:
-            return
-        ops, base, words = self.ops, self.base, self.words
+        ops, base = self.ops, self.base
         low_address, high_address = base + 4 * first, base + 4 * end
         leaders = {first}
         for index in range(first, end):
@@ -1337,6 +1369,77 @@ class Flow(D.Flow):
         leaders.discard(end)
         order = sorted(leaders)
         limits = dict(zip(order, order[1:] + [end]))
+        return order, limits, cases
+
+    def walk(self, number, state, block, stop, found):
+        """The words of a block from its start up to `stop`, over `state`."""
+        first, end = self.starts[number], self.ends[number]
+        ops, base, words = self.ops, self.base, self.words
+        low_address, high_address = base + 4 * first, base + 4 * end
+        for index in range(block, stop):
+            op = ops[index]
+            what = op[0]
+            if what != D.DATA and W.is_branch_register_group(words[index]) and branch_form(words[index]):
+                self.sites[base + 4 * index] = {r: t for r, t in state.regs.items() if t != D.MAYBE}
+                self.reached[base + 4 * index] = dict(state.via)
+            if what in D.BRANCHES or what == D.DATA:
+                place, target = base + 4 * index, op[3]
+                if what in (D.B, D.BL, D.COND) and target in self.function:
+                    self.calls[place] = {r: state.regs[r] for r in PASSED_REGISTERS
+                                         if state.regs.get(r, D.MAYBE) != D.MAYBE}
+                if what == D.RET:
+                    self.exits[place] = tuple(None if t == D.MAYBE else t for t in (state.regs.get(0), state.regs.get(1)))
+                if what == D.BL or what == D.BLR:
+                    state.regs.pop(30, None)
+                    held = state.regs.get(op[1].rn) if what == D.BLR else None
+                    probed = self.probe(state, op, target)
+                    if what == D.BLR and place in self.crossed:
+                        actual = 'probe' if probed else 'witness' if witness_form(held) else 'other'
+                        known = self.kinds.get(place, 'witness')
+                        if actual != known and known == 'witness' and not (
+                                self.strict_now and actual == 'other'):
+                            self.kinds[place], self.again = actual, True
+                    if not probed:
+                        self.metadata_uses(state, op, target, place)
+                        self.named = None
+                        self.call(state, target, place, found)
+                        for r in [r for r in state.via if isinstance(r, int) and r not in state.regs]:
+                            del state.via[r]
+                elif what == D.B:
+                    if not low_address <= target < high_address or target == low_address:
+                        self.call(state, target, place, found)
+                elif what == D.COND:
+                    if not low_address <= target < high_address:
+                        self.call(state.copy(), target, place, found)
+            else:
+                self.step(state, op, base + 4 * index, found)
+
+    def successors(self, number, block, limit, cases):
+        """The blocks to which the block [block, limit) passes its state."""
+        first, end = self.starts[number], self.ends[number]
+        ops, base = self.ops, self.base
+        low_address, high_address = base + 4 * first, base + 4 * end
+        jumps = self.reader.edges
+        what = ops[limit - 1][0]
+        passed = []
+        if what == D.B or what == D.COND:
+            target = ops[limit - 1][3]
+            if low_address <= target < high_address and not (what == D.B and target == low_address):
+                passed.append((target - base) // 4)
+        if what not in D.NO_PASS and limit < end:
+            passed.append(limit)
+        if what == D.BR and limit - 1 in jumps:
+            # A BR passes nowhere else.
+            table, _, anchor = jumps[limit - 1]
+            passed = cases[table, anchor]
+        return passed
+
+    def run_once(self, number):
+        first, end = self.starts[number], self.ends[number]
+        if first == end:
+            return
+        order, limits, cases = self.blocks(number)
+        jumps = self.reader.edges
         entry = {r: ('arg', r) for r in ARGUMENTS}
         entry[31] = ('s', 0)
         # The arguments that the caller left on the stack.
@@ -1353,58 +1456,15 @@ class Flow(D.Flow):
                 limit = limits[block]
                 self.block_first = block
                 self.reader.m.work(limit - block + len(state.regs) + len(state.slots))
-                what = D.OTHER
                 self.limit = limit
-                for index in range(block, limit):
-                    op = ops[index]
-                    what = op[0]
-                    if what != D.DATA and W.is_branch_register_group(words[index]) and branch_form(words[index]):
-                        self.sites[base + 4 * index] = {r: t for r, t in state.regs.items() if t != D.MAYBE}
-                        self.reached[base + 4 * index] = dict(state.via)
-                    if what in D.BRANCHES or what == D.DATA:
-                        place, target = base + 4 * index, op[3]
-                        if what in (D.B, D.BL, D.COND) and target in self.function:
-                            self.calls[place] = {r: state.regs[r] for r in PASSED_REGISTERS
-                                                 if state.regs.get(r, D.MAYBE) != D.MAYBE}
-                        if what == D.RET:
-                            self.exits[place] = tuple(None if t == D.MAYBE else t for t in (state.regs.get(0), state.regs.get(1)))
-                        if what == D.BL or what == D.BLR:
-                            state.regs.pop(30, None)
-                            held = state.regs.get(op[1].rn) if what == D.BLR else None
-                            probed = self.probe(state, op, target)
-                            if what == D.BLR and place in self.crossed:
-                                actual = 'probe' if probed else 'witness' if witness_form(held) else 'other'
-                                known = self.kinds.get(place, 'witness')
-                                if actual != known and known == 'witness' and not (
-                                        self.strict_now and actual == 'other'):
-                                    self.kinds[place], self.again = actual, True
-                            if not probed:
-                                self.metadata_uses(state, op, target, place)
-                                self.named = None
-                                self.call(state, target, place, found)
-                                for r in [r for r in state.via if isinstance(r, int) and r not in state.regs]:
-                                    del state.via[r]
-                        elif what == D.B:
-                            if not low_address <= target < high_address or target == low_address:
-                                self.call(state, target, place, found)
-                        elif what == D.COND:
-                            if not low_address <= target < high_address:
-                                self.call(state.copy(), target, place, found)
-                    else:
-                        self.step(state, op, base + 4 * index, found)
-                passed = []
-                if what == D.B or what == D.COND:
-                    target = ops[limit - 1][3]
-                    if low_address <= target < high_address and not (what == D.B and target == low_address):
-                        passed.append((target - base) // 4)
-                if what not in D.NO_PASS and limit < end:
-                    passed.append(limit)
-                if what == D.BR and limit - 1 in jumps:
-                    # A BR passes nowhere else. Each case costs a meet of the whole state.
-                    table, _, anchor = jumps[limit - 1]
-                    passed = cases[table, anchor]
+                self.walk(number, state, block, limit, found)
+                passed = self.successors(number, block, limit, cases)
+                if self.ops[limit - 1][0] == D.BR and limit - 1 in jumps:
+                    # Each case costs a meet of the whole state.
                     self.reader.m.work(len(passed) * 16 * (32 + len(state.slots)))
                 for successor in passed:
+                    if successor in self.watch:
+                        self.entering[block, successor] = state.copy()
                     held = states.get(successor)
                     if held is None:
                         states[successor] = state.copy()
@@ -2476,13 +2536,16 @@ class Reader:
             found |= front
         return found
 
-    def led_inside(self, flow):
-        """§3: the functions that a signed 32-bit word outside the code leads into behind their start."""
-        found = self.words_inside
+    def led_inside(self, flow, own=False):
+        """§3: the functions that a signed 32-bit word outside the code leads into behind their start. With `own`, as
+        §5.5 asks: from its own address alone, and the words of the pointer slots too."""
+        found = None if own else self.words_inside
         if found is None:
             starts = [flow.base + 4 * start for start in flow.starts]
             ends = [flow.base + 4 * end for end in flow.ends]
-            found = self.words_inside = set()
+            found = set()
+            if not own:
+                self.words_inside = found
 
             class Inside:
                 def __contains__(_, target):
@@ -2491,7 +2554,7 @@ class Reader:
                         found.add(number)
                     return False
 
-            self.word_led(Inside(), dict(self.entry_pointers()))
+            self.word_led(Inside(), () if own else dict(self.entry_pointers()), from_base=not own)
         return found
 
     def ways_into(self, flow, number):
@@ -2857,8 +2920,9 @@ class Reader:
                             yield value
             position += size
 
-    def word_led(self, candidates, slots=(), passed=(), named=()):
+    def word_led(self, candidates, slots=(), passed=(), named=(), from_base=True):
         """§5.2 condition 3: the candidates that a signed 32-bit word outside the code leads to.
+        Without `from_base` each word counts from its own address alone (§5.5).
         A word that stands in one of `slots` is part of a pointer and is passed over, as is one at a `passed` address. {candidate: the lowest such word}."""
         found: dict = {}
         image = self.image
@@ -2883,7 +2947,7 @@ class Reader:
                         continue
                     value = int.from_bytes(blob[at:at + 4], 'little', signed=True)
                     targets = [(start + at + value) & MASK]
-                    if start + at not in own:
+                    if from_base and start + at not in own:
                         targets.append((image.base + value) & MASK)
                         before = bisect_right(named, start + at) - 1
                         if before >= 0 and named[before] >= address:  # relative to a table that starts there
@@ -5156,20 +5220,165 @@ class Reader:
             self.passed = self.passes(flow, sites)
             self.evidence(flow)
 
+    # §5.5 Ways into a shared call
+    def place_of_ways(self, flow, number, index, order, before, reached):
+        """(the chain of blocks from `M` to that of the site, the ways into `M`), or None."""
+        first = flow.starts[number]
+        chain = [order[bisect_right(order, index) - 1]]
+        while len(before.get(chain[0], ())) == 1:
+            block = next(iter(before[chain[0]]))
+            if block in chain or len(chain) == CHAIN_LIMIT:
+                return None
+            chain.insert(0, block)
+        ways = sorted(before.get(chain[0], ()))
+        if not ways or len(ways) > WAY_LIMIT or first in chain or not reached.issuperset(chain + ways):
+            return None
+        return chain, ways
+
+    def way_row(self, flow, number, index, chain, way, other):
+        """The row of the site when it is reached through `chain` from the way `way`."""
+        state = flow.entering[way, chain[0]].copy()
+        # The facts of the words that run now are thrown away: the row is worked out over those of the final run.
+        names = ('sites', 'reached', 'calls', 'exits', 'accessed', 'used', 'stacked', 'walked', 'framed', 'taken',
+                 'crossed', 'spared')
+        kept = {name: getattr(flow, name) for name in names}
+        for name, held in kept.items():
+            setattr(flow, name, type(held)())
+        try:
+            _, limits, cases = flow.blocks(number)
+            for block in chain:
+                limit = limits[block]
+                flow.block_first, flow.limit = block, limit
+                self.m.work(limit - block + len(state.regs) + len(state.slots))
+                flow.walk(number, state, block, index if block == chain[-1] else limit, D.Facts())
+        finally:
+            for name, held in kept.items():
+                setattr(flow, name, held)
+        place = flow.base + 4 * index
+        held = flow.sites.get(place), flow.reached.get(place)
+        flow.sites[place] = {r: t for r, t in state.regs.items() if t != D.MAYBE}
+        flow.reached[place] = dict(state.via)
+        try:
+            return self.row(flow, index, number, other)
+        finally:
+            flow.sites[place], flow.reached[place] = held[0] or {}, held[1] or {}
+
+    @staticmethod
+    def joined(row, ways):
+        """§5.5: the row that [(at, row of the way)] prove together, or None."""
+        given = [found for _, found in ways]
+        absent = object()
+
+        def same(key):
+            return all(g.get(key, absent) == given[0].get(key, absent) for g in given)
+
+        if any(g['state'] != 'proven' for g in given) \
+                or not all(map(same, ('table', 'offset', 'discriminator', 'record'))):
+            return None
+        new = {key: row[key] for key in ('address', 'function', 'form', 'self', 'errorCleared', 'errorTested',
+                                         'tailCall') if key in row}
+        new.update({key: given[0][key] for key in ('state', 'table', 'offset', 'discriminator', 'record')
+                    if key in given[0]})
+        # Functions of the image by address, then imports by name.
+        new['targets'] = sorted({target for g in given for target in g['targets']},
+                                key=lambda t: (0, int(t, 16), '') if t.startswith('0x') else (1, 0, t))
+        new['closed'] = all(g['closed'] for g in given)
+        if not new['closed']:
+            reasons = {g['openReason'] for g in given if not g['closed']}
+            new['openReason'] = reasons.pop() if len(reasons) == 1 else 'waysDiffer'
+        new['basis'] = given[0]['basis'] if same('basis') else 'ways'
+        if all(map(same, BASE_KEYS)):
+            new.update({key: given[0][key] for key in BASE_KEYS if key in given[0]})
+        else:
+            new['baseReason'] = 'waysDiffer'
+        if same('convention') and same('conventionReason'):
+            new.update({key: given[0][key] for key in ('convention', 'conventionReason') if key in given[0]})
+        else:
+            new['conventionReason'] = 'waysDiffer'
+        if new.get('conventionReason') == 'waysDiffer' and all('convention' in g for g in given):
+            roles = {g['convention']['role'] for g in given}
+            if len(roles) == 1:
+                new['role'] = roles.pop()
+        if 'loads' in given[0] and same('loads'):
+            new['loads'] = given[0]['loads']
+        differing = [key for group in WAY_KEYS if not all(map(same, group)) for key in group]
+        new['ways'] = [{'at': hexadecimal(at), **{key: g[key] for key in differing if key in g}} for at, g in ways]
+        return new
+
+    def shared_calls(self, flow, sites, calls):
+        """§5.5: [(row that is `untracked`, the row that its ways prove)]. Only the functions with such a row behind
+        a meeting place are read again, by copies of this reader and its flow: neither is changed."""
+        rows: dict = {}
+        for (index, number), row in zip(sites, calls):
+            if row['state'] == 'unknown' and row['reason'] == 'untracked' and number not in self.other:
+                rows.setdefault(number, []).append((index, row))
+        if not rows or self.unread:
+            return []
+        other, again = copied(self), copied(flow)
+        for name in ('context_memo', 'transparent_memo', 'users_memo', 'takes_memo', 'predecessors'):
+            setattr(other, name, type(getattr(self, name))())
+        again.reader = other
+        other.m.worked = 0
+        found = []
+        try:
+            inside = other.slots_inside(again) | other.led_inside(again, True)
+            for number, places in sorted(rows.items()):
+                if number in inside:
+                    continue
+                first, end = again.starts[number], again.ends[number]
+                other.m.work(end - first)
+                order, limits, cases = again.blocks(number)
+                after = {block: set(again.successors(number, block, limits[block], cases)) for block in order}
+                before: dict = {}
+                for block, successors in after.items():
+                    for successor in successors:
+                        before.setdefault(successor, set()).add(block)
+                reached, pending = {first}, [first]
+                while pending:
+                    for successor in after[pending.pop()] - reached:
+                        reached.add(successor)
+                        pending.append(successor)
+                placed = []
+                for index, row in places:
+                    place = other.place_of_ways(again, number, index, order, before, reached)
+                    if place:
+                        placed.append((index, row, *place))
+                if not placed:
+                    continue
+                again.watch, again.entering = frozenset(chain[0] for _, _, chain, _ in placed), {}
+                again.run(number)
+                again.watch = frozenset()
+                for index, row, chain, ways in placed:
+                    given = []
+                    for way in ways:
+                        at = again.base + 4 * (limits[way] - 1)
+                        given.append((at, other.way_row(again, number, index, chain, way, other.other)))
+                        if given[-1][1]['state'] != 'proven':
+                            break
+                    new = other.joined(row, given)
+                    if new:
+                        found.append((row, new))
+        except Refusal:
+            return []
+        return found
+
     # §8.1 Likely
-    def likely(self, flow, sites, calls):
-        """§8.1: [(row that is unknown, its `likely`)]. Only the functions are read again that ask for a call to
-        which the assumption matters, by copies of this reader and its flow: neither is changed."""
-        if not flow.differing:
+    def likely(self, flow, sites, calls, spills=False):
+        """§8.1: [(row that is unknown, its `likely`)], under `calleeKeepsFrame`, or with `spills` under
+        `calleeKeepsSpills`. Only the functions are read again that ask for a call to which the assumption matters,
+        by copies of this reader and its flow: neither is changed. None when the reading meets a limit."""
+        numbers = flow.differing | flow.spilling if spills else flow.differing
+        if not numbers or not any(row['state'] == 'unknown' and row['reason'] not in ('pointersNotRead', 'otherEntry')
+                                  for row in calls):
             return []
         other, again = copied(self), copied(flow)
         for name in ('context_memo', 'transparent_memo', 'users_memo', 'takes_memo', 'tails', 'predecessors'):
             setattr(other, name, type(getattr(self, name))())
-        again.reader, again.keeps, again.losses = other, True, {}
+        again.reader, again.keeps, again.spills, again.losses = other, True, spills, {}
         other.m.worked = 0
         found = []
         try:
-            for number in sorted(flow.differing):
+            for number in sorted(numbers):
                 again.strict.discard(number)
                 again.run(number)
             other.settle(again, sites)
@@ -5181,9 +5390,11 @@ class Reader:
                     continue
                 more = D.likely(row, given, ('state', 'reason', 'refusal', 'conventionReason'))
                 if more:
+                    if spills:
+                        more['assumption'] = SPILL_ASSUMPTION
                     found.append((row, more))
         except Refusal:
-            return []
+            return None  # a limit: nothing of this assumption
         return found
 
     def frame_back(self, flow, number, exits):
@@ -5393,6 +5604,51 @@ class Reader:
                 if not before:
                     del counts['likely']
 
+    @staticmethod
+    def counted(calls, outside):
+        """§8: `counts`, without `likely`."""
+        counts = {'sites': len(calls), 'outsideFunctions': outside,
+                  'state': {}, 'reason': {}, 'table': {}, 'closed': 0, 'open': 0,
+                  'function': {}, 'functionClosed': 0, 'functionOpen': 0, 'functionComplete': 0}
+        for call in calls:
+            for key in ('state', 'reason', 'table'):
+                if key in call and (key != 'table' or call['state'] == 'proven'):
+                    counts[key][call[key]] = counts[key].get(call[key], 0) + 1
+            if call['state'] == 'function':
+                named = 'swiftContext' if 'contextBy' in call else call['call']
+                counts['function'][named] = counts['function'].get(named, 0) + 1
+                if 'closed' in call:
+                    counts['functionClosed' if call['closed'] else 'functionOpen'] += 1
+                elif 'complete' in call:  # it can reach outside the image, so it is neither
+                    counts['functionComplete'] += 1
+            elif 'closed' in call and call['state'] == 'proven':
+                counts['closed' if call['closed'] else 'open'] += 1
+        ways = sum('ways' in call for call in calls)
+        if ways:
+            counts['ways'] = ways
+        return counts
+
+    def state_ways(self, document, found):
+        """§5.5: puts the rows that the ways prove in their places, unless the document is then over a limit."""
+        if not found:
+            return
+        counts, held = document['counts'], [(row, dict(row)) for row, _ in found]
+        for row, new in found:
+            row.clear()
+            row.update(new)
+        again = self.counted(document['calls'], counts['outsideFunctions'])
+        likely = sum('likely' in call for call in document['calls'])
+        if likely:
+            again['likely'] = likely
+        document['counts'] = again
+        try:
+            S.limits(document)
+        except Refusal:
+            for row, old in held:
+                row.clear()
+                row.update(old)
+            document['counts'] = counts
+
     def document(self) -> dict:
         declined, words, starts, data = self.stubs.functions()
         base = self.stubs.code[0] if self.stubs.code else 0
@@ -5442,29 +5698,24 @@ class Reader:
 
         low = base + 4 * flow.starts[0] if flow.starts else 0
         high = base + 4 * len(words) if flow.starts else 0
-        counts = {'sites': len(calls), 'outsideFunctions': self.outside_functions(low, high),
-                  'state': {}, 'reason': {}, 'table': {}, 'closed': 0, 'open': 0,
-                  'function': {}, 'functionClosed': 0, 'functionOpen': 0, 'functionComplete': 0}
-        for call in calls:
-            for key in ('state', 'reason', 'table'):
-                if key in call and (key != 'table' or call['state'] == 'proven'):
-                    counts[key][call[key]] = counts[key].get(call[key], 0) + 1
-            if call['state'] == 'function':
-                named = 'swiftContext' if 'contextBy' in call else call['call']
-                counts['function'][named] = counts['function'].get(named, 0) + 1
-                if 'closed' in call:
-                    counts['functionClosed' if call['closed'] else 'functionOpen'] += 1
-                elif 'complete' in call:  # it can reach outside the image, so it is neither
-                    counts['functionComplete'] += 1
-            elif 'closed' in call and call['state'] == 'proven':
-                counts['closed' if call['closed'] else 'open'] += 1
+        counts = self.counted(calls, self.outside_functions(low, high))
         slots = self.slot_document
         document = {'kind': KIND, 'schemaVersion': 1, 'model': MODEL, 'flowModel': FLOW_MODEL,
                     'slotModel': S.MODEL, 'metadataModel': slots['metadataModel'],
                     'functionModel': slots['functionModel'], 'image': slots['image'],
                     'counts': counts, 'calls': calls}
         S.limits(document)
-        self.state_likely(document, (self.likely(flow, sites, calls), self.likely_tail(flow, sites, calls)))
+        # Every reading is of the rows as they are now; their keys are put on in this order (§8.1).
+        frame, tail = self.likely(flow, sites, calls), self.likely_tail(flow, sites, calls)
+        shared = self.shared_calls(flow, sites, calls)
+        # §8.1: `calleeKeepsSpills` gives nothing where `calleeKeepsFrame` gave, whether or not those keys
+        # stay, and nothing at all when that reading met a limit.
+        spills = [] if frame is None else self.likely(flow, sites, calls, spills=True) or []
+        given = {id(row) for row, _ in frame or ()}
+        self.state_likely(document, (frame or [], tail))
+        self.state_ways(document, shared)
+        self.state_likely(document, ([(row, more) for row, more in spills
+                                      if id(row) not in given and 'ways' not in row],))
         return document
 
 
