@@ -752,13 +752,17 @@ struct SwiftViewTreeSlots {
         if state.registers[21] == .constant(0) { state.registers[21] = nil }
     }
 
-    /// What the function `index` loses beside that, when the flow does not read it through (§8.5). One that can
-    /// write its caller's frame receives the address in `sp`.
+    /// What the function `index` receives and loses beside that, when the flow does not read it through (§8.5). One
+    /// that can write its caller's frame receives the address in `sp`.
     private mutating func notReadThrough(_ index: Int, _ state: inout State,
                                          _ resolver: inout SMResolver) throws {
         let lost = try program.viewLosses(index, &resolver.work)
+        var given = lost.frame ? Self.named(state.stack) : []
+        for register in 19...29 where lost.received >> UInt32(register) & 1 != 0 {
+            given += Self.named(state.registers[register])
+        }
+        if !given.isEmpty { try receipt(given.map { ($0, false) }, &state, &resolver) }
         for register in 19...28 where lost.registers >> UInt32(register) & 1 != 0 { state.registers[register] = nil }
-        if lost.frame { try receipt(Self.named(state.stack).map { ($0, false) }, &state, &resolver) }
     }
 
     private mutating func metadata(_ key: Key, at site: UInt64, proof: String, elements: [String]?, count: Int? = nil,

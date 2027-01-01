@@ -1076,14 +1076,12 @@ class Flow(D.Flow):
                 del regs[22]
         for r in [r for r in regs if r <= 18 or r == 30]:
             del regs[r]
-        state.forget_above()
         number = None if target is None else self.function.get(target)
+        lost, every, refused, _, through = D.NOTHING if number is None else self.lost_by_call(target)
+        if through:
+            state.low = D.BELOW
+        state.forget_above()
         if number is not None:
-            if target not in self.losses:
-                for each in self.ended_into(target):
-                    if each not in self.summaries:
-                        self.reader.m.work(self.ends[each] - self.starts[each])
-            lost, every, refused = self.lost_by_call(target)
             for r in lost:
                 if r not in (21, 22) or refused:
                     regs.pop(r, None)

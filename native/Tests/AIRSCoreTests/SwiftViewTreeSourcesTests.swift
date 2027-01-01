@@ -317,6 +317,18 @@ final class SwiftViewTreeSourcesTests: XCTestCase {
         let stored = [seven, 0xf900_0be8, 0, 0xf940_0be8, 0xf900_0a68]
         XCTAssertFalse(stated(try value(stored, [skip, Self.stores[0][0], ret])))
         XCTAssertTrue(stated(try value(stored, [0xd100_83ff, skip, 0xf900_0be0, 0x9100_83ff, ret])))
+        // The box is in x19, or its pointer at sp+16 with x29 = sp; the callee reads x19, x20 or x29 on one path.
+        let through: UInt32 = 0xf900_0a68, other: UInt32 = 0xf900_0a88, framed: UInt32 = 0xf900_23a8
+        let inFrame = filled + [0x9100_03fd, keep, 0]
+        for (body, callee, lost) in [
+            (kept, [skip, through, ret], true), (kept, [0xf81f_0ff3, skip, through, 0xf841_07f3, ret], false),
+            (kept, [skip, other, ret], false), (inFrame, [skip, other, ret], false), (inFrame, [skip, framed, ret], true),
+            (inFrame, [0xa9bf_7bfd, skip, framed, 0xa8c1_7bfd, ret], false),
+        ] as [([UInt32], [UInt32], Bool)] {
+            let found = try value(body, callee)
+            XCTAssertEqual(reason(found), lost ? "givenToACall" : nil)
+            XCTAssertEqual(stated(found), !lost)
+        }
     }
 
     /// §8.8: the register at c that a tail's 64-bit moves bring to a register of i.

@@ -449,6 +449,7 @@ struct SwiftViewTreeLiterals {
         for register in 19...28 where lost.registers >> UInt32(register) & 1 != 0 {
             state.registers[register] = .unknown
         }
+        if lost.throughFrame { state.low = State.below }
         state.forgetAboveLow()
         if lost.frame { state.slots.removeAll() }
         if symbol == Self.key {

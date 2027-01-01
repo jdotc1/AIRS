@@ -224,6 +224,41 @@ class FlowTests(unittest.TestCase):
             found = used(words, starts=(0, len(main), second))
             self.assertEqual((DATA, 'accessed', BASE + 4 * (len(main) - 2), base) in found, kept, (first, last))
 
+    def test_a_call_receives_and_loses_what_the_functions_that_it_reaches_read_and_write(self):
+        long, frame, kept = [0xD503201F] * 16, 0x910003FD, 0xA9BF7BFD  # add x29, sp, #0; stp x29, x30, [sp, #-16]!
+        writes, through = move(19, 0), store(0, 29, 16)
+        x19 = [ADRP_X0, move(19, 0), 0, load(1, 19), RET], 19
+        slot = [frame, ADRP_X0, 0, load(2, 31, 16), load(1, 2), RET], 2
+        slot[0].insert(2, store(0, 31, 16))
+        for (main, base), first, last, expected in (
+                (x19, [], [writes], False), (x19, [store(19, 31)], [writes], True), (x19, [], [store(19, 31), writes], True),
+                (x19, [], [move(21, 0)], True),
+                # A store through x29, or a word that forms another address from it.
+                (slot, [], [through], False), (slot, [kept], [through], True), (slot, [], [kept, through], True),
+                (slot, [], [0xD10083A0], False), (slot, [through], [], False), (slot, [], [0xFFFFFFFF], False),
+                (slot, [], [0xD61F03A0], False), (slot, [], [0xD61F0260], True),  # br x29, br x19
+                (slot, [], [load(0, 29, 16)], True)):  # a load writes nothing there
+            # BL, B or CBZ x0 leads from the first to the second. A register is lost over a BL only.
+            for link in (0x94000000, 0x14000000, 0xB4000000) if base == 2 else (0x94000000,):
+                at = main.index(0)
+                start = len(main) + len(first)
+                second = start + 2 + len(long)
+                leads = link | (18 << 5 if link == 0xB4000000 else 18)
+                words = main + first + [leads] + long + [RET] + last + long + [RET]
+                words[at] = branch(at, BASE + 4 * len(main))
+                found = used(words, starts=(0, len(main), second))
+                self.assertEqual((DATA, 'accessed', BASE + 4 * (len(main) - 2), base) in found, expected,
+                                 (first, last, hex(link)))
+
+    def test_functions_that_call_each_other(self):
+        # The second one writes x19 and calls the first again.
+        long = [0xD503201F] * 16
+        words = [ADRP_X0, move(19, 0), branch(2, BASE + 20), load(1, 19), RET]
+        words += long + [branch(21, BASE + 92), RET] + long + [move(19, 0), branch(40, BASE + 20), RET]
+        flowing = flow(words, (0, 5, 23))
+        self.assertNotIn((DATA, 'accessed', BASE + 12, 19), flowing.facts()[0])
+        self.assertEqual([flowing.lost_by_call(BASE + 4 * at)[0] for at in (5, 23)], [(19,), (19,)])
+
     def test_the_flow_goes_through_a_short_function(self):
         words = [ADRP_X0, 0, load(1, 0), RET, add(0, 0, 8), RET]
         words[1] = branch(1, BASE + 16)

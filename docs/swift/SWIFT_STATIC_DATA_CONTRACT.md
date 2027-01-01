@@ -26,7 +26,8 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   the function as a word of the function itself can (§4.4). Version 9 named the words of the function only.
   Version 11 recognizes no further kind: after a call of a function with a refused word the flow keeps no register that this
   function does not store, and no slot (§4.3). Version 10 took such a word to write nothing. A zero in `x21`, the error register, is
-  not known after a call either. And a call loses what the functions lose that its target ends into.
+  not known after a call either. And a call loses what the functions lose that its target ends into or calls, and after a call that
+  can store through the `x29` of its caller no slot is kept.
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -234,7 +235,17 @@ conditional branch that leaves the function. Its target decides, the first that 
    return or trap; behind one that has another, a function counts only when it holds a refused word.
    A register that a function before it on this way stores is not lost
    by a function that writes it only by loading it, as an 8-byte general register, with `x29` or the stack
-   pointer as the base: functions share an epilogue that loads back what each of them stored. With any target or none, `x21`
+   pointer as the base: functions share an epilogue that loads back what each of them stored.
+   Code that the outliner makes keeps no convention, also where it has branches or stands behind another call. So
+   what a function loses that one of these calls by `BL` is lost, too, when none before it on that way stores it in
+   the form above, and so on through its calls.
+   And the call **receives** registers: the target *reaches* the functions at whose start a `BL`, a `B` or a
+   conditional branch of it leads, and what those reach; each register of `x19`–`x29` that it or one of them reads is
+   received, when neither this one nor a function before it on that way stores it so. A store of 8-byte general registers with
+   `x29` or the stack pointer as the base reads its base only, `BR` and `BLR` read their register, and a
+   refused word reads each of them. Of a frame address in `x19`–`x28` `low` tells already. A call that receives
+   `x29` by another word than a load with `x29` as the base can write below that address and above it: `low` is then
+   below every slot, before the slots are forgotten. With any target or none, `x21`
    becomes unknown when it held the value zero, however that was made: a caller passes null in it to a
    callee that can throw, and the error may come back in it. Any other value in `x21` stays, since it
    cannot be the error register at that call. What is not named here is kept.

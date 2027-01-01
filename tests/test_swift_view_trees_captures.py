@@ -106,6 +106,18 @@ class ConditionTests(unittest.TestCase):
             self.assertEqual(Code(24, SEVEN + body).values("Swift.Int"), ["0700000000000000"])
         self.assertEqual(Code(24, SEVEN + keep + [0xF82A6BE9] + call).values("Swift.Int"), "computedWith")  # a store
 
+    def test_a_callee_that_keeps_no_convention(self):
+        # The box is in x19, or its pointer at sp+16 with x29 = sp; the callee reads x19 or x29 on one path.
+        call, skip, frame = [mov(0, 31), ("bl", Code.HELPER)], 0xB4000040, [0x910003FD, store(19, 31, 16)]
+        seven, lost = ["0700000000000000"], "givenToACall"
+        save, back, push, pop = 0xF81F0FF3, 0xF84107F3, 0xA9BF7BFD, 0xA8C17BFD  # x19; x29 and x30
+        for body, helper, expected in (
+                (call, [skip, store(8, 19, 16), RET], lost), (call, [save, skip, store(8, 19, 16), back, RET], seven),
+                (call, [skip, store(8, 20, 16), RET], seven), (frame + call, [skip, store(8, 20, 16), RET], seven),
+                (frame + call, [skip, store(8, 29, 64), RET], lost),
+                (frame + call, [push, skip, store(8, 29, 64), pop, RET], seven)):
+            self.assertEqual(Code(24, SEVEN + body, helper).values("Swift.Int"), expected, helper)
+
     def test_a_load_at_an_offset_that_is_not_known(self):
         # 7 at sp+32 over ldr x10, [sp, x11], which changes nothing but can take the address at sp along.
         seven, load, last = [movz(8, 7), store(8, 31, 32)], [0xF86B6BEA], [0xF94013E8, store(8, 19, 16)]
