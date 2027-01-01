@@ -1324,10 +1324,11 @@ through it can reach the slot. An `inout` value or a buffer whose address goes t
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
    finds outside data; every one has one row.
 7. **Likely** (§8.1). No compiled image of the fixtures has one under `calleeKeepsFrame`, so the toolchain truth says nothing
-   about those; the seven under `brIsTailCall` (§8.1) and the five under `calleeKeepsSpills`, all right, are held against it. Each case that has one
-   says whether it is right, and these are counted apart, by assumption: under `calleeKeepsFrame` six wrong and one right,
-   under `brIsTailCall` one wrong and 16 right, under `calleeKeepsSpills` three wrong and four right. That shows what an assumption does when it is false, and not how often
-   it is.
+   about those; the seven under `brIsTailCall` (§8.1), the five under `calleeKeepsSpills` and the nine under `storesKeepSpills`, all right,
+   are held against it. Each case that has one says whether it is right, and these are counted apart, by assumption: under
+   `calleeKeepsFrame` six wrong and one right, under `brIsTailCall` one wrong and 16 right, under `calleeKeepsSpills` three wrong
+   and five right, under `storesKeepSpills` one wrong and six right. That shows what an assumption does when it is false, and not
+   how often it is.
 
 ## 10. What the reader does not claim
 
