@@ -67,27 +67,28 @@ def classes(output, options):
             install(output, work / linked, linked, options)
 
 
-def opaque(output, install):
-    """The images of Opaque.swift, and in opaque.json where the unstripped build says each context descriptor
-    without a list of its own starts (MQ, MXX, MXE) and where the next symbol does."""
+def contexts(output, install, source, table, endings):
+    """The images of one source for two architectures and two levels, and in `table` where the unstripped build
+    says each context descriptor without a list of its own starts and where the next symbol does."""
     truth = {}
     for arch in ('arm64', 'arm64e'):
         for level in ('-Onone', '-O'):
-            name = f'opaque-{arch}{level.lower()}'.replace('-onone', '-onone')
+            stem = ''.join('-' + letter.lower() if letter.isupper() else letter for letter in source).strip('-')
+            name = f'{stem}-{arch}{level.lower()}'
             linked = output / name
             shared.run(['xcrun', 'swiftc', '-swift-version', '6', '-target', f'{arch}-apple-macos27.0', level, '-wmo',
-                        '-parse-as-library', '-module-name', 'Opaque', '-module-cache-path',
-                        str(output / 'module-cache'), '-file-prefix-map', f'{HERE}=.', str(HERE / 'sources/Opaque.swift'),
-                        '-emit-library', '-Xlinker', '-reproducible', '-Xlinker', '-install_name', '-Xlinker',
-                        '@rpath/opaque', '-o', str(linked)])
+                        '-parse-as-library', '-module-name', source, '-module-cache-path',
+                        str(output / 'module-cache'), '-file-prefix-map', f'{HERE}=.',
+                        str(HERE / f'sources/{source}.swift'), '-emit-library', '-Xlinker', '-reproducible', '-Xlinker',
+                        '-install_name', '-Xlinker', f'@rpath/{stem}', '-o', str(linked)])
             listed = subprocess.run(['xcrun', 'nm', '-n', str(linked)], check=True, capture_output=True, text=True).stdout
             symbols = sorted((int(line.split()[0], 16), line.split()[2]) for line in listed.splitlines()
                              if len(line.split()) == 3)
             found = []
             for position, (address, symbol) in enumerate(symbols):
-                if symbol.startswith('_$s') and symbol.endswith(('MQ', 'MXX', 'MXE')):
-                    after = next(other for other, _ in symbols[position:] if other > address)
-                    found.append({'address': hex(address), 'next': hex(after), 'symbol': symbol[1:]})
+                if symbol.startswith('_$s') and symbol.endswith(endings):
+                    after = next((hex(other) for other, _ in symbols[position:] if other > address), None)
+                    found.append({'address': hex(address), 'next': after, 'symbol': symbol[1:]})
             truth[name] = found
             stripped = output / f'{name}.macho'
             shutil.copyfile(linked, stripped)
@@ -100,7 +101,14 @@ def opaque(output, install):
                 shutil.copyfile(stripped, HERE / 'images' / stripped.name)
             print(name, len(data), len(found))
     if install:
-        (HERE / 'opaque.json').write_text(json.dumps(truth, indent=1, sort_keys=True) + '\n')
+        known = json.loads((HERE / table).read_text()) if (HERE / table).exists() else {}
+        (HERE / table).write_text(json.dumps({**known, **truth}, indent=1, sort_keys=True) + '\n')
+
+
+def gaps(output, install):
+    """Gaps.swift and GapsAlone.swift, whose descriptors only code refers to."""
+    for source in ('Gaps', 'GapsAlone'):
+        contexts(output, install, source, 'gaps.json', ('MQ', 'MXX', 'MXE', 'MXM'))
 
 
 def resilient(output, options):
@@ -166,9 +174,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--install', action='store_true')
+    parser.add_argument('--gaps', action='store_true', help='only the images of Gaps.swift and GapsAlone.swift')
     arguments = parser.parse_args()
     output = arguments.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if arguments.gaps:
+        gaps(output, arguments.install)
+        return 0
     swift = ['xcrun', 'swiftc', '-swift-version', '6', '-target', TARGET, '-parse-as-library',
              '-module-name', 'Relink', '-Onone', '-module-cache-path', str(output / 'module-cache')]
     for source in ('Relink', 'Initialization'):
@@ -196,7 +208,8 @@ def main() -> int:
             (HERE / 'images').mkdir(exist_ok=True)
             shutil.copyfile(stripped, HERE / 'images' / stripped.name)
         print(name, len(data))
-    opaque(output, arguments.install)
+    contexts(output, arguments.install, 'Opaque', 'opaque.json', ('MQ', 'MXX', 'MXE'))
+    gaps(output, arguments.install)
     coroutines(output, arguments.install)
     linked = output / 'old-pointers'
     shared.run(['xcrun', 'swiftc', '-swift-version', '6', '-target', 'arm64e-apple-macos11', '-O',

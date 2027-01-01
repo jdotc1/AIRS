@@ -70,7 +70,7 @@ SWIFT_INDIRECT_TARGET_SHAPE_MODEL = 'swift-indirect-target-shape-v1'
 SWIFT_VALUE_WITNESS_ADMISSION_MODEL = 'swift-value-witness-admission-v1'
 SWIFT_VIEW_TREES_MODEL = 'swift-view-trees-v6'
 SWIFT_METADATA_MODEL = 'swift-runtime-metadata-v2'
-SWIFT_REFERENCES_MODEL = 'swift-references-v1'
+SWIFT_REFERENCES_MODEL = 'swift-references-v2'
 SWIFT_BROAD_PAIRS = (
     ('swift-broad-error-flow-v1', 'broad-v1'),
     ('swift-broad-error-flow-large-v1', 'broad-large-v1'),

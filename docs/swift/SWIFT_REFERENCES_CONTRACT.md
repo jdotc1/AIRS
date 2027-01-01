@@ -5,7 +5,7 @@ by expressions against the labels of their targets. It need not understand the k
 record by record, every place to replace, and whether that list is all of them.
 
 - Document kind `airs.swift-references`, schema 1.
-- Reader model `swift-references-v1`; pointer model `swift-metadata-pointer-v2`.
+- Reader model `swift-references-v2`; pointer model `swift-metadata-pointer-v2`.
 - It uses [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M: image (§2),
   refusals, pointer slots (§4), text (§5) and the limits of §3.1.
 - Layout authority: `include/swift/ABI/{Metadata,MetadataValues,GenericContext}.h` at `swift-6.4.4-RELEASE`
@@ -86,7 +86,8 @@ the first of these that holds, and the others are read:
 **A root does not spoil what the image states.** Where a given record shares bytes with one that is not given,
 only the given one has `overlap`. Where a given record leads to a record that is not given as another kind,
 the given one has `twoKinds`. A row of a record that is not given names no given record in `targetRecord`.
-So the records and rows that are not given are those of the document without roots.
+So the records and rows that the image states are those of the document without roots. Records read in a gap
+(§2.23) come after the roots, and a root can change them.
 
 `scripts/swift_reference_roots.py IMAGE STATIC_DATA` writes such a file from a static data document in lines
 ([SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md)) of the same image, refused otherwise
@@ -489,16 +490,70 @@ declined (`duplicateKind`).
 
 ### 2.22 Context descriptors without a list of their own
 
-Opaque type descriptors, anonymous contexts, extensions and modules have no section that lists them. They are
+Opaque type descriptors, anonymous contexts, extensions and modules have no list. They are
 records (§2.6) when a reference that is listed leads to them: a symbolic reference of a mangled name whose kind
 byte names a context (1 and 2), the parent of a context, and the context of a conformance or of a generic
 requirement. The kind is the one in their flags. Code refers to an opaque type descriptor, so one that nothing
 else leads to is listed when it is a root (§1.1), and with it its parents.
 
-What stays unlisted: a descriptor that only code refers to and that no consumer names as a root, together with
-the anonymous and extension contexts that only such a descriptor has as its parent. No section is walked to
-find them, since nothing states where one descriptor ends and other bytes begin. Their bytes count as
-uncovered.
+A descriptor that only code refers to and that no consumer names is looked for in the gaps (§2.23).
+
+### 2.23 Gaps between context descriptors
+
+After everything that the image states and that a consumer gives, the reader reads the **gaps** of the section
+`__TEXT,__constg_swiftt`: what stands between two listed context descriptors, or between one and an edge of the
+section. A gap is read as context descriptors, one behind another: the first starts where the record in front
+ends, and each size follows from the descriptor itself. Each has `root: "gap"`, and so has what only it leads to.
+
+**What is assumed.** That the section holds context descriptors and nothing else. No list of the image says so; it
+is what the compiler is seen to do. Also that the listed records end where they say and that a consumer's root, where
+one bounds a gap or is a parent, is right. So `root: "gap"` is an inference from the layout and not proven, and
+`complete` says only that this layout, read there, leaves nothing out.
+
+A gap is read only if all of this holds for each descriptor in it, and the last one ends where the gap ends:
+
+1. Its kind is module, extension, anonymous context or opaque type. Types and protocols have lists, so one that
+   no list names contradicts the image.
+2. It has no flag but these, besides the kind: none for a module; `0xc0` for an extension; `0x100c0` for an
+   anonymous context; `0xffff00e0` for an opaque type, where `0x20` adds the 2 bytes of the inverted protocols.
+3. Its layout (§2.3, §2.6) reads to the end, with no byte not read, every reference resolved and no known fixup
+   slot in it.
+4. Each name it refers to reads to its end, with no byte not read and every reference resolved, is not empty and
+   lies outside the section. A mangled name lies in `__TEXT,__swift5_typeref`; only the name that an anonymous
+   context has itself may lie elsewhere.
+5. Its parent is null (a distance of 0) for a module, a module for an extension, and otherwise a module, an extension, an anonymous
+   context, a class, a struct or an enum, which is a listed record or stands in a gap that is read. A parent in
+   another image is not accepted, and no chain of parents comes back to itself.
+6. Every context that it or one of its names refers to inside the section is the start of a listed context or
+   of one in a gap that is read.
+
+Zero bytes up to a multiple of 4 behind a descriptor are padding and belong to no record. More are not padding.
+Ranges of sections of that name that share bytes are one range.
+
+One failure declines the gap as a whole, and nothing of it is listed. `gapsDeclined` has its `address` and `size`
+and the first `reason` that was met:
+
+| `reason` | |
+| --- | --- |
+| `otherRecord` | a listed record in the section is no context descriptor, so that the assumption does not hold there |
+| `boundary` | the record in front has no end or shares bytes with another |
+| `padding` | bytes in front of a multiple of 4 are not zero |
+| `kind`, `flags`, `layout`, `name` | points 1 to 4 |
+| `overshoot` | a descriptor passes the end of the gap, or fewer than 8 bytes are left |
+| `context` | points 5 and 6, also because of another gap that is declined |
+
+What the whole image decides is no reason to decline: a record of a gap can have `overlap`, `twoKinds`,
+`misaligned` or `fixupsNotRead` (§1) and is then not complete.
+
+**A gap changes nothing else.** The records and rows without `root: "gap"` are those of a reading without gaps.
+Where a record of a gap shares bytes with another, only the former has `overlap`, and no row of another record
+names one of a gap in `targetRecord`. When an image with gaps would be refused, for the limits of §4 for example, it
+is read again without them: the document has `gaps: "notRead"` and is otherwise the one without gaps, or its refusal.
+A trial of the gaps that makes more claims than the limit of §4 counts as such a refusal.
+
+What stays unlisted: a descriptor that only code refers to in `__TEXT,__const`, where other data stands between
+descriptors; one in a declined gap; and one whose parent is in another image. Their bytes count as uncovered when a
+record starts in their section.
 
 ## 3. References
 
@@ -553,8 +608,9 @@ steps into its own fixup, when the fixup data or the opcode stream is not read, 
 
 ```
 document   kind! schemaVersion! model! metadataModel! pointerModel! image! records! references! sections! counts!
-           rootsDeclined rootsSource fixups
+           rootsDeclined rootsSource fixups gaps gapsDeclined
 declined   address! kind! reason!
+gap        address! size! reason!
 record     address! end alignment! section kind! complete! reasons notRead zero relies root
 range      offset! width!
 section    section! address! size! uncovered
@@ -580,8 +636,9 @@ takes nothing from `complete` (§2.13).
 **Limits.** A count above 2,000,000, or more than 134,217,728 bytes of the strings of the document (keys not
 included; those of `reasons` and `relies` are), refuses the image with `documentLimit`. No document is ever cut. The count is the sum of: one for
 each record when it is first reached; one for each **claim** made while records are read, those of a record
-read in part included; one for each element of `rootsDeclined`; and at the end one for each element of `records`, of `references`, of
-`sections` and of their `uncovered`. What a root declined with `limit` had counted is taken back.
+read in part included; one for each element of `rootsDeclined` and of `gapsDeclined`; and at the end one for each element of `records`, of `references`, of
+`sections` and of their `uncovered`. What a root declined with `limit` had counted is taken back. Claims
+made while a gap is tried (§2.23) are counted apart, against the same limit.
 
 A claim is one piece of a record as the reader takes it:
 
@@ -612,3 +669,6 @@ A claim is one piece of a record as the reader takes it:
 3. **Misread layouts** (tests only). An aligned value word of a record that would be a reference to the start
    of another record is reported.
 4. **Cases.** Changed copies: an unknown flag, a count past the image, an overlap.
+5. **Gaps.** Every module, extension, anonymous and opaque type descriptor of the unstripped builds of
+   `sources/Gaps.swift` and `sources/GapsAlone.swift` is a record in the stripped ones, and no other is. Changed
+   copies decline with each reason.

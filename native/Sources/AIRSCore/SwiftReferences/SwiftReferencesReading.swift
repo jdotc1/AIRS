@@ -25,26 +25,42 @@ final class SRReading {
     let fixupsKnown: Bool
     /// The records in the order in which they were made, so that those of a declined root can be taken back.
     private var made: [SRAddress] = []
-    /// The records that exist without a given root, once those are read.
+    /// The records that exist before the phase that is read.
     private var stated: Set<SRAddress> = []
+    /// The records that the image states are read.
+    private var rooted = false
     /// The record that is being read.
     private var current: SRRecord?
     private var givenPhase = false
-    private(set) var given: Set<SRAddress> = []
+    /// What a record that the image does not state rests on.
+    private(set) var levels: [SRAddress: SRLevel] = [:]
+    let readsGaps: Bool
+    /// The image has a gap between context descriptors (§2.23), and those that were declined.
+    private(set) var foundGaps = false
+    private(set) var gapsDeclined: [SRDeclinedGap] = []
+    /// While a descriptor of a gap is tried: what it leads to, a context without a kind.
+    private var trial: [(address: SRAddress, kind: SRKind?)]?
+    private var tried = 0
     private(set) var declined: [SRDeclinedRoot] = []
     /// The kinds that lead to each address that more than one kind leads to.
     private(set) var clashes: [SRAddress: Set<String>] = [:]
     private var clashed = false
     var superclasses = SRSuperclasses()
 
-    init(_ image: SMImage, _ pointers: SMPointers, _ limits: SRLimits) throws {
+    init(_ image: SMImage, _ pointers: SMPointers, _ limits: SRLimits, readsGaps: Bool = true) throws {
         self.image = image
+        self.readsGaps = readsGaps
         self.limits = limits
         slots = try SRSlots(image, pointers)
         fixupsKnown = SRSlots.allFixupsKnown(image, pointers.declined)
     }
 
     private func count(_ amount: Int) throws {
+        if trial != nil {  // §4: what a trial claims is no part of the document
+            tried += amount
+            if tried > limits.items { throw SwiftMetadataRefusal(code: "documentLimit") }
+            return
+        }
         items += amount
         if items > limits.items { throw SwiftMetadataRefusal(code: "documentLimit") }
     }
@@ -91,7 +107,7 @@ final class SRReading {
     private func row(_ r: SRRecord, _ offset: Int, _ width: Int, _ form: String, _ facts: SRFacts) throws {
         try claim(r, offset, width, .reference)
         // Every row is in the document, so its names alone can already pass the limit.
-        symbolBytes += facts.symbol?.utf8.count ?? 0
+        if trial == nil { symbolBytes += facts.symbol?.utf8.count ?? 0 }
         // The limit is of the document: a reading that two kinds make void has none, and `readSettled` checks the
         // one that stands. Over the limit, long names are not kept. Not while given roots are read: one of them may
         // still be declined, with its rows.
@@ -178,7 +194,12 @@ final class SRReading {
     func context(_ r: SRRecord, _ offset: Int, mask: Int64 = 1, slot: Bool? = nil, nullable: Bool = false) throws {
         try relative(r, offset, mask: mask, slot: { slot ?? ($0 & 1 != 0) }, nullable: nullable)
         // The target, or what the slot holds.
-        if let address = r.rows[offset]?.facts.address { try reachContext(address) }
+        guard let address = r.rows[offset]?.facts.address else { return }
+        if trial != nil {
+            trial?.append((address, nil))  // §2.23: a context, whatever its bytes say
+        } else {
+            try reachContext(address)
+        }
     }
 
     /// A context descriptor of a kind that is read is a record; another one is a target only.
@@ -190,7 +211,7 @@ final class SRReading {
 
     /// A relative reference to a mangled name.
     func name(_ r: SRRecord, _ offset: Int, mask: Int64 = 0, nullable: Bool = false) throws {
-        if let target = try relative(r, offset, mask: mask, nullable: nullable) { try reach(target, .mangledName) }
+        if let target = try relative(r, offset, mask: mask, nullable: nullable) { try lead(to: target, .mangledName) }
     }
 
     /// The flags of the descriptor that the row at an offset names, 0 when it is not in the image.
@@ -209,7 +230,7 @@ final class SRReading {
 
     /// A relative reference to a C string, or to the other kind of strings given.
     func string(_ r: SRRecord, _ offset: Int, _ kind: SRKind = .cString, nullable: Bool = false) throws {
-        if let target = try relative(r, offset, nullable: nullable) { try reach(target, kind) }
+        if let target = try relative(r, offset, nullable: nullable) { try lead(to: target, kind) }
     }
 
     /// The zero bytes in front of the next aligned part. Bytes that are not zero are not read.
@@ -227,12 +248,31 @@ final class SRReading {
 
     // MARK: Records
 
+    /// Makes the target of a name or a string a record, or notes it while a descriptor of a gap is tried.
+    private func lead(to address: SRAddress, _ kind: SRKind) throws {
+        if trial != nil {
+            trial?.append((address, kind))
+        } else {
+            try reach(address, kind)
+        }
+    }
+
+    /// §2.23: a record read by itself, and what it leads to, without listing anything.
+    func attempt(_ address: SRAddress, _ kind: SRKind) throws
+        -> (record: SRRecord, leads: [(address: SRAddress, kind: SRKind?)]) {
+        trial = []
+        defer { trial = nil }
+        let record = SRRecord(address, kind)
+        try read(record)
+        return (record, trial ?? [])
+    }
+
     @discardableResult
     func reach(_ address: SRAddress, _ kind: SRKind) throws -> SRRecord {
         if let found = records[address] {
             // A given root must not spoil what the image states: the record that asked takes the reason.
             if found.kind.name != kind.name {
-                if !stated.isEmpty {
+                if rooted {
                     (stated.contains(address) ? current ?? found : found).reasons.insert("twoKinds")
                 } else if clashes[address]?.contains(kind.name) != true {
                     clashes[address, default: [found.kind.name]].insert(kind.name)
@@ -406,6 +446,7 @@ final class SRReading {
     /// §1.1: the consumer's roots, read after everything the image leads to.
     private func addGiven(_ roots: [SwiftReferencesRoot]) throws {
         stated = Set(records.keys)
+        rooted = true
         givenPhase = true
         for root in roots {
             try Task.checkCancellation()
@@ -443,7 +484,32 @@ final class SRReading {
             try count(1)
             declined.append(SRDeclinedRoot(address: address, kind: root.kind, reason: why))
         }
-        given = Set(records.keys).subtracting(stated)
+        for address in records.keys where !stated.contains(address) { levels[address] = .given }
+    }
+
+    /// §2.23: the gaps of the section of the context descriptors, read after all other records.
+    private func addGaps() throws {
+        var gaps = SRGaps(self)
+        foundGaps = !gaps.runs.isEmpty
+        try gaps.read()
+        let accepted = gaps.accepted()
+        stated = Set(records.keys)
+        for one in accepted.descriptors { try reach(one.address, one.kind) }
+        try settle()
+        for address in records.keys where !stated.contains(address) { levels[address] = .gap }
+        try count(accepted.declined.count)
+        gapsDeclined = accepted.declined
+    }
+
+    /// Whether a fixup slot shares bytes with the range.
+    func hasFixup(_ start: SRAddress, _ end: SRAddress) -> Bool {
+        let fixed = slots.fixed
+        var low = 0, high = fixed.count
+        while low < high {
+            let middle = (low + high) / 2
+            if SRAddress(fixed[middle]) < start - 7 { low = middle + 1 } else { high = middle }
+        }
+        return low < fixed.count && SRAddress(fixed[low]) < end
     }
 
     // MARK: Sections
@@ -494,6 +560,7 @@ final class SRReading {
     func walk(_ roots: [SwiftReferencesRoot]) throws -> [SRRecord] {
         try readSettled { try $0.statedRoots() }
         try addGiven(roots)
+        if readsGaps { try addGaps() }
         let found = records.values.sorted { $0.address < $1.address }
         try finish(found)
         return found
@@ -564,27 +631,27 @@ final class SRReading {
                 low += 1
             }
         }
-        // The furthest end so far, of the stated records and of the given ones. Of one of each that share bytes,
-        // only the given one takes the overlap.
-        var reached: [(record: SRRecord, top: SRAddress)?] = [nil, nil]
+        // The furthest end so far of each level. Of two records of different levels that share bytes, only the later
+        // one takes the overlap.
+        var reached: [(record: SRRecord, top: SRAddress)?] = [nil, nil, nil]
         for r in found {
             let top = r.address + SRAddress(max(r.length, 1))
-            let own = given.contains(r.address) ? 1 : 0
-            if let owner = reached[own], r.address < owner.top {
-                r.reasons.insert("overlap")
-                owner.record.reasons.insert("overlap")
-            }
-            if let other = reached[1 - own], r.address < other.top {
-                (own == 1 ? r : other.record).reasons.insert("overlap")
+            let own = (levels[r.address] ?? .stated).rawValue
+            for (level, other) in reached.enumerated() {
+                guard let other, r.address < other.top else { continue }
+                if own >= level { r.reasons.insert("overlap") }
+                if own <= level { other.record.reasons.insert("overlap") }
             }
             if top > reached[own]?.top ?? 0 { reached[own] = (r, top) }
         }
         // `targetRecord` and `targetOffset`: the last record at or below the target, when the target is inside it.
-        // A row of a stated record names only a stated record, so that no root changes it.
-        let unmoved = given.isEmpty ? found : found.filter { !given.contains($0.address) }
+        // A row names no record of a later level, so that no root changes what the image states, and no gap the rest.
+        let named = [SRLevel.stated, .given, .gap].map { level in
+            found.filter { (levels[$0.address] ?? .stated).rawValue <= level.rawValue }
+        }
         var listed = 0
         for r in found {
-            let targets = given.contains(r.address) ? found : unmoved
+            let targets = named[(levels[r.address] ?? .stated).rawValue]
             for (offset, row) in r.rows {
                 guard let target = row.facts.address else { continue }
                 var low = 0, high = targets.count
