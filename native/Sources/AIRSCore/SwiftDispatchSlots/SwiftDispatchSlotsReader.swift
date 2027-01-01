@@ -772,35 +772,41 @@ struct SSBuilding {
             slot.content = "null"; slot.empty = true
             return
         }
-        let form = role == "associatedType" ? "associatedTypeForm" : "associatedConformanceForm"
         do {
-            switch try resolver.resolve(at) {
-            case .symbol(let symbol):
-                guard role == "baseProtocol" else { throw SMDeclined(form) }
-                slot.content = "import"; slot.symbol = symbol
-            case .local(let address):
-                if role == "baseProtocol" {
-                    guard address % 8 == 0 else { throw SMDeclined("misalignedAddress") }
-                    slot.witnessTable = address
-                } else {
-                    guard address & 1 != 0 else { throw SMDeclined(form) }
-                    let name = address - 1
-                    if role == "associatedType" {
-                        let scanned: SMResolver.SMScan
-                        do { scanned = try resolver.scan(name) } catch is SMDeclined { throw SMDeclined(form) }
-                        guard !scanned.tokens.isEmpty else { throw SMDeclined(form) }
-                    } else {
-                        slot.accessor = try accessor(name)
-                        guard slot.accessor != nil else { throw SMDeclined(form) }
-                    }
-                    slot.typeName = name
-                }
-                slot.content = "local"
-                slot.target = address
-            }
+            try witness(try resolver.resolve(at), role, into: &slot)
         } catch let failure as SMDeclined {
             slot.content = "unknown"
             slot.reason = failure.reason
+        }
+    }
+
+    /// What a witness that is data holds, from where its word leads.
+    private mutating func witness(_ target: SMSlotTarget, _ role: String,
+                                  into slot: inout SwiftDispatchSlots.Slot) throws {
+        let form = role == "associatedType" ? "associatedTypeForm" : "associatedConformanceForm"
+        switch target {
+        case .symbol(let symbol):
+            guard role == "baseProtocol" else { throw SMDeclined(form) }
+            slot.content = "import"; slot.symbol = symbol
+        case .local(let address):
+            if role == "baseProtocol" && (slot.tableKind != "runtimeWitness" || address & 1 == 0) {
+                guard address % 8 == 0 else { throw SMDeclined("misalignedAddress") }
+                slot.witnessTable = address
+            } else {
+                guard address & 1 != 0 else { throw SMDeclined(form) }
+                let name = address - 1
+                if role == "associatedType" {
+                    let scanned: SMResolver.SMScan
+                    do { scanned = try resolver.scan(name) } catch is SMDeclined { throw SMDeclined(form) }
+                    guard !scanned.tokens.isEmpty else { throw SMDeclined(form) }
+                } else {
+                    slot.accessor = try accessor(name)
+                    guard slot.accessor != nil else { throw SMDeclined(form) }
+                }
+                slot.typeName = name
+            }
+            slot.content = "local"
+            slot.target = address
         }
     }
 
@@ -827,6 +833,13 @@ struct SSBuilding {
         var table = SwiftDispatchSlots.Table(address: item.address, kind: "runtimeWitness")
         identify(&table, item)
         var indices = Set<Int>(), symbols = Set<[UInt8]>(), named = 0
+        let position = item.protocol.address.flatMap { protocolIndex[$0] }
+        let declined = found.declined.contains { $0.hasPrefix("resilientWitnesses:") }
+        let pairs = declined ? [] : try dataPairs(item, found, position)
+        for pair in pairs {
+            if let index = pair.index { indices.insert(index); named += 1 }
+            if let symbol = pair.symbol { symbols.insert(Array(symbol.utf8)); named += 1 }
+        }
         try resolver.work.add(values: found.resilientWitnesses.count)
         for entry in found.resilientWitnesses {
             if let index = entry.requirement?.index { indices.insert(index); named += 1 }
@@ -843,7 +856,6 @@ struct SSBuilding {
             return
         }
         table.dynamic = dynamic(item)
-        let position = item.protocol.address.flatMap { protocolIndex[$0] }
         // The runtime takes a requirement without an element from the defaults of the protocol.
         let complete = position.map {
             !functions.protocols[$0].declined.contains("defaults:notLocated")
@@ -873,6 +885,93 @@ struct SSBuilding {
             }
             hold(entry.function, in: &slot)
             try add(slot, table)
+        }
+        for pair in pairs {
+            var slot = SwiftDispatchSlots.Slot(table: item.address, tableKind: "runtimeWitness", from: pair.from)
+            slot.role = pair.role
+            if let index = pair.index, let position, let address = item.protocol.address {
+                slot.offset = 8 * Int64(index + 1)
+                slot.declaring = address
+                slot.declaration = smStep(try requirementStart(address), index * 8)
+                slot.index = index
+                let requirement = metadata.protocols[position].requirements[index]
+                if requirement.declined == nil {
+                    slot.instance = requirement.instance
+                    slot.async = requirement.async
+                    slot.calleeAllocated = requirement.calleeAllocated
+                } else {
+                    slot.role = nil
+                }
+            } else {
+                slot.declarationSymbol = pair.symbol
+            }
+            try resilientData(pair.from + 4, pair.role, into: &slot)
+            if slot.offset == nil, slot.reason == nil { slot.reason = "importedProtocol" }
+            try add(slot, table)
+        }
+    }
+
+    // MARK: Resilient witnesses that are data
+
+    /// A stored pair that the function map does not list, because its requirement is a base protocol, an
+    /// associated type or an associated conformance.
+    private struct DataPair {
+        var from: UInt64
+        var role: String
+        var symbol: String?
+        var index: Int?
+    }
+
+    /// Where the requirements of a protocol of the image begin.
+    private func requirementStart(_ address: UInt64) throws -> UInt64 {
+        smStep(address, 24 + Int(try image.word(address + 12)) * 12)
+    }
+
+    private mutating func dataPairs(_ item: SwiftMetadataConformance, _ found: SwiftFunctionMap.Conformance,
+                                    _ position: Int?) throws -> [DataPair] {
+        var at = smStep(item.address, 16)
+        if item.flags & 0x40 != 0 { at = smStep(at, 4) }
+        at = smStep(at, Int(item.flags >> 8 & 0xff) * 12)
+        at = smStep(at, Int(item.flags >> 24) * 8)
+        let listed = Set(found.resilientWitnesses.map(\.address))
+        var pairs: [DataPair] = []
+        // F read the count and found all its pairs mapped.
+        for number in 0..<Int(try image.word(at)) {
+            if number & 63 == 0 { try Task.checkCancellation() }
+            let element = at + 4 + UInt64(number) * 8
+            if listed.contains(element) { continue }
+            try resolver.work.add(values: 1)
+            let value = Int(Int32(bitPattern: try image.word(element)))
+            let target: SMSlotTarget
+            if value & 1 != 0 { target = try resolver.resolve(try SMImage.add(element, value & ~1)) }
+            else { target = .local(try SMImage.add(element, value)) }
+            switch target {
+            case .symbol(let symbol):
+                let role = symbol.hasSuffix("Tl") ? "associatedType"
+                    : symbol.hasSuffix("Tn") ? "associatedConformance" : "baseProtocol"
+                pairs.append(DataPair(from: element, role: role, symbol: symbol))
+            case .local(let address):
+                guard let position, let protocolAddress = item.protocol.address else { continue }
+                let index = Int((address - (try requirementStart(protocolAddress))) / 8)
+                let kind = metadata.protocols[position].requirements[index].kind ?? ""
+                pairs.append(DataPair(from: element, role: kind, index: index))
+            }
+        }
+        return pairs
+    }
+
+    /// The witness of such a pair: a relative pointer, with the bit of a mangled name as a table has it.
+    private mutating func resilientData(_ at: UInt64, _ role: String,
+                                        into slot: inout SwiftDispatchSlots.Slot) throws {
+        let value = Int(Int32(bitPattern: try image.word(at)))
+        guard value != 0 else { slot.reason = "nullReference"; return }
+        do {
+            let target = try SMImage.add(at, value)
+            guard image.isMapped(target & ~1, 1) else { throw SMDeclined("unmappedAddress") }
+            try witness(.local(target), role, into: &slot)
+        } catch let failure as SMDeclined {
+            slot.content = "unknown"
+            slot.reason = failure.reason
         }
     }
 

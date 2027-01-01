@@ -7,7 +7,8 @@ AIRS finds the tables that the image holds and what stands in every word of them
 
 - Document kind `airs.swift-dispatch-slots`, schema 1, model `swift-dispatch-slots-v4`. Version 3 reads the
   tables of an image that states its pointers as opcodes, as a linker writes for older systems; for an image with chained fixups only the names of the models change.
-  Version 4 lists the words of the generic witness table patterns whose protocol is in another image (§4).
+  Version 4 lists the words of the generic witness table patterns whose protocol is in another image, and the
+  witnesses of resilient conformances that are data (§4).
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M here, and
   on [SWIFT_FUNCTION_MAP_CONTRACT.md](SWIFT_FUNCTION_MAP_CONTRACT.md), called F. The image and its
   refusals, limits, pointers and the form of a document are those of M. What an entry of a table holds,
@@ -258,6 +259,19 @@ address. When its `requirement` has an `index`, the offset is 8 × (`index` + 1)
 Otherwise the offset is not known.
 When `requirement` has a `symbol`, that is `declarationSymbol` and the reason is `importedProtocol`; else the
 reason is why the element is declined.
+
+**Witnesses that are data.** F leaves out, on purpose, each stored pair whose requirement is a base protocol,
+an associated type or an associated conformance: a symbol that ends in `Tb`, `Tl` or `Tn`, or a requirement of
+kind 0, 7 or 8 of a protocol of the image. The function map has no row for them; they stand here. Each is a slot
+of the `runtimeWitness` table with `from` the address of the pair. `role` is `baseProtocol`, `associatedType` or
+`associatedConformance`. An imported requirement is `declarationSymbol`, with no offset and the reason
+`importedProtocol`. A requirement of the image has `declaring`, `declaration` (the address of its descriptor),
+`index` and the offset 8 × (`index` + 1). The second word of the pair is a relative pointer; where it leads is
+read as the word of a table with that role (above): `typeName`, and for a conformance `accessor`, and `target`;
+a base protocol witness without bit 0 is a witness table. `nullReference` when the word is 0,
+`unmappedAddress` when nothing is mapped where it leads. `accessor` is an address only: nothing is said about
+what the function returns. These pairs count for `repeatedRequirement` and for `requirementDefaults` like the
+elements of F.
 
 ## 5. Value witness tables
 

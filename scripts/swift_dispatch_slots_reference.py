@@ -620,13 +620,21 @@ class Reader:
             return 'null', {'empty': True}, None
         try:
             what, target = self.fixups.resolve(at)
-            if kind == 'baseProtocol':
+        except Declined as error:
+            return 'unknown', {}, error.reason
+        return self.data_witness(what, target, kind)
+
+    def data_witness(self, what: str, target, kind: str, resilient=False):
+        """What a witness that is data holds, from where its word leads."""
+        image = self.image
+        try:
+            if kind == 'baseProtocol' and not (resilient and what == 'local' and target & 1):
                 if what == 'import':
                     return 'import', {'symbol': target}, None
                 if target % 8:
                     raise Declined('misalignedAddress')
                 return 'local', {'target': hexadecimal(target), 'witnessTable': hexadecimal(target)}, None
-            form = kind + 'Form'
+            form = 'associatedTypeForm' if kind == 'associatedType' else 'associatedConformanceForm'
             if what != 'local' or not target & 1:
                 raise Declined(form)
             name = target - 1
@@ -661,15 +669,18 @@ class Reader:
         prefix = 'resilientWitnesses:'
         reason = next((item[len(prefix):] for item in entry.get('declined', ()) if item.startswith(prefix)), None)
         elements = entry.get('resilientWitnesses', ())
+        protocol = self.f.located_protocol(known['protocol'])
+        data = [] if reason else self.data_pairs(known, protocol, elements)
         filled = [(key, e['requirement'][key]) for e in elements for key in ('index', 'symbol')
                   if key in e.get('requirement', {})]
+        filled += [(key, more[key]) for _, _, more in data for key in ('index', 'declarationSymbol') if key in more]
+        filled = [('symbol' if key == 'declarationSymbol' else key, value) for key, value in filled]
         if reason is None and len(filled) != len(set(filled)):
             reason = 'repeatedRequirement'
         if reason:
             self.table(address, 'runtimeWitness', reason, address, **identity)
             return
         traits = known.get('traits', ())
-        protocol = self.f.located_protocol(known['protocol'])
         stated = {index for key, index in filled if key == 'index'}
         complete = protocol is not None and len(stated) == len(protocol.requirements)
         self.table(address, 'runtimeWitness', None, address, unread=None if complete else ['requirementDefaults'],
@@ -686,6 +697,47 @@ class Reader:
             elif 'symbol' in requirement:
                 why, more = 'importedProtocol', {'declarationSymbol': requirement['symbol']}
             self.slot(address, 'runtimeWitness', int(element['address'], 16), content, keys, offset, why, **more)
+        for element, role, more in data:
+            content, keys, why = self.resilient_data(element + 4, role)
+            offset = 8 * (more['index'] + 1) if 'index' in more else None
+            self.slot(address, 'runtimeWitness', element, content, keys, offset,
+                      why or (None if offset else 'importedProtocol'), **{'role': role, **more})
+
+    def data_pairs(self, known: dict, protocol, elements) -> list:
+        """(address, role, keys of the requirement) for each stored pair that F does not list, because its
+        requirement is a base protocol, an associated type or an associated conformance."""
+        address, flags = int(known['address'], 16), known['flags']
+        at = address + 16 + (4 if flags & 0x40 else 0) + 12 * (flags >> 8 & 0xFF) + 8 * (flags >> 24)
+        listed = {int(element['address'], 16) for element in elements}
+        found = []
+        for number in range(self.image.u32(at)):
+            element = at + 4 + 8 * number
+            if element in listed:
+                continue
+            self.m.work(8)
+            value = self.image.i32(element)
+            if value & 1:
+                kind, target = self.fixups.resolve(element + (value & ~1))
+            else:
+                kind, target = 'local', element + value
+            if kind == 'import':
+                role = {'Tl': 'associatedType', 'Tn': 'associatedConformance', 'Tb': 'baseProtocol'}[target[-2:]]
+                found.append((element, role, {'declarationSymbol': target}))
+            else:
+                index = (target - protocol.first) // 8
+                more = self.declared(protocol, index, protocol.requirements[index])
+                found.append((element, protocol.requirements[index]['kind'], more))
+        return found
+
+    def resilient_data(self, at: int, role: str):
+        """The witness of such a pair: a relative pointer, with the bit of a mangled name as a table has it."""
+        value = self.image.i32(at)
+        if not value:
+            return 'unknown', {}, 'nullReference'
+        target = at + value
+        if not self.image.mapped(target & ~1, 1):
+            return 'unknown', {}, 'unmappedAddress'
+        return self.data_witness('local', target, role, resilient=True)
 
     # §5 Value witness tables ----------------------------------------------------
 

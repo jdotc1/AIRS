@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the images of witness table patterns whose protocol is in another image. Maintainer script; needs Xcode.
+"""Build the images of witness table patterns and resilient conformances of protocols in another module. Maintainer script; needs Xcode.
 
     python3 -B build.py --output BUILD
 
@@ -20,6 +20,9 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 SETTINGS = {'o': ('-O', 'arm64'), 'onone': ('-Onone', 'arm64'),
             'o-arm64e': ('-O', 'arm64e'), 'onone-arm64e': ('-Onone', 'arm64e')}
+# Resilient conformances: the protocols of another image, or of a module linked into the same one.
+RESILIENT = {'resilient-' + name: (*setting, False) for name, setting in SETTINGS.items()}
+RESILIENT['resilient-local'] = ('-O', 'arm64', True)
 
 
 def run(*arguments):
@@ -73,17 +76,47 @@ def build(name, optimization, architecture, work):
     (HERE / 'truth' / (name + '.json')).write_text(json.dumps(patterns, indent=1) + '\n')
 
 
+def build_resilient(name, optimization, architecture, static, work):
+    work.mkdir(parents=True, exist_ok=True)
+    common = ['xcrun', 'swiftc', '-swift-version', '6', '-target', architecture + '-apple-macos27.0',
+              '-parse-as-library', optimization, '-module-cache-path', str(work / 'module-cache'),
+              '-file-prefix-map', f'{HERE}=.']
+    linked = ['-Xlinker', '-reproducible', '-Xlinker', '-install_name', '-Xlinker']
+    library = str(work / ('libLib.a' if static else 'libLib.dylib'))
+    run(*common, '-module-name', 'Lib', '-enable-library-evolution', '-emit-module', '-emit-module-path',
+        str(work / 'Lib.swiftmodule'), '-emit-library', *(['-static'] if static else linked + ['@rpath/libLib']),
+        'sources/Lib.swift', '-o', library)
+    full, stripped = work / 'resilient', HERE / 'images' / (name + '.macho')
+    run(*common, '-module-name', 'Resilient', '-I', str(work), 'sources/Resilient.swift', '-emit-library',
+        '-L', str(work), '-lLib', *linked, '@rpath/resilient', '-o', str(full))
+    stripped.write_bytes(full.read_bytes())
+    run('xcrun', 'strip', '-S', '-x', str(stripped))
+    data = stripped.read_bytes()
+    assert not any(folder in data for folder in (b'/Users', b'/private', b'/var/folders')), name
+    symbols = {}
+    for line in run('xcrun', 'nm', '-n', str(full)).splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            symbols.setdefault(int(parts[0], 16), []).append(parts[2])
+    truth = {key: {hex(address): sorted(n for n in names if n.endswith(ends))
+                   for address, names in sorted(symbols.items()) if any(n.endswith(ends) for n in names)}
+             for key, ends in (('accessors', ('PWb', 'PWT')), ('requirements', ('Tb', 'Tl', 'Tn')))}
+    (HERE / 'truth' / (name + '.json')).write_text(json.dumps(truth, indent=1) + '\n')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', required=True, type=Path)
     output = parser.parse_args().output.resolve()
     for name, (optimization, architecture) in SETTINGS.items():
         build(name, optimization, architecture, output / name)
+    for name, setting in RESILIENT.items():
+        build_resilient(name, *setting, output / name)
     spec = importlib.util.spec_from_file_location(
         'reader', HERE.parents[1] / 'scripts/swift_dispatch_slots_reference.py')
     reader = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(reader)
-    for name in SETTINGS:
+    for name in (*SETTINGS, *RESILIENT):
         document = reader.read_dispatch_slots((HERE / 'images' / (name + '.macho')).read_bytes())
         (HERE / 'expected' / (name + '.json')).write_bytes(reader.canonical(document))
 

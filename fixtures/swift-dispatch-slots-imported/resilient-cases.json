@@ -1,0 +1,5 @@
+[
+{"edits":[[49495,"78"],[51232,"78"]],"from":"0xf68","image":"resilient-o","name":"an imported symbol of another ending is a requirement of F","sha256":"adce14f49a35f2af172e29fb09b0ac8df73dcacbe80941ec69bef6df34aceb6e","slot":{"content":"unknown","declarationSymbol":"$s1A3Lib1HPTx","reason":"importedProtocol","state":"unknown"}},
+{"edits":[[16632,"4011000000001000"]],"from":"0xf3c","image":"resilient-local","name":"a requirement of the image that is misaligned","sha256":"6c4080279b6ec9e981d0a041937c0f69650f67c992e30f0464a2683dfd7dda62","slot":{"content":"unknown","reason":"requirementDescriptor","state":"unknown"}},
+{"edits":[[16632,"3c13000000001000"]],"from":"0xf3c","image":"resilient-local","name":"a requirement behind the last one","sha256":"6dcb839cdf3e7fa1895bc5b26f62d03dcfaaa75b92fc5f5351658f0c3af555d0","slot":{"content":"unknown","reason":"requirementDescriptor","state":"unknown"}}
+]

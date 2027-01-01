@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import XCTest
 @testable import AIRSCore
@@ -37,6 +38,41 @@ final class SwiftDispatchSlotsImportedTests: XCTestCase {
             XCTAssertEqual(found?.wordsReason, reason)
             XCTAssertEqual(found?.words.count, 0)
             XCTAssertEqual(found?.reason, "importedProtocol")
+        }
+    }
+}
+
+extension SwiftDispatchSlotsImportedTests {
+    func testResilientWitnessesThatAreData() throws {
+        for name in ["o", "onone", "o-arm64e", "onone-arm64e", "local"] {
+            let folder = SwiftMetadataFixtures.folder.deletingLastPathComponent()
+                .appendingPathComponent("swift-dispatch-slots-imported")
+            let bytes = Array(try Data(contentsOf: folder.appendingPathComponent("images/resilient-\(name).macho")))
+            let expected = try Data(contentsOf: folder.appendingPathComponent("expected/resilient-\(name).json"))
+            XCTAssertTrue(try SwiftDispatchSlotsReader().read(bytes).canonicalData() == expected, name)
+        }
+    }
+}
+
+extension SwiftDispatchSlotsImportedTests {
+    private struct ChangedPair: Decodable {
+        let name: String
+        let image: String
+        let edits: [SwiftTables.Edit]
+        let sha256: String
+    }
+
+    /// Pairs that F lists with a reason: the same bytes as the reference reader's.
+    func testChangedPairs() throws {
+        let folder = SwiftMetadataFixtures.folder.deletingLastPathComponent()
+            .appendingPathComponent("swift-dispatch-slots-imported")
+        let cases = try JSONDecoder().decode(
+            [ChangedPair].self, from: Data(contentsOf: folder.appendingPathComponent("resilient-cases.json")))
+        XCTAssertFalse(cases.isEmpty)
+        for entry in cases {
+            let bytes = Array(try Data(contentsOf: folder.appendingPathComponent("images/\(entry.image).macho")))
+            let found = try SwiftDispatchSlotsReader().read(SwiftTables.changed(bytes, entry.edits)).canonicalData()
+            XCTAssertEqual(SHA256.hash(data: found).map { String(format: "%02x", $0) }.joined(), entry.sha256, entry.name)
         }
     }
 }

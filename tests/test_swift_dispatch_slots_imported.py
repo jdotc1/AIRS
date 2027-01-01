@@ -2,6 +2,7 @@
 
 The truth beside the images was taken from the unstripped twins: nm, dyld_info and the compiler's IR.
 """
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -15,6 +16,8 @@ spec = importlib.util.spec_from_file_location('swift_dispatch_slots_imported_und
 R = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(R)
 NAMES = ('o', 'onone', 'o-arm64e', 'onone-arm64e')
+RESILIENT = tuple('resilient-' + name for name in NAMES) + ('resilient-local',)
+DATA = ('baseProtocol', 'associatedType', 'associatedConformance')
 
 
 def image(name):
@@ -59,6 +62,23 @@ class ImportedPatternTests(unittest.TestCase):
                                              for index, target, _ in pattern['held']])
                     self.assertFalse(any('role' in w for w in table['words']))
 
+    def test_resilient_witnesses_that_are_data(self):
+        for name in RESILIENT:
+            with self.subTest(name):
+                document = R.read_dispatch_slots(image(name))
+                self.assertEqual(R.canonical(document), (FIXTURES / 'expected' / (name + '.json')).read_bytes())
+                rows = [s for s in document['slots'] if s['tableKind'] == 'runtimeWitness' and s.get('role') in DATA]
+                self.assertEqual(sorted(s['role'] for s in rows),
+                                 ['associatedConformance', 'associatedType', 'baseProtocol'])
+                truth = json.loads((FIXTURES / 'truth' / (name + '.json')).read_text())
+                self.assertEqual(sorted(s['accessor'] for s in rows if 'accessor' in s), sorted(truth['accessors']))
+                if name == 'resilient-local':
+                    self.assertEqual(sorted(s['declaration'] for s in rows), sorted(truth['requirements']))
+                    self.assertTrue(all(s['state'] == 'proven' for s in rows))
+                else:
+                    self.assertEqual(sorted(s['declarationSymbol'][-2:] for s in rows), ['Tb', 'Tl', 'Tn'])
+                    self.assertTrue(all(s['reason'] == 'importedProtocol' and 'offset' not in s for s in rows))
+
     def test_a_count_that_can_be_proven_wrong(self):
         for name in NAMES:
             first, second = sorted(patterns(R.read_dispatch_slots(image(name))))
@@ -69,6 +89,21 @@ class ImportedPatternTests(unittest.TestCase):
                     self.assertNotIn('words', found)
                     self.assertEqual(found['wordsReason'], reason)
                     self.assertEqual(found['reason'], 'importedProtocol')
+
+class PairsThatFListsTests(unittest.TestCase):
+    """A stored pair that F does not read as data stays F's, with a reason: nothing else reaches the data pairs."""
+
+    def test_changed_pairs(self):
+        for case in json.loads((FIXTURES / 'resilient-cases.json').read_text()):
+            with self.subTest(case['name']):
+                data = bytearray(image(case['image']))
+                for at, written in case['edits']:
+                    data[at:at + len(written) // 2] = bytes.fromhex(written)
+                document = R.read_dispatch_slots(bytes(data))
+                row = next(s for s in document['slots'] if s['from'] == case['from'])
+                self.assertEqual({k: row[k] for k in case['slot']}, case['slot'])
+                self.assertNotIn('role', row)
+                self.assertEqual(hashlib.sha256(R.canonical(document)).hexdigest(), case['sha256'])
 
 
 if __name__ == '__main__':
