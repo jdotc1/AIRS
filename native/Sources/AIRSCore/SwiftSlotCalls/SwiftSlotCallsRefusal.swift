@@ -24,7 +24,7 @@ extension SCBuilding {
         switch flow.terms[leaf] {
         case .arg(let register):
             guard internalStarts.contains(start) else {
-                return ("notInternal", UInt64(notInternal[start] ?? 5))
+                return ("notInternal", UInt64(notInternal[start] ?? (unledStarts.contains(start) ? 6 : 5)))
             }
             let lowest = (passingCalls[start] ?? []).filter { item in
                 guard let position = SCCall.registers.firstIndex(of: register) else { return false }

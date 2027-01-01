@@ -476,7 +476,7 @@ struct SwiftFunctionDetail: Equatable, Sendable {
         if call.errorTested { lines.append(SwiftCallLine(text: "The caller tests for a thrown error here.")) }
         if call.errorCleared { lines.append(SwiftCallLine(text: "The caller clears the error register here.")) }
         if let signed = call.signed {
-            lines.append(SwiftCallLine(text: SwiftCallWords.signed(key: signed.key, constant: signed.constant,
+            lines.append(SwiftCallLine(text: SwiftCallWords.signed(form: call.form, key: signed.key, constant: signed.constant,
                                                                    address: signed.address,
                                                                    reason: signed.constantReason)))
         }

@@ -104,8 +104,9 @@ enum SwiftCallWords {
         }
     }
 
-    /// With which key and modifier an authenticated branch checks the pointer that it takes.
-    static func signed(key: String, constant: Int?, address: Bool?, reason: String?) -> String {
+    /// With which key and modifier the pointer that a branch takes is checked. A plain `blr` or `br` checks
+    /// nothing itself: a word in front of it did.
+    static func signed(form: String, key: String, constant: Int?, address: Bool?, reason: String?) -> String {
         let value = constant.map { "0x" + String($0, radix: 16) }
         let unsure = reason == "differs" ? "a constant that differs between paths" : "a constant that is not known"
         let modifier = switch (address, value) {
@@ -117,7 +118,9 @@ enum SwiftCallWords {
         case (false, nil): unsure
         case (nil, _): "a modifier that is not known"
         }
-        return "The branch checks the signature with key \(key) and \(modifier)."
+        let checked = form == "blr" || form == "br" ? "The pointer was checked before the branch"
+            : "The branch checks the signature"
+        return "\(checked) with key \(key) and \(modifier)."
     }
 
     static func assumption(_ code: String) -> String? {

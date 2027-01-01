@@ -151,6 +151,8 @@ struct SCBuilding {
     /// §5.4: what the functions give back in x0 and x1, the internal functions, and why others are not.
     var returnedValues: [SCResult: SCPassed] = [:]
     var internalStarts = Set<UInt64>()
+    /// §5.2: the functions that fail condition 6 alone: nothing leads into them.
+    var unledStarts = Set<UInt64>()
     var notInternal: [UInt64: Int] = [:]
     /// The functions that D gives for each of its async function pointer records.
     var staticRecords: [UInt64: Set<UInt64>] = [:]
@@ -570,8 +572,11 @@ struct SCBuilding {
                     }
                 }
             }
-            // §5.2: a function is internal when no call of it is in a function with another entry.
-            internalStarts = Set(callers.filter { $0.value.isDisjoint(with: entered) }.keys)
+            // §5.2: a function is internal when no call of it is in a function with another entry, and something
+            // leads in.
+            let called = callers.filter { $0.value.isDisjoint(with: entered) }
+            internalStarts = try ledInto(called, program.starts)
+            unledStarts = Set(called.keys).subtracting(internalStarts)
             var calls: [(caller: UInt64, call: SCCall)] = []
             for index in reads.indices { calls += reads[index].calls.map { (program.starts[index], $0) } }
             let exits = reads.indices.map {
@@ -1348,6 +1353,25 @@ struct SCBuilding {
             let words = Set(numbers.map { record.offset + 8 * $0 })
             destroyers[record.destroyer] = destroyers[record.destroyer].map { $0.intersection(words) } ?? words
         }
+    }
+
+    /// §5.2, condition 6: of the functions that meet the first five, each with the functions that hold its calls,
+    /// those with a call in a function that is none of these or in one that is found here: the least set.
+    private mutating func ledInto(_ called: [UInt64: Set<Int>], _ starts: [UInt64]) throws -> Set<UInt64> {
+        var found = Set<UInt64>()
+        var goes: [UInt64: [UInt64]] = [:]
+        for (function, holders) in called {
+            try resolver.work.add(values: 1 + holders.count)
+            for index in holders {
+                if called[starts[index]] == nil { found.insert(function) }
+                else { goes[starts[index], default: []].append(function) }
+            }
+        }
+        var waiting = Array(found)
+        while let caller = waiting.popLast() {
+            for function in goes[caller] ?? [] where found.insert(function).inserted { waiting.append(function) }
+        }
+        return found
     }
 
     /// The values of the symbols of `LC_SYMTAB` that are in a section.

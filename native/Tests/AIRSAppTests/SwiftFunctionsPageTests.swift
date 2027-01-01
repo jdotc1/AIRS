@@ -259,6 +259,18 @@ final class SwiftFunctionsPageTests: XCTestCase {
         XCTAssertEqual(lines(pair), ["The function and its context are loaded side by side from memory."])
     }
 
+    func testHowACallIsSignedSaysWhoChecksThePointer() throws {
+        let names = try read("closures-o").names
+        func line(_ form: String) -> String? {
+            var call = SwiftSlotCalls.Call(address: 0x100, function: 0x80, form: form)
+            call.signed = .init(key: "IA", constant: 0, address: false)
+            return SwiftFunctionDetail.block(call, names: names).lines.last?.text
+        }
+        XCTAssertEqual(line("blraaz"), "The branch checks the signature with key IA and a zero modifier.")
+        XCTAssertEqual(line("blr"), "The pointer was checked before the branch with key IA and a zero modifier.")
+        XCTAssertEqual(line("br"), line("blr"))
+    }
+
     /// The codes of every committed call document of the repository.
     func testEveryCodeOfTheFixturesHasASentence() throws {
         var missing: Set<String> = []
