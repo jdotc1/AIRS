@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v20`, flow `swift-slot-flow-v12`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v21`, flow `swift-slot-flow-v13`.
 - Model v14 follows the stack pointer of a callee to tell whether it writes its caller's frame (§3), and adds `likely`
   under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1). Model v16 keeps an address of the frame without its number where paths differ (D §4.2).
   In the images of this folder it gave rows to `passing` at arm64e (8 rows) and at arm64 `-O` (5), and two
@@ -22,6 +22,9 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
 - Model v20 finds an async return behind a conditional branch (§3), and takes the sum of an `ADRP` and an `ADD` for an address only where the page
   reaches the `ADD` (§3, *closed inside*).
   So fewer functions have another entry. The flow is that of v19.
+- Model v21 keeps a word of a value witness table where two paths loaded it at two places (§3, *Joined loads*). **A change of form:** an element of `loads` can have
+  `also`, and the `ways` of a row can be fewer than in v20, or be gone, where one way now stands for several. Such a row still has one `convention`, or the `role`, when
+  v20 gave it that for all its ways.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -81,7 +84,7 @@ Each `PAC`, `AUT` and `XPAC` word writes `Xd` only. A `BLR` form is a call, a `B
 in the flow, for the short functions and for the words of a callee (D §4.3), and for the ends of blocks (D §4.4). `AUTIA` and the other words without `Z` and the `BLRA` and
 `BRA` forms take the modifier from the register named; register 31 there is the stack pointer.
 
-## 3. Flow (`swift-slot-flow-v12`)
+## 3. Flow (`swift-slot-flow-v13`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
 two differences. One is stated under *Addresses that move*. The other: a block that nothing reaches starts with nothing known and then passes its state on like any
@@ -299,6 +302,17 @@ A `word` is no address and no argument: D's rules and §5.1 and §5.2 say nothin
 
 Before the load at `p` gives its term, every register and slot whose term is built on a `load(…, q)` or a `word(q, …)`
 becomes nothing known: what an earlier turn of a loop read at `q` is not the word beside what `p` reads now.
+
+**Joined loads.** The value witness table of a type, and the word at −8 of its metadata that leads to it, do not change once an accessor has returned the metadata:
+at which word they were loaded is no part of the value. Where paths meet, two terms that differ are *joined* when they are the same but for the addresses `p` and the marks and both are
+
+- `load(metadata(T), −8, p)`, or
+- `load(load(metadata(T), −8, q), o, p)`,
+
+where `T` has a name (§8, `base` or `baseSymbol`). The joined term has at each of its loads all the addresses of both, each once; with more than 8 at one load it is nothing known.
+Marks are kept as at any meet. A rule that asks whether a term is built on the load at `p` asks whether `p` is one of its addresses, and a rule that asks for the one address of a load (§5.4)
+finds none in a load with several. Two terms that are the same but for these addresses are the same value wherever this contract compares two.
+Every other meet stays as it is: two types, two offsets, metadata without a name, and words of any other table or object are not joined.
 
 **Results of calls.** The `BL` at `p` is a word of the function whose flow is walked, never a word of a walk through a
 callee (D §4.3). Its target is the start of a function `h` of F that the flow does not walk through, or a stub of
@@ -1028,7 +1042,9 @@ must not infer a signature from one member.
 Compiled code often ends several paths in one call: each loads the table of its own type, and the last words are shared.
 Where the paths meet, §3 keeps a term only when all of them have it. This section looks at each path by itself.
 
-It applies to a row that is `unknown` with the reason `untracked`, when every row is worked out. It changes no flow, no fact of
+It applies to a row that is `unknown` with the reason `untracked`, and to a `proven` row whose `v` has a load with several addresses (§3, *Joined loads*), when every row is worked out.
+Each path says more than the joined value where the metadata comes from a call on each of them: there (c) of §5.3 can hold for every way and not for the site, which has two sources. So a row of the second
+kind becomes what this section finds, and stays as it was when it finds nothing. It changes no flow, no fact of
 §5.1 to §5.4 and no other row, and nothing that it finds is evidence for another row. It is no part of a reading under an assumption (§8.1).
 
 **The place.** *Blocks* are the instruction blocks of the flow, and *edges* those of §3: a fall-through, a direct branch, a
@@ -1150,7 +1166,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | Key | Value |
 | --- | --- |
 | `calls` | one object for each site, ascending by `address` |
-| `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one, and left out of a row whose `ways` differ in them; the loads of `mask` and of `half` are not listed. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
+| `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one, and left out of a row whose `ways` differ in them; the loads of `mask` and of `half` are not listed. `address` is where the load stands, and for a joined load (§3) the lowest of its addresses, with the others in `also`, ascending. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
 | `table`, `basis`, `offset`, `targets`, `closed` | of a `proven` row; the first three also of an `indicated` one, the last three also of a `function` row (§5.4). `targets` is written also when empty. The base keys of §5 are of a `proven` row, too |
 | `symbols` | of a `function` row where every caller states the pointer and one states an import (§5.4): the names, as `symbol` writes them |
 | `complete` | true, and no `closed`, in a row with `symbols`: every pointer that reaches the call is one of `targets` or `symbols`. A weak import can be missing at run time; the pointer is then zero |
