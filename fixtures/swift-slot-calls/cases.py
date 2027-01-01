@@ -978,6 +978,11 @@ def build_cases():
               addi(20, SP, 0))
     kept_slot("frame-base-stored-behind-the-copy", "only the save before the copy of SP may store the register",
               addi(19, SP, 0), str_(19, SP, 16))
+    kept_slot("frame-base-beside-a-store-with-an-immediate",
+              "in STR x0, [x1, #152] bits 10 to 14 hold 19 and name no register: x19 stays a base register",
+              addi(19, SP, 0), str_(0, 1, 152), kept=True)
+    kept_slot("frame-base-as-the-index-of-a-store", "STR x0, [x1, x19] reads x19 as its index: it is no base register",
+              addi(19, SP, 0), 0xF8206800 | 19 << 16 | 1 << 5)
     kept_slot("stack-block", "a SUB that is written to SP makes a block below the frame: the slot stays",
               addi(9, SP, 0), sub_register(9, 9, 10), addi(SP, 9, 0), kept=True, reload=29,
               stated=(addi(29, SP, 0),))

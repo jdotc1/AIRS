@@ -15,6 +15,7 @@ REFUSALS = {
 "entry-values": {"0x1000009d8": {"at": "0x1000009c8", "by": "noSibling"}},
 "frame-base-in-x20": {"0x1000009d4": {"at": "0x1000009d0", "by": "noSibling"}},
 "frame-base-stored-behind-the-copy": {"0x1000009d8": {"at": "0x1000009d4", "by": "noSibling"}},
+"frame-base-as-the-index-of-a-store": {"0x1000009d8": {"at": "0x1000009d4", "by": "noSibling"}},
 "sub-that-is-no-block": {"0x1000009d8": {"at": "0x1000009d4", "by": "noSibling"}},
 "add-and-sub-of-an-immediate": {"0x1000009e4": {"by": "noRule"}},
 "loads-that-give-nothing": {"0x1000009cc": {"at": "0x1000009bc", "by": "noSibling"}, "0x1000009d0": {"at": "0x1000009c4", "by": "noSibling"}, "0x1000009d4": {"at": "0x1000009c8", "by": "noSibling"}},
