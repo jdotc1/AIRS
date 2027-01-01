@@ -53,6 +53,32 @@ class SlotCallTruthTests(unittest.TestCase):
         for made in (T.table, T.function_table, T.context_table):
             self.assertIn(made(names, results), readme)
 
+    def test_extension_calls_use_the_conformances_actually_passed(self):
+        rows = {row['address']: row for row in T.document_of('client-onone')['calls']}
+        records = {r['address']: r for r in T.load_truth('client-onone')['records']}
+        for address, types in [('0xef8', ['Chalk', 'Ink']), ('0x1044', ['Down', 'Up'])]:
+            record, row = records[address], rows[address]
+            self.assertFalse(record['closed'])
+            self.assertEqual([item['type'] for item in record['passed']['list']], types)
+            self.assertTrue(record['passed']['complete'])
+            self.assertEqual((row['basis'], row['closed']), ('passedTable', True))
+            self.assertEqual(T.faults(row, record, {}), [])
+            self.assertTrue(T.faults(dict(row, targets=row['targets'][:1]), record, {}))
+        # Stack conforms to Step too, but no caller passes it to thrice.
+        extra = dict(rows['0x1044'], targets=rows['0x1044']['targets'] + ['0x2a3c'])
+        self.assertEqual([kind for kind, _ in T.faults(extra, records['0x1044'], {})], ['closed'])
+
+    def test_function_value_alone_does_not_confirm_a_context(self):
+        document, truth = T.document_of('client-onone'), T.load_truth('client-onone')
+        contexts = {row['address'] for row in document['calls'] if 'contextBy' in row}
+        self.assertEqual(contexts, {'0x3d78', '0x6128'})
+        for row in truth['records']:
+            if row['address'] in contexts:
+                self.assertEqual(row['kind'], 'functionValue')
+                self.assertNotIn('set', row)
+        counts, faults = T.score_contexts(document, truth, {'wrong': [], 'wider': []})
+        self.assertEqual((counts, faults), ({'right': 0, 'wider': 0, 'wrong': 0, 'untied': 2}, []))
+
     def test_a_changed_row_is_wrong(self):
         for name in ('classes-onone', 'classes-arm64e', 'protocols-onone'):
             truth, original = T.load_truth(name), T.document_of(name)

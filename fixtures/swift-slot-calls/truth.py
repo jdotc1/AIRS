@@ -1246,7 +1246,10 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
         machine[symbol].append((address, mnemonic, start, line_of(address)))
 
     dispatched: dict[int, dict] = {}  # IR call id -> the SIL apply that it was tied to
-    callers = Callers(sil, stacks) if stacks or name.startswith("callers-") else None
+    # The client is a library. Its exported functions can have callers outside the image,
+    # while a hidden extension method can take a smaller set than the protocol allows.
+    library = stacks or name.startswith("client-")
+    callers = Callers(sil, library) if library or name.startswith("callers-") else None
 
     def passed(record: dict, calls: list) -> dict | None:
         """What the callers pass, when the table of this dispatch comes from an argument of its function."""
