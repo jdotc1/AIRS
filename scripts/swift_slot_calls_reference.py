@@ -877,7 +877,7 @@ class Flow(D.Flow):
                 if what == D.DATA or effect is None or effect.kind in ('call', 'call_register', 'branch_register'):
                     found = False
                 elif effect.kind == 'return':
-                    continue
+                    found = effect.rn != 8  # RET X8 goes to the address in it
                 elif 8 in read_registers(self.words[index], effect):
                     found = False
                 elif 8 in writes and not effect.vector:
@@ -5046,16 +5046,21 @@ class Reader:
         first, end = flow.starts[number], flow.ends[number]
         self.m.work(end - first)
         # (SP, x29 as an address of the frame, x29, x30, the places of the saved x29, those of x30).
-        # Offsets are from SP at the start. x29 and x30 are 0 as at the start, 1 loaded back, else None.
-        states = {first: (0, None, 0, 0, frozenset(), frozenset())}
+        # Offsets are from SP at the start. x29 and x30 are 0 as at the start, 1 loaded back, else None. Last,
+        # the other registers that hold an address of the frame: {register: its offset, None when not known}.
+        states = {first: (0, None, 0, 0, frozenset(), frozenset(), {})}
         pending = [first]
         before: dict = {}  # word: the words from which a way leads to it
         while pending:
             i = pending.pop()
             what, effect, written, writeback = flow.ops[i]
             word = flow.words[i]
-            sp, fp, x29, x30, saved29, saved30 = states[i]
-            self.m.work(1 + len(saved29) + len(saved30))
+            sp, fp, x29, x30, saved29, saved30, copies = states[i]
+            self.m.work(1 + len(saved29) + len(saved30) + len(copies))
+            places = {**copies, 31: sp, 29: fp}
+            copies = {} if what == D.REFUSED else {
+                r: d for r, d in copies.items()
+                if r not in written and not (what in (D.BL, D.BLR) and (r <= 18 or r == 30))}
             if what == D.REFUSED:
                 sp = fp = x29 = x30 = None
             elif what == D.MEMORY and effect.rn is not None:
@@ -5063,10 +5068,17 @@ class Reader:
                 at = None if base is None or effect.offset is None else base + effect.offset
                 loaded = {}
                 if effect.kind != 'load':
+                    if effect.rn in places:
+                        # Any other address is taken to lie outside the frame (§10).
+                        low = places[effect.rn]
+                        if low is None or effect.offset is None:
+                            saved29 = saved30 = frozenset()
+                        else:
+                            low += effect.offset
+                            high = low + effect.size
+                            saved29 = frozenset(d for d in saved29 if not (d < high and d + 8 > low))
+                            saved30 = frozenset(d for d in saved30 if not (d < high and d + 8 > low))
                     if at is not None:
-                        low, high = at, at + effect.size
-                        saved29 = frozenset(d for d in saved29 if not (d < high and d + 8 > low))
-                        saved30 = frozenset(d for d in saved30 if not (d < high and d + 8 > low))
                         if not effect.vector and effect.width == 8:
                             for n, r in enumerate(effect.registers):
                                 if r == 29 and x29 == 0:
@@ -5088,6 +5100,17 @@ class Reader:
                     sp = moved
                 if writeback and effect.rn == 29:
                     fp, x29 = moved, None
+                if writeback and effect.rn in places and effect.rn not in (29, 31) and effect.step is not None \
+                        and not (effect.kind == 'load' and not effect.vector and effect.rn in effect.registers):
+                    place = places[effect.rn]
+                    copies[effect.rn] = None if place is None else place + effect.step
+            elif what in (D.ADD, D.MOVE) and not {29, 31}.intersection(written):
+                source = effect.rn if what == D.ADD else effect.rm if effect.rm != 31 else None
+                if source in places and effect.rd != 31:
+                    place = places[source]
+                    copies[effect.rd] = None if place is None else place + (effect.value if what == D.ADD else 0)
+                if 30 in written:
+                    x30 = None
             elif what == D.ADD and (31 in written or 29 in written):
                 base = sp if effect.rn == 31 else fp if effect.rn == 29 else None
                 moved = None if base is None else base + effect.value
@@ -5100,7 +5123,7 @@ class Reader:
                     x30 = None
                 if 31 in written:
                     sp = None
-                if 29 in written and not (word == FRAME_MARK or word & 0xFF8003FF == 0x920003BD):
+                if 29 in written and not (word in (FRAME_MARK, 0xAA1D03FD) or word & 0xFF8003FF == 0x920003BD):
                     x29, fp = None, None
                 if 30 in written and what not in (D.BL, D.BLR) and word not in LINK_SIGNS:
                     x30 = None
@@ -5114,7 +5137,7 @@ class Reader:
             if i in self.edges:
                 after += [(a - flow.base) // 4 for a in self.edges[i][1]
                           if first <= (a - flow.base) // 4 < end]
-            out = sp, fp, x29, x30, saved29, saved30
+            out = sp, fp, x29, x30, saved29, saved30, copies
             for j in after:
                 before.setdefault(j, set()).add(i)
                 held = states.get(j)
@@ -5122,7 +5145,9 @@ class Reader:
                     states[j] = out
                 else:
                     met = tuple(a if a == b else None for a, b in zip(held[:4], out[:4])) \
-                        + (held[4] & out[4], held[5] & out[5])
+                        + (held[4] & out[4], held[5] & out[5],
+                           {r: held[6][r] if r in held[6] and r in out[6] and held[6][r] == out[6][r] else None
+                            for r in {**held[6], **out[6]}})
                     if met == held:
                         continue
                     states[j] = met

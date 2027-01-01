@@ -991,6 +991,12 @@ def build_cases():
               site(blraa(3, 19), "blraa", unknown("noTable")), addi(19, SP, 0))
     kept_slot("frame-base-as-a-step-before", "LD1 {v3}, [x5], x19 reads x19: it is no base register",
               0x4CD370A3, addi(19, SP, 0))
+    for name, last, kept in (("x8", 0xD65F0100, False), ("x30", RET, True)):
+        case(f"frame-address-in-x8-at-a-callee-that-returns-through-{name}", "3 frame",
+             f"on one way the callee's only word is RET {name.upper()}", {
+                 "probe": [subi(SP, SP, 64), At("t", ldr(8, 0)), str_(8, SP, 8), addi(8, SP, 0), bl("jumper"),
+                           ldr(23, SP, 8), site(blr(23), "blr", untyped("t") if kept else unknown("untracked")), RET],
+                 "jumper": [cbz(0, "on"), movz(8, 0), RET, At("on", last)]})
     kept_slot("stack-block", "a SUB that is written to SP makes a block below the frame: the slot stays",
               addi(9, SP, 0), sub_register(9, 9, 10), addi(SP, 9, 0), kept=True, reload=29,
               stated=(addi(29, SP, 0),))

@@ -20,6 +20,7 @@ REFUSALS = {
 "frame-base-branched-through-before": {"0x1000009c8": {"by": "targetUnknown"}, "0x1000009d8": {"at": "0x1000009d4", "by": "noSibling"}},
 "frame-base-as-a-modifier-before": {"0x1000009c8": {"at": "0x1000009d0", "by": "callerUnknown"}, "0x1000009d8": {"at": "0x1000009d4", "by": "noSibling"}},
 "frame-base-as-a-step-before": {"0x1000009d8": {"at": "0x1000009d4", "by": "noSibling"}},
+"frame-address-in-x8-at-a-callee-that-returns-through-x8": {"0x1000009d4": {"at": "0x1000009d0", "by": "noSibling"}},
 "sub-that-is-no-block": {"0x1000009d8": {"at": "0x1000009d4", "by": "noSibling"}},
 "add-and-sub-of-an-immediate": {"0x1000009e4": {"by": "noRule"}},
 "loads-that-give-nothing": {"0x1000009cc": {"at": "0x1000009bc", "by": "noSibling"}, "0x1000009d0": {"at": "0x1000009c4", "by": "noSibling"}, "0x1000009d4": {"at": "0x1000009c8", "by": "noSibling"}},

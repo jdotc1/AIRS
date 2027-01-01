@@ -22,7 +22,10 @@ enum SCStack {
             guard !instruction.isData, let effect = instruction.effect else { return false }
             switch effect.kind {
             case .call, .callRegister, .branchRegister: return false
-            case .return, .trap: continue
+            case .return:
+                // RET X8 goes to the address in it.
+                if effect.rn == 8 { return false }
+            case .trap: continue
             case .branch, .branchIf:
                 if effect.kind == .branchIf && instruction.word & 0x7c00_0000 == 0x3400_0000
                     && instruction.word & 31 == 8 { return false }

@@ -20,8 +20,8 @@ class Full(list):
 
 def build(G):
     mov = G["mov"]
-    At, site, adr, blr, br, braa, cbz, b, add, addi, str_, ldp, ldr, ldur = (
-        G[n] for n in ("At", "site", "adr", "blr", "br", "braa", "cbz", "b", "add", "addi", "str_", "ldp", "ldr", "ldur"))
+    At, site, adr, bl, blr, br, braa, cbz, b, add, addi, str_, ldp, ldr, ldur = (
+        G[n] for n in ("At", "site", "adr", "bl", "blr", "br", "braa", "cbz", "b", "add", "addi", "str_", "ldp", "ldr", "ldur"))
     RET, NOP, SP, PLAIN, SIGNED = G["RET"], G["NOP"], G["SP"], G["PLAIN"], G["SIGNED"]
     unmark = 0x920003BD | 0x0044F000  # AND X29, X29, #0xefffffffffffffff
 
@@ -96,6 +96,27 @@ def build(G):
           At("in", RET)], [(7, "jump")], verdict="wrong",
          of_jump={"reason": "untypedTable", "loads": [{"address": hex(G["IMAGES"][PLAIN].at["probe"] + 4 * 6),
                                                        "kind": "slot", "offset": 0}]})
+
+    # A store to the saved x30 at [sp, #8], or beside it, through a register that holds an address of the frame.
+    def copied(name, why, *words, kept=(), frame=STP32, back=LDP32):
+        case(f"v15-store-{name}", why, [frame, FRAME, *call(), *words, back, *jump()],
+             [(3, "call"), (len(words) + 6, "jump")] if kept else [])
+
+    copy = addi(8, SP, 0)  # MOV X8, SP
+    copied("over-the-saved-link-through-a-copy", "MOV X8, SP; STR X9, [X8, #8] replaces the saved x30",
+           copy, str_(9, 8, 8))
+    copied("beside-the-saved-link-through-a-copy", "the same store 8 bytes above it", copy, str_(9, 8, 16), kept=True)
+    copied("with-a-register-offset-from-sp", "STR X9, [SP, X10, LSL #3] can go to every word of the frame",
+           0xF82A7BE9)
+    copied("with-a-register-offset-from-a-copy", "STR X9, [X8, X10, LSL #3] can, too", copy, 0xF82A7909)
+    copied("through-a-copy-of-a-copy-that-moves", "STR X9, [X10], #-8 stores at sp+16 and leaves sp+8 in x10",
+           addi(8, 29, 16), mov(10, 8), 0xF81F8549, str_(9, 10))
+    copied("through-a-copy-that-a-call-ended", "a call leaves no address of the frame in x8",
+           copy, bl("jumper"), str_(9, 8, 8), kept=True)
+    copied("through-a-copy-with-two-places", "x8 is sp or sp+16: the place is not known",
+           copy, cbz(0, "one"), addi(8, SP, 16), At("one", str_(9, 8, 16)))
+    copied("through-x29-behind-a-marked-call", "MOV X29, X29 leaves x29 what it was",
+           0xAA1D03FD, str_(9, 29, 16), kept=True)
 
     # A loop around the jump, whose target is loaded whole from a table in the data: `spare` is its one word. The
     # page of x11 and the offset of x12, which belong to nothing, are the sum probe+8: not closed inside (§3).

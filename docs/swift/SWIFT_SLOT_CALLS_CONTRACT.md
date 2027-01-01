@@ -360,7 +360,7 @@ register `r`; a vector register of the same number is another one. `h` **restore
 **Frame addresses that only serve as a base.** An `ADD` or `SUB` with a constant that writes a `frame(d)` to `Xa` does not lower `low` when `Xa` is written again in the same instruction block and every word between that reads `Xa` is a load or store with `Xa` as its base, without
 writeback and without `Xa` among the stored registers, or a block word (below) with `Xa` as its first source. Such a store writes its slot as if it named the slot through `SP`. A call and a `BR` form read `x0` to `x8`, `x15` and `x20` and write `x9` to `x14`, `x16` and `x17`, which no
 callee takes an argument in; the stack probe reads `x9`. Two kinds of call do not read `x8` but write it. The first is a `BL` to the start of a function of F that **leaves `x8` alone**: on every way from its first word, following the edges that the flow follows, a word that writes all of `x8`
-without reading it comes before any word that reads `x8` or a part of it, any call, any branch out of the function, any indirect branch and any word that the table of effects refuses. A way that comes back to a word it has passed, or that returns, ends there. The second is a `BLR` that is a **witness call**, whose target is `load(load(m, -8), o)` with the `o` of a function witness (S §5). No value witness takes or returns anything through `x8`. The form of a witness call alone proves no
+without reading it comes before any word that reads `x8` or a part of it, any call, any branch out of the function, any indirect branch and any word that the table of effects refuses. A way that comes back to a word it has passed, or that returns, ends there; `RET X8` is a word that reads `x8`. The second is a `BLR` that is a **witness call**, whose target is `load(load(m, -8), o)` with the `o` of a function witness (S §5). No value witness takes or returns anything through `x8`. The form of a witness call alone proves no
 such call. So, when the flow of a function has ended, each witness call by which an address did not lower `low` must have a row with a `convention`; if some have none, the flow of the functions with such calls is done once more, in which every call of theirs reads `x8`, and with it all that follows from it, what callers pass (§5.2) included. This is repeated until every such call has one. This is no circle: at the first call in a run
 of the function that would not be a value witness, all that the flow holds there comes from calls that were.
 
@@ -1118,9 +1118,17 @@ meet all of the following, or no row of the function has a `likely`:
    were all read, as *closed inside* (§3) asks: a table of labels in the data says that a `BR` can land there.
 
 The ways are those of fall-through, direct branches and the cases of table jumps and open switches. `SP` and `x29` are
-followed by `ADD` and `SUB` with a constant and by the write-back of loads and stores; any other write makes them unknown. A
-store to the place of a saved word forgets it. `PACIBSP` and its like and the two words that set and take out the mark of an
-async frame in `x29` leave the value what it was. A word that the table of effects refuses makes all unknown.
+followed by `ADD` and `SUB` with a constant and by the write-back of loads and stores; any other write makes them unknown.
+`PACIBSP` and its like, the two words that set and take out the mark of an async frame in `x29`, and `MOV X29, X29` leave the
+value what it was. A word that the table of effects refuses makes all unknown.
+
+A store that overlaps the place of a saved word forgets that word. The store can go through `SP`, `x29` or a **copy**:
+another register that a 64-bit `ADD` or `SUB` with a constant, or a 64-bit `MOV`, wrote from `SP`, `x29` or a copy, and that
+write-back by a constant moves along. Any other write of the register ends the copy, and so does a call for `x0` to `x18` and
+`x30`. Where two ways give a copy different places, or only one of them gives one, its place is unknown. A store through `SP`,
+`x29` or a copy whose place is unknown, or with an offset that is not a constant, forgets every saved word. A store through
+any other address is taken to lie outside the frame (§10). Only `SP` and `x29` count for where the words are stored and
+loaded again.
 
 **Compiled truth.** `sources/TailCalls.swift` of the fixtures gives seven rows with this `likely`, at `-O` for arm64 and
 arm64e, which the tables test holds against the unstripped twins: three name a target or a value witness's role, one more a
@@ -1214,7 +1222,8 @@ the call besides `state`, `reason`, `refusal` and `conventionReason`, as `tailCa
 - That the class of a receiver object is the receiver's class or a subclass of it that the compiler or the Swift runtime
   made rests on the same; an object of a class that the Objective-C runtime made has no Swift part behind its isa.
 - That a store through an address other than `SP` and `x29` does not reach below the `SP` that a function has at its
-  entry, so that the registers it saved there are the ones that it reloads (§3).
+  entry, so that the registers it saved there are the ones that it reloads (§3). §8.1 rests on the same for its saved `x29`
+  and `x30`, except for the copies of such an address that it follows.
 - That a function which a walked function reaches by `BL`, `BLR` or `B` returns with `SP` as it was at the call and
   does not write the bytes where that function saved a register, beyond what "leaves its caller's frame alone" (§3)
   looks at: a function behind a stub or a `BLR`, and what a function of F does after its first call or conditional
