@@ -272,7 +272,10 @@ struct SCBuilding {
         }
     }
 
-    mutating func document() throws -> SwiftSlotCalls {
+    /// What the readings of the functions start from, made before the first of them: in a method of its own, so
+    /// that what it needs on the stack is free again when they run. A thread that reads can have a small stack.
+    private mutating func prepare() throws
+        -> (ground: SCGround, flow: SCFlow, pointers: [(slot: UInt64, target: UInt64)]) {
         try index()
         var symbols: [UInt64: String] = [:]
         var pointers: [(slot: UInt64, target: UInt64)] = []
@@ -324,7 +327,7 @@ struct SCBuilding {
         let witnessRanges = tables.protocolWitness.keys.sorted().compactMap { address in
             tables.protocolWitness[address]!.compactMap { tables.all[$0].end }.min().map { (start: address, end: $0) }
         }
-        var flow = SCFlow(program: program, accessors: accessors, stubs: reader.stubSymbols, metadata: points,
+        let flow = SCFlow(program: program, accessors: accessors, stubs: reader.stubSymbols, metadata: points,
                           classes: Set(metadata.types.filter { $0.kind == "class" }.map(\.address)),
                           witnesses: witnessRanges, tableJumps: tableJumps,
                           possible: possible.mapValues { (key: $0.key, targets: $0.cases.sorted()) },
@@ -339,8 +342,15 @@ struct SCBuilding {
         let asyncPointers = asynchronousRecords(program)
 
         let others = try otherEntries(program, end: end, data: data)
-        let ground = SCGround(program: program, end: end, data: data, asyncPointers: asyncPointers, others: others,
-                              stubSymbols: reader.stubSymbols)
+        return (SCGround(program: program, end: end, data: data, asyncPointers: asyncPointers, others: others,
+                         stubSymbols: reader.stubSymbols), flow, pointers)
+    }
+
+    mutating func document() throws -> SwiftSlotCalls {
+        let prepared = try prepare()
+        let ground = prepared.ground, pointers = prepared.pointers
+        let program = ground.program, end = ground.end, data = ground.data
+        var flow = prepared.flow
         var reads: [SCRead] = []
         for index in program.starts.indices {
             progress?(.init(step: "functions", done: index + 1, total: program.starts.count))
@@ -359,14 +369,17 @@ struct SCBuilding {
         stateLikely([callee ?? [], tail])
         // §5.5, then the reading that contains that of `calleeKeepsFrame`, for the rows that both leave alone.
         try stateWays(reads, strict, ground, pointers, flow)
-        // Each later reading gives nothing when one that it contains met a limit.
-        guard let callee, let spill = try calleeLikely(reads, strict, ground, settled,
-                                                       assumption: SwiftLikely.spillAssumption,
-                                                       without: Set(callee.map(\.row))) else { return result }
-        stateLikely([spill])
-        let stores = try calleeLikely(reads, strict, ground, settled, assumption: SwiftLikely.storeAssumption,
-                                      without: Set((callee + spill).map(\.row)))
-        stateLikely([stores ?? []])
+        // The readings that contain the first, each for the rows that those before it leave alone. Each gives
+        // nothing when one that it contains met a limit. One call site keeps this frame small: the readings
+        // run deep, and a thread that reads can have a small stack.
+        var contained = callee
+        for assumption in [SwiftLikely.spillAssumption, SwiftLikely.storeAssumption] {
+            guard let given = contained, let found = try calleeLikely(reads, strict, ground, settled,
+                                                                      assumption: assumption,
+                                                                      without: Set(given.map(\.row))) else { break }
+            stateLikely([found])
+            contained = given + found
+        }
         return result
     }
 
