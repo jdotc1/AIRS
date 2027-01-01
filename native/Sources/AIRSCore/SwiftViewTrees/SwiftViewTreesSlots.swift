@@ -1060,32 +1060,72 @@ struct SwiftViewTreeSlots {
         return (unknown, unknown && sp == 0)
     }
 
-    /// §8.4.2: outlined code, one straight run to its first `RET` or `B` out of the function. It is tried on a copy
-    /// of the state, which counts when the run comes to that word; what it noted as lost stays noted either way.
+    /// What a reading notes beside its state. A reading that is given up happened on no path, so all of it is put
+    /// back with the state.
+    private struct Notes {
+        let proofs: [UInt64: (proof: String, elements: [String]?, count: Int?)]
+        let loads: [Loaded: UInt64]
+        let reasons: [UInt64: Set<String>]
+        let points: [UInt64: [Point]]
+        let exits: [Exit]
+        let regions: Set<UInt64>
+        let readThrough: Bool
+        let fallen: Set<UInt64>
+        let ends: [UInt64: Set<PathEnd>]
+    }
+
+    private var notes: Notes {
+        get {
+            Notes(proofs: proofs, loads: loads, reasons: reasons, points: points, exits: exits, regions: regions,
+                  readThrough: readThrough, fallen: fallen, ends: ends)
+        }
+        set {
+            (proofs, loads, reasons, points) = (newValue.proofs, newValue.loads, newValue.reasons, newValue.points)
+            (exits, regions, readThrough) = (newValue.exits, newValue.regions, newValue.readThrough)
+            (fallen, ends) = (newValue.fallen, newValue.ends)
+        }
+    }
+
+    /// One straight run to its first `RET` or `B` out of the function; what stands behind that word is not run.
+    func straight(_ body: SDBody) -> Bool {
+        for instruction in body.instructions {
+            if instruction.isData { return false }
+            switch instruction.effect?.kind {
+            case .return: return true
+            case .branch: return instruction.effect?.target.flatMap { body.index(of: $0) } == nil
+            case .branchIf, .branchRegister, .trap: return false
+            default: continue
+            }
+        }
+        return false
+    }
+
+    /// §8.4.2: outlined code, a straight run. It is tried on a copy of the state, and counts when every word of it
+    /// can be followed; otherwise nothing of the trial stays.
     mutating func through(_ body: SDBody, site: UInt64, level: Int, _ state: inout State,
                           _ resolver: inout SMResolver) throws -> Bool {
         try resolver.work.add(body.instructions.count)
         // Nothing that a proven run does to `sp` is seen from outside: it is a callee on no list.
         let pointer = Self.stackPointer(of: body)
-        if pointer.back { return false }
+        if pointer.back || !straight(body) { return false }
+        let held = notes
+        var followed = false
         var trial = state
         trial.registers[30] = nil
         let saves = Self.saves(body), outer = saved
         defer {
             saved = outer
             saving = false
+            if !followed { notes = held }
         }
         for (position, inner) in body.instructions.enumerated() {
-            if inner.isData { return false }
             let kind = inner.effect?.kind
             if kind == .return { break }
             do {
                 if kind == .branch {
-                    if inner.effect?.target.flatMap({ body.index(of: $0) }) != nil { return false }
                     try call(inner, at: body.address(position), site: site, level: level + 1, &trial, &resolver)
                     break
                 }
-                if kind == .branchIf || kind == .branchRegister || kind == .trap { return false }
                 if kind == .call || kind == .callRegister {
                     try call(inner, at: body.address(position), site: site, level: level + 1, &trial, &resolver)
                 } else {
@@ -1103,9 +1143,8 @@ struct SwiftViewTreeSlots {
                 if declined.reason == "flowLimit" { throw declined }
                 return false
             }
-            if position == body.instructions.count - 1 { return false }  // it runs into the next function
         }
-        if body.instructions.isEmpty { return false }
+        followed = true
         state = trial
         if pointer.unknown { state.stack = nil }  // it can leave `sp` moved
         return true

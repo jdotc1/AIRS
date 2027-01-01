@@ -954,6 +954,55 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         }
     }
 
+    /// What 8.10 and 8.12 state of each button of a function that ends in a call of the function `body`.
+    private func elements(_ main: [Item], calling body: [Item]) throws -> (first: [Int?], byPath: [Int?]) {
+        let entry = 0x1000 + UInt64(Self.frameStore.count + main.count + 1 + Self.frameEnd.count) * 4
+        let items = Self.frameStore + main + [Self.bl(entry)] + Self.frameEnd + body
+        let words = items.enumerated().map { $1(0x1000 + UInt64($0) * 4) }
+        let places = words.indices.filter { words[$0] == Self.button(0x1000 + UInt64($0) * 4) }
+            .map { 0x1000 + UInt64($0) * 4 }
+        let stubs: [UInt64: String] = [0x5000: "swift_getTupleTypeMetadata2", 0x6000: Self.initializer]
+        let own = Int(entry - 0x1000) / 4
+        let program = SDProgram(starts: [0x1000, entry], body: { index in
+            let slice = index == 0 ? Array(words[..<own]) : Array(words[own...])
+            return SDBody(start: index == 0 ? 0x1000 : entry, count: slice.count, word: { slice[$0] },
+                          isData: { _ in false })
+        }, stubs: [:])
+        var resolver = try SwiftFunctionMapReader().readResolving(Array(Data(
+            contentsOf: Self.folder.appendingPathComponent("images/slots-o.macho")))).resolver
+        var flow = SwiftViewTreeSlots(program: program, stubs: stubs, types: [])
+        let listed = Dictionary(uniqueKeysWithValues: places.map { ($0, true) })
+        func element(_ value: SMJSON?) -> Int? {
+            guard case .object(let slot)? = value, case .integer(let element) = slot["element"] else { return nil }
+            return Int(element)
+        }
+        let outcomes = try flow.read(0x1000, listed, &resolver)
+        let claims = try flow.readPaths(0x1000, listed, &resolver) ?? [:]
+        return (places.map { place in
+            if case .slot(let value, _)? = outcomes[place] { return element(value) }
+            return nil
+        }, places.map { element(claims[$0]?.0) })
+    }
+
+    func testAReadingThatIsGivenUpNotesNothing() throws {
+        // What it lost: the stack is dynamic and unsafe, and the body puts x19 into it before a branch ends it.
+        let dynamic = Self.words([0xcb28_63e9, 0x9100_013f, 0x9100_03eb, 0x8b0a_016c])
+        let main = Self.pair + Self.second + Self.built(19) + Self.built(21) + dynamic
+        let lost = try elements(main, calling: [Self.word(0xa9be_4ff4), Self.cbz(2), Self.word(0xa8c2_4ff4),
+                                                Self.word(Self.ret)])
+        XCTAssertEqual(lost.first, [0, 1])
+        XCTAssertEqual(lost.byPath, [0, 1])
+        // What it consumed: the body copies the tuple whole, which counts only when the body is read through.
+        let buffer: [Item] = [Self.word(0x9101_03f3), Self.bl(0x5000), Self.word(Self.mov(20, 0))]
+        let start = buffer + Self.second + Self.built(19) + Self.built(21)
+        let take: [Item] = [Self.word(0x9102_03e0)] + Self.words([Self.mov(1, 19), Self.mov(2, 20), 0xf85f_8289,
+                                                                  0xf940_112a, 0xd63f_0140])
+        XCTAssertEqual(try elements(start, calling: take + [Self.word(Self.ret)]).first[1], 1)
+        let found = try elements(start, calling: take + [Self.cbz(2), Self.word(0xd503_201f), Self.word(Self.ret)])
+        XCTAssertNotEqual(found.first[1], 1)
+        XCTAssertNil(found.byPath[1])
+    }
+
     func testTheNativeLiteralsAreThoseOfTheMovesFile() throws {
         struct Moves: Decodable {
             let modifiers: [String]
