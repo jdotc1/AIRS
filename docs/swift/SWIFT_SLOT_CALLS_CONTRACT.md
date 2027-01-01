@@ -30,7 +30,8 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
   one whose `v` is joined can gain `ways`, and then has no `also`. A joined row that had a `convention` as it stood keeps it where v22 said `waysDiffer`.
 - Model v25 corrects wrong `function` rows of v17 to v24. In memory where a function keeps its own values from one of its parts to
   the next, unrelated words stand side by side, so a loaded pair counts there only when `x20` is set for this call (§5.4). Other loaded
-  pairs say with `contextAlsoRead` that it is not.
+  pairs say with `contextAlsoRead` that it is not. In an application it takes 89 of 1,069 loaded pairs that the compiler
+  confirms, and in a set of packages 87 of 93 that stand in async contexts.
 - Model v24 (flow `swift-slot-flow-v14`) takes the page of an `ADRP` everywhere only to the `ADD`s that it reaches (§3, *Where a page goes*), so more functions are internal (§5.2); knows `swift_getOpaqueTypeMetadata` and `…2` as functions that give metadata (§3);
   and has the row `notSlot` with the reason `accessorResume` for the call that ends an access through the coroutine accessor of another image (§3, §4).
 - It builds on the slot contract, called S here, on
