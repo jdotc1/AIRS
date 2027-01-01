@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v18"
+    public static let model = "swift-slot-calls-v19"
     public static let flowModel = "swift-slot-flow-v12"
 
     public struct Load: Equatable, Sendable {
@@ -177,6 +177,9 @@ public struct SwiftSlotCalls: Equatable, Sendable {
     public struct Way: Equatable, Sendable {
         /// The address of the last word of the way's block.
         public var at: UInt64
+        /// Of a way that stands behind others: the address of each way that it took the place of, in the order
+        /// in which they run.
+        public var then: [UInt64] = []
         public var targets: [String]?
         public var closed: Bool?
         public var openReason: String?
@@ -193,6 +196,7 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         var json: SMJSON {
             var b = SMBuilder()
             b.address("at", at)
+            b.list("then", then) { .string("0x" + String($0, radix: 16)) }
             if let targets { b.put("targets", .list(targets) { .string($0) }) }
             if let closed { b.put("closed", .bool(closed)) }
             b.text("openReason", openReason); b.text("basis", basis); b.address("base", base)

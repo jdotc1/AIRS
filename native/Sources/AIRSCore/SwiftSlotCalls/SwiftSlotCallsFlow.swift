@@ -154,13 +154,15 @@ struct SCFlow {
 
         /// §8.1, `calleeKeepsSpills`: the slots above `low` that hold a value table, or the metadata's word in
         /// front of which it was loaded, and whose bytes a call with these registers is not handed.
-        func spilledTables(_ registers: InlineArray<32, SCValue>, _ terms: SCTerms) -> Set<Int64> {
+        /// Without registers, every spilled table above `low`: a store is handed no bytes.
+        func spilledTables(_ registers: InlineArray<32, SCValue>?, _ terms: SCTerms) -> Set<Int64> {
             guard low != .max else { return [] }
             var found = Set<Int64>()
             for slot in slots where slot.offset > low &- 8 {
                 guard case .load(let base, let offset, _) = terms[slot.value.term] else { continue }
                 if offset != -8 { guard case .load(_, -8, _) = terms[base] else { continue } }
-                if !Self.isHanded(slot.offset, registers, terms) { found.insert(slot.offset) }
+                if let registers, Self.isHanded(slot.offset, registers, terms) { continue }
+                found.insert(slot.offset)
             }
             return found
         }
@@ -288,6 +290,10 @@ struct SCFlow {
     /// asked for a call that loses one.
     var keepsSpills = false
     private(set) var spilled = Set<Int>()
+    /// §8.1, `storesKeepSpills`: whether a store through an address that is not of the frame leaves the spilled
+    /// tables, and else the functions whose flow asked for a store that loses one.
+    var keepsStores = false
+    private(set) var stored = Set<Int>()
     /// §5.5: whether the states of the blocks of a run are kept, and those of the last one.
     var keepsStates = false
     private var held: (body: SDBody, states: [State?], leader: [Bool])?
@@ -1221,7 +1227,11 @@ struct SCFlow {
             } else if rn == 29 || rn == 31 {
                 state.forgetSlots()
             } else {
-                state.forgetSlotsAboveLow()
+                // §8.1: a base or an offset register that holds an address of the frame forgets as always.
+                var spills = Set<Int64>()
+                if stack == nil && !unnumbered && !moved { spills = state.spilledTables(nil, terms) }
+                if !spills.isEmpty && !keepsStores { stored.insert(program.asked.running) }
+                state.forgetSlotsAboveLow(keeping: keepsStores ? spills : [])
             }
         } else if let displacement = effect.offset, !effect.vector {
             if single, let stack {

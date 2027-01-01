@@ -356,11 +356,17 @@ struct SCBuilding {
         let settled = flow
         let callee = try calleeLikely(reads, strict, ground, settled)
         let tail = try tailLikely(reads, ground, pointers, &flow)
-        stateLikely([callee, tail])
+        stateLikely([callee ?? [], tail])
         // §5.5, then the reading that contains that of `calleeKeepsFrame`, for the rows that both leave alone.
         try stateWays(reads, strict, ground, pointers, flow)
-        let spill = try calleeLikely(reads, strict, ground, settled, spills: true, without: Set(callee.map(\.row)))
+        // Each later reading gives nothing when one that it contains met a limit.
+        guard let callee, let spill = try calleeLikely(reads, strict, ground, settled,
+                                                       assumption: SwiftLikely.spillAssumption,
+                                                       without: Set(callee.map(\.row))) else { return result }
         stateLikely([spill])
+        let stores = try calleeLikely(reads, strict, ground, settled, assumption: SwiftLikely.storeAssumption,
+                                      without: Set((callee + spill).map(\.row)))
+        stateLikely([stores ?? []])
         return result
     }
 
@@ -579,16 +585,19 @@ struct SCBuilding {
         return rows
     }
 
-    /// §8.1: beside each unknown row, what it states under the assumption of the static data contract §7.1, or,
-    /// with `spills`, under that of `calleeKeepsSpills`. Only the functions are read again that asked for a call to
-    /// which it matters, in copies of the reader and its flow. A limit met there gives none of them. The rows at
+    /// §8.1: beside each unknown row, what it states under `assumption`: that of the static data contract §7.1,
+    /// `calleeKeepsSpills` or `storesKeepSpills`. Only the functions are read again that asked for a call or a
+    /// store to which it matters, in copies of the reader and its flow. A limit met there gives nil. The rows at
     /// the positions of `without` are given none.
     private func calleeLikely(_ reads: [SCRead], _ strict: Set<Int>, _ ground: SCGround,
-                              _ flow: SCFlow, spills: Bool = false,
-                              without skipped: Set<Int> = []) throws -> [SCLikely] {
+                              _ flow: SCFlow, assumption: String = SwiftLikely.assumption,
+                              without skipped: Set<Int> = []) throws -> [SCLikely]? {
+        let spills = assumption != SwiftLikely.assumption, stores = assumption == SwiftLikely.storeAssumption
         var asking = flow.program.asked.functions
         if spills { asking.formUnion(flow.spilled) }
-        guard !asking.isEmpty, !flow.program.asked.limited else { return [] }
+        if stores { asking.formUnion(flow.stored) }
+        if flow.program.asked.limited { return nil }
+        if asking.isEmpty { return [] }
         // A row of an unread image or of another entry gets none.
         let without: Set<String> = ["pointersNotRead", "otherEntry"]
         let wanted = Set(result.calls.indices.filter {
@@ -601,6 +610,7 @@ struct SCBuilding {
         again.program.assuming = true
         again.program.asked = SDAsked()
         again.keepsSpills = spills
+        again.keepsStores = stores
         other.resolver.work = SMWork()
         other.passed = [:]
         other.returnedValues = [:]
@@ -618,7 +628,7 @@ struct SCBuilding {
             }
             given = try other.settle(&readings, &strictly, ground, &again, wanted: wanted)
         } catch is SwiftMetadataRefusal {
-            return []
+            return nil
         }
         var rows: [UInt64: SwiftSlotCalls.Call] = [:]
         for call in given where call.state != "unknown" { rows[call.address] = call }
@@ -627,7 +637,7 @@ struct SCBuilding {
             guard let row = rows[result.calls[position].address],
                   let more = SwiftLikely(beside: result.calls[position].json, row.json,
                                          apart: ["state", "reason", "refusal", "conventionReason"],
-                                         assumption: spills ? SwiftLikely.spillAssumption : SwiftLikely.assumption)
+                                         assumption: assumption)
             else { continue }
             found.append((position, more))
         }
