@@ -187,6 +187,11 @@ IMAGES += tuple(
     Image(f"pairs-{suffix}", "Pairs.swift", "Pairs", options, target)
     for suffix, options, target in (("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET), ("arm64e", OPTIMIZED, ARM64E))
 )
+# Value witnesses that two paths load each at its own place, and one call behind them uses.
+IMAGES += tuple(
+    Image(f"joined-{suffix}", "Joined.swift", "Joined", OPTIMIZED, target)
+    for suffix, target in (("o", TARGET), ("arm64e", ARM64E))
+)
 BY_NAME = {image.name: image for image in IMAGES}
 
 

@@ -20,6 +20,7 @@ The images are built in `BUILD/comparison-fixtures/slot-calls`.
 | `Origins.swift` | value witness calls in speed- and size-optimized code whose metadata is an argument, a capture of a closure, a global, a returned value or is kept in a context (`origins-*`) |
 | `CallersFromC.swift` | linked as an executable, too (`callers-c-*`), with structs from C through the module map in `sources/Plain`: what callers pass is known, but the runtime may use the metadata record of another image, so these sets are open |
 | `TailCalls.swift` | functions that end in a jump behind their frame and hold a word that could be an address inside them, linked as an executable without linker hints (`tails-*`): a C function pointer, a class method of `self`, a witness of a generic parameter and a value witness; before model v20 each was stated only as `likely` (contract §8.1) |
+| `Joined.swift` | value witnesses of one named type that two paths load, each at its own place, before one call behind them uses what was loaded (`joined-*`): an optional that one path fills and the other leaves empty, values that each path destroys, two types that meet at one place, a generic type, and loops that use what was loaded again |
 
 Every image is a dynamic library whose entry points are public and
 `@inline(never)`, so the optimizer cannot know the arguments. All images are
