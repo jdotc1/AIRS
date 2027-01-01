@@ -246,6 +246,13 @@ final class SwiftFunctionsPageTests: XCTestCase {
         XCTAssertEqual(lines(proven), ["It copies a value into new memory.",
                                        "Its type comes from data behind the value in x20 when the function starts."])
 
+        proven.targets = ["0x200"]
+        proven.closed = false
+        proven.openReason = "candidateUnknown"
+        XCTAssertEqual(lines(proven).prefix(3), ["Calls one of:", "0x200",
+            "This list may be incomplete: not every function that can stand here is known."],
+                       "What is said of the list stands at the list")
+
         var pair = SwiftSlotCalls.Call(address: 0x100, function: 0x80, form: "blr")
         pair.state = "function"
         pair.pair = "loaded"
@@ -384,6 +391,8 @@ final class SwiftFunctionsPageTests: XCTestCase {
         let proven = try XCTUnwrap(first.values.filter { $0.state == "proven" && $0.targets.count > 1 }
             .map(\.function).min())
 
+        let operation = try XCTUnwrap(library.calls.calls.first { $0.convention != nil }).function
+
         func session(_ read: Read?, _ calls: SwiftLoad<SwiftSlotCalls> = .notRead, _ route: UInt64? = nil,
                      _ change: (SwiftSession) -> Void = { _ in }) -> SwiftSession {
             let session = SwiftSession()
@@ -402,6 +411,7 @@ final class SwiftFunctionsPageTests: XCTestCase {
             ("calls-read-likely", session(read, .read(read.calls), likely)),
             ("calls-read-function-value", session(read, .read(read.calls), indicated)),
             ("calls-read-proven", session(library, .read(library.calls), proven)),
+            ("calls-read-value-table", session(library, .read(library.calls), operation)),
             ("calls-not-read", session(read, .notRead, likely)),
             ("calls-reading", session(read, .reading(.init(step: "following the functions", done: 300, total: 900)),
                                       likely)),

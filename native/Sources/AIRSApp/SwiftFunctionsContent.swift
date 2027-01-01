@@ -446,7 +446,6 @@ struct SwiftFunctionDetail: Equatable, Sendable {
             lines += targets(all, heading: all.count == 1 && call.closed != false ? "Calls:" : "Calls one of:",
                              names: names)
         }
-        lines += operation(call, names: names)
         if let symbol = call.symbol {
             lines.append(SwiftCallLine(text: "Imported symbol:"))
             lines.append(SwiftCallLine(text: SwiftDeclaration.visible(symbol), isIndented: true))
@@ -459,6 +458,7 @@ struct SwiftFunctionDetail: Equatable, Sendable {
             lines.append(SwiftCallLine(text: openness(reason, detail: call.openDetail,
                                                       isListed: !call.targets.isEmpty || !call.symbols.isEmpty)))
         }
+        lines += operation(call, names: names)
         var why: [String] = []
         // The symbol or the address above already says why an imported or fixed branch is no table call.
         let isSaid = call.reason == "importPointer" && call.symbol != nil
