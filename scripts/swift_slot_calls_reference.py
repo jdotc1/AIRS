@@ -239,9 +239,19 @@ def read_registers(word, effect):
         return (n, m) if word & 0x3B200C00 == 0x38200800 else (n,)
     if kind in ('add', 'logical'):
         return (n,)
+    if word >> 25 & 7 == 7 and kind not in ('load', 'store', 'update'):  # SIMD and floating point
+        # The SIMD and floating-point words that read a general register, each from Rn: FMOV, SCVTF and
+        # UCVTF from a general register, and DUP and INS from one. A load or store is not of this kind.
+        converts = word & 0x7F20FC00 == 0x1E200000 and word >> 16 & 31 in (2, 3, 7, 15)
+        fixed = word & 0x7F3E0000 == 0x1E020000
+        copies = word & 0xBFE0FC00 == 0x0E000C00 or word & 0xFFE0FC00 == 0x4E001C00
+        return (n,) if converts or fixed or copies else ()
+    # Only a multiply with three sources (bits 24 to 28 are 11011) has a register in bits 10 to 14;
+    # elsewhere those bits are a condition, an immediate or part of the opcode, as in FCSEL.
+    sources = (n, m, a) if word & 0x1F000000 == 0x1B000000 else (n, m)
     if word & 0x7F800000 in (0x33000000, 0x72800000) or word >> 16 == 0xDAC1:
-        return (n, m, a, d)
-    return (n, m, a)
+        return sources + (d,)
+    return sources
 
 
 # §3 Terms ---------------------------------------------------------------------
