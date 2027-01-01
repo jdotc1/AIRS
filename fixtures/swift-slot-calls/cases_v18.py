@@ -252,21 +252,24 @@ def build(G):
 
     handed("v18-table-handed-to-the-call-in-x0", "x0 holds an address 32 bytes below the slot, within 40", 0, 32)
 
-    def not_handed(name, rule, why, word, likely):
-        """As `handed`, but the address that `word` makes does not count (§8.1)."""
-        case(name, rule, why,
-             [down, bl("acc.Box"), ldur(9, 0, -8), str_(9, SP, 64), word, bl("stub.retain"),
-              ldr(9, SP, 64), At("t", ldr(10, 9, 48)),
-              site(blr(10), "blr", spilled(kept(loads=loads(2, 7), conventionReason="typeNotPassed"))), up, RET],
-             was={8: apart()}, likely=likely)
+    def not_handed(name, why, words):
+        """As `handed`, but the address that `words` make does not count (§8.1). `words` end with the call."""
+        end = 4 + len(words)
+        case(name, "B wrong", why,
+             [down, bl("acc.Box"), ldur(9, 0, -8), str_(9, SP, 64), *words, ldr(9, SP, 64), At("t", ldr(10, 9, 48)),
+              site(blr(10), "blr", spilled(kept(loads=loads(2, end + 1), conventionReason="typeNotPassed"))), up, RET],
+             was={end + 2: apart()}, likely="wrong")
 
     # What runs: the callee returns a value of 64 bytes through x8 and with it writes the slot at sp+64. The code then
     # calls through what the callee wrote. `calleeKeepsSpills` claims the table of Box, which is wrong.
-    not_handed("v18-table-under-a-result-through-x8", "B wrong",
-               "x8 holds an address 56 bytes below the slot, and the callee's result reaches it", addi(8, SP, 8), "wrong")
-    # sub x0, sp, x1: an address of the frame without its number. What runs: the callee writes a buffer below the frame.
-    not_handed("v18-table-above-a-buffer-of-unknown-size", "B",
-               "x0 holds a frame address without its number, that of a buffer below the slot", 0xCB2163E0, "right")
+    not_handed("v18-table-under-a-result-through-x8",
+               "x8 holds an address 56 bytes below the slot, and the callee's result reaches it",
+               [addi(8, SP, 8), bl("stub.retain")])
+    # A value that is kept in the frame on one way and on the heap on the other. Where the ways meet, x0 holds a frame
+    # address without its number. What runs: on the first way the callee writes 40 bytes at sp+32 and with them the slot.
+    not_handed("v18-table-under-a-buffer-of-one-of-two-ways",
+               "x0 holds sp+32 on one way and a pointer on the other: the address has lost its number",
+               [addi(0, SP, 32), cbz(20, "in"), mov(0, 19), At("in", bl("stub.retain"))])
 
     # §5.5, refusals. Each way that is reached, and the one that is not, would be proven by itself.
     case("v18-a-way-that-nothing-reaches", "A refused",

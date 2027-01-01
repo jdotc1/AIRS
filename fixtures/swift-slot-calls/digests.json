@@ -1036,7 +1036,7 @@
 "v18-table-written-through-an-address-kept-earlier":"3cd8f27647f62026f2097ed59453640a6f5140d19b8a45b7dc634ef5f5289d85",
 "v18-table-handed-to-the-call-in-x0":"c2c160e9dde1134f026b85341a59dcfe1b057674ae9f3198a2bb8b20b527135d",
 "v18-table-under-a-result-through-x8":"000af6e75b07c6157028c2795d30b41ab30ba685f1ff7c3888e5c7d19726bcaf",
-"v18-table-above-a-buffer-of-unknown-size":"8a081cbde43b851c01bde5049c146103701ca84d2797cd03fa286c55b042bc60",
+"v18-table-under-a-buffer-of-one-of-two-ways":"3bccd148bd6a90ba9d6c7eb7efc2dd468c45d8f9d22c72d7d359ce126d094346",
 "v18-a-way-that-nothing-reaches":"eb6edc350be4ee8f9d3b3db453c4b803aa80eadb06e12775eefe363da112f918",
 "v18-meet-at-the-first-block":"705652bb2a7512defecec56bbf3c3d6dd3a484d53f024f2662a73e3c79691d77"},
 "changed":[

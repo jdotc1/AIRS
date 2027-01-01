@@ -1256,9 +1256,8 @@ that address (D §4.2): the callee could write past the object. Compiled code ke
 
 A spilled table is an 8-byte slot of the frame that holds the term `load(m, −8)` or `load(load(m, −8), o)`, for any `m` and `o`.
 A call is *handed the bytes* of the slot at `d` when one of `x0` to `x7` or `x20` holds a frame address of at most `d` and more than `d − 40`. An address in `x8`,
-or one without its number (D §4.2), does not count: `x8` is a scratch register at most calls, an address without its number is mostly that of a buffer that the function
-allocated below its fixed frame, and a slot whose table is used again after the call is no part of a result that the callee writes. That last point is the assumption,
-and it is not checked.
+or one without its number (D §4.2), does not count: `x8` is a scratch register at most calls, and an address without its number is what paths that disagree leave in a register. Either can be the address of
+a buffer that reaches the slot. That a callee does not write a slot whose table is used again after the call is the assumption, and it is not checked.
 
 The flow is that of `calleeKeepsFrame`, and with it, where a call of the function whose flow is walked, or of a callee that it walks through, makes the slots above the
 lowest address that went out unknown, the spilled tables stay whose bytes that call is not handed. Nothing else changes: a store through an address that is not known forgets them as before,
@@ -1303,7 +1302,7 @@ has a slot that the callee does not write and that no longer belongs to the valu
 7. **Likely** (§8.1). No compiled image of the fixtures has one under `calleeKeepsFrame`, so the toolchain truth says nothing
    about those; the seven under `brIsTailCall` (§8.1) and the five under `calleeKeepsSpills`, all right, are held against it. Each case that has one
    says whether it is right, and these are counted apart, by assumption: under `calleeKeepsFrame` six wrong and one right,
-   under `brIsTailCall` one wrong and 16 right, under `calleeKeepsSpills` two wrong and five right. That shows what an assumption does when it is false, and not how often
+   under `brIsTailCall` one wrong and 16 right, under `calleeKeepsSpills` three wrong and four right. That shows what an assumption does when it is false, and not how often
    it is.
 
 ## 10. What the reader does not claim
