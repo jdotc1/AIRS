@@ -29,7 +29,7 @@ struct SDCodeReader {
     var slotTargets: [UInt64: UInt64] = [:]
     private var initializers = Set<UInt64>()
     private var layouts: [UInt64: SDLayoutArguments] = [:]
-    private var declined: String?
+    private(set) var declined: String?
     private var starts: [UInt64] = []
     private var codeAddress: UInt64 = 0
     private var codeEnd: UInt64 = 0
@@ -60,6 +60,26 @@ struct SDCodeReader {
             try readData(commands.data, &resolver.work)
             try readStubs(&resolver)
         }
+    }
+
+    /// Bounded function ranges without resolving stubs or running the static data flow.
+    init(functionsIn image: SMImage, maximumWords: Int, maximumFunctions: Int) throws {
+        self.image = image
+        var work = SMWork()
+        let commands = linkeditCommands()
+        declined = try readFunctions(commands, &work, maximumWords: maximumWords, maximumFunctions: maximumFunctions)
+        if declined == nil { try readData(commands.data, &work) }
+    }
+
+    var functionStarts: [UInt64] { declined == nil ? starts : [] }
+
+    /// An aligned whole word, or nil for data in code or an address outside the text section.
+    func instructionWord(at address: UInt64) -> UInt32? {
+        guard declined == nil, address >= codeAddress, address < codeEnd, codeEnd - address >= 4,
+              address.isMultiple(of: 4) else { return nil }
+        let offset = Int(address - codeAddress)
+        if !dataWords.isEmpty && dataWords[offset / 4] { return nil }
+        return image.u32(file: codeOffset + offset)
     }
 
     mutating func read(_ resolver: inout SMResolver) throws -> SDCode {
@@ -138,9 +158,11 @@ struct SDCodeReader {
 
     /// Reads the code and the function starts; the result is why the code is declined.
     private mutating func readFunctions(_ commands: (functions: (at: Int, size: Int)?, data: (at: Int, size: Int)?),
-                                        _ work: inout SMWork) throws -> String? {
+                                        _ work: inout SMWork, maximumWords: Int = .max,
+                                        maximumFunctions: Int = .max) throws -> String? {
         guard let text = image.textSection("__text"), text.address % 4 == 0, text.size <= UInt64(image.bytes.count),
               image.isMapped(text.address, Int(text.size)), text.size <= .max - text.address else { return "noCode" }
+        guard Int(text.size / 4) <= maximumWords else { throw SwiftMetadataRefusal(code: "workLimit") }
         codeAddress = text.address
         codeEnd = text.address + text.size
         codeOffset = text.size == 0 ? 0 : try image.offset(text.address, Int(text.size))
@@ -174,6 +196,7 @@ struct SDCodeReader {
             address = next
             if address >= codeAddress && address < codeEnd {
                 if address % 4 != 0 { return "functionStarts" }
+                guard starts.count < maximumFunctions else { throw SwiftMetadataRefusal(code: "workLimit") }
                 starts.append(address)
             }
         }
