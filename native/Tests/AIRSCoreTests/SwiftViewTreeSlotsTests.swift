@@ -1062,6 +1062,86 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         XCTAssertNil(found.byPath[1])
     }
 
+    // MARK: The content moved into an Optional
+
+    private static let firstType = "SwiftUI.Button<SwiftUI.Text>", secondType = "SwiftUI.Button<SwiftUI.Image>"
+    private static let content = "SwiftUI.TupleContent<Pack{\(firstType), \(secondType)}>"
+
+    func testOneQuestionMarkOfTheContentOnly() {
+        var flow = flow()
+        flow.proofs[0x10] = ("mangledName", [Self.firstType, Self.secondType], 2)
+        let names = "(\(Self.firstType), \(Self.secondType))"
+        let tuple = SwiftViewTreeSlots.Base(metadata: .name(names), call: 0x10)
+        XCTAssertTrue(flow.wholeTuple(tuple, .name(Self.content + "?")))
+        for other in [Self.content + "??", "SwiftUI.TupleView<\(names)>?", names + "?",
+                      "SwiftUI.Group<\(Self.content)>?"] {
+            XCTAssertFalse(flow.wholeTuple(tuple, .name(other)), other)
+        }
+    }
+
+    /// `claims` of a function that names its metadata by a concrete type helper: 1 and 2 are the elements, 3 the
+    /// `Optional` of their content and 4 the content itself.
+    private func namedClaims(_ body: [Item]) throws -> (first: [Int?], byPath: [String?]) {
+        func constant(_ register: UInt32, _ value: UInt32) -> Item { Self.word(0xd280_0000 | value << 5 | register) }
+        var items = Self.frameStore + [Self.word(Self.mov(19, 8))]
+        var namings: [Int] = []
+        for (key, register) in [(1, 23), (2, 24), (3, 25), (4, 26)] {
+            items.append(constant(1, UInt32(key)))
+            namings.append(items.count)
+            items += [Self.word(0), Self.word(Self.mov(register, 0))]
+        }
+        items += [constant(0, 0), Self.word(Self.mov(1, 23)), Self.word(Self.mov(2, 24)), Self.bl(0x5000),
+                  Self.word(Self.mov(20, 0))]
+        items += body + Self.frameEnd
+        let helper = try XCTUnwrap(SwiftViewTreeSlots.helpers.first)
+        let entry = 0x1000 + UInt64(items.count) * 4
+        for position in namings { items[position] = Self.bl(entry) }
+        items += helper.map { word in word.map(Self.word) ?? Self.bl(0x9700) }
+        let words = items.enumerated().map { $1(0x1000 + UInt64($0) * 4) }
+        let own = Int(entry - 0x1000) / 4
+        let places = words[..<own].indices.filter { words[$0] == Self.button(0x1000 + UInt64($0) * 4) }
+            .map { 0x1000 + UInt64($0) * 4 }
+        let stubs: [UInt64: String] = [0x5000: "swift_getTupleTypeMetadata2", 0x6000: Self.initializer,
+                                       0x9700: "swift_getTypeByMangledNameInContext2"]
+        let program = SDProgram(starts: [0x1000, entry], body: { index in
+            let slice = Array(index == 0 ? words[..<own] : words[own...])
+            return SDBody(start: index == 0 ? 0x1000 : entry, count: slice.count, word: { slice[$0] },
+                          isData: { _ in false })
+        }, stubs: [:])
+        var resolver = try SwiftFunctionMapReader().readResolving(Array(Data(
+            contentsOf: Self.folder.appendingPathComponent("images/slots-o.macho")))).resolver
+        var flow = SwiftViewTreeSlots(program: program, stubs: stubs, types: [])
+        flow.givenNames = [1: Self.firstType, 2: Self.secondType, 3: Self.content + "?", 4: Self.content]
+        let listed = Dictionary(uniqueKeysWithValues: places.map { ($0, true) })
+        func slot(_ value: SMJSON?) -> (Int64, Bool)? {
+            guard case .object(let slot)? = value, case .integer(let element) = slot["element"] else { return nil }
+            if case .bool(true)? = slot["conditional"] { return (Int64(element), true) }
+            return (Int64(element), false)
+        }
+        let outcomes = try flow.read(0x1000, listed, &resolver)
+        let claims = try flow.readPaths(0x1000, listed, &resolver) ?? [:]
+        return (places.map { place in
+            if case .slot(let value, _)? = outcomes[place] { return slot(value).map { Int($0.0) } }
+            return nil
+        }, places.map { place in slot(claims[place]?.0).map { "\($0.0)" + ($0.1 ? "?" : "") } })
+    }
+
+    func testATakeUnderTheOptionalAndTheTagStores() throws {
+        // storeEnumTagSinglePayload of the content at x19 (0 the payload, 1 nil), and a take as the Optional.
+        func tag(_ value: UInt32) -> [Item] {
+            Self.words([Self.mov(0, 19), 0xd280_0001 | value << 5, 0xd280_0022, Self.mov(3, 26), 0xf85f_8349,
+                        0xf940_1d2a, 0xd63f_0140])
+        }
+        let take = Self.words([0x9101_83fb, Self.mov(0, 27), Self.mov(1, 19), Self.mov(2, 25), 0xf85f_8329,
+                               0xf940_112a, 0xd63f_0140])
+        let made = Self.second + Self.built(19) + Self.built(21)
+        let taken = try namedClaims(made + take)
+        XCTAssertEqual(taken.first, [0, 1])
+        XCTAssertEqual(taken.byPath, ["0", "1"])
+        XCTAssertEqual(try namedClaims(made + tag(1) + take).byPath, [nil, nil])  // nil stored before the take
+        XCTAssertEqual(try namedClaims(Self.either(made + tag(0), tag(1)) + take).byPath, ["0?", "1?"])
+    }
+
     func testTheNativeLiteralsAreThoseOfTheMovesFile() throws {
         struct Moves: Decodable {
             let modifiers: [String]

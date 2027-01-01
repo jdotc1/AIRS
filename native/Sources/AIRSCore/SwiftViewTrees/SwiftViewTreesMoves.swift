@@ -1,17 +1,19 @@
 /// Contract 8.10: tuples that move whole or as another type, what lies in a modifier, how far a listed callee writes what an unsafe region reaches.
 extension SwiftViewTreeSlots {
     /// Is the type that the metadata `moved` names the whole of the tuple: N itself, `TupleView<N>`, or `TupleContent`
-    /// of exactly the elements of N, in order?
+    /// of exactly the elements of N, in order, also as an `Optional`?
     func wholeTuple(_ tuple: Base, _ moved: Key) -> Bool {
         if moved == tuple.metadata { return true }
         guard let name = text(tuple.metadata), !name.isEmpty, let spelled = text(moved), !spelled.isEmpty
         else { return false }
         let parts = proofs[tuple.call]?.elements
+        var inside = Array(spelled.utf8)
+        if inside.suffix(2).elementsEqual(">?".utf8) { inside.removeLast() }  // an Optional's payload is at offset 0
         for module in ["SwiftUI.", "SwiftUICore."] {
             if spelled == module + "TupleView<" + name + ">" { return true }
             let head = module + "TupleContent<"
-            if let parts, parts.count > 1, spelled.utf8.starts(with: head.utf8), spelled.utf8.last == UInt8(ascii: ">") {
-                var listed = Array(spelled.utf8.dropFirst(head.utf8.count).dropLast())
+            if let parts, parts.count > 1, inside.starts(with: head.utf8), inside.last == UInt8(ascii: ">") {
+                var listed = Array(inside.dropFirst(head.utf8.count).dropLast())
                 if listed.starts(with: "Pack{".utf8) && listed.last == UInt8(ascii: "}") {
                     listed = Array(listed.dropFirst(5).dropLast())
                 }

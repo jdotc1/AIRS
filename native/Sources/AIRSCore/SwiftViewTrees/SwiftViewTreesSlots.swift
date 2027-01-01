@@ -248,6 +248,8 @@ struct SwiftViewTreeSlots {
     var takes: SwiftViewTreeReceives.Takes?
     /// Whether the callee at hand is a function of the image, called by its address.
     var direct = false
+    /// Names given for addresses of mangled names in place of those of the image, for hand-written programs.
+    var givenNames: [UInt64: String] = [:]
     /// The places whose initializer is not listed.
     var unknownPlaces = Set<UInt64>()
     /// Per function: whether every `BR` of it leaves with a closed frame.
@@ -1201,6 +1203,7 @@ struct SwiftViewTreeSlots {
 
     /// The name that the signed 32-bit word at `address` leads to.
     func name(_ address: UInt64, _ resolver: inout SMResolver) throws -> String? {
+        if let given = givenNames[address] { return given }
         guard let word = program.number(address, 4) else { return nil }
         let name = address &+ UInt64(bitPattern: Int64(Int32(bitPattern: UInt32(truncatingIfNeeded: word))))
         do {
