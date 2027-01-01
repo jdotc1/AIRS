@@ -4,9 +4,16 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v15`, flow `swift-slot-flow-v10`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v17`, flow `swift-slot-flow-v12`.
 - Model v14 follows the stack pointer of a callee to tell whether it writes its caller's frame (§3), and adds `likely`
-  under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1).
+  under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1). Model v16 keeps an address of the frame without its number where paths differ (D §4.2).
+  In the images of this folder it gave rows to `passing` at arm64e (8 rows) and at arm64 `-O` (5), and two
+  `indicated` rows to `stacks` at arm64 `-Onone`.
+- Model v17 takes two single loads of adjacent words for a pair (§3, §5.4), reads a value witness call on the result of a call
+  in the words alone (§4), takes a loaded pair whatever else reads `x20` (§5.4), and states in `indicated` rows the witness and the source of the metadata, and in rows of a loaded
+  pair the source of the context (§8).
+  In the images of this folder, loaded pairs gained rows at arm64 and at arm64e, optimized only; the reading in the
+  words gained one, at arm64 `-Osize`; `role` and `metadataFrom` of `indicated` rows are seen at arm64 only.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -66,7 +73,7 @@ Each `PAC`, `AUT` and `XPAC` word writes `Xd` only. A `BLR` form is a call, a `B
 in the flow, for the short functions and for the words of a callee (D §4.3), and for the ends of blocks (D §4.4). `AUTIA` and the other words without `Z` and the `BLRA` and
 `BRA` forms take the modifier from the register named; register 31 there is the stack pointer.
 
-## 3. Flow (`swift-slot-flow-v10`)
+## 3. Flow (`swift-slot-flow-v12`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
 two differences. One is stated under *Addresses that move*. The other: a block that nothing reaches starts with nothing known and then passes its state on like any
@@ -256,6 +263,17 @@ A constant other than `zero` is no term: a load of a slot that holds one, and a 
 A load word is **once** when it lies on no cycle of the graph of the function whose flow is walked, whose edges are those of the flow: its direct branches, its table jumps and its open switches. A load that the flow takes from a callee that it walks through (D §4.3) is never once.
 A `word` is no address and no argument: D's rules and §5.1 and §5.2 say nothing about it, and what is passed as a `word`, or as a term built on one, is nothing known. An atomic word that both reads and writes memory, a swap, a compare and swap or a read-modify-write, gives none; `LDXR`, `LDAR` and `LDAPR` are loads. A site whose `v` is a `word`, or whose `t` in §4 is one, is `untracked` as one with nothing known, and has no `loads`.
 
+**Pairs of loads.** The load at `p` and the load at `q` are a *pair of loads* when all of this holds:
+
+- each is a 64-bit `LDR` with an unsigned offset or an `LDUR`, both with one base register that is neither `SP` nor `x29`,
+  at offsets that differ by 8, and the first does not write that register;
+- `q` is the next word, or the one behind the next when that one is a `CBZ` or `CBNZ`;
+- nothing leads to `q`, or to the word between, but the word before it: neither is the target of a direct branch, a case
+  of a table jump or a way into the function.
+
+Before the load at `p` gives its term, every register and slot whose term is built on a `load(…, q)` or a `word(q, …)`
+becomes nothing known: what an earlier turn of a loop read at `q` is not the word beside what `p` reads now.
+
 **Results of calls.** The `BL` at `p` is a word of the function whose flow is walked, never a word of a walk through a
 callee (D §4.3). Its target is the start of a function `h` of F that the flow does not walk through, or a stub of
 `__Block_copy`. `x0` holds `returned(p, 0)` when no line of the callee table of §3 gives it a term. `x1` holds
@@ -358,14 +376,14 @@ register `r`; a vector register of the same number is another one. `h` **restore
 **The stack probe.** A call of an import stub that leads to `___chkstk_darwin`, and a `BLR` whose target term is that import, makes only `x9`, `x16`, `x17` and `x30` unknown. No stack slot is forgotten, and `low` stays.
 
 **Frame addresses that only serve as a base.** An `ADD` or `SUB` with a constant that writes a `frame(d)` to `Xa` does not lower `low` when `Xa` is written again in the same instruction block and every word between that reads `Xa` is a load or store with `Xa` as its base, without
-writeback and without `Xa` among the stored registers, or a block word (below) with `Xa` as its first source. Such a store writes its slot as if it named the slot through `SP`. A call and a `BR` form read `x0` to `x8`, `x15` and `x20` and write `x9` to `x14`, `x16` and `x17`, which no
+writeback and without `Xa` among the stored general registers, or a block word (below) with `Xa` as its first source. Such a store writes its slot as if it named the slot through `SP`. A call and a `BR` form read `x0` to `x8`, `x15` and `x20` and write `x9` to `x14`, `x16` and `x17`, which no
 callee takes an argument in; the stack probe reads `x9`. Two kinds of call do not read `x8` but write it. The first is a `BL` to the start of a function of F that **leaves `x8` alone**: on every way from its first word, following the edges that the flow follows, a word that writes all of `x8`
 without reading it comes before any word that reads `x8` or a part of it, any call, any branch out of the function, any indirect branch and any word that the table of effects refuses. A way that comes back to a word it has passed, or that returns, ends there; `RET X8` is a word that reads `x8`. The second is a `BLR` that is a **witness call**, whose target is `load(load(m, -8), o)` with the `o` of a function witness (S §5). No value witness takes or returns anything through `x8`. The form of a witness call alone proves no
 such call. So, when the flow of a function has ended, each witness call by which an address did not lower `low` must have a row with a `convention`; if some have none, the flow of the functions with such calls is done once more, in which every call of theirs reads `x8`, and with it all that follows from it, what callers pass (§5.2) included. This is repeated until every such call has one. This is no circle: at the first call in a run
 of the function that would not be a value witness, all that the flow holds there comes from calls that were.
 
 **Base registers.** The word `MOV Xa, SP`, with `Xa` one of `x19` and `x23` to `x28`, does not lower `low` when `Xa` is a base register of the function. It is one when every word of the function that is not data is one of these:
-`MOV Xa, SP` itself; a load that writes `Xa` as one of the registers that it loads, with `SP` or `x29` as base; a load or store with `Xa` as its base, with a constant offset, without writeback and without `Xa` among the registers that it transfers; an `ADD` or `SUB`
+`MOV Xa, SP` itself; a load that writes `Xa` as one of the registers that it loads, with `SP` or `x29` as base; a load or store with `Xa` as its base, with a constant offset, without writeback and without `Xa` among the registers that it transfers (a vector register of the same number, such as `Q19`, is not `Xa`); an `ADD` or `SUB`
 with a constant that reads `Xa` and writes another register; a store with `SP` or `x29` as base before the first `MOV Xa, SP`, which saves what the caller had; a call other than a `BLR` through `Xa`; or a word that neither writes `Xa` nor reads it.
 A refused word is none of these. An atomic, a compare-and-swap or a store-exclusive is no load or store here. A store reads its base, its index register or the register that it steps by, and the general registers that it stores: the fields of its word that hold an immediate,
 an extension or a vector register name none. Of the SIMD and floating-point words, apart from loads and stores, only `FMOV`, `SCVTF` and `UCVTF` from a general register and `DUP` and `INS` from one read a general register, each from its bits 5 to 9;
@@ -385,7 +403,9 @@ so that a call, and a store that cannot be placed, forget all of them. This happ
 - a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit word that computes with an immediate (bits 26 to 28 are 4), writes a general register or `SP` and has a source that holds a `stack(d)`. The register that it writes is a source, too, when the word keeps a part of it: `BFM` with its aliases, and `MOVK` unless it writes the high 16 bits. `MOV` of a register, `ADR`, `ADRP` and the other moves of an immediate are none, nor is `ADD` or `SUB` of an immediate that sets no flags, nor a block word, nor the word that rewrites a base of *Frame addresses that only serve as a base*; `ADDS` and `SUBS` are;
 - a store whose offset is a register, when its base or that register holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
 - a load or store changes a base by a register, when either holds a `stack(d)`;
-- where paths meet, a register other than `x29` and `SP`, or a slot, holds a `stack(d)` on one and not the same on the other.
+- a word of D §4.2, *Kept frame addresses*, takes an address without a number, or `low` falls a third time as D says there.
+
+Where paths meet, addresses of the frame are kept and moved as D §4.2, *Kept frame addresses* and *The third fall*, says; for them the words that give an address without a number by an `ADD` or `SUB` are never those of *Frame addresses that only serve as a base*, and what came through the frame is not held for such a value.
 
 A callee of the table below is never taken by the first case of D §4.3. That case passes the state through a
 short function, and `x0` is then what the flow left there; a site inside such a function takes its row from the
@@ -456,7 +476,26 @@ Otherwise the row has the state `function` when §5.4 gives it one.
 
 Otherwise the row is `indicated`, with `table` `valueWitness` and `basis` `metadataPassed`, when all of this holds: `v` is `load(t, o, p)`; `t` is `load(m, -8)`, without a mark or with that of the basis `pointerAuth`, and `m` is an `arg`, a `load` or a `word`;
 `o` is the function offset in S §5 of a role of §5.1; and at the site the register of that role holds the term `m`. A value witness gets as its last argument the metadata from which its table was taken.
+The row has `role`, that of `o`, and `metadataFrom`, the source of `m` in the form of §5.3; a term with no source there gives `metadataFromReason` `baseUnknown` instead.
 Of the three checks below only the first and the last part of `noSlot` apply to it, and one that fails turns it `unknown`. It has no base keys, no `closed` and no `targets`, and the kinds of its `loads` are those of a row that is not `proven`.
+
+**In the words alone.** A row that would be `unknown` with the reason `untracked`, `noTable` or `untypedTable`, that of no
+table jump and no open switch, is `indicated`, with the same `table` and `basis`, when the words of the block of the branch
+say what the terms do not. The block goes back from the branch to the nearest word that a branch leads to, or that stands
+behind a `B`, a conditional branch or a `RET`. Reading backwards in it, through register moves and signing and
+authenticating words:
+
+1. the branch register was last written by a 64-bit `LDR`, with an unsigned offset or pre-indexed, or `LDUR`, at the
+   function offset `o` of a role of §5.1, from a register `Xt`;
+2. `Xt` was last written before that by a load at -8 from a register `Xm`;
+3. `Xm`, there, and the register of the role, at the branch, both lead by moves to `x0` of one and the same `BL` or `BLR`
+   form, with no other call between that word and the branch.
+
+A register of the role whose term is something known that is no result of a call keeps the row as it was. The row has
+`role` and `metadataFrom` with the `root` `result`: `at` is the address of the call, `loads` is empty, and `function` or
+`symbol` names what was called when the word or the term says it; else the row has `metadataFromReason` `calleeUnknown`.
+This says what the words do, not that `x0` was metadata: a function that returns an object whose word at -8 is a pointer,
+and is then passed that object, has the same words.
 
 Otherwise the row is `unknown`: `receiverNotProven` when `t` is `load(arg(x20), 0)` or `arg(x20)`, else
 `untypedTable`. A witness table taken from an existential container or from an argument of a generic function is thus
@@ -755,7 +794,9 @@ A Swift function value is two words: the function and its context. A call passes
 | `arguments` | `arg(x`i`)`, `i` 0 to 6 | `arg(x`i+1`)` |
 | `stackArguments` | `stackArg(d)` | `stackArg(d + 8)` |
 | `loaded` | `load(t, o, p)` | `load(t, o + 8, p)`, `p` a two-register load |
+| `loaded` | `load(t, o, p)` | `load(t, o + 8, q)`, `p` and `q` a pair of loads (§3), in either order |
 | `loaded` | `word(p, 0)` | `word(p, 1)`, when the base register of `p` is neither `SP` nor `x29` and holds no `stack(d)` |
+| `loaded` | `word(p, 0)` | `word(q, 0)`, `p` and `q` a pair of loads (§3) with the offset at `q` 8 behind that at `p`, neither base with a `stack(d)` |
 | `returned` | `returned(p, 0)` | `returned(p, 1)` |
 | that of the arms | `either(f, n, a, b)` | `either(f, n, a', b')` |
 
@@ -832,9 +873,12 @@ The condition holds when there is at least one write of the site and every user 
 a transparent call.
 
 **Row.** `block` (below) comes first. When §4 proves no table kind, `v` does not have the form of §5.3 (a) and (b), `v` and `x` are siblings
-and `x20` is set for this call: `state` `function`, `call` `swift`, `context` `x20`, `pair`. It says: the branch
-passes in `x20` the word that stands beside its target, and nothing else in the function uses that value. It does
-not say that the callee reads it. A function with another entry has `otherEntry` rows as before; a `BR` form
+and `x20` is set for this call or `pair` is `loaded`: `state` `function`, `call` `swift`, `context` `x20`, `pair`. It says:
+the branch passes in `x20` the word that stands beside its target; for another `pair` than `loaded` it says as well that
+nothing else in the function uses that value. It does not say that the callee reads it. A loaded pair needs no more: `x20`
+is where a context belongs, and the word beside the code in memory is that context, also when the function retains it
+before the call or releases it behind. The two words are the same values as at their loads, followed as all values are: a
+first word that was held over a call in a register that the call does not keep is nothing known, and the row stays as it was. A function with another entry has `otherEntry` rows as before; a `BR` form
 that is no tail call by §3 gives its function another entry, so P applies to `BLR` forms and tail calls.
 
 **`block`.** `v` is `load(returned(p, 0), 16, q)`, `p` a `BL` to a stub of `__Block_copy`, and `x0` holds
@@ -926,6 +970,12 @@ base register of the load `p` is neither `SP` nor `x29` and holds no `stack(d)`:
 `object(T)`: `new`. It is left out for every other term. It says where this function had the word from, not
 what the source called it.
 
+**Where the context comes from.** A `function` row with `pair` `loaded` has `contextSource`: `at`, the load that gave `x20`;
+`offset`, that of the word from the base of the load, left out when the instruction does not state it; and `root`, with the
+fields of §5.3, and `loads`, for the base. A base without a source gives `contextSourceReason` `baseUnknown` and no `root`. Where `x20` holds a select or the meet of two
+words (`pair` from the arms), there is no one load: the row has `contextSourceReason` `twoSources` and no `contextSource`.
+The row says that the two words stand side by side and are passed as code and context, not that a type declares them one value.
+
 **Refusal.** A row with the `reason` `untracked` or `noTable`, and a `function` row with `closed` false, has `refusal`. It says why
 the call has no pair, no closed set, or neither, by the first of these that applies. It is found when the row is
 decided and changes no other key.
@@ -933,7 +983,7 @@ decided and changes no other key.
 | `by` | When | `at` |
 | --- | --- | --- |
 | `targetUnknown` | the target register holds nothing known | none |
-| `contextNotSet` | `v` and `x` are siblings and `v` does not have the form of §5.3 (a) and (b), but `x20` is not set for this call | the lowest write of the site, a write of `x20`, that has a user which is neither a pair call for the same `v` and `x` nor a transparent call, or from which a way reaches a data word; none when a way from the start of the function has no write |
+| `contextNotSet` | `v` and `x` are siblings by another line than `loaded`, `v` does not have the form of §5.3 (a) and (b), but `x20` is not set for this call | the lowest write of the site, a write of `x20`, that has a user which is neither a pair call for the same `v` and `x` nor a transparent call, or from which a way reaches a data word; none when a way from the start of the function has no write |
 | as `openReason` | `v` is `arg`, `returned` or `either`, with at most an `IA` mark: why its set is not closed, by the table above. That there is no pair is not said here | below |
 | `noSibling` | `v` is a `load`, a `word` or a `stackArg`, and `v` and `x` are no siblings by the table of this section. It does not say what `x20` holds: two words that are loaded side by side from the frame are no siblings by that table either | the load of `v`, `p`; none for a `stackArg` |
 | `noRule` | any other `v`, for which this section has no rule, such as a `code`; and siblings where `v` has the form of §5.3 (a) and (b) | none |
@@ -1008,10 +1058,11 @@ Neither error key says that the callee throws.
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
 call      address! function! form! state! tailCall reason refusal pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
-          jumpTable targets symbols closed complete openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target likely
+          jumpTable targets symbols closed complete openReason openDetail convention conventionReason role metadataFrom metadataFromReason contextSource contextSourceReason record self errorCleared errorTested discriminator symbol target likely
 likely    assumption! and keys of a call and at (§8.1)
 convention  role! origin! stackSize register! metadataFrom! kept!
-metadataFrom  root! register slot symbol function address loads!
+metadataFrom  root! register slot symbol function address index at loads!
+contextSource  at! offset root register slot symbol function address index loads
 kept      value! slot! stores! load!
 refusal   by! condition at
 load      address! kind! offset!
@@ -1032,6 +1083,8 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `pair`, `call`, `context`, `openDetail` | of a `function` row, §5.4. `pair` is `arguments`, `stackArguments`, `loaded` or `returned`, and is left out of a context row; `call` is `swift`, `block` or `unstated`; `context` is `x20` for `swift`, `x0` for `block`, and for `unstated` `none` when no target takes a context, else left out. `openDetail` is a number for `notInternal` and an address otherwise |
 | `contextBy`, `contextFrom` | of a context row, §5.4: `targets`; and, when known, `argument`, `ownContext`, `loaded` or `new` |
 | `convention`, `conventionReason` | §5.3, one of the two in each row whose target has the form of (a) and (b) there, whatever proves it. A row with the `state` `convention` has `table`, `offset` and `loads` too, and no `basis`, `targets`, `closed` or base keys |
+| `role`, `metadataFrom`, `metadataFromReason` | of an `indicated` row, §4: the witness, by its role of §5.1, whose function offset `offset` is, and where the metadata came from |
+| `contextSource`, `contextSourceReason` | of a `function` row with `pair` `loaded`, §5.4 |
 | `slot` of `kept` | the distance `d` from `SP` at the entry of the function, a signed number |
 | `bases` | §5.2; more than one descriptor |
 | `image` | as S writes it, `pointers` included: with `declined` there, no pointer of the image was read |
@@ -1192,9 +1245,16 @@ the call besides `state`, `reason`, `refusal` and `conventionReason`, as `tailCa
   constant or imported target and at a jump with a whole target. It is not looked for at a direct `B` or conditional branch out of the function, at a jump to a
   loaded pointer, a witness jump, an async return or a direct async call: compilers load `x30` again before these.
 - An own metadata rests on the ABI of the value witness table and the checks of §5.1, not on a proof of every caller.
+- A pair of loads says that two adjacent words were read and passed as a target and `x20`. Two adjacent fields of different
+  things that a function happens to pass so look the same.
 - A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
 - An open set says nothing about how large the true set is.
 - That a callee stays above an address in the middle of an array that it is given is what compilers write; it is not shown.
+- An address of the frame that was stored in a slot which a call or a store then forgot is not known when it is loaded again, and what moves it then does not lower `low`.
+- An address of the frame that goes through a vector register is not followed, and what moves it afterwards does not lower `low`.
+- What a kept address of the frame gains depends on the proof of the metadata, not on the architecture: a value witness
+  row is proven where the metadata comes from an accessor or from callers that are all in the image, and on `arm64e`
+  also where the discriminator names the witness.
 - That the amount of a stack block is no negative number, and that code stays inside its block, is what compilers write; it is not shown.
 - A function writes `x20` with a value that nothing but a call of one pair uses only to pass it to that call.
 - The listed runtime functions and C library functions take nothing in `x20`.

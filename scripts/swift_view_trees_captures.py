@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import swift_view_trees_literals as L  # noqa: E402
 
 D = L.D
+W = D.W  # the decoder module
 WIDE = (1 << 64) - 1
 ALLOCATION = 'swift_allocObject'
 # These change reference counts only. The first four give their argument back.
@@ -52,10 +53,6 @@ FIXED = {**{f'Swift.{n}': (8, 8) for n in ('Int', 'UInt', 'Int64', 'UInt64', 'Do
          'Builtin.NativeObject': (8, 8)}
 # (mask, bits) of the data processing that only writes its first register: ADD and SUB of registers,
 # logical operations on registers, AND and EOR of an immediate, bit fields, selects.
-COMPUTES = ((0x1F000000, 0x0B000000), (0x1F000000, 0x0A000000), (0x1F800000, 0x12000000),
-            (0x1F800000, 0x13000000), (0x1FE00000, 0x1A800000), (0x1F800000, 0x11000000))
-
-
 def text_segment(image: bytes) -> tuple:
     """(start, end) of `__TEXT` of a thin 64-bit image; (0, 0) when it is not found."""
     try:
@@ -166,24 +163,25 @@ class Run:
             self.store(base, offset, width, value, place)
 
     def step(self, word, place):
-        rd, rn, rm, wide = word & 31, word >> 5 & 31, word >> 16 & 31, word >> 31
-        if word & 0xFFFFF01F == 0xD503201F:  # hints: NOP, PACIBSP, BTI
+        rd, rn, rm, wide = W.rd(word), W.rn(word), W.rm(word), W.is_x_form(word)
+        if W.is_hint(word):  # NOP, PACIBSP, BTI
             return
-        if word & 0x1F800000 == 0x12800000 and word >> 29 & 3 != 1:  # MOVN, MOVZ, MOVK
-            kind, shift = word >> 29 & 3, 16 * (word >> 21 & 3)
-            part, old = (word >> 5 & 0xFFFF) << shift, self.regs.get(rd)
+        moved, relative, added = W.move_wide(word), W.pc_relative(word), W.adds_immediate(word)
+        access, paired = W.one_register_access(word), W.pair_access(word)
+        if moved is not None:  # MOVN, MOVZ, MOVK
+            kind, shift, bits = moved
+            part, old = bits << shift, self.regs.get(rd)
             if kind == 3:
                 value = ('k', old[1] & ~(0xFFFF << shift) | part) if old and old[0] == 'k' else None
             else:
                 value = ('k', (~part if kind == 0 else part) & WIDE)
             self.set(rd, value, wide)
-        elif word & 0x1F000000 == 0x10000000:  # ADR, ADRP
-            offset = signed((word >> 5 & 0x7FFFF) << 2 | word >> 29 & 3, 21)
-            self.set(rd, ('a', (place & ~0xFFF) + (offset << 12) if word >> 31 else place + offset))
-        elif word & 0x3F800000 == 0x11000000:  # ADD, SUB of an immediate
+        elif relative is not None:  # ADR, ADRP
+            offset, page = relative
+            self.set(rd, ('a', (place & ~0xFFF) + (offset << 12) if page else place + offset))
+        elif added is not None:  # ADD, SUB of an immediate
             source = self.get(rn, zero=False)
-            number = (word >> 10 & 0xFFF) << (12 if word >> 22 & 1 else 0)
-            number = -number if word >> 30 & 1 else number
+            number = added
             value = None
             if source and source[0] in ('k', 'a', 'sp'):
                 value = (source[0], source[1] + number if source[0] == 'sp' else source[1] + number & WIDE)
@@ -193,12 +191,12 @@ class Run:
                 value = source
             self.held(None if value else source, 'computedWith')
             self.set(rd, value, wide, sp=True)
-        elif word & 0x7F800000 == 0x32000000:  # ORR of an immediate
+        elif W.is_orr_immediate(word):
             number, source = L.bit_mask(word), self.get(rn)
             known = number is not None and source and source[0] in ('k', 'a')
             self.held(None if known else source, 'computedWith')
             self.set(rd, ('k', source[1] | number) if known else None, wide, sp=True)
-        elif word & 0x7FE0FC00 == 0x2A000000:  # ORR of two registers
+        elif W.is_orr_unshifted(word):  # ORR of two registers
             first, second = self.get(rn), self.get(rm)
             value = second if rn == 31 else first if rm == 31 else None
             if value is None and first and second and first[0] in 'ka' and second[0] in 'ka':
@@ -207,29 +205,23 @@ class Run:
                 self.held(first, 'computedWith')
                 self.held(second, 'computedWith')
             self.set(rd, value, wide)
-        elif word & 0x3B000000 == 0x39000000 or word & 0x3B200000 == 0x38000000:  # one register
-            size, opc, simd = word >> 30, word >> 22 & 3, word >> 26 & 1
-            width = 16 if simd and opc & 2 else 1 << size
-            load = opc & 1 if simd else opc != 0
-            base, mode = self.get(rn, zero=False), None
-            if word & 0x01000000:
-                offset = (word >> 10 & 0xFFF) * width
-            else:
-                mode, offset = word >> 10 & 3, signed(word >> 12 & 0x1FF, 9)
-                if mode == 2:
-                    raise Lost
+        elif access is not None:  # one register
+            width, load, simd, mode, offset = access
+            base = self.get(rn, zero=False)
+            if mode == 2:
+                raise Lost
             self.memory(load, base, 0 if mode == 1 else offset, width, rd, simd, place)
             if mode in (1, 3):
                 self.set(rn, (base[0], base[1] + offset) if base and base[0] == 'sp' else None, sp=True)
-        elif word & 0x3B200C00 == 0x38200800:  # one register, at a register offset
-            opc, simd = word >> 22 & 3, word >> 26 & 1
+        elif W.is_register_offset(word):  # one register, at a register offset
+            load, simd = W.register_offset_kind(word)
             for register in (rn, rm):
                 value = self.regs.get(register)
                 self.held(value if register != 31 else None, 'computedWith')
             framed = any(v and v[0] == 'sp' for v in (self.regs.get(rn), self.regs.get(rm)))
             for _, kept in list(self.frame.values()) if framed else ():  # it can be any of them
                 self.held(kept, 'computedWith')
-            if not (opc & 1 if simd else opc):  # a store to a place that is not followed
+            if not load:  # a store to a place that is not followed
                 if not simd:
                     self.held(self.get(rd), 'storedElsewhere')
                 if framed:
@@ -239,29 +231,29 @@ class Run:
                     self.vector.pop(rd, None)
                 else:
                     self.set(rd, None)
-        elif word & 0x7F36FC00 == 0x1E260000:  # FMOV to a general register
+        elif W.is_fmov(word):
             self.set(rd, None)
-        elif word & 0x3A000000 == 0x28000000 and word >> 23 & 7 in (1, 2, 3):  # a pair
-            opc, simd, mode, load = word >> 30, word >> 26 & 1, word >> 23 & 7, word >> 22 & 1
+        elif paired is not None:  # a pair
+            opc, simd, mode, load, scaled = paired
             if opc == 3 or not simd and opc == 1:
                 raise Lost
             width = 4 << opc if simd else 4 << (opc >> 1)
-            offset, base = signed(word >> 15 & 0x7F, 7) * width, self.get(rn, zero=False)
+            offset, base = scaled * width, self.get(rn, zero=False)
             at = 0 if mode == 1 else offset
-            for i, register in enumerate((rd, word >> 10 & 31)):
+            for i, register in enumerate((rd, W.ra(word))):
                 self.memory(load, base, at + i * width, width, register, simd, place)
             if mode in (1, 3):
                 self.set(rn, (base[0], base[1] + offset) if base and base[0] == 'sp' else None, sp=True)
-        elif word & 0x9FF80400 == 0x0F000400:  # MOVI, MVNI and their like: only zero is followed
+        elif W.is_vector_immediate(word):  # MOVI, MVNI and their like: only zero is followed
             self.vector.pop(rd, None)
-            if word & 0x000703E0 == 0 and word >> 12 & 15 == 14:
+            if W.is_vector_zero(word):
                 self.vector[rd] = bytes(16)
-        elif any(word & mask == bits for mask, bits in COMPUTES):
+        elif W.is_arithmetic(word):
             # Arithmetic, a mask, a shift, a select: the result is not followed.
-            for register in (rn, rm) if word & 0x0E000000 == 0x0A000000 else (rn,):
+            for register in (rn, rm) if W.is_register_operation(word) else (rn,):
                 self.held(self.regs.get(register) if register != 31 else None, 'computedWith')
             self.set(rd, None)
-        elif word & 0xFFFFC000 == 0xDAC10000:  # PACIA and its like: a signed address stays that address
+        elif W.is_pac_or_aut(word):  # PACIA and its like: a signed address stays that address
             value = self.regs.get(rd)
             if not value or value[0] != 'a':
                 self.held(value, 'computedWith')

@@ -685,6 +685,11 @@ struct SCBuilding {
         }
         var call = try row(site, start, open: flow.openSwitches.contains(site.address), uses, &flow)
         call.tailCall = tails.contains(site.address)
+        // §4, in the words alone: after every other rule.
+        if call.state == "unknown" && !flow.openSwitches.contains(site.address),
+           call.reason == "untracked" || call.reason == "noTable" || call.reason == "untypedTable" {
+            statedByWords(&call, site, start, sites, body, flow, stubs: stubs)
+        }
         if call.reason == "untracked" || call.reason == "noTable"
             || call.state == "function" && call.closed == false {
             if refused.function != start {
@@ -696,6 +701,33 @@ struct SCBuilding {
             call.refusal = try refusal(site, start, body, uses, entered, program, &flow, stubs: stubs)
         }
         return call
+    }
+
+    /// §4 and §8: makes the row `indicated` when the words of its block say that it calls a value witness on
+    /// what the last call returned, and states that call.
+    private func statedByWords(_ call: inout SwiftSlotCalls.Call, _ site: SCSite, _ start: UInt64, _ sites: [SCSite],
+                               _ body: SDBody, _ flow: SCFlow, stubs: [UInt64: String]) {
+        guard let index = body.index(of: site.address),
+              let found = flow.leftInX0(body, index, flow.led[start] ?? [], site) else { return }
+        let place = body.address(found.call)
+        var source = SwiftSlotCalls.Convention.Source(root: "result")
+        var known = false
+        if let target = body.instructions[found.call].effect?.target {
+            if let symbol = stubs[target] { source.symbol = symbol } else { source.function = target }
+            known = true
+        } else if let held = sites.first(where: { $0.address == place })?.target.term {
+            if case .imported(let symbol) = flow.terms[held] { source.symbol = symbol.string; known = true }
+            if case .address(let address) = flow.terms[held] { source.function = address; known = true }
+        }
+        call.reason = nil
+        call.state = "indicated"
+        call.table = "valueWitness"
+        call.basis = "metadataPassed"
+        call.offset = found.offset
+        call.role = SCBuilding.roles[found.offset]?.role
+        call.metadataFrom = source
+        call.metadataAt = place
+        call.metadataFromReason = known ? nil : "calleeUnknown"
     }
 
     /// §3: the async function pointer records that F or D proves, each with its function in this image.

@@ -1,4 +1,4 @@
-/// Address flow `swift-address-flow-v10`: the values that registers and stack slots hold (contract §4).
+/// Address flow `swift-address-flow-v11`: the values that registers and stack slots hold (contract §4).
 
 /// A known value, or nothing known. `bits` is an address (for `size` the one the four bytes are read at), a
 /// stack offset, a register number, a number, or
@@ -7,6 +7,8 @@ struct SDValue: Equatable, Sendable {
     enum Tag: UInt8, Sendable {
         case unknown, page, address, stack, entry, word, name, length, type, constant, bound, result, size, signed,
             large, either,
+            /// An address of the frame without its number: it is at or above `low` (§4.2, kept frame addresses).
+            frame,
             /// What `swift_allocObject` gave for the metadata at `bits`; only where `boxAllocators` are named.
             box,
             /// Only in the walk of an instantiation function (§5.9): the content of the cache, what
@@ -18,6 +20,11 @@ struct SDValue: Equatable, Sendable {
     var bits: UInt64
 
     static let unknown = SDValue(tag: .unknown, bits: 0)
+    static let frame = SDValue(tag: .frame, bits: 0)
+
+    var isFrame: Bool { tag == .stack || tag == .frame }
+    /// The number of a frame address that has one.
+    var number: Int64 { tag == .stack ? Int64(bitPattern: bits) : .max }
 }
 
 /// The registers that hold the name and the length of a lookup that a stub leads to.
@@ -291,34 +298,61 @@ struct SDAddressFlow {
             if low != .max { slots.removeAll { $0.offset > low &- 8 } }
         }
 
-        /// An address of the frame that moves between the two states (§4.2).
-        private func moves(to other: State) -> Bool {
-            func differ(_ mine: SDValue, _ theirs: SDValue) -> Bool {
-                mine != theirs && (mine.tag == .stack || theirs.tag == .stack)
-            }
-            return (0..<31).contains { $0 != 29 && differ(registers[$0], other.registers[$0]) }
-                || slots.contains { differ($0.value, other.slot($0.offset)) }
-                || other.slots.contains { differ($0.value, slot($0.offset)) }
+        /// A value that may be a frame address moves by `bytes`.
+        mutating func lower(_ bytes: Int64) {
+            if bytes < 0, low != .max, low != Self.below { low &+= bytes }
         }
 
-        /// Keeps what both states say. True when this state changed.
+        /// Keeps what both states say, and an address of the frame that they do not both hold without its
+        /// number (§4.2). True when this state changed.
         mutating func meet(_ other: State) -> Bool {
             var changed = false
-            if low != Self.below, moves(to: other) { low = Self.below; changed = true }
-            for register in 0..<32 where registers[register].tag != .unknown && registers[register] != other.registers[register] {
-                registers[register] = .unknown
-                changed = true
-            }
-            if !slots.isEmpty {
-                var kept: [Slot] = []
-                var theirs = 0
-                for slot in slots {
-                    while theirs < other.slots.count, other.slots[theirs].offset < slot.offset { theirs += 1 }
-                    if theirs < other.slots.count, other.slots[theirs] == slot { kept.append(slot) }
+            var lowest = other.low
+            for register in 0..<32 where registers[register] != other.registers[register] {
+                let mine = registers[register], theirs = other.registers[register]
+                if mine.isFrame || theirs.isFrame {
+                    lowest = min(lowest, mine.number, theirs.number)
+                    if mine != .frame { registers[register] = .frame; changed = true }
+                } else if mine.tag != .unknown {
+                    registers[register] = .unknown
+                    changed = true
                 }
-                if kept.count != slots.count { slots = kept; changed = true }
             }
-            if other.low < low { low = other.low; changed = true }
+            if !slots.isEmpty || !other.slots.isEmpty {
+                var kept: [Slot] = []
+                var here = 0, there = 0
+                while here < slots.count || there < other.slots.count {
+                    let first = here < slots.count ? slots[here].offset : .max
+                    let second = there < other.slots.count ? other.slots[there].offset : .max
+                    let offset = min(first, second)
+                    var mine = SDValue.unknown, theirs = SDValue.unknown
+                    if here < slots.count, first == offset { mine = slots[here].value; here += 1 }
+                    if there < other.slots.count, second == offset { theirs = other.slots[there].value; there += 1 }
+                    if mine == theirs {
+                        kept.append(Slot(offset: offset, value: mine))
+                    } else if mine.isFrame || theirs.isFrame {
+                        lowest = min(lowest, mine.number, theirs.number)
+                        kept.append(Slot(offset: offset, value: .frame))
+                        if mine != .frame { changed = true }
+                    } else if mine.tag != .unknown {
+                        changed = true
+                    }
+                }
+                slots = kept
+            }
+            if lowest < low { low = lowest; changed = true }
+            return changed
+        }
+
+        /// The meet at a block, along an edge that leads back when `back`: `low` that falls there a third
+        /// time goes below every slot.
+        mutating func meet(_ other: State, back: Bool, falls: inout Int) -> Bool {
+            let before = low
+            let changed = meet(other)
+            if back, before != .max, low < before, low != Self.below {
+                falls += 1
+                if falls >= 3 { low = Self.below }
+            }
             return changed
         }
 
@@ -617,6 +651,7 @@ struct SDAddressFlow {
             mark(at)
         }
         var unreached = 1
+        var falls = [Int: Int]()
         var paths = [Int: [Int: State]?]()
         for at in 0..<blocks where Self.callsByName(body, starts[at]..<starts[at + 1]) { paths[at] = .some([:]) }
         while true {
@@ -644,7 +679,7 @@ struct SDAddressFlow {
                         states[to] = state
                         fresh.append(to)
                         mark(to)
-                    } else if states[to]!.meet(state) {
+                    } else if states[to]!.meet(state, back: to <= at, falls: &falls[to, default: 0]) {
                         mark(to)
                     }
                 }
@@ -1019,8 +1054,16 @@ struct SDAddressFlow {
         // A word that computes from an address in the frame moves it (§4.2).
         var sources = Self.computes(word)
         while sources != 0 {
-            if state.registers[sources.trailingZeroBitCount].tag == .stack { state.low = State.below }
+            if state.registers[sources.trailingZeroBitCount].isFrame { state.low = State.below }
             sources &= sources - 1
+        }
+        // Every other word that writes a register out of a frame address without its number (§4.2).
+        switch effect.kind {
+        case .load, .store, .update, .add, .move: break
+        default:
+            if effect.writes & 0x7fff_ffff != 0, (0..<31).contains(where: {
+                state.registers[$0].tag == .frame && SCOperands.reads(word, $0)
+            }) { state.low = State.below }
         }
         var results = Results()
         // Register 31 as a source that is the zero register.
@@ -1046,7 +1089,10 @@ struct SDAddressFlow {
                 if !page { use(value, .formed, address, Int(rd)) }
             }
         case .move:
-            if let rd = effect.rd, rd != 31, let rm = effect.rm { results.add(Int(rd), general(Int(rm))) }
+            if let rd = effect.rd, rd != 31, let rm = effect.rm {
+                let value = general(Int(rm))
+                if value.tag == .frame, rd == 29 { state.low = State.below } else { results.add(Int(rd), value) }
+            }
         case .add:
             if let rd = effect.rd, let rn = effect.rn, let immediate = effect.value {
                 let base = state.registers[Int(rn)]
@@ -1059,6 +1105,13 @@ struct SDAddressFlow {
                         && program.strings.contains(base.bits)
                     if !objectWord { use(sum, base.tag == .page ? .formed : .moved, address, Int(rd)) }
                 case .stack: results.add(Int(rd), SDValue(tag: .stack, bits: base.bits &+ immediate))
+                case .frame:
+                    if rd == 29 || rd == 31 {
+                        state.low = State.below
+                    } else {
+                        state.lower(Int64(bitPattern: immediate))
+                        results.add(Int(rd), .frame)
+                    }
                 case .bound:
                     let bound = bounds.values[Int(base.bits)]
                     results.add(Int(rd), bind(bound.slot, bound.offset &+ immediate))
@@ -1165,9 +1218,10 @@ struct SDAddressFlow {
         let at = effect.offset.map { base.bits &+ UInt64(bitPattern: Int64($0)) }
         if base.tag == .page || base.tag == .address, let at { use(at, .accessed, address, rn) }
 
-        if Self.movedByRegister(effect, word, inFrame: { state.registers[$0].tag == .stack }) {
+        if Self.movedByRegister(effect, word, inFrame: { state.registers[$0].isFrame }) {
             state.low = State.below
         }
+        Self.unnumbered(effect, word, &state)
 
         if writes {
             if effect.kind == .store, single, effect.registerCount == 1, base.tag == .entry, effect.offset == 0,
@@ -1219,10 +1273,29 @@ struct SDAddressFlow {
             switch base.tag {
             case .page, .address: value = SDValue(tag: .address, bits: sum)
             case .stack: value = SDValue(tag: .stack, bits: sum)
+            case .frame: value = .frame
             default: break
             }
         }
         results.add(rn, value)
+    }
+
+    /// §4.2, a load or store and frame addresses without their number: one that is stored in part lies below
+    /// every slot, and one that is the base takes `low` down by what the word reaches below it.
+    private static func unnumbered(_ effect: ARM64Effect, _ word: UInt32, _ state: inout State) {
+        guard let rn = effect.rn.map(Int.init) else { return }
+        if effect.kind != .load, !effect.vector, effect.width != 8 || effect.kind == .update,
+           (0..<Int(effect.registerCount)).contains(where: {
+               effect.register($0) != 31 && state.registers[effect.register($0)].tag == .frame
+           }) || (0..<31).contains(where: {
+               $0 != rn && state.registers[$0].tag == .frame && SCOperands.reads(word, $0)
+           }) {
+            state.low = State.below
+        }
+        if state.registers[rn].tag == .frame {
+            let step = writesBase(word) ? Int64(effect.step ?? 0) : 0
+            state.lower(min(Int64(effect.offset ?? 0), step, 0))
+        }
     }
 
     /// `LDR` of a W register with an unsigned offset, pre-indexed or post-indexed.

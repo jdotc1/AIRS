@@ -17,6 +17,10 @@ _SPEC = importlib.util.spec_from_file_location('swift_references_reference', _HE
 R = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = R
 _SPEC.loader.exec_module(R)
+# W, the decoder module: every field of an instruction word is taken there.
+_DECODER = importlib.util.spec_from_file_location('swift_arm64_fields', _HERE / 'swift_arm64_fields.py')
+W = importlib.util.module_from_spec(_DECODER)
+_DECODER.loader.exec_module(W)
 
 STATIC_KIND = 'airs.swift-static-data'
 # The static data reader's record kind, and the root's kind.
@@ -31,26 +35,23 @@ OPAQUE_ARGUMENT = {'swift_getOpaqueTypeConformance': 1, 'swift_getOpaqueTypeConf
 CALL_DISTANCE = 16
 
 
-def signed(value: int, bits: int) -> int:
-    return value - (1 << bits) if value >> (bits - 1) & 1 else value
-
-
 def called_symbol(reader, at: int):
     """The import that the first branch from `at` on leads to through a stub, or None."""
     image = reader.image
     for at in range(at, at + 4 * CALL_DISTANCE, 4):
-        word = image.u32(at)
-        if word & 0x7C000000 != 0x14000000:  # neither B nor BL
+        distance = W.branch_displacement(image.u32(at))
+        if distance is None:  # neither B nor BL
             continue
-        stub = at + 4 * signed(word & 0x3FFFFFF, 26)
+        stub = at + distance
         first, second = image.u32(stub), image.u32(stub + 4)
-        if first & 0x9F000000 != 0x90000000:  # ADRP
+        if not W.is_adrp(first):
             return None
-        page = (stub & ~0xFFF) + (signed((first >> 29 & 3) | (first >> 5 & 0x7FFFF) << 2, 21) << 12)
-        if second & 0xFFC00000 == 0xF9400000:  # LDR of the slot
-            slot = page + 8 * (second >> 10 & 0xFFF)
-        elif second & 0xFFC00000 == 0x91000000:  # arm64e: ADD, then the LDR is through that register
-            slot = page + (second >> 10 & 0xFFF)
+        page = (stub & ~0xFFF) + (W.pc_relative(first)[0] << 12)
+        loaded, added = W.ldr_x_unsigned(second), W.add_x_immediate(second)
+        if loaded is not None:  # LDR of the slot
+            slot = page + 8 * loaded[2]
+        elif added is not None:  # arm64e: ADD, then the LDR is through that register
+            slot = page + added[2]
         else:
             return None
         found = reader.slot(slot)

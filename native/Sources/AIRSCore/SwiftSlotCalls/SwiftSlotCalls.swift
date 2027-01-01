@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v15"
-    public static let flowModel = "swift-slot-flow-v10"
+    public static let model = "swift-slot-calls-v17"
+    public static let flowModel = "swift-slot-flow-v12"
 
     public struct Load: Equatable, Sendable {
         public var address: UInt64
@@ -32,8 +32,11 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             public var index: Int?
             public var loads: [Int64] = []
 
-            var json: SMJSON {
+            var json: SMJSON { json(at: nil) }
+
+            func json(at call: UInt64?) -> SMJSON {
                 var b = SMBuilder()
+                b.address("at", call)
                 b.put("root", .string(root)); b.number("register", register)
                 if let slot { b.put("slot", SwiftSlotCalls.signed(slot)) }
                 b.text("symbol", symbol)
@@ -90,6 +93,15 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var context: String?
         public var contextBy: String?
         public var contextFrom: String?
+        /// Of a loaded pair (§5.4): where x20 was loaded from, or why that is not said.
+        public var contextSource: ContextSource?
+        public var contextSourceReason: String?
+        /// Of an `indicated` row (§4): the witness, and where the metadata came from or why that is not said.
+        public var role: String?
+        public var metadataFrom: Convention.Source?
+        /// With `root` `result`: the address of the call.
+        public var metadataAt: UInt64?
+        public var metadataFromReason: String?
         public var table: String?
         public var basis: String?
         public var offset: Int64?
@@ -126,7 +138,11 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             b.address("address", address); b.address("function", function); b.put("form", .string(form))
             b.put("state", .string(state)); b.flag("tailCall", tailCall); b.text("reason", reason)
             if let refusal { b.put("refusal", refusal.json) }
-            b.text("pair", pair); b.text("call", call); b.text("context", context); b.text("contextBy", contextBy); b.text("contextFrom", contextFrom); b.text("table", table); b.text("basis", basis)
+            b.text("pair", pair); b.text("call", call); b.text("context", context); b.text("contextBy", contextBy); b.text("contextFrom", contextFrom)
+            if let contextSource { b.put("contextSource", contextSource.json) }
+            b.text("contextSourceReason", contextSourceReason); b.text("role", role)
+            if let metadataFrom { b.put("metadataFrom", metadataFrom.json(at: metadataAt)) }
+            b.text("metadataFromReason", metadataFromReason); b.text("table", table); b.text("basis", basis)
             if let offset { b.put("offset", SwiftSlotCalls.signed(offset)) }
             b.address("base", base)
             b.list("bases", bases) { .string("0x" + String($0, radix: 16)) }
@@ -150,6 +166,26 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             b.flag("errorCleared", errorCleared); b.flag("errorTested", errorTested)
             b.number("discriminator", discriminator); b.text("symbol", symbol); b.address("target", target)
             if let likely { b.put("likely", likely.json) }
+            return b.json
+        }
+    }
+
+    /// §5.4: the load that gave the context of a loaded pair.
+    public struct ContextSource: Equatable, Sendable {
+        public var at: UInt64
+        public var offset: Int64?
+        /// The base of the load; nil when it has no source.
+        public var base: Convention.Source?
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.address("at", at)
+            if let offset { b.put("offset", SwiftSlotCalls.signed(offset)) }
+            guard let base else { return b.json }
+            b.put("root", .string(base.root)); b.number("register", base.register)
+            if let slot = base.slot { b.put("slot", SwiftSlotCalls.signed(slot)) }
+            b.address("address", base.address); b.number("index", base.index)
+            b.put("loads", .list(base.loads) { SwiftSlotCalls.signed($0) })
             return b.json
         }
     }

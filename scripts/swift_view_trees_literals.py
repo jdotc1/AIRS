@@ -28,28 +28,11 @@ def _load():
 
 
 D = _load()
+W = D.W  # the decoder module
+bit_mask = W.bit_mask
 WIDE = (1 << 64) - 1
 IMMORTAL_LARGE = 0x80  # the high byte of the object word of a string literal
 FORMED_LIMIT = 64  # the most instructions that may form one constant
-
-
-def bit_mask(word: int):
-    """The value of the bitmask immediate of a logical instruction, or None where it is reserved."""
-    wide, n = word >> 31, word >> 22 & 1
-    rotate, ones = word >> 16 & 63, word >> 10 & 63
-    length = (n << 6 | ~ones & 63).bit_length() - 1
-    if length < 1 or n > wide:
-        return None
-    size = 1 << length
-    rotate, ones = rotate & size - 1, ones & size - 1
-    if ones == size - 1:
-        return None
-    element = (1 << ones + 1) - 1
-    element = (element >> rotate | element << size - rotate) & (1 << size) - 1
-    for width in (2, 4, 8, 16, 32):
-        if width >= size:
-            element |= element << width
-    return element & (WIDE if wide else 0xFFFFFFFF)
 
 
 def restored_registers(flow, number) -> set:
@@ -61,11 +44,10 @@ def restored_registers(flow, number) -> set:
         if flow.ops[index][0] == D.REFUSED:  # it could write any of them, or the frame
             return set()
         framed = framed or bool(effect and effect.writes_sp)
-        pair = word & 0xFC000000 == 0xA8000000  # STP, LDP of two X registers
-        single = word & 0xFFC00000 in (0xF9000000, 0xF9400000) or word & 0xFFA00000 == 0xF8000000
-        if (pair or single) and word >> 5 & 31 in (29, 31):
-            registers = (word & 31, word >> 10 & 31) if pair else (word & 31,)
-            if word >> 22 & 1:
+        access = W.frame_access(word)
+        if access is not None and access[1] in (29, 31):
+            registers, _, load = access
+            if load:
                 loaded.update(registers)
             else:
                 stored.update(set(registers) - written)
@@ -85,14 +67,23 @@ class ConstantFlow(D.Flow):
     ('k', value, addresses of the words that form it). Two paths keep a value only when the same
     words form it on both."""
 
+    def follow(self, *args, **options):
+        # V §8.5: these flows send `low` below every slot where D §4.2 keeps an address without its number.
+        kept, D.KEEPS = D.KEEPS, False
+        try:
+            return super().follow(*args, **options)
+        finally:
+            D.KEEPS = kept
+
     def step(self, state, op, place, facts):
         word = self.words[(place - self.base) // 4]
-        rd, rn, rm, wide = word & 31, word >> 5 & 31, word >> 16 & 31, word >> 31
+        rd, rn, rm, wide = W.rd(word), W.rn(word), W.rm(word), W.is_x_form(word)
         regs = state.regs
         formed = None  # ('k', value, places), or 'unknown', for the instructions read here
-        if word & 0x1F800000 == 0x12800000 and word >> 29 & 3 != 1:  # MOVN, MOVZ, MOVK
-            kind, shift = word >> 29 & 3, 16 * (word >> 21 & 3)
-            part = (word >> 5 & 0xFFFF) << shift
+        moved, relative, added = W.move_wide(word), W.pc_relative(word), W.adds_immediate(word)
+        if moved is not None:  # MOVN, MOVZ, MOVK
+            kind, shift, bits = moved
+            part = bits << shift
             if kind == 0:
                 formed = ('k', ~part, ())
             elif kind == 2:
@@ -100,22 +91,20 @@ class ConstantFlow(D.Flow):
             else:
                 old = regs.get(rd)
                 formed = ('k', old[1] & ~(0xFFFF << shift) | part, old[2]) if old and old[0] == 'k' else 'unknown'
-        elif word & 0x9F000000 == 0x90000000 or word & 0x9F000000 == 0x10000000:  # ADRP, ADR
-            value = (word >> 29 & 3) | (word >> 5 & 0x7FFFF) << 2
-            value -= (value & 1 << 20) << 1
-            value = (place & ~0xFFF) + (value << 12) if word >> 31 else place + value
+        elif relative is not None:  # ADRP, ADR
+            value, page = relative
+            value = (place & ~0xFFF) + (value << 12) if page else place + value
             formed, wide = ('k', value, ()), 1
-        elif word & 0x3F800000 == 0x11000000:  # ADD, SUB of an immediate, flags not set
+        elif added is not None:  # ADD, SUB of an immediate, flags not set
             source = regs.get(rn)
             if source and source[0] == 'k' and rn != 31:
-                number = (word >> 10 & 0xFFF) << (12 if word >> 22 & 1 else 0)
-                formed = ('k', source[1] - number if word >> 30 & 1 else source[1] + number, source[2])
-        elif word & 0x7F800000 == 0x32000000:  # ORR of an immediate
+                formed = ('k', source[1] + added, source[2])
+        elif W.is_orr_immediate(word):
             number = bit_mask(word)
             source = ('k', 0, ()) if rn == 31 else regs.get(rn)
             formed = ('k', source[1] | number, source[2]) \
                 if number is not None and source and source[0] == 'k' else 'unknown'
-        elif word & 0x7FE0FC00 == 0x2A000000:  # ORR of two registers: a copy, when one is zero
+        elif W.is_orr_unshifted(word):  # ORR of two registers: a copy, when one is zero
             first = ('k', 0, ()) if rn == 31 else regs.get(rn)
             second = ('k', 0, ()) if rm == 31 else regs.get(rm)
             if first and second and first[0] == second[0] == 'k':
