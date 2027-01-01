@@ -14,6 +14,7 @@ run from the repository root and write `airs-entitlements` for the built program
 | [Function map](SWIFT_FUNCTION_MAP_CONTRACT.md) · [page](pages/function-map.md) | `swift-function-map-v1` | Which functions do the Swift tables hold, and in what place? | `airs-entitlements swift-functions` | Functions & Calls |
 | [Dispatch slots](SWIFT_DISPATCH_SLOTS_CONTRACT.md) · [page](pages/dispatch-slots.md) | `swift-dispatch-slots-v4` | What stands in every word of the tables through which Swift calls? | `airs-entitlements swift-dispatch-slots` | none |
 | [Slot calls](SWIFT_SLOT_CALLS_CONTRACT.md) · [page](pages/slot-calls.md) | `swift-slot-calls-v26`, flow `swift-slot-flow-v14` | Which table does a call through a register use, and which functions can it reach? | `airs-entitlements swift-slot-calls` | Functions & Calls |
+| [Parameter calls](SWIFT_PARAMETER_CALLS_CONTRACT.md) · [page](pages/parameter-calls.md) | `swift-parameter-calls-v1` | Which functions can arrive in a pointer that a function is handed in a register and calls? | `airs-entitlements swift-parameter-calls` | none |
 | [Static data](SWIFT_STATIC_DATA_CONTRACT.md) · [page](pages/static-data.md) | `swift-static-data-v13`, flow `swift-address-flow-v11` | Which records does code reach by address, where do they end and what do they refer to? | `airs-entitlements swift-static-data` | Constants & Text |
 | [View trees](SWIFT_VIEW_TREES_CONTRACT.md) · [page](pages/view-trees.md) | `swift-view-trees-v6` \* | Which types stand where in the type of each SwiftUI `body`? | `airs-entitlements swift-view-trees` | Views & Buttons |
 | [References](SWIFT_REFERENCES_CONTRACT.md) · [page](pages/references.md) | `swift-references-v2` \* | Which bytes of each record are references, and is that list complete? | `airs-entitlements swift-references` | none |
@@ -24,7 +25,7 @@ run from the repository root and write `airs-entitlements` for the built program
 lists later broad profiles, which are described [outside this folder](../SWIFT_BROAD_EXTENDED_V4_PROFILE.md).
 The other models above are named by their contracts and readers, not by the registry.
 
-The first eight rows are readers of the native core. The four pages **Types**, **Functions & Calls**,
+The first nine rows are readers of the native core. The four pages **Types**, **Functions & Calls**,
 **Views & Buttons** and **Constants & Text** are described in
 [The Swift pages of the application](../NATIVE_SWIFT_PAGES.md).
 

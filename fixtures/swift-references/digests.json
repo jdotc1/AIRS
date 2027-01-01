@@ -56,6 +56,7 @@
  "swift-metadata-comparison/images/before-o.macho": "8478194112459a075c001acdc871146c93cb6185b30f1a13166a85f23d7edce4",
  "swift-metadata-comparison/images/before-reflection-off.macho": "1d4619c43848abe4fe993fbbf656a86f7e54a1c473d702c295aea93c29fcdfab",
  "swift-metadata-comparison/images/before.macho": "9317048c68e01480c48d67457e5ed95c9e6f646c2f28372ec24c9a7f27d45fe3",
+ "swift-parameter-calls/images/synthetic-parameter-calls.macho": "aef6d2a054e523809173377c7e152e68b2e27146e731d426b49e810006c6cf06",
  "swift-record-parents/images/changed.macho": "f7b1ca3eda234c205cf4a7b4be7549a577fff554b688735db09f22886d2e64fd",
  "swift-record-parents/images/debug.macho": "5b629f448008685cceea349ca127885c894bc894e9bc3d90d94e0e9f55cff960",
  "swift-record-parents/images/evolution.macho": "0cd3c91649f4fa443bd713f030683ca76958d3d4c6cb9a0ce7410b1aaa4065e2",

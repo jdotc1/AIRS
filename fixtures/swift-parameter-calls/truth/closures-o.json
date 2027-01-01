@@ -1,0 +1,807 @@
+{
+ "enteredOtherwise": [
+  "0xe40",
+  "0xee8",
+  "0xef8",
+  "0xf1c",
+  "0xf40",
+  "0xf64",
+  "0x16d0",
+  "0x1920",
+  "0x1984",
+  "0x1cc4",
+  "0x1cd8",
+  "0x1cec",
+  "0x1d00",
+  "0x1d14",
+  "0x1d28",
+  "0x1d3c",
+  "0x1d50",
+  "0x1d60",
+  "0x1d74",
+  "0x1d88",
+  "0x1d9c",
+  "0x1db0",
+  "0x1dc4",
+  "0x1dd8",
+  "0x1dec",
+  "0x1e00",
+  "0x1e14",
+  "0x1e28",
+  "0x1e3c",
+  "0x1e50",
+  "0x1e64",
+  "0x1e78",
+  "0x1e8c",
+  "0x1ea0",
+  "0x1eb4",
+  "0x1ec8",
+  "0x1edc",
+  "0x1ef0",
+  "0x1f04",
+  "0x1f18",
+  "0x1f2c",
+  "0x1f40",
+  "0x1f54",
+  "0x1f68",
+  "0x1f7c",
+  "0x1f90",
+  "0x1fa4",
+  "0x1fb8",
+  "0x1fcc",
+  "0x1fdc",
+  "0x1ff0",
+  "0x2004",
+  "0x2018",
+  "0x202c",
+  "0x2040",
+  "0x2054",
+  "0x2068",
+  "0x207c",
+  "0x2090",
+  "0x20a4",
+  "0x20b8",
+  "0x20cc",
+  "0x20e0",
+  "0x20f4",
+  "0x2108",
+  "0x211c",
+  "0x2130",
+  "0x2144",
+  "0x2158",
+  "0x216c",
+  "0x2180",
+  "0x2194",
+  "0x21a8",
+  "0x21bc",
+  "0x3138",
+  "0x313c",
+  "0x3140",
+  "0x3144",
+  "0x36b8"
+ ],
+ "image": "closures-o",
+ "kind": "airs.swift-parameter-calls-truth",
+ "records": [
+  {
+   "function": "0xea8",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0xf88",
+   "null": false,
+   "passed": [
+    [
+     "0xf40"
+    ],
+    [
+     "0x43fc"
+    ],
+    [
+     "0x4408"
+    ],
+    [
+     "0x43e0"
+    ],
+    [
+     "0x43f0"
+    ],
+    [
+     "0xf64"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0xfb4",
+   "null": false,
+   "passed": [
+    [
+     "0xef8"
+    ],
+    [
+     "0xf1c"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x104c",
+   "null": false,
+   "passed": [
+    [
+     "0xf40"
+    ],
+    [
+     "0x43fc"
+    ],
+    [
+     "0x4408"
+    ],
+    [
+     "0xf64"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x107c",
+   "null": false,
+   "passed": [
+    [
+     "0xf40"
+    ],
+    [
+     "0x43fc"
+    ],
+    [
+     "0x4408"
+    ],
+    [
+     "0xf64"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x1094",
+   "null": false,
+   "passed": [
+    [
+     "0xf40"
+    ],
+    [
+     "0x43fc"
+    ],
+    [
+     "0x4408"
+    ],
+    [
+     "0xf64"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x10ac",
+   "null": false,
+   "passed": [
+    [
+     "0xf40"
+    ],
+    [
+     "0x43fc"
+    ],
+    [
+     "0x4408"
+    ],
+    [
+     "0xf64"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x10d8",
+   "null": false,
+   "passed": [
+    [
+     "0xf40"
+    ],
+    [
+     "0x43fc"
+    ],
+    [
+     "0x4408"
+    ],
+    [
+     "0xf64"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x10d8",
+   "null": false,
+   "passed": [
+    [
+     "0x43fc"
+    ],
+    [
+     "0x4408"
+    ],
+    [
+     "0xef8"
+    ],
+    [
+     "0xf1c"
+    ]
+   ],
+   "register": 2,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x111c",
+   "null": false,
+   "passed": [
+    [
+     "0xf40"
+    ],
+    [
+     "0x43fc"
+    ],
+    [
+     "0x4408"
+    ],
+    [
+     "0xf64"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x1174",
+   "null": false,
+   "passed": [
+    [
+     "0xf40"
+    ],
+    [
+     "0x43fc"
+    ],
+    [
+     "0x4408"
+    ],
+    [
+     "0xf64"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x11c4",
+   "null": false,
+   "passed": [
+    [
+     "0xf40"
+    ],
+    [
+     "0x43fc"
+    ],
+    [
+     "0x4408"
+    ],
+    [
+     "0xf64"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x1214",
+   "null": false,
+   "passed": [
+    [
+     "0xf40"
+    ],
+    [
+     "0xef8"
+    ],
+    [
+     "0xf64"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x1214",
+   "null": false,
+   "passed": [
+    [
+     "0x43fc"
+    ],
+    [
+     "0x4408"
+    ],
+    [
+     "0xf1c"
+    ]
+   ],
+   "register": 2,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x124c",
+   "null": false,
+   "passed": [
+    [
+     "0xf40"
+    ],
+    [
+     "0xf64"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x124c",
+   "null": false,
+   "passed": [
+    [
+     "0xef8"
+    ],
+    [
+     "0xf1c"
+    ]
+   ],
+   "register": 2,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x1724",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x1780",
+   "null": false,
+   "passed": [
+    [
+     "0xef8"
+    ],
+    [
+     "0xf1c"
+    ],
+    [
+     "0x4398"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x18a0",
+   "null": false,
+   "passed": [
+    [
+     "0xef8"
+    ],
+    [
+     "0xf1c"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x1920",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x195c",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x19a8",
+   "null": false,
+   "passed": [
+    [
+     "0xef8"
+    ],
+    [
+     "0xf1c"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x1aa4",
+   "null": true,
+   "passed": [
+    [
+     "0xef8"
+    ],
+    [
+     "0xf1c"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x1b08",
+   "null": false,
+   "passed": [
+    [
+     "0xef8"
+    ],
+    [
+     "0xf1c"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x1c98",
+   "null": false,
+   "passed": [
+    [
+     "0x1cc4"
+    ],
+    [
+     "0x1cd8"
+    ],
+    [
+     "0x1cec"
+    ],
+    [
+     "0x1d00"
+    ],
+    [
+     "0x1d14"
+    ],
+    [
+     "0x1d28"
+    ],
+    [
+     "0x1d3c"
+    ],
+    [
+     "0x1d50"
+    ],
+    [
+     "0x1d60"
+    ],
+    [
+     "0x1d74"
+    ],
+    [
+     "0x1d88"
+    ],
+    [
+     "0x1d9c"
+    ],
+    [
+     "0x1db0"
+    ],
+    [
+     "0x1dc4"
+    ],
+    [
+     "0x1dd8"
+    ],
+    [
+     "0x1dec"
+    ],
+    [
+     "0x1e00"
+    ],
+    [
+     "0x1e14"
+    ],
+    [
+     "0x1e28"
+    ],
+    [
+     "0x1e3c"
+    ],
+    [
+     "0x1e50"
+    ],
+    [
+     "0x1e64"
+    ],
+    [
+     "0x1e78"
+    ],
+    [
+     "0x1e8c"
+    ],
+    [
+     "0x1ea0"
+    ],
+    [
+     "0x1eb4"
+    ],
+    [
+     "0x1ec8"
+    ],
+    [
+     "0x1edc"
+    ],
+    [
+     "0x1ef0"
+    ],
+    [
+     "0x1f04"
+    ],
+    [
+     "0x1f18"
+    ],
+    [
+     "0x1f2c"
+    ],
+    [
+     "0x1f40"
+    ],
+    [
+     "0x1f54"
+    ],
+    [
+     "0x1f68"
+    ],
+    [
+     "0x1f7c"
+    ],
+    [
+     "0x1f90"
+    ],
+    [
+     "0x1fa4"
+    ],
+    [
+     "0x1fb8"
+    ],
+    [
+     "0x1fcc"
+    ],
+    [
+     "0x1fdc"
+    ],
+    [
+     "0x1ff0"
+    ],
+    [
+     "0x2004"
+    ],
+    [
+     "0x2018"
+    ],
+    [
+     "0x202c"
+    ],
+    [
+     "0x2040"
+    ],
+    [
+     "0x2054"
+    ],
+    [
+     "0x2068"
+    ],
+    [
+     "0x207c"
+    ],
+    [
+     "0x2090"
+    ],
+    [
+     "0x20a4"
+    ],
+    [
+     "0x20b8"
+    ],
+    [
+     "0x20cc"
+    ],
+    [
+     "0x20e0"
+    ],
+    [
+     "0x20f4"
+    ],
+    [
+     "0x2108"
+    ],
+    [
+     "0x211c"
+    ],
+    [
+     "0x2130"
+    ],
+    [
+     "0x2144"
+    ],
+    [
+     "0x2158"
+    ],
+    [
+     "0x216c"
+    ],
+    [
+     "0x2180"
+    ],
+    [
+     "0x2194"
+    ],
+    [
+     "0x21a8"
+    ],
+    [
+     "0x21bc"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  },
+  {
+   "function": "0x2db4",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x2e44",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x2e44",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x2e64",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x2ea4",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x2edc",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x31a8",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x31f4",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x3220",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x345c",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x3508",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x3b54",
+   "null": false,
+   "passed": [],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": true
+  },
+  {
+   "function": "0x3bf8",
+   "null": false,
+   "passed": [
+    [
+     "0xef8"
+    ]
+   ],
+   "register": 0,
+   "unplaced": 0,
+   "unsettled": false
+  }
+ ],
+ "schemaVersion": 1
+}
