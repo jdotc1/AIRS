@@ -333,7 +333,7 @@ struct SCBuilding {
         result.json.measure(items: &items, strings: &strings)
         try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
         let callee = try calleeLikely(reads, strict, ground, flow)
-        let tail = try tailLikely(reads, ground, &flow)
+        let tail = try tailLikely(reads, ground, pointers, &flow)
         stateLikely([callee, tail])
         return result
     }
@@ -599,7 +599,10 @@ struct SCBuilding {
     /// §8.1: beside each `otherEntry` row of a function whose `BR`s all stand after its frame was given back, what it
     /// states when they leave the function. A limit met there gives none of them.
     private mutating func tailLikely(_ reads: [SCRead], _ ground: SCGround,
+                                     _ pointers: [(slot: UInt64, target: UInt64)],
                                      _ flow: inout SCFlow) throws -> [SCLikely] {
+        // A pointer that is not read can lead to any word.
+        if !entriesReadable { return [] }
         let program = ground.program
         // Each function is read by itself, with nothing that another gave under the assumption.
         var rowAt: [UInt64: Int] = [:]
@@ -611,8 +614,16 @@ struct SCBuilding {
         let jumps = tableJumps, open = possible, openSwitches = flow.openSwitches
         resolver.work = SMWork()
         do {
+            // The functions that a pointer slot leads into behind their start: a `BR` can go there.
+            var inside = Set<Int>()
+            for pointer in pointers {
+                try resolver.work.add(values: 1)
+                if let index = Self.function(containing: pointer.target, program, ground.end),
+                   program.starts[index] != pointer.target { inside.insert(index) }
+            }
             for index in program.starts.indices
-            where reads[index].entered && !ground.others.contains(index) && !middledFunctions.contains(index) {
+            where reads[index].entered && !ground.others.contains(index) && !middledFunctions.contains(index)
+                && !inside.contains(index) {
                 let start = program.starts[index]
                 let body = program.body(index)
                 let exits = reads[index].rejected

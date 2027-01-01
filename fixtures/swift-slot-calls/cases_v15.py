@@ -25,7 +25,7 @@ def build(G):
     RET, NOP, SP, PLAIN, SIGNED = G["RET"], G["NOP"], G["SP"], G["PLAIN"], G["SIGNED"]
     unmark = 0x920003BD | 0x0044F000  # AND X29, X29, #0xefffffffffffffff
 
-    def case(name, why, words, likely=(), image=PLAIN, verdict="right", of_jump=None):
+    def case(name, why, words, likely=(), image=PLAIN, verdict="right", of_jump=None, edits=()):
         """`words`: those of `probe`. `likely`: the indexes of the rows that have one; of each the kind: a call of
         `jumper`, or a jump whose target stays unknown, as `of_jump` states it where it is not a loaded word."""
         a = G["IMAGES"][image]
@@ -47,7 +47,7 @@ def build(G):
             if label:
                 body[i] = At(label, body[i])
         body = Full(body + [NOP] * (G["size_of"]("probe") - len(body)))
-        G["case"](name, "8.1 likely", why, {"probe": body}, image=image)
+        G["case"](name, "8.1 likely", why, {"probe": body}, list(edits), image=image)
         if likely:
             G["CASES"][-1]["likely"] = verdict
 
@@ -96,6 +96,21 @@ def build(G):
           At("in", RET)], [(7, "jump")], verdict="wrong",
          of_jump={"reason": "untypedTable", "loads": [{"address": hex(G["IMAGES"][PLAIN].at["probe"] + 4 * 6),
                                                        "kind": "slot", "offset": 0}]})
+
+    # A loop around the jump, whose target is loaded whole from a table in the data: `spare` is its one word. The
+    # page of x11 and the offset of x12, which belong to nothing, are the sum probe+8: not closed inside (§3).
+    def low(d, n, name, plus=0):
+        return lambda pc, at: addi(d, n, at[name] + plus & 0xFFF)
+
+    plain = G["IMAGES"][PLAIN]
+    looped = [STP, G["adrp"](11, "probe"), low(12, 12, "probe", 8), *call(), LDP, At("loop", cbz(0, "label")),
+              G["adrp"](9, "spare"), low(9, 9, "spare"), 0xF8605928, site(br(8), "br", G["other_entry"]()),
+              At("label", 0x52800000), b("loop")]
+    case("v15-jump-through-a-table-of-labels", "a pointer slot leads into the function, where the jump can land",
+         looped, edits=[plain.rebase("spare", ("probe", 4 * 11))])
+    case("v15-jump-through-a-table-of-functions", "the same words, and the slot leads to another function",
+         looped, [(4, "call"), (10, "jump")], edits=[plain.rebase("spare", "jumper")],
+         of_jump={"reason": "untracked", "refusal": {"by": "noSibling", "at": hex(plain.at["probe"] + 4 * 9)}})
     case("v15-jump-of-an-async-function", "the mark of the frame is set in x29 and taken out again",
          [MARK, STP32, FRAME, str_(22, SP, 16), LDP32, unmark, *jump()], [(7, "jump")])
     case("v15-jump-of-an-async-function-with-its-frame", "the frame is held",

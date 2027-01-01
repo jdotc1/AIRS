@@ -644,7 +644,7 @@ Only these calls give metadata in `x0`:
   writes `sp` back.
 - A word that reads a register holding an address and whose result is none of those above (`ADD` of an
   address that is not lost and a register that is no loaded offset, a shifted `ADD` of one, a 32-bit or logical operation, a
-  select, a bit field, a move into a vector register; a word that is not modelled counts as reading every
+  select, a bit field, a move or a conversion into a vector register, `MSR`; a word that is not modelled counts as reading every
   register, `sp` included) makes that address's region **unsafe**: its live
   values are lost (`usedByCall`), and a value that arrives in it later is lost at once, until the region
   is made again (the frame and result region: for the rest of F). Its cells read as wiped ones from
@@ -892,6 +892,8 @@ answer depends on which function is asked for first.
   cells, behind a `BL` or a conditional branch too: nothing here proves that a call does not return.
 - `BL` writes nothing for this purpose: a register still holds the incoming value after it.
 - A `BR`, a `BLR` and a data word that is reached receive every register not yet written.
+- A register that `MSR` writes to a system register is read, and so is one that a move or a conversion, `SCVTF` and
+  `UCVTF` with fraction bits included, takes into a vector register.
 - The base and index of a load or store, and every register a store writes out, are read. A 64-bit `STLR` with
   no offset and no write-back, whose base is not `sp` and holds no frame address, is such a store of 8 bytes;
   every other ordered or exclusive form is a word that is not modelled.
@@ -915,7 +917,7 @@ callee takes. A callee may return with any register that it may change moved: af
 the entry `sp`. Each holds an address of the frame that is not known when a frame address stood in `x0`
 to `x8` or `x20` at the call, or one was stored before; otherwise none. The stack probe changes `x9`,
 `x16`, `x17` and `x30` only, and a retain leaves `x0`. The same happens at once when a frame address, known or not, is stored as data, when a word
-takes one and writes no general register (a move into a vector register), and when a data word other than a
+takes one and writes no general register (a move or a conversion into a vector register, `MSR`), and when a data word other than a
 move or an `ADD` or `SUB` of an immediate reads one.
 
 **Stack cells.** For the cells at `sp`, the answer for a function of the image is its **reach**: the

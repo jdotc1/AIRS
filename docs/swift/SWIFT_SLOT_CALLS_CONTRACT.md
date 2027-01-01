@@ -1114,6 +1114,8 @@ meet all of the following, or no row of the function has a `likely`:
    wrote it and it is an argument or context register (`x0` to `x8`, `x20`, `x22`). A call replaces `x0` to `x18` and `x30`. A
    sum, a difference, an `ADR`, `ADRP`, `CSEL` or anything else as the origin disqualifies: the target of a switch is such a
    sum, and a case that is reached both by the `BR` and by a branch meets condition 3.
+5. No pointer slot of the image resolves to an address inside the function other than its start, and the pointers of the image
+   were all read, as *closed inside* (§3) asks: a table of labels in the data says that a `BR` can land there.
 
 The ways are those of fall-through, direct branches and the cases of table jumps and open switches. `SP` and `x29` are
 followed by `ADD` and `SUB` with a constant and by the write-back of loads and stores; any other write makes them unknown. A
@@ -1162,7 +1164,7 @@ the call besides `state`, `reason`, `refusal` and `conventionReason`, as `tailCa
 7. **Likely** (§8.1). No compiled image of the fixtures has one under `calleeKeepsFrame`, so the toolchain truth says nothing
    about those; the seven under `brIsTailCall` are held against it (§8.1). Each case that has one
    says whether it is right, and these are counted apart, by assumption: under `calleeKeepsFrame` six wrong and one right,
-   under `brIsTailCall` one wrong and eight right. That shows what an assumption does when it is false, and not how often
+   under `brIsTailCall` one wrong and ten right. That shows what an assumption does when it is false, and not how often
    it is.
 
 ## 10. What the reader does not claim
