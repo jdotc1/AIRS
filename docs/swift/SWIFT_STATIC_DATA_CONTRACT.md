@@ -7,7 +7,7 @@ conformances, the objects that the compiler lays out itself, the layouts of type
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
 - Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v13`, flow model
-  `swift-address-flow-v10`.
+  `swift-address-flow-v11`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
   refer to, and to the flow the calls that allocate (§4.5). Version 3 adds the shapes of existential
@@ -151,8 +151,8 @@ A register or a stack slot holds nothing known, or one of these. `r` is one of `
 | `result(f, a)` | what a call of the address `f` left in `x0`; `a` holds the addresses that `x0`–`x7` held before it, each with its register |
 
 A state is a value for each register and each 8-byte stack slot, slots named by `d`, and `low`, the
-lowest `d` of any `stack(d)` that a register other than `x29` and the stack pointer has received
-(none at first), or *below every slot* (§4.2, *Addresses that move*). A function starts with `entry(r)` in `x0`–`x7`, `stack(0)` in the stack pointer and
+lowest `d` of any `stack(d)` that a register other than `x29` and the stack pointer has received,
+lowered as §4.2, *Kept frame addresses*, says (none at first), or *below every slot* (§4.2, *Addresses that move*). A function starts with `entry(r)` in `x0`–`x7`, `stack(0)` in the stack pointer and
 nothing else.
 
 ### 4.2 One instruction
@@ -214,7 +214,16 @@ so that a call, and a store that cannot be placed, forget all of them. This happ
 - a 64-bit word that computes with registers (bits 25 to 27 are 5; not the words `0xDAC1` of the pointer marks and not a conditional compare), or a 64-bit word that computes with an immediate (bits 26 to 28 are 4), writes a general register or `SP` and has a source that holds a `stack(d)`. The register that it writes is a source, too, when the word keeps a part of it: `BFM` with its aliases, and `MOVK` unless it writes the high 16 bits. `MOV` of a register, `ADR`, `ADRP` and the other moves of an immediate are none, nor is `ADD` or `SUB` of an immediate that sets no flags, nor a word that the table refuses; `ADDS` and `SUBS` are;
 - a store whose offset is a register, when its base or that register holds a `stack(d)`, before it forgets what a store that cannot be placed forgets;
 - a load or store changes a base by a register, when either holds a `stack(d)`;
-- where paths meet, a register other than `x29` and `SP`, or a slot, holds a `stack(d)` on one and not the same on the other.
+- a word of *Kept frame addresses*, below, that takes one without its number.
+
+**Kept frame addresses.** Where paths meet, a register, `x29` and `SP` among them, or a slot that holds on one a `stack(d)` or an address without a number, and on the other not the same, holds *an address without a number*: it may be an address of the frame, and each address of the frame that it can be is at or above `low`. Whatever else the other side holds, a term or nothing, is gone. `low` becomes the lowest of the two `low` and of every `d` that the two sides hold there. Such a value is in no table, proof, passed value or sibling; wherever a value is asked for, it is nothing known. It is followed so far and no farther:
+
+- `MOV` of a register copies it, and a store of 8-byte general registers at `stack(d)` writes it to the slots, from which a load gives it again;
+- `ADD` and `SUB` of an immediate without flags, of 64 bits, give it again; when they subtract `k`, `low` goes down by `k` (`low` *below every slot* stays);
+- a load or store with it as the base gives unknown values and stores as at a place that is not known. `low` first goes down to `low` plus the lesser of the offset and the step of the base, when one of them is below 0, once; a base that the word changes by a constant holds such an address after it;
+- `low` is *below every slot* when `ADD` or `SUB` writes one to `x29` or `SP`, or `MOV` to `x29`; when a store other than one of whole 8-byte general registers is given one; when a store takes one as an offset, or a load or store as the step by which it changes its base; and when any other word that writes a general register or `SP` has one as a source, the words of 32 bits, the pointer marks and the words of the list above among them. A word that writes no general register, such as a move into a vector register, a compare or `MSR`, changes nothing, as for a `stack(d)`. A load that takes one only as the offset of its address changes nothing by it either: it writes nothing of it.
+
+**The third fall.** An edge leads back when the word at which its target block begins is at or before the word that the edge leaves; every cycle holds such an edge. When `low` of a block that holds a state is lowered by a meet along such an edge for the third time, it is *below every slot*. A walk down an array, which would lower `low` without end, ends so.
 
 ### 4.3 Calls
 
@@ -340,7 +349,7 @@ leads, in a function with or without a `BR`. Its block is an entry with nothing 
 
 The order is fixed. The first block holds the state of §4.1 and is pending, and so is each block that is an entry with nothing known. The pending block with the
 lowest address is always taken next. The first state that reaches a block is copied; a later one is met
-with what the block holds: a value stays only if both agree, and `low` is the lower, or below every slot when an address moves between the two (§4.2). A block that is
+with what the block holds: a value stays only if both agree, or as an address without a number, and `low` is the lower of the two and of the addresses that become such (§4.2, *Kept frame addresses* and *The third fall*). A block that is
 copied into, or whose state changes by a meet, becomes pending.
 
 Blocks that nothing reaches, such as the targets of a `BR` and the code that catches an error, are read afterwards: the lowest one

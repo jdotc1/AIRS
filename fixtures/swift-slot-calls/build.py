@@ -85,6 +85,10 @@ IMAGES = tuple(
     Image("classes-library", "Classes.swift", "Classes", LIBRARY),
     Image("protocols-library", "Protocols.swift", "Protocols", LIBRARY),
 ) + tuple(
+    # A frame address that paths meet with: kept without its number (D §4.2).
+    Image(f"moved-{suffix}", "Moved.swift", "Moved", OPTIMIZED, target)
+    for suffix, target in (("o", TARGET), ("arm64e", ARM64E))
+) + tuple(
     # The case of an app: an executable whose functions are entered only from inside.
     Image(f"callers-{suffix}", "Callers.swift", "Callers", options, target, executable=True)
     for suffix, options, target in (("onone", ONONE, TARGET), ("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET),
@@ -176,6 +180,11 @@ IMAGES += tuple(
 # from the module Resil.
 IMAGES += tuple(
     Image(f"types-{suffix}", "Types.swift", "Types", options, target, beside="Resil")
+    for suffix, options, target in (("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET), ("arm64e", OPTIMIZED, ARM64E))
+)
+# Targets and contexts read by two single loads, and witness calls read in the words.
+IMAGES += tuple(
+    Image(f"pairs-{suffix}", "Pairs.swift", "Pairs", options, target)
     for suffix, options, target in (("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET), ("arm64e", OPTIMIZED, ARM64E))
 )
 BY_NAME = {image.name: image for image in IMAGES}

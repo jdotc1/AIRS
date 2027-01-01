@@ -284,5 +284,25 @@ class PlaceTests(unittest.TestCase):
             self.assertEqual((len(rows), sum("function" in row for row in rows), compared["found"]), expected, name)
 
 
+class AddressesThatMoveTests(unittest.TestCase):
+    """§8.5: these flows keep no address of the frame without its number."""
+
+    def test_a_meet_of_two_that_differ_goes_below_every_slot(self):
+        D, seen = S.L.D, []
+        follow = D.Flow.follow
+        D.Flow.follow = lambda *args, **options: seen.append(D.KEEPS)
+        try:
+            S.L.ConstantFlow.follow(object.__new__(S.SourceFlow), 0)
+            D.KEEPS = False
+            for mine in ({9: ('s', 32)}, {9: ('x?', False)}):
+                held = S.State(dict(mine), {}, 32)
+                held.meet(S.State({9: ('s', 48)}, {}, 48))
+                self.assertEqual(held.low, D.BELOW)
+                self.assertNotIn(D.MAYBE, held.regs.values())
+        finally:
+            D.Flow.follow, D.KEEPS = follow, True
+        self.assertEqual(seen, [False])
+
+
 if __name__ == "__main__":
     unittest.main()

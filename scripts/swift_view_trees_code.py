@@ -15,6 +15,8 @@ import swift_view_trees_captures as K
 import swift_view_trees_literals as L
 import swift_view_trees_sources as S
 
+W = D.W  # the decoder module
+
 # §8.2 The initializers that are read: symbol → (kind, register of the function, of its context).
 # The table is written by scripts/gen-swift-view-trees-initializers.py.
 TABLE = Path(__file__).resolve().parents[1] / 'docs/swift/swift_view_trees_initializers.json'
@@ -35,7 +37,6 @@ STRINGS = {
     '$s7SwiftUI5LabelVA2A4TextVRszAA5ImageVRs_rlE_06systemE0ACyAeGGAA18LocalizedStringKeyV_SStcfC': (4,),
 }
 BOX_KIND = 0x400
-CLEAR_FLAG = 0x12000002  # `and w2, wN, #1`, without its source register
 KEY = '$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC'
 
 
@@ -132,10 +133,10 @@ class Code:
                 if at == call:
                     break
                 op = flow.ops[(at - flow.base) // 4]
-                rd, rm = word & 31, word >> 16 & 31
+                rd, rm = W.rd(word), W.rm(word)
                 if op[0] == D.REFUSED:  # its effect is not known: no register is as it was
                     held = dict.fromkeys(range(32))
-                elif word & 0xFFE0FFE0 == 0xAA0003E0:  # MOV between registers
+                elif W.moved_register_x(word) is not None:  # MOV between registers
                     held[rd] = held.get(rm, rm) if rm != 31 else None
                 else:
                     for register in op[2]:
@@ -181,23 +182,22 @@ class Code:
         pages: dict[int, int] = {}
         found = set()
         for at, word in self.words(function):
-            rd, rn = word & 31, word >> 5 & 31
-            if word & 0x7C000000 == 0x14000000:  # B, BL
+            rd, rn = W.rd(word), W.rn(word)
+            distance, relative, added = W.branch_displacement(word), W.pc_relative(word), W.add_x_immediate(word)
+            if distance is not None:  # B, BL
                 if not branches:
                     continue
-                offset = word & 0x3FFFFFF
-                found.add(at + 4 * (offset - (offset >> 25 << 26)))
-            elif word & 0x1F000000 == 0x10000000:  # ADR, ADRP
-                offset = (word >> 5 & 0x7FFFF) << 2 | word >> 29 & 3
-                offset -= offset >> 20 << 21
-                if word >> 31:
+                found.add(at + distance)
+            elif relative is not None:  # ADR, ADRP
+                offset, page = relative
+                if page:
                     pages[rd] = (at & ~0xFFF) + (offset << 12)
                 else:
                     pages.pop(rd, None)
                     found.add(at + offset)
                 continue
-            elif word & 0xFFC00000 == 0x91000000 and rn in pages:  # ADD (immediate)
-                found.add(pages[rn] + (word >> 10 & 0xFFF))
+            elif added is not None and rn in pages:  # ADD (immediate)
+                found.add(pages[rn] + added[2])
             pages.pop(rd, None)
         return found & self.known
 
@@ -220,11 +220,11 @@ class Code:
         held = {0: 0, 1: 1, 2: 2, 3: 3}  # register: which word of the key it holds
         for at, op in ops[first + 1:index]:
             word = flow.words[(at - flow.base) // 4]
-            rd, rm = word & 31, word >> 16 & 31
-            if word & 0xFFE0FFE0 == 0xAA0003E0:  # MOV between registers
+            rd, rm = W.rd(word), W.rm(word)
+            if W.moved_register_x(word) is not None:  # MOV between registers
                 value = held.get(rm)
-            elif word & 0xFFFFFC1F == CLEAR_FLAG:  # `and w2, wN, #1`: the key's flag, as it is
-                value = held.get(word >> 5 & 31)
+            elif W.is_and_w2_bit_0(word):  # `and w2, wN, #1`: the key's flag, as it is
+                value = held.get(W.rn(word))
                 value = value if value == 2 else None
             else:
                 value = None
@@ -246,18 +246,18 @@ class Code:
         for at, word in self.words(function):
             if self.is_data(at):
                 return None
-            if word & 0xFC000000 == 0x14000000 and at < function + 4 * 32:  # B
-                offset = word & 0x3FFFFFF
-                target = at + 4 * (offset - (offset >> 25 << 26))
+            distance = W.b_displacement(word)
+            if distance is not None and at < function + 4 * 32:  # B
+                target = at + distance
                 return target if target in self.known and target != function else None
             # Anything but an LDR or an LDP of 64 bits from x20 and a MOV between registers is more than that.
-            pair = word & 0xFFC00000 == 0xA9400000
-            if pair or word & 0xFFC00000 == 0xF9400000:
-                if not context or word >> 5 & 31 != 20:
+            pair = W.is_ldp_x(word)
+            if pair or W.is_ldr_x(word):
+                if not context or W.rn(word) != 20:
                     return None
-            elif word & 0xFFE0FFE0 != 0xAA0003E0:
+            elif W.moved_register_x(word) is None:
                 return None
-            if word & 31 == 20 or pair and word >> 10 & 31 == 20:
+            if W.rd(word) == 20 or pair and W.ra(word) == 20:
                 context = False
         return None
 

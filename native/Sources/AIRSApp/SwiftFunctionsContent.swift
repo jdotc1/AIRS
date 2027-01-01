@@ -377,6 +377,61 @@ struct SwiftFunctionDetail: Equatable, Sendable {
         return [SwiftCallLine(text: heading)] + all.map { target($0, names: names) }
     }
 
+    /// Where a value comes from. A function or symbol that returned it stands on its own line.
+    private static func source(_ source: SwiftSlotCalls.Convention.Source, at call: UInt64?, lead: String,
+                               names: SwiftFunctionNames) -> [SwiftCallLine] {
+        let lead = lead + (source.loads.isEmpty ? " " : " data behind ")
+        switch source.root {
+        case "argument":
+            guard let register = source.register else { break }
+            return [SwiftCallLine(text: lead + "the value in x\(register) when the function starts.")]
+        case "stackArgument":
+            return [SwiftCallLine(text: lead + "a stack argument of the function.")]
+        case "result":
+            if let function = source.function {
+                return [SwiftCallLine(text: lead + "the result of:"),
+                        target(SwiftFunctionAddress.text(function), names: names)]
+            }
+            if let symbol = source.symbol {
+                return [SwiftCallLine(text: lead + "the result of:"), target(symbol, names: names)]
+            }
+            guard let call else { break }
+            return [SwiftCallLine(text: lead + "the result of the call at \(SwiftFunctionAddress.text(call)).")]
+        case "import":
+            guard let symbol = source.symbol else { break }
+            return [SwiftCallLine(text: lead + "an imported symbol:"), target(symbol, names: names)]
+        case "address":
+            guard let address = source.address else { break }
+            return [SwiftCallLine(text: lead + "the record at \(SwiftFunctionAddress.text(address)).")]
+        case "word":
+            guard let address = source.address else { break }
+            return [SwiftCallLine(text: lead + "the value loaded at \(SwiftFunctionAddress.text(address)).")]
+        default: break
+        }
+        return [SwiftCallLine(text: lead + source.root + ".")]
+    }
+
+    /// What a call of a value table does and where its type comes from. An indicated row claims neither.
+    private static func operation(_ call: SwiftSlotCalls.Call, names: SwiftFunctionNames) -> [SwiftCallLine] {
+        let isProven = call.convention != nil
+        var lines: [SwiftCallLine] = []
+        if let role = call.convention?.role ?? call.role {
+            let words = SwiftCallWords.operation(role) ?? "does \(role)"
+            lines.append(SwiftCallLine(text: isProven ? "It \(words)." : "If it is one, it \(words)."))
+        }
+        if let from = call.convention?.metadataFrom ?? call.metadataFrom {
+            lines += source(from, at: call.metadataAt,
+                            lead: isProven ? "Its type comes from" : "Its type would come from", names: names)
+        }
+        if call.pair == "loaded" {
+            lines.append(SwiftCallLine(text: "The function and its context are loaded side by side from memory."))
+            if let base = call.contextSource?.base {
+                lines += source(base, at: nil, lead: "They are read through", names: names)
+            }
+        }
+        return lines
+    }
+
     static func block(_ call: SwiftSlotCalls.Call, names: SwiftFunctionNames) -> SwiftCallBlock {
         var lines: [SwiftCallLine] = []
         if call.state == "jumpTable" {
@@ -403,6 +458,7 @@ struct SwiftFunctionDetail: Equatable, Sendable {
             lines.append(SwiftCallLine(text: openness(reason, detail: call.openDetail,
                                                       isListed: !call.targets.isEmpty || !call.symbols.isEmpty)))
         }
+        lines += operation(call, names: names)
         var why: [String] = []
         // The symbol or the address above already says why an imported or fixed branch is no table call.
         let isSaid = call.reason == "importPointer" && call.symbol != nil

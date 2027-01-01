@@ -678,6 +678,74 @@
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },
   {
+   "bytes": 52528,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Moved",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/moved-o"
+   ],
+   "name": "moved-o",
+   "sdk": "27.3",
+   "sha256": "fb6961d72d4beb2b6e26415cce4b2c0d9c83d2f9b4ebc674ec9b3ff52ebd0854",
+   "sources": [
+    "sources/Moved.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 52512,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Moved",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/moved-arm64e"
+   ],
+   "name": "moved-arm64e",
+   "sdk": "27.3",
+   "sha256": "b1e06ad680e80cf7c0077caaf94ee7d989cb9b72dbb8f700899a658fe209f271",
+   "sources": [
+    "sources/Moved.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
    "bytes": 106096,
    "flags": [
     "swiftc",
@@ -2255,6 +2323,108 @@
    "sources": [
     "sources/Types.swift",
     "sources/Resil.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 62672,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Pairs",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/pairs-o"
+   ],
+   "name": "pairs-o",
+   "sdk": "27.3",
+   "sha256": "f1f2122baee47c3362ee502ad0131451a9e4aede30c0969c3a9ccb3af1ca490e",
+   "sources": [
+    "sources/Pairs.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 62688,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Pairs",
+    "-g",
+    "-Osize",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/pairs-osize"
+   ],
+   "name": "pairs-osize",
+   "sdk": "27.3",
+   "sha256": "81758c3dc6fa580c1772f2fb4c6045767d9cc281a79da9a2e8f2001b3a26feac",
+   "sources": [
+    "sources/Pairs.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 62672,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Pairs",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/pairs-arm64e"
+   ],
+   "name": "pairs-arm64e",
+   "sdk": "27.3",
+   "sha256": "deff874cf69dd6bd5dae189cbabe37c419dd0fba1a187a4870adc00c034a7b77",
+   "sources": [
+    "sources/Pairs.swift"
    ],
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   }

@@ -17,7 +17,7 @@ private struct SCKept: Hashable {
 }
 
 extension SCBuilding {
-    private static let roles: [Int64: (role: String, register: Int, discriminator: UInt64)] = [
+    static let roles: [Int64: (role: String, register: Int, discriminator: UInt64)] = [
         0x00: ("initializeBufferWithCopyOfBuffer", 2, 0xda4a), 0x08: ("destroy", 1, 0x04f8),
         0x10: ("initializeWithCopy", 2, 0xe3ba), 0x18: ("assignWithCopy", 2, 0x8751),
         0x20: ("initializeWithTake", 2, 0x48d8), 0x28: ("assignWithTake", 2, 0xefda),

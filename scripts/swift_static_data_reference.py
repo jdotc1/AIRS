@@ -32,6 +32,10 @@ M = _load('swift_metadata_reference', _ROOT / 'scripts/swift_metadata_reference.
 A = _load('arm64_effects', _ROOT / 'src/airs/arm64_effects.py')
 # F, the function map contract: the async records of declarations (§5.13).
 F = _load('swift_function_map_reference', _ROOT / 'scripts/swift_function_map_reference.py')
+# W, the decoder module: every field of an instruction word is taken there.
+W = _load('swift_arm64_fields', _ROOT / 'scripts/swift_arm64_fields.py')
+loads_word, loads_word_pair, clears_high_half = W.loads_word, W.loads_word_pair, W.clears_high_half
+computes, source_registers, stored_registers = W.computes, W.source_registers, W.stored_registers
 
 Refusal, Declined = M.Refusal, M.Declined
 compact, hexadecimal = M.compact, M.hexadecimal
@@ -39,7 +43,7 @@ MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
 MODEL = 'swift-static-data-v13'
-FLOW_MODEL = 'swift-address-flow-v10'
+FLOW_MODEL = 'swift-address-flow-v11'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
 CSTRING_LITERALS, SYMBOL_STUBS = 2, 8
@@ -73,8 +77,6 @@ STRING_LITERAL = '$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwB
 # §5.15: the high byte of an object word, bits 48-63 of a count word, and the uses that need a large text.
 LARGE_HIGH, COUNT_FORMS = 0x80, {0xD000: True, 0x1000: False}
 EITHER_LIMIT = 8  # §4.1: the addresses of `either`
-# §4.5: `SUB Xd, Xn, #32`, the first step of an object word.
-SUB_32 = 0xD1008000
 # §2 and §5.16: the reference places and the lists of classes and protocols.
 REFERENCE_SECTIONS = (b'__objc_selrefs', b'__objc_classrefs', b'__objc_superrefs', b'__objc_protorefs', b'__got')
 LIST_SECTIONS = {b'__objc_classlist': 'class', b'__objc_nlclslist': 'class', b'__objc_protolist': 'protocol'}
@@ -83,12 +85,7 @@ CLASS_SYMBOL, METACLASS_SYMBOL = 'OBJC_CLASS_$_', 'OBJC_METACLASS_$_'
 BR_X16, BRAA_X16_X17, BRK_1, LDR_X16_X17 = 0xD61F0200, 0xD71F0A11, 0xD4200020, 0xF9400230
 LARGE_USES = ('largeString', 'literalSlot')
 LITERAL_USES = (*LARGE_USES, 'literalCall')
-# §4.6: the loads with a register offset that read a table, by their fixed bits:
-# (width, signed).
-TABLE_LOADS = {0x38600800: (1, False), 0x78600800: (2, False), 0xB8600800: (4, False),
-               0x38A00800: (1, True), 0x78A00800: (2, True), 0xB8A00800: (4, True)}
 UXTW, LSL, SXTW = 2, 3, 6
-CSEL_LS_ZERO = 0x9A9F9000  # `CSEL X, X, XZR, LS`, without its two registers
 TABLE_ENTRIES = 4096  # §5.12
 # §5.10: the two imports of a complete array, the class of an initialized one, and
 # the stride of each element type that has one.
@@ -140,20 +137,19 @@ def classify(word: int, address: int):
     effect = A.decode_effect(word, address)
     if effect is None:
         # §4.2: signing, authenticating and stripping write one register only.
-        if word >> 16 == 0xDAC1 and word >> 10 & 63 <= 17:
+        if W.is_pointer_signing(word):
             # The number says `PACDA`, which keeps an address as a signed one.
-            return (OTHER, None, (word & 31,) if word & 31 != 31 else (),
-                    int(word & 0xFFFFFC00 == 0xDAC10800))
+            written = W.rd(word)
+            return OTHER, None, (written,) if written != 31 else (), int(W.is_pacda(word))
         # §4.2: the signed forms of `BLR`, `BR` and `RET` are those three words.
-        if word & 0xFFDFF800 == 0xD71F0800:  # BRAA, BRAB, BLRAA, BLRAB
-            what = BLR if word >> 21 & 1 else BR
-        elif word & 0xFFDFF81F == 0xD61F081F:  # BRAAZ, BRABZ, BLRAAZ, BLRABZ
-            what = BLR if word >> 21 & 1 else BR
-        elif word in (0xD65F0BFF, 0xD65F0FFF):  # RETAA, RETAB
+        form = W.authenticated_branch(word)
+        if form is not None:
+            what = BLR if form == 'blr' else BR
+        elif W.is_authenticated_return(word):
             return RET, A.Effect('return', rn=30), (), 0
         else:
             return REFUSED, None, (), 0
-        rn = word >> 5 & 31
+        rn = W.rn(word)
         if what == BR:
             return BR, A.Effect('branch_register', rn=rn), (), 0
         return BLR, A.Effect('call_register', (30,), rn=rn), (30,), None
@@ -161,46 +157,43 @@ def classify(word: int, address: int):
     writes = effect.writes + (31,) if effect.writes_sp else effect.writes
     what, number = OTHER, 0
     if kind == 'constant':
-        form = word & 0x9F000000
-        if form == 0x90000000:
+        if W.is_adrp(word):
             what = PAGE
-        elif form == 0x10000000:
+        elif W.is_adr(word):
             what = ADDRESS
-        elif word & 0x7FE00000 == 0x52800000:  # MOVZ without a shift
+        elif W.is_movz_unshifted(word):
             what, number = CONSTANT, effect.value
     elif kind == 'move':
         what = MOVE
     elif kind == 'add':
         what = ADD
     elif kind == 'add_extended':
-        if word & 0xFFE0FC00 == 0x8B20C000:
+        if W.is_add_x_sxtw(word):
             what = NAME
     elif kind == 'logical':
         if effect.operation == 'orr' and effect.rn == 31:
             what, number = CONSTANT, effect.value
         elif effect.operation == 'orr' and effect.value == 1:
             what = TAG
-        elif effect.operation == 'orr' and effect.value == 1 << 63 and word >> 31:
+        elif effect.operation == 'orr' and effect.value == 1 << 63 and W.is_x_form(word):
             what = LARGE
     elif kind == 'compute':
-        if word & 0xFFE00C00 == 0x9A800000:  # 64-bit CSEL
-            what, number = SELECT, (word >> 5 & 31, word >> 16 & 31, word & 31)
-        elif word & 0xFFFFFC00 == 0x9360FC00:
-            what, number = LENGTH, (word >> 5) & 31
-        elif word & 0xFF8003E0 == 0x320003E0:  # 32-bit ORR with the zero register
-            what, number = CONSTANT, A.logical_mask(False, word >> 22 & 1, word >> 16 & 63, word >> 10 & 63)
+        if W.is_csel_x(word):
+            what, number = SELECT, (W.rn(word), W.rm(word), W.rd(word))
+        elif W.is_asr_x_32(word):
+            what, number = LENGTH, W.rn(word)
+        else:
+            fields = W.orr_w_zero_immediate(word)
+            if fields is not None:
+                what, number = CONSTANT, A.logical_mask(False, *fields)
     elif kind in ('load', 'store', 'update'):
         what = MEMORY
         if effect.rn is None and kind == 'load':  # literal
-            immediate = (word >> 5) & 0x7FFFF
-            number = (address + 4 * (immediate - ((immediate & 0x40000) << 1))) & MASK
-            if word >> 30 > (2 if word >> 26 & 1 else 1):  # LDRSW
+            number = (address + W.literal_distance(word)) & MASK
+            if W.is_literal_sign_extended(word):  # LDRSW
                 number = None
         else:  # whether the base register is changed, by zero too
-            family = (word >> 27) & 7
-            number = bool(effect.step != 0
-                          or family == 5 and word >> 23 & 1
-                          or family == 7 and not word >> 24 & 1 and not word >> 21 & 1 and word >> 10 & 1)
+            number = W.changes_base(word, effect)
     elif kind == 'branch':
         what, number = B, effect.target
     elif kind == 'branch_if':
@@ -218,152 +211,12 @@ def classify(word: int, address: int):
     return what, effect, writes, number
 
 
-def loads_word(word: int) -> bool:
-    """§4.2: `LDR` of a `W` register from a base register with a constant offset."""
-    return word & 0xFFC00000 == 0xB9400000 or word & 0xFFE00400 == 0xB8400400
-
-
-def loads_word_pair(word: int) -> bool:
-    """§4.2: `LDP` of two `W` registers: with an offset, before or after."""
-    return word & 0xFFC00000 in (0x29400000, 0x29C00000, 0x28C00000)
-
-
-def clears_high_half(word: int, register: int) -> bool:
-    """§4.6 point 7: a data-processing word of 32 bits, or an unsigned load of at most a
-    `W` register, whose destination is `register`."""
-    if word & 31 != register:
-        return False
-    group = word >> 25 & 15
-    if group in (8, 9):
-        return not word >> 31 and word >> 24 & 31 != 16  # ADR writes 64 bits
-    if group in (5, 13):
-        return not word >> 31
-    return (word >> 30 < 3 and (word & 0x3FC00000 == 0x39400000  # unsigned offset
-                                or word & 0x3FE00C00 == 0x38600800  # register offset
-                                or word & 0x3FE00400 == 0x38400400  # before or after
-                                and word >> 5 & 31 != register)
-            or word & 0xFF000000 == 0x18000000)  # literal
-
-
-def computes(word):
-    """§4.2, addresses that move: the sources of a 64-bit word that computes another value, else nothing."""
-    if not word >> 31:
-        return ()
-    if word >> 26 & 7 == 4:  # with an immediate
-        form, flags = word >> 23 & 7, word >> 29 & 3
-        if form == 5 and flags == 3 and word >> 21 & 3 != 3 and word & 31 != 31:
-            return [word & 31]  # MOVK keeps a part of Xd, unless it writes the high 16 bits
-        if form in (0, 1, 5) or form == 2 and not flags & 1:  # ADR, MOVZ and their like, ADD, SUB
-            return ()
-        zero = form in (6, 7) or form == 2 or form == 4 and flags == 3  # 31 is not SP as the result
-        if zero and word & 31 == 31:
-            return ()
-        sources = [word >> 5 & 31] if form in (2, 3) or word >> 5 & 31 != 31 else []
-        if form == 7 and word >> 16 & 31 != 31:  # EXTR
-            sources.append(word >> 16 & 31)
-        if form == 6 and flags == 1:  # BFM and its aliases keep a part of Xd
-            sources.append(word & 31)
-        return sources
-    if word & 31 == 31 and word >> 21 & 0xFF != 0x59:
-        return ()
-    if word & 31 == 31 and word >> 29 & 1:  # ADDS, SUBS with an extended register: 31 is no SP
-        return ()
-    if word >> 25 & 7 != 5 or word >> 16 == 0xDAC1 or word >> 21 & 0xFF == 0xD2:
-        return ()
-    if word & 0xFFE0FFE0 == 0xAA0003E0:  # MOV of a register
-        return ()
-    first, second, third = word >> 5 & 31, word >> 16 & 31, word >> 10 & 31
-    extended = word >> 21 & 0xFF == 0x59  # ADD, SUB with an extended register: 31 is SP
-    sources = [first] if first != 31 or extended else []
-    if word >> 21 & 0xFF != 0xD6 or word >> 30 & 1 == 0:  # not a word with one source
-        sources += [second] if second != 31 else []
-    if word >> 24 & 31 == 0x1B and third != 31:  # MADD, MSUB and their like
-        sources.append(third)
-    return sources
-
-
-def source_registers(word, effect):
-    """§4.4: the general registers that the architecture gives a word as source operands, 31 for SP and the
-    zero register alike. The registers of a call or a jump are none: such a word does not count as a read."""
-    d, n, a, m = word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31
-    group = word >> 25 & 15
-    if effect.kind == 'trap':  # UDF
-        return ()
-    if group in (8, 9):  # an immediate
-        family = word >> 23 & 7
-        if family in (0, 1):  # ADR, ADRP
-            return ()
-        if family == 5:  # MOVK keeps bits of Rd; MOVN and MOVZ read nothing
-            return (d,) if word >> 29 & 3 == 3 else ()
-        if family == 6:  # BFM keeps bits of Rd
-            return (n, d) if word >> 29 & 3 == 1 else (n,)
-        return (n, m) if family == 7 else (n,)  # EXTR
-    if group in (5, 13):  # registers
-        if word >> 28 & 1 == 0:
-            return (n, m)
-        if word >> 24 & 1:  # Ra of SMULH and UMULH is no operand
-            return (n, m) if word >> 21 & 3 == 2 else (n, m, a)
-        family = word >> 21 & 7
-        if family == 2 and word >> 11 & 1:  # CCMP and CCMN of an immediate
-            return (n,)
-        if family == 6 and word >> 30 & 1:  # one source; the PAC, AUT and XPAC words change Rd
-            return (n, d) if m == 1 else (n,)
-        return (n, m)
-    if group in (7, 15):  # a vector register, or from a general one: SCVTF, UCVTF, FMOV, DUP, INS
-        if word & 0x5F000000 == 0x1E000000:
-            if not word >> 21 & 1:
-                return (n,) if word >> 16 & 31 in (2, 3) else ()
-            return (n,) if word >> 10 & 63 == 0 and word >> 16 & 31 in (2, 3, 7, 15) else ()
-        lane = m & 15
-        if word & 0xBFE0FC00 == 0x0E000C00:
-            return (n,) if lane and (lane != 8 or word >> 30 & 1) else ()
-        return (n,) if word & 0xFFE0FC00 == 0x4E001C00 and lane else ()
-    if group in (10, 11):  # CBZ, CBNZ, TBZ, TBNZ and MSR
-        return (d,) if word & 0x7C000000 == 0x34000000 or word >> 20 == 0xD51 else ()
-    family, vector = word >> 27 & 7, word >> 26 & 1
-    if family == 3 and not word >> 24 & 1:  # a literal
-        return ()
-    given = () if vector or effect.kind != 'store' else effect.registers
-    if family == 7 and word >> 21 & 1 and not word >> 24 & 1:
-        if word >> 10 & 3 == 2:  # a register offset
-            return (n, m, *given)
-        return (n, m) if effect.kind == 'update' else (n,)  # an atomic memory operation
-    if family == 1 and vector:  # a structure, after which the base is changed by a register
-        return (n, m) if word >> 23 & 1 else (n,)
-    if effect.kind == 'update':
-        if word >> 23 & 1:  # CAS
-            return (n, m, d)
-        if word >> 21 & 1 and word >> 31 == 0:  # CASP
-            return (n, m, m + 1, d, d + 1)
-        return (n, d, a) if word >> 21 & 1 else (n, d)  # STXP and STXR; Rs is the status
-    return (n, *given)
-
-
-def stored_registers(word, effect):
-    """§4.3, rule 2: the general registers, 31 for none, that a word puts into memory."""
-    d, a, m = word & 31, word >> 10 & 31, word >> 16 & 31
-    if effect.vector or effect.kind not in ('store', 'update'):
-        return ()
-    if effect.kind == 'store':
-        given = effect.registers
-    elif word >> 27 & 7 == 7:  # an atomic memory operation
-        given = (m,)
-    elif word >> 23 & 1:  # CAS
-        given = (d,)
-    elif word >> 21 & 1:  # CASP, or STXP
-        given = (d, d + 1) if word >> 31 == 0 else (d, a)
-    else:  # STXR
-        given = (d,)
-    return [r for r in given if r != 31]
-
-
 KEPT = 0x3FF80000  # x19 to x29
 LOST = 0x1FF80000 << 32  # x19 to x28 in the upper half of what `Flow.reaches` gives
 REPLACED = LOST << 32  # and above it
 FAR = 1 << 16  # §4.3, rule 2: a frame written this far above SP, or at a distance that is not known
 HANDED = (*range(9), 20)  # the registers in which a callee can be given an address
 BETWEEN = range(9, 19)  # and those in which only a function of the image itself can
-AUTHENTICATIONS = frozenset((4, 5, 6, 7, 12, 13, 14, 15))  # of `AUTIA` to `AUTDZB`, the bits 10 to 15
 NOTHING = (), False, False, (), False  # what the call of no function of the image loses and receives
 
 
@@ -376,9 +229,9 @@ def kept_reads(word, what, effect):
         return range(19, 31)
     if what in (BR, BLR) or (effect is not None and effect.kind == 'store' and not effect.vector
                              and effect.width == 8 and effect.rn in (29, 31)):
-        read = (word >> 5 & 31,)
+        read = (W.rn(word),)
     elif effect is None:  # PAC, AUT and XPAC change Rd
-        read = (word & 31, word >> 5 & 31)
+        read = (W.rd(word), W.rn(word))
     else:
         read = source_registers(word, effect)
     found = [r for r in read if 19 <= r <= 29]
@@ -392,7 +245,7 @@ def moved_by(word, op):
     what, effect = op[:2]
     if effect is None:
         return None
-    if effect.kind == 'add' and effect.value is not None and word >> 31:
+    if effect.kind == 'add' and effect.value is not None and W.is_x_form(word):
         return A._signed(effect.value & MASK, 64)
     return effect.step if what == MEMORY else None
 
@@ -401,6 +254,11 @@ CHECK_WORD = 0xCA1E07D0  # EOR X16, X30, X30, LSL #1 of a check of the return ad
 
 
 BELOW = -(1 << 62)  # §4.2: `low` below every slot
+# §4.2, addresses that move: may be an address of the frame, and each one it can be is at or above `low`.
+MAYBE = ('maybe',)
+# False while a flow of the view trees runs: those keep no address without its number.
+KEEPS = True
+BACK_FALLS = 3  # §4.2: at a loop's head, `low` may fall twice through the edges that lead back
 
 
 def moved_by_register(word, effect, number, regs):
@@ -410,12 +268,12 @@ def moved_by_register(word, effect, number, regs):
     offset = effect.kind != 'load' and effect.offset is None
     if not (changed or offset):
         return False
-    base, index = regs.get(effect.rn), word >> 16 & 31
-    if base is not None and base[0] == 's':
+    base, index = regs.get(effect.rn), W.rm(word)
+    if base is not None and base[0] in ('s', 'maybe'):
         return True
     # A register offset, or the post-index register of a structure; 31 is no register there.
-    indexed = changed or word & 0x3B200C00 == 0x38200800
-    return indexed and index != 31 and index in regs and regs[index][0] == 's'
+    indexed = changed or W.is_register_offset(word)
+    return indexed and index != 31 and index in regs and regs[index][0] in ('s', 'maybe')
 
 
 class State:
@@ -441,8 +299,13 @@ class State:
             for d in [d for d in self.slots if d + 8 > self.low]:
                 del self.slots[d]
 
-    def meet(self, other) -> bool:
-        # §4.2, addresses that move: an address of the frame on one path and not the same on the other.
+    def lower(self, k):
+        """§4.2: a value that may be a frame address moves by `k` bytes."""
+        if k < 0 and self.low is not None and self.low != BELOW:
+            self.low += k
+
+    def meet_moved(self, other) -> bool:
+        """The meet of a flow that keeps no address without its number (V §8.5)."""
         moved = self.low != BELOW and any(
             term[0] == 's' and (key not in (29, 31) or mine is self.slots or mine is other.slots)
             and theirs.get(key) != term
@@ -459,6 +322,52 @@ class State:
         if moved:
             self.low, changed = BELOW, True
         return changed
+
+    def meet(self, other) -> bool:
+        if not KEEPS:
+            return self.meet_moved(other)
+        # §4.2, addresses that move: an address of the frame on one path and not the same on the other
+        # is kept without its number, and `low` counts the numbers that it had.
+        lows = [] if other.low is None else [other.low]
+        changed = False
+        for mine, theirs in ((self.regs, other.regs), (self.slots, other.slots)):
+            lost, far = [], []
+            for key, one in mine.items():
+                two = theirs.get(key)
+                if one == two:
+                    continue
+                if one[0] in ('s', 'maybe') or two is not None and two[0] in ('s', 'maybe'):
+                    far.append(key)
+                    lows += [t[1] for t in (one, two) if t is not None and t[0] == 's']
+                else:
+                    lost.append(key)
+            for key, two in theirs.items():
+                if key not in mine and two[0] in ('s', 'maybe'):
+                    far.append(key)
+                    if two[0] == 's':
+                        lows.append(two[1])
+            for key in lost:
+                del mine[key]
+                changed = True
+            for key in far:
+                if mine.get(key) != MAYBE:
+                    mine[key] = MAYBE
+                    changed = True
+        if lows and (self.low is None or min(lows) < self.low):
+            self.low, changed = min(lows), True
+        return changed
+
+
+def widened(held, state, back, falls, successor):
+    """The meet at `successor`, reached by an edge that leads back when `back`: `low` that falls there a
+    third time goes below every slot."""
+    before = held.low
+    changed = held.meet(state)
+    if KEEPS and back and before is not None and held.low is not None and held.low < before and held.low != BELOW:
+        falls[successor] = falls.get(successor, 0) + 1
+        if falls[successor] >= BACK_FALLS:
+            held.low = BELOW
+    return changed
 
 
 class Facts:
@@ -541,14 +450,29 @@ class Flow:
                 self.memo[word] = found
         return found
 
+    # §4.2, addresses that move: every other word that writes a general register out of such a value.
+    def maybe_source(self, state, what, effect, writes, place):
+        if what in (MEMORY, ADD, MOVE) or not any(r != 31 for r in writes):
+            return
+        word = self.words[(place - self.base) // 4]
+        if effect is not None:
+            sources = source_registers(word, effect)
+        elif W.is_signing_group(word):  # a pointer mark reads its register and, with two, the modifier
+            sources = (W.rd(word), W.rn(word))
+        else:
+            return
+        if any(r != 31 and state.regs.get(r) == MAYBE for r in sources):
+            state.low = BELOW
+
     # §4.2 One instruction; calls and branches are not here.
     def step(self, state: State, op, place: int, facts: Facts):
         what, effect, writes, number = op
         regs = state.regs
         if what != REFUSED:  # a refused word leaves `low` as it is
             for r in computes(self.words[(place - self.base) // 4]):
-                if r in regs and regs[r][0] == 's':
+                if r in regs and regs[r][0] in ('s', 'maybe'):
                     state.low = BELOW
+            self.maybe_source(state, what, effect, writes, place)
         if what == OTHER:
             signing = regs.get(writes[0]) if number and writes else None
             for r in writes:
@@ -561,7 +485,13 @@ class Flow:
             source = regs.get(effect.rn)
             for r in writes:
                 regs.pop(r, None)
-            if source is not None and writes:
+            if source == MAYBE and writes:
+                if effect.rd == 29 or effect.rd == 31:
+                    state.low = BELOW
+                else:
+                    state.lower(effect.value)
+                    state.set(effect.rd, MAYBE)
+            elif source is not None and writes:
                 if source[0] in 'pa':
                     value = (source[1] + effect.value) & MASK
                     if not (source[0] == 'a' and self.object_word(source[1], place)):
@@ -582,7 +512,9 @@ class Flow:
             value = None if effect.rm == 31 else regs.get(effect.rm)
             for r in writes:
                 regs.pop(r, None)
-            if value is not None and writes:
+            if value == MAYBE and writes and (effect.rd == 29 or effect.rd == 31):
+                state.low = BELOW
+            elif value is not None and writes:
                 state.set(effect.rd, value)
         elif what == NAME:
             first, second = regs.get(effect.rn), None if effect.rm == 31 else regs.get(effect.rm)
@@ -636,7 +568,22 @@ class Flow:
     def object_word(self, address: int, place: int) -> bool:
         """Whether the word at `place` takes 32 from an address in the strings."""
         return (bool(self.strings) and self.strings[0] <= address < self.strings[1]
-                and self.words[(place - self.base) // 4] & 0xFFFFFC00 == SUB_32)
+                and W.is_sub_32(self.words[(place - self.base) // 4]))
+
+    def maybe_memory(self, state, effect, number, place):
+        """§4.2, addresses that move, of one load or store: whether its base is a frame address without
+        a number."""
+        regs, kind, rn = state.regs, effect.kind, effect.rn
+        if kind != 'load' and not effect.vector and (effect.width != 8 or kind == 'update'):
+            # A part of the value, or a value computed from it, goes somewhere.
+            word = self.words[(place - self.base) // 4]
+            data = set(effect.registers) | {r for r in source_registers(word, effect) if r != rn}
+            if any(r != 31 and regs.get(r) == MAYBE for r in data):
+                state.low = BELOW
+        if regs.get(rn) != MAYBE:
+            return False
+        state.lower(min(effect.offset or 0, effect.step or 0 if number else 0))
+        return True
 
     def memory(self, state, effect, writes, number, place, facts):
         regs, kind, rn, offset = state.regs, effect.kind, effect.rn, effect.offset
@@ -650,6 +597,7 @@ class Flow:
         tag = base[0] if base else ''
         if moved_by_register(self.words[(place - self.base) // 4], effect, number, regs):
             state.low = BELOW
+        far = self.maybe_memory(state, effect, number, place)
         if offset is not None and (tag == 'p' or tag == 'a'):
             facts.uses.append(((base[1] + offset) & MASK, 'accessed', place, rn))
         at = base[1] + offset if tag == 's' and offset is not None else None
@@ -702,6 +650,8 @@ class Flow:
         for r, value in results:
             if value is not None and r != 31 and loaded.count(r) == 1 and not (number and r == rn):
                 state.set(r, value)
+        if far and number and effect.step is not None and rn not in loaded:
+            moved = MAYBE
         if moved is not None and rn not in loaded:
             state.set(rn, moved)
 
@@ -855,11 +805,11 @@ class Flow:
             elif what == MEMORY and effect.rn is not None:
                 base = held.get(effect.rn, 'none')
                 if effect.kind != 'load':
-                    other = word >> 16 & 31
+                    other = W.rm(word)
                     if base != 'none':
                         placed = base is not None and effect.offset is not None
                         above = max(above, min(base + effect.offset + effect.size, FAR) if placed else FAR)
-                    elif effect.offset is None and word & 0x3B200C00 == 0x38200800 and other in held and other != 31:
+                    elif effect.offset is None and W.is_register_offset(word) and other in held and other != 31:
                         above = FAR
                     if far.intersection(stored_registers(word, effect)):
                         above = FAR  # the address can be read back
@@ -900,22 +850,22 @@ class Flow:
         """What a word that computes makes of the addresses in `held`: at most how far above SP at the start the
         result lies, None when that is not known, 'none' when it has no such address as a source."""
         if effect.kind == 'move':
-            return held.get(effect.rm, 'none') if word >> 31 and effect.rm != 31 else 'none'
-        if effect.kind == 'add' and effect.value is not None and word >> 31 and effect.rn in held:
+            return held.get(effect.rm, 'none') if W.is_x_form(word) and effect.rm != 31 else 'none'
+        if effect.kind == 'add' and effect.value is not None and W.is_x_form(word) and effect.rn in held:
             at = held[effect.rn]
             return None if at is None else at + moved_by(word, (OTHER, effect, (), 0))
         sources = {r for r in computes(word) if r in held}
         if not sources:
             return 'none'
         ats = [held[r] for r in sources]
-        first, second = word >> 5 & 31, word >> 16 & 31
-        shifted = word & 0xDF200000 == 0xCB000000 and word >> 22 & 3 < 2  # SUB, SUBS with LSL or LSR
-        extended = word & 0xDFE00000 == 0xCB200000 and not word >> 15 & 1  # with an extension by zeros
+        first, second = W.rn(word), W.rm(word)
+        shifted = W.is_sub_x_shifted_right_or_left(word)
+        extended = W.is_sub_x_zero_extended(word)
         down = (shifted or extended) and sources == {first} and first != second
-        if effect.kind == 'logical' and effect.operation == 'and' and word >> 23 & 63 == 0x24:
+        if effect.kind == 'logical' and effect.operation == 'and' and W.is_logical_immediate(word):
             over = ~effect.value & MASK
             down = not over & over + 1  # the mask clears low bits only
-        if None in ats or not (down or word & 0xFFE00C00 == 0x9A800000):  # CSEL gives one of the two
+        if None in ats or not (down or W.is_csel_x(word)):  # CSEL gives one of the two
             return None
         return max(ats)
 
@@ -1120,17 +1070,17 @@ class Flow:
         (add, load, anchor register), the order given first."""
         branch = limit - 1
         word = self.words[branch]
-        target = word >> 5 & 31
-        if word & 0xFFFFFC1F != 0xD61F0000 or target == 31:
+        target = W.br_register(word)
+        if target is None or target == 31:
             return []
         add = self.last_write(target, branch, block)
         if add is None or self.ops[add][0] == DATA:  # a data word is no ADD
             return []
         word = self.words[add]
-        shift = word >> 10 & 63
-        if word & 0xFFE00000 != 0x8B000000 or word & 31 != target or shift > 3:
+        added = W.add_x_shifted_left(word)
+        if added is None or added[0] != target or added[3] > 3:
             return []
-        first, second = word >> 5 & 31, word >> 16 & 31
+        _, first, second, shift = added
         if first == 31 or second == 31:  # the zero register, not the stack pointer
             return []
         found = []
@@ -1139,13 +1089,13 @@ class Flow:
             if load is None:
                 continue
             word = self.words[load]
-            form = TABLE_LOADS.get(word & 0xFFE00C00)
-            if form is None or self.ops[load][0] == DATA or word & 31 != entry:
+            form = W.table_load(word)
+            if form is None or self.ops[load][0] == DATA or form[2] != entry:
                 continue
-            if word >> 5 & 31 == 31 or word >> 16 & 31 == 31:  # base and index
+            width, _, _, base, index, option, scaled = form
+            if base == 31 or index == 31:
                 continue
-            option, scaled = word >> 13 & 7, word >> 12 & 1
-            if option not in (UXTW, LSL, SXTW) or form[0] > 1 and not scaled:
+            if option not in (UXTW, LSL, SXTW) or width > 1 and not scaled:
                 continue
             found.append((add, load, anchor))
         return found
@@ -1154,16 +1104,17 @@ class Flow:
         """The number of entries of a clamped table, or None."""
         words = self.words
         word = words[load]
-        index = word >> 16 & 31
-        if word >> 13 & 7 != LSL:  # the load takes all of the register
+        index = W.rm(word)
+        if W.offset_option(word) != LSL:  # the load takes all of the register
             return None
         select = self.last_write(index, load, block)
-        if select is None or select - 1 < block or words[select] != CSEL_LS_ZERO | index << 5 | index:
+        if select is None or select - 1 < block or W.clamped_register(words[select]) != index:
             return None
         compare = words[select - 1]
-        if select - 1 in self.data or compare & 0xFFC003FF != 0xF100001F | index << 5:
+        compared = W.subs_x_immediate(compare)
+        if select - 1 in self.data or compared is None or compared[:2] != (31, index):
             return None
-        return (compare >> 10 & 0xFFF) + 1
+        return compared[2] + 1
 
     def checked(self, block, load, first, leaders, order, targets):
         """Points 5 to 7: the number of entries, or None."""
@@ -1173,44 +1124,44 @@ class Flow:
         if (branch - 1 < first or branch in self.data or branch - 1 in self.data or branch in leaders
                 or block in targets):
             return None
-        condition = words[branch]
-        if condition & 0xFF000010 != 0x54000000 or condition & 15 not in (2, 8):
+        condition = W.condition(words[branch])
+        if condition not in (2, 8):
             return None
         compare = words[branch - 1]
-        register = compare >> 5 & 31
-        if compare & 0x7FC0001F != 0x7100001F or register == 31:
+        compared = W.subs_immediate(compare)
+        if compared is None or compared[0] != 31 or compared[1] == 31:
             return None
-        limit = compare >> 10 & 0xFFF
+        _, register, limit = compared
         word = words[load]
-        index, option = word >> 16 & 31, word >> 13 & 7
+        index, option = W.rm(word), W.offset_option(word)
         narrow_move = False
         written = self.last_write(index, load, block)
         if written is None:
             if index != register:
                 return None
         else:
-            move = words[written]
-            if (move & 0x7FE0FFE0 != 0x2A0003E0 or move & 31 != index or move >> 16 & 31 != register
+            moved = W.moved_register_w(words[written])
+            if (moved is None or moved[:2] != (index, register)
                     or written in self.data or self.last_write(register, written, block) is not None):
                 return None
-            narrow_move = not move >> 31
-        if not (compare >> 31 or option == UXTW or narrow_move):
+            narrow_move = moved[2]
+        if not (W.is_x_form(compare) or option == UXTW or narrow_move):
             head = order[bisect_right(order, branch) - 1]
             written = self.last_write(register, branch - 1, head)
             if (written is None or self.ops[written][0] in (BL, BLR, REFUSED, DATA)  # writes all
                     or not clears_high_half(words[written], register)):
                 return None
-        return limit + 1 if condition & 15 == 8 else limit
+        return limit + 1 if condition == 8 else limit
 
     def table_branch(self, block, limit, shapes, held, first, leaders, order, targets, found):
         """Point 2 and the base of point 3, from the states of the walk; then the facts."""
         for add, load, anchor_register in shapes:
             word = self.words[load]
-            register = word >> 5 & 31
+            register = W.rn(word)
             anchor, table = held.get((add, anchor_register)), held.get((load, register))
             if not (anchor and anchor[0] == 'a' and table and table[0] == 'a'):
                 continue
-            width, signed = TABLE_LOADS[word & 0xFFE00C00]
+            width, signed = W.table_load(word)[:2]
             count = self.clamped(block, load)
             clamp = count is not None
             if not clamp:
@@ -1218,7 +1169,7 @@ class Flow:
             found.anchors.append((add, anchor_register, block))
             found.uses.append((table[1], 'table', self.base + 4 * load, register))
             found.tables.append((table[1], self.base + 4 * (limit - 1), count, clamp, width, signed,
-                                 self.words[add] >> 10 & 63, anchor[1]))
+                                 W.add_x_shifted_left(self.words[add])[3], anchor[1]))
             return
 
     # §4.4 Order
@@ -1321,11 +1272,11 @@ class Flow:
         if what in (DATA, RET, B, BL, TRAP) or word == CHECK_WORD:
             return 0
         if what in (BR, BLR):  # the target, and the modifier of the signed forms
-            return 2 if word >> 5 & 31 == 30 or word >> 24 & 1 and word & 31 == 30 else 0
-        if word >> 16 == 0xDAC1 and word >> 10 & 63 <= 17:  # PAC, AUT and XPAC change Rd
-            return 2 if word >> 5 & 31 == 30 else 0
+            return 2 if W.rn(word) == 30 or W.has_modifier_register(word) and W.rd(word) == 30 else 0
+        if W.is_pointer_signing(word):  # PAC, AUT and XPAC change Rd
+            return 2 if W.rn(word) == 30 else 0
         if effect is None:
-            return 2 if 30 in (word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31) else 0
+            return 2 if W.names_register(word, 30) else 0
         if 30 not in source_registers(word, effect):
             return 0
         return 1 if (effect.kind == 'store' and not effect.vector and effect.rn in (29, 31)
@@ -1383,7 +1334,7 @@ class Flow:
         register was last written by an 8-byte load, by a `MOV` from such a register or by an authentication, or it is
         an argument or context register as at the start."""
         first, end = self.starts[number], self.ends[number]
-        pending, seen = [(index, self.words[index] >> 5 & 31)], set()
+        pending, seen = [(index, W.rn(self.words[index]))], set()
         while pending:
             at, register = pending.pop()
             if register == 31 or at == first and not (register <= 8 or register in (20, 22)):
@@ -1404,11 +1355,10 @@ class Flow:
                     pending.append((i, register))
                 elif what == REFUSED:
                     return False
-                elif register not in writes or (word >> 16 == 0xDAC1 and word >> 10 & 63 in AUTHENTICATIONS
-                                                and word & 31 == register):
+                elif register not in writes or (W.is_authentication(word) and W.rd(word) == register):
                     pending.append((i, register))
-                elif word & 0xFFE0FFE0 == 0xAA0003E0:
-                    pending.append((i, word >> 16 & 31))
+                elif W.moved_register_x(word) is not None:
+                    pending.append((i, W.moved_register_x(word)))
                 elif not (what == MEMORY and effect.kind == 'load' and not effect.vector and effect.width == 8
                           and register in effect.registers and not (target and register == effect.rn)):
                     return False
@@ -1428,11 +1378,12 @@ class Flow:
             word = self.words[i]
             if effect is not None and what not in BRANCHES and what != DATA:
                 formed = None
-                if word & 0xBF800000 == 0x91000000 and word >> 5 & 31 in (29, 31):  # ADD, SUB of an immediate
-                    by = (word >> 10 & 0xFFF) << (12 if word >> 22 & 1 else 0)
-                    from_ = sp if word >> 5 & 31 == 31 else fp
+                immediate = W.adds_x_immediate(word)
+                if immediate is not None and immediate[0] in (29, 31):  # ADD, SUB of an immediate
+                    source, by = immediate
+                    from_ = sp if source == 31 else fp
                     if type(from_) is int:
-                        formed = from_ - by if word >> 30 & 1 else from_ + by
+                        formed = from_ + by
                 moves = effect.kind in ('load', 'store') and effect.step != 0
                 based = {31: sp, 29: fp}.get(effect.rn) if moves else None
                 stepped = based + effect.step if type(based) is int and effect.step is not None else None
@@ -1550,7 +1501,7 @@ class Flow:
                 continue
             seen.add(i)
             # PAC, AUT and XPAC leave the address; a hint does one of these or nothing.
-            signs = self.words[i] >> 16 == 0xDAC1 or self.words[i] & 0xFFFFF01F == 0xD503201F
+            signs = W.keeps_address(self.words[i])
             if self.ops[i][0] not in (BL, BLR) and (signs or 30 not in self.ops[i][2]):
                 pending.extend(ways[i])
         return seen
@@ -1569,10 +1520,10 @@ class Flow:
         for index in range(word + 1, add):
             between = self.words[index]
             if (self.ops[index][0] == REFUSED or self.ops[index][0] in BRANCHES or self.ops[index][0] == DATA
-                    or any(between >> shift & 31 == register for shift in (0, 5, 10, 16))):
+                    or W.names_register(between, register)):
                 return None
-        own = self.words[word] & 0xFFFFFFE0 == 0x10000000  # `ADR Xd, .`
-        return word if own or self.words[add] & 31 == register else None
+        own = W.is_adr_of_itself(self.words[word])
+        return word if own or W.rd(self.words[add]) == register else None
 
     def table_targets(self, table, low, high, after):
         """The word indexes to which the entries of a table that was read lead, inside the function.
@@ -1647,6 +1598,7 @@ class Flow:
                         queued.add(entry)
                         fresh.append(entry)
             heapq.heapify(pending)
+        falls: dict = {}
         while True:
             while pending:
                 block = heapq.heappop(pending)
@@ -1659,7 +1611,7 @@ class Flow:
                 watched, held = {}, {}
                 for add, load, anchor in shapes:
                     watched.setdefault(add, set()).add(anchor)
-                    watched.setdefault(load, set()).add(self.words[load] >> 5 & 31)
+                    watched.setdefault(load, set()).add(W.rn(self.words[load]))
                 what = self.walk(state, block, limit, (low_address, high_address), found, watched, held)
                 if shapes:
                     self.table_branch(block, limit, shapes, held, first, leaders, order, targets, found)
@@ -1683,7 +1635,7 @@ class Flow:
                     if held is None:
                         states[successor] = state.copy()
                         fresh.append(successor)
-                    elif not held.meet(state):
+                    elif not widened(held, state, successor <= block, falls, successor):
                         continue
                     if successor not in queued:
                         queued.add(successor)
@@ -1819,19 +1771,19 @@ WITNESS_TABLE_GETTER = 'swift_getWitnessTable'
 def signed_value(state, word: int) -> bool:
     """§5.9: `PACIA` to `PACDB` with a register, and their forms with zero, keep the address that is signed.
     The value becomes ('P', address, key, discriminator or None)."""
-    if not (word & 0xFFFFF000 == 0xDAC10000 or word & 0xFFFFF3E0 == 0xDAC123E0):
+    form = W.signs_with_key(word)
+    if form is None:
         return False
-    register = word & 31
+    register, modifier, zero, key = form
     held = state.regs.get(register)
     if held is None or held[0] not in ('a', 'g'):
         return False
-    modifier = word >> 5 & 31
-    if word & 0x2000:
+    if zero:
         discriminator = 0
     else:
         known = state.regs.get(modifier)
         discriminator = known[1] if modifier != 31 and known and known[0] == 'c' else None
-    state.regs[register] = ('P', held[1], KEYS[word >> 10 & 3], discriminator)
+    state.regs[register] = ('P', held[1], KEYS[key], discriminator)
     return True
 
 
@@ -1896,7 +1848,7 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
             op = flow.ops[index]
             what, effect, place = op[0], op[1], flow.base + 4 * index
             word, regs = flow.words[index], state.regs
-            rt, rn = word & 31, word >> 5 & 31
+            rt, rn = W.rd(word), W.rn(word)
             index += 1
             if what == RET:
                 value = regs.get(0)
@@ -1916,12 +1868,12 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
             elif what == COND:
                 target = (op[3] - flow.base) // 4
                 # Only `CBZ` and `CBNZ` of the word that was loaded from C.
-                if word & 0xFE000000 != 0xB4000000 or regs.get(rt) != ('H', 'cached') or tested is not None:
+                if not W.is_compare_and_branch_x(word) or regs.get(rt) != ('H', 'cached') or tested is not None:
                     return 'helperBranch', None
                 if not first < target < end:
                     return 'helperLeaves', None
-                nonzero = target if word >> 24 & 1 else index
-                zero = index if word >> 24 & 1 else target
+                nonzero = target if W.branches_if_not_zero(word) else index
+                zero = index if W.branches_if_not_zero(word) else target
                 empty = state.copy()
                 del empty.regs[rt]
                 pending.append((zero, empty, True, given, stored, calls))
@@ -1974,10 +1926,9 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
                     del regs[register]
                 state.forget_above()
                 regs[0] = result
-            elif word & 0xFFFFFC00 in (0xC8DFFC00, 0xC89FFC00) or (
-                    word & 0xFFC00000 in (0xF9400000, 0xF9000000) and (regs.get(rn) or ('',))[0] != 's'):
-                load = word & 0x00400000 != 0
-                offset = (word >> 10 & 0xFFF) * 8 if word & 0x01000000 else 0
+            elif (W.word_access_x(word) is not None
+                    and (W.word_access_x(word)[0] or (regs.get(rn) or ('',))[0] != 's')):
+                _, load, offset = W.word_access_x(word)
                 address = loaded_from(regs.get(rn), offset)
                 if address is None:
                     return 'helperCacheAddress', None
@@ -1994,7 +1945,7 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
                     stored = True
             elif what == MEMORY and (effect.rn is None or (regs.get(effect.rn) or ('',))[0] != 's'):
                 return 'helperStore' if effect.kind != 'load' else 'helperLoad', None
-            elif word & 0xFFFFFFE0 == 0xAA1F03E0:
+            elif W.moved_register_x(word) == 31:  # MOV Xd, XZR
                 regs[rt] = ('c', 0)
             elif not signed_value(state, word):
                 flow.step(state, op, place, Facts())
@@ -2440,20 +2391,21 @@ class Reader:
 
     @staticmethod
     def stub_slot(words, address):
-        register = words[0] & 31
-        if words[0] == 0xD503201F and len(words) == 3 and words[1] & 0xFF00001F == 0x58000010 \
+        register = W.rd(words[0])
+        if words[0] == 0xD503201F and len(words) == 3 and W.stub_ldr_literal_distance(words[1]) is not None \
                 and words[2] == 0xD61F0200:
-            distance = words[1] >> 5 & 0x7FFFF
+            distance = W.stub_ldr_literal_distance(words[1])
             return (address + 4 + 4 * (distance - (distance >> 18 << 19))) & MASK
-        if words[0] & 0x9F000000 != 0x90000000 or register == 31:
+        if not W.is_adrp(words[0]) or register == 31:
             return None
         page = A.decode_effect(words[0], address).value
         if len(words) == 3:
-            if (words[1] & 0xFFC003FF == 0xF9400000 | register << 5 | 16 and words[2] == 0xD61F0200):
-                return (page + 8 * (words[1] >> 10 & 0xFFF)) & MASK
+            loaded = W.ldr_x_unsigned(words[1])
+            if loaded is not None and loaded[:2] == (16, register) and words[2] == 0xD61F0200:
+                return (page + 8 * loaded[2]) & MASK
             return None
-        if (words[1] & 0xFF8003FF == 0x91000000 | register << 5 | register
-                and words[2] == 0xF9400000 | register << 5 | 16 and words[3] == 0xD71F0A00 | register):
+        if (W.add_x_immediate_any_shift(words[1]) == (register, register)
+                and W.ldr_x_unsigned(words[2]) == (16, register, 0) and W.braa_x16_modifier(words[3]) == register):
             return (page + A.decode_effect(words[1]).value) & MASK
         return None
 
@@ -2502,12 +2454,12 @@ class Reader:
             high, target = value >> width & 0xFF, value & ((1 << width) - 1)
             if form != 2:
                 target += self.image.base
-        word = int.from_bytes(self.image.read(slot - 8, 8), 'little')
+        counted = int.from_bytes(self.image.read(slot - 8, 8), 'little')
         address = target + 32
-        if high != LARGE_HIGH or not self.in_strings(address) or word >> 48 not in COUNT_FORMS:
+        if high != LARGE_HIGH or not self.in_strings(address) or counted >> 48 not in COUNT_FORMS:
             return
         self.reach(address, 'literalSlot', slot)
-        self.stated.setdefault(address, []).append((word & ((1 << 48) - 1), COUNT_FORMS[word >> 48]))
+        self.stated.setdefault(address, []).append((counted & ((1 << 48) - 1), COUNT_FORMS[counted >> 48]))
 
     def string_literals(self):
         """Tries a stringLiteral at each address in the strings that has one of its uses."""
@@ -2560,22 +2512,23 @@ class Reader:
             words = struct.unpack('<%dI' % (size // 4), self.image.read(target, size))
 
             def adrp(index, register):
-                if words[index] & 0x9F00001F != 0x90000000 | register:
+                if not W.is_adrp(words[index]) or W.rd(words[index]) != register:
                     return None
                 return A.decode_effect(words[index], target + 4 * index).value
 
             def ldr(index, page, register, base):
-                if page is None or words[index] & 0xFFC003FF != 0xF9400000 | base << 5 | register:
+                loaded = W.ldr_x_unsigned(words[index])
+                if page is None or loaded is None or loaded[:2] != (register, base):
                     return None
-                return (page + 8 * (words[index] >> 10 & 0xFFF)) & MASK
+                return (page + 8 * loaded[2]) & MASK
 
             selector = ldr(1, adrp(0, 1), 1, 1)
             if selector is None:
                 continue
             if size == 12:
-                if words[2] & 0xFC000000 == 0x14000000:
-                    distance = words[2] & 0x3FFFFFF
-                    branch = (target + 8 + 4 * (distance - (distance >> 25 << 26))) & MASK
+                distance = W.b_displacement(words[2])
+                if distance is not None:
+                    branch = (target + 8 + distance) & MASK
                     if self.stub_symbol(branch) == 'objc_msgSend':
                         return selector
                 continue
@@ -2584,8 +2537,9 @@ class Reader:
                 slot = ldr(3, adrp(2, 16), 16, 16)
             elif words[4:] == (LDR_X16_X17, BRAA_X16_X17, BRK_1, BRK_1):
                 page = adrp(2, 17)
-                if page is not None and words[3] & 0xFFC003FF == 0x91000000 | 17 << 5 | 17:
-                    slot = (page + (words[3] >> 10 & 0xFFF)) & MASK
+                added = W.add_x_immediate(words[3])
+                if page is not None and added is not None and added[:2] == (17, 17):
+                    slot = (page + added[2]) & MASK
             if slot is not None and self.bound_symbol(slot) == 'objc_msgSend':
                 return selector
         return None
@@ -3487,16 +3441,16 @@ class Reader:
 
         def requirement():
             nonlocal at
-            word = image.u32(at)
-            kind = word & 0x1F
-            if word & ~(0xBF if not kind else 0x13F) or kind not in (0, 1, 2, 4, 5, 31):
+            header = image.u32(at)
+            kind = header & 0x1F
+            if header & ~(0xBF if not kind else 0x13F) or kind not in (0, 1, 2, 4, 5, 31):
                 return False
             at += 4
             if not name('requirementSubject'):
                 return False
             at += 4
             if not kind:
-                fits = add('requirementProtocol', self.shape_protocol(at, not word & 0x80))
+                fits = add('requirementProtocol', self.shape_protocol(at, not header & 0x80))
             elif kind == 5:
                 which, suppressed = image.u16(at), image.u16(at + 2)
                 fits = suppressed in ((0xFFFE, 0xFFFD) if which == 0xFFFF else (1, 2, 3))

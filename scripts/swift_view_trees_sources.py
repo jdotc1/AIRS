@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import swift_view_trees_literals as L  # noqa: E402
 
 D = L.D
+W = D.W  # the decoder module
 FACTS = ('xm', 'xo', 'xp', 'xf', 'x?')
 UNLIKE = ('x?', False)
 WORD_LIMIT = 16_384  # of one function
@@ -123,16 +124,17 @@ class SourceFlow(L.ConstantFlow):
 
     def _offset(self, state, word, place):
         """Condition 2 and 3: `LDRSW` from metadata at a constant."""
-        rt, rn, rm = word & 31, word >> 5 & 31, word >> 16 & 31
-        if word & 0xFFC00000 == 0xB9800000:  # LDRSW, unsigned offset
-            constant = (word >> 10 & 0xFFF) * 4
-        elif word & 0xFFE00C00 == 0xB8800000:  # LDURSW
-            constant = signed(word >> 12 & 0x1FF, 9)
-        elif word & 0xFFE00C00 == 0xB8A00800:  # LDRSW, register offset
+        rt, rn, rm = W.rd(word), W.rn(word), W.rm(word)
+        unsigned, unscaled = W.ldrsw_unsigned_offset(word), W.ldursw_offset(word)
+        if unsigned is not None:  # LDRSW, unsigned offset
+            constant = unsigned
+        elif unscaled is not None:  # LDURSW
+            constant = unscaled
+        elif W.is_ldrsw_register_offset(word):
             index = state.regs.get(rm)
             if not index or index[0] != 'k':
                 return {rt: ('xo', None, None, frozenset(), frozenset((place,)))}
-            constant = index[1] << (2 if word >> 12 & 1 else 0)
+            constant = index[1] << (2 if W.is_scaled(word) else 0)
         else:
             return None
         base = state.regs.get(rn)
@@ -144,12 +146,12 @@ class SourceFlow(L.ConstantFlow):
 
     def _sum(self, state, word, place):
         """Condition 2: `ADD Xd, B, o`, or a constant added to an address or to metadata."""
-        rd, rn, rm = word & 31, word >> 5 & 31, word >> 16 & 31
-        shifted = word & 0xFF20FC00 == 0x8B000000
-        extended = word & 0xFFE01C00 == 0x8B200000 and word >> 13 & 7 in (3, 6, 7)  # UXTX, SXTW, SXTX
+        rd, rn, rm = W.rd(word), W.rn(word), W.rm(word)
+        shifted = W.adds_x_registers_unshifted(word)
+        extended = W.adds_x_extended_unshifted(word)  # UXTX, SXTW, SXTX
         if shifted or extended:
             values = [state.regs.get(r) if r != 31 else None for r in (rn, rm)]
-            if extended and word >> 13 & 7 == 6 and values[0] and values[0][0] == 'xo':
+            if extended and W.offset_option(word) == 6 and values[0] and values[0][0] == 'xo':
                 return None  # SXTW widens the other operand: the sum is not B + o
             offsets = [value for value in values if value and value[0] == 'xo']
             if len(offsets) != 1:
@@ -158,9 +160,9 @@ class SourceFlow(L.ConstantFlow):
             base = self._base(state, values[0] if offset is values[1] else values[1], place)
             return {rd: UNLIKE if base is None else
                     ('xp', base, offset[1], offset[2], offset[3], offset[4], 0)}
-        if word & 0xFF800000 == 0x91000000:  # ADD of an immediate, 64 bits
+        number = W.add_x_value(word)
+        if number is not None:  # ADD of an immediate, 64 bits
             source = state.regs.get(rn) if rn != 31 else None
-            number = (word >> 10 & 0xFFF) << (12 if word >> 22 & 1 else 0)
             if source and source[0] == 'xp':
                 return {rd: source[:6] + (source[6] + number,)}
             if source and source[0] == 'xm':
@@ -172,41 +174,41 @@ class SourceFlow(L.ConstantFlow):
     def _written_back(self, state, word):
         """A load that moves its base: metadata stays metadata, with the constant added. The
         value witness table is read this way, before the field offsets."""
-        rn = word >> 5 & 31
-        if word & 0xFFE00400 == 0xF8400400:  # LDR, pre- or post-index
-            step = signed(word >> 12 & 0x1FF, 9)
-        elif word & 0xFE400000 == 0xA8400000 and word >> 30 == 2 and word >> 23 & 7 in (1, 3):  # LDP
-            step = signed(word >> 15 & 0x7F, 7) * 8
-        else:
+        rn = W.rn(word)
+        step, pair = W.ldr_x_indexed_step(word), W.ldp_x(word)
+        if step is None and pair is not None and pair[0] in (1, 3):  # LDP
+            step = pair[1]
+        if step is None:
             return None
         value = state.regs.get(rn) if rn != 31 else None
-        if value and value[0] == 'xm' and rn not in (word & 31, word >> 10 & 31):
+        if value and value[0] == 'xm' and rn not in (W.rd(word), W.ra(word)):
             return {rn: ('xm', value[1], value[2] + step, value[3])}
         return None
 
     def _loads(self, state, word, place):
         """Condition 1: each 64-bit load of a word: {register: (value, whether it replaces the flow's)}."""
-        rt, rn, rm = word & 31, word >> 5 & 31, word >> 16 & 31
+        rt, rn, rm = W.rd(word), W.rn(word), W.rm(word)
         registers = (rt,)
         index = None
-        if word & 0xFFC00000 == 0xF9400000:  # LDR, unsigned offset
-            constant = (word >> 10 & 0xFFF) * 8
-        elif word & 0xFFE00000 == 0xF8400000 and word >> 10 & 3 != 2:  # LDUR, pre- and post-index
-            constant = 0 if word >> 10 & 3 == 1 else signed(word >> 12 & 0x1FF, 9)
-        elif word & 0xFFE00C00 == 0xF8600800:  # LDR, register offset
+        unsigned, unscaled, pair = W.ldr_x_unsigned(word), W.ldur_x(word), W.ldp_x(word)
+        if unsigned is not None:  # LDR, unsigned offset
+            constant = unsigned[2] * 8
+        elif unscaled is not None:  # LDUR, pre- and post-index
+            constant = 0 if unscaled[0] == 1 else unscaled[1]
+        elif W.is_ldr_x_register_offset(word):  # LDR, register offset
             constant, index = 0, rm
-        elif word & 0xFE400000 == 0xA8400000 and word >> 30 == 2 and word >> 23 & 7 in (1, 2, 3):  # LDP
-            constant = 0 if word >> 23 & 7 == 1 else signed(word >> 15 & 0x7F, 7) * 8
-            registers = (rt, word >> 10 & 31)
+        elif pair is not None:  # LDP
+            constant = 0 if pair[0] == 1 else pair[1]
+            registers = (rt, W.ra(word))
         else:
             return {}
         base = state.regs.get(rn) if rn != 31 else None
         address = None
         if index is not None:
             other = state.regs.get(index) if index != 31 else None
-            plain = not word >> 12 & 1 and word >> 13 & 7 in (3, 6, 7)
+            plain = not W.is_scaled(word) and W.offset_option(word) in (3, 6, 7)
             pair = [value for value in (base, other) if value and value[0] == 'xo']
-            if word >> 13 & 7 == 6 and base and base[0] == 'xo':
+            if W.offset_option(word) == 6 and base and base[0] == 'xo':
                 pair = []  # SXTW widens the index, which must then be the offset
             name = None
             if plain and len(pair) == 1:

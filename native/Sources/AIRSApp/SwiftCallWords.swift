@@ -84,6 +84,24 @@ enum SwiftCallWords {
         }
     }
 
+    /// What an operation of a value table does, as the end of a sentence that begins with "It".
+    static func operation(_ role: String) -> String? {
+        switch role {
+        case "destroy": "destroys a value"
+        case "initializeWithCopy": "copies a value into new memory"
+        case "assignWithCopy": "copies a value over another one"
+        case "initializeWithTake": "moves a value into new memory"
+        case "assignWithTake": "moves a value over another one"
+        case "initializeBufferWithCopyOfBuffer": "copies a value from one buffer to another"
+        case "getEnumTagSinglePayload": "reads the case of an enum around the value"
+        case "storeEnumTagSinglePayload": "sets the case of an enum around the value"
+        case "getEnumTag": "reads the case of an enum value"
+        case "destructiveProjectEnumData": "takes the payload out of an enum value"
+        case "destructiveInjectEnumTag": "makes an enum value out of a payload"
+        default: nil
+        }
+    }
+
     static func assumption(_ code: String) -> String? {
         switch code {
         case "calleeKeepsFrame": "a called function leaves this one's stack frame alone"

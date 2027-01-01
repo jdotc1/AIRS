@@ -204,22 +204,22 @@ the form of a value witness call; they are scored by themselves, never as proven
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
 | onone | protocolWitness | 20 | 0 | 23 | 0 | 19 | 0 | 0 |
-| onone | valueWitness | 72 | 0 | 92 | 0 | 2 | 0 | 0 |
+| onone | valueWitness | 72 | 0 | 90 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
-| onone | indicated | 74 | 0 | 0 | 0 | 0 | 0 | 4 |
+| onone | indicated | 76 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 13 | 0 | 28 | 0 | 12 | 0 | 0 |
 | o | protocolWitness | 20 | 0 | 29 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 250 | 0 | 362 | 0 | 0 | 0 | 0 |
+| o | valueWitness | 266 | 0 | 394 | 0 | 0 | 0 | 0 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | o | indicated | 78 | 0 | 0 | 0 | 0 | 0 | 0 |
 | osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 16 | 0 | 5 | 0 | 0 |
-| osize | valueWitness | 62 | 0 | 113 | 0 | 0 | 0 | 2 |
+| osize | valueWitness | 62 | 0 | 112 | 0 | 0 | 0 | 2 |
 | osize | jumpTable | 1 | 0 | 29 | 0 | 0 | 0 | 0 |
-| osize | indicated | 59 | 0 | 0 | 0 | 0 | 0 | 6 |
+| osize | indicated | 60 | 0 | 0 | 0 | 0 | 0 | 6 |
 | arm64e | class | 33 | 0 | 7 | 0 | 12 | 0 | 3 |
 | arm64e | protocolWitness | 20 | 0 | 30 | 0 | 19 | 0 | 0 |
-| arm64e | valueWitness | 623 | 0 | 15 | 0 | 0 | 0 | 0 |
+| arm64e | valueWitness | 672 | 0 | 14 | 0 | 0 | 0 | 0 |
 | arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 39 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 35 | 0 | 0 | 0 | 0 |
@@ -245,21 +245,21 @@ open row of a slot has only `openReason`, which stands under `by` here.
 <!--refusals-->
 | `by` | Condition | `untracked` | `noTable` | Open `function` | Open slot | With `at` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `baseUnknown` |  | 0 | 0 | 0 | 1004 | 0 |
-| `callerUnknown` |  | 0 | 31 | 29 | 0 | 54 |
+| `baseUnknown` |  | 0 | 0 | 0 | 1069 | 0 |
+| `callerUnknown` |  | 0 | 33 | 29 | 0 | 56 |
 | `candidateUnknown` |  | 5 | 0 | 0 | 63 | 0 |
-| `contextNotSet` |  | 33 | 78 | 0 | 0 | 104 |
-| `exportedClass` |  | 0 | 0 | 0 | 8 | 0 |
+| `contextNotSet` |  | 14 | 85 | 0 | 0 | 92 |
+| `exportedClass` |  | 0 | 0 | 0 | 14 | 0 |
 | `noRule` |  | 0 | 31 | 0 | 0 | 0 |
-| `noSibling` |  | 282 | 3 | 0 | 0 | 282 |
-| `notInternal` | 1 | 0 | 23 | 8 | 0 | 22 |
-| `notInternal` | 2 | 0 | 43 | 69 | 0 | 0 |
+| `noSibling` |  | 273 | 3 | 0 | 0 | 273 |
+| `notInternal` | 1 | 0 | 23 | 11 | 0 | 25 |
+| `notInternal` | 2 | 0 | 46 | 76 | 0 | 0 |
 | `notInternal` | 5 | 0 | 0 | 3 | 0 | 0 |
-| `outsideImage` |  | 0 | 0 | 0 | 338 | 0 |
+| `outsideImage` |  | 0 | 0 | 0 | 354 | 0 |
 | `resultUnknown` |  | 12 | 0 | 0 | 0 | 12 |
 | `runtimeTable` |  | 0 | 0 | 0 | 88 | 0 |
 | `targetUnknown` |  | 81 | 0 | 0 | 0 | 0 |
-| all | | 413 | 209 | 109 | 1501 | 474 |
+| all | | 385 | 221 | 119 | 1588 | 458 |
 <!--/refusals-->
 
 ## Words of proven records
@@ -287,11 +287,11 @@ state their context by what their targets read, with `cases_v8.py` also `synthet
 `synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
 the context of a box destroyer, with `cases_v12.py` to `cases_v14.py` also `synthetic-records`, for words of proven records and for
-`refusal`, and `cases.json`. Each of the <!--cases-->873<!--/--> cases changes bytes of one of
+`refusal`, and `cases.json`. Each of the <!--cases-->925<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->83<!--/--> images and each case, and for <!--copies-->1992<!--/--> copies of the images with a few bytes
+for each of the <!--images-->88<!--/--> images and each case, and for <!--copies-->2112<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph and the table of the refusals from the files. A second reader must give the same.
 
 ## Closures images
@@ -324,14 +324,14 @@ are neither closed nor open), function rows that are open, the jumps of async fu
 
 | Image | Function, closed: right | Context rows: right | Function, complete: right | Function, open: right | Jumps: right | Constant | Wider | Wrong | Untied | Unknown | Not found |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| closures-arm64e | 14 | 6 | 0 | 23 | 13 | 1 | 0 | 0 | 0 | 33 | 0 |
-| closures-o | 14 | 5 | 0 | 22 | 13 | 1 | 0 | 0 | 0 | 32 | 0 |
-| closures-o-macos11 | 13 | 6 | 0 | 23 | 13 | 1 | 0 | 0 | 0 | 31 | 0 |
-| closures-o-nowmo | 15 | 4 | 0 | 24 | 13 | 0 | 0 | 0 | 1 | 33 | 0 |
+| closures-arm64e | 14 | 6 | 0 | 27 | 13 | 1 | 0 | 0 | 0 | 29 | 0 |
+| closures-o | 14 | 5 | 0 | 26 | 13 | 1 | 0 | 0 | 0 | 28 | 0 |
+| closures-o-macos11 | 13 | 6 | 0 | 27 | 13 | 1 | 0 | 0 | 0 | 27 | 0 |
+| closures-o-nowmo | 15 | 4 | 0 | 28 | 13 | 0 | 0 | 0 | 1 | 29 | 0 |
 | closures-onone | 4 | 2 | 1 | 8 | 11 | 0 | 0 | 0 | 0 | 84 | 0 |
-| closures-osize | 3 | 0 | 0 | 6 | 4 | 0 | 0 | 0 | 0 | 34 | 0 |
-| passing-arm64e | 8 | 13 | 0 | 7 | 11 | 0 | 0 | 0 | 0 | 12 | 0 |
-| passing-o | 8 | 13 | 0 | 7 | 13 | 0 | 0 | 0 | 0 | 10 | 0 |
+| closures-osize | 3 | 0 | 0 | 11 | 4 | 0 | 0 | 0 | 0 | 29 | 0 |
+| passing-arm64e | 9 | 14 | 0 | 8 | 11 | 0 | 0 | 0 | 0 | 9 | 0 |
+| passing-o | 9 | 14 | 0 | 8 | 13 | 0 | 0 | 0 | 0 | 7 | 0 |
 | passing-osize | 3 | 6 | 0 | 2 | 4 | 0 | 0 | 0 | 0 | 11 | 0 |
 | restored-arm64e | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
 | restored-o | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
@@ -349,8 +349,8 @@ those at a branch that the truth has in `gaps`; these are not in the table above
 | closures-o-macos11 | 6 | 0 | 0 | 0 |
 | closures-o-nowmo | 4 | 0 | 0 | 0 |
 | closures-onone | 2 | 0 | 0 | 0 |
-| passing-arm64e | 13 | 0 | 0 | 0 |
-| passing-o | 13 | 0 | 0 | 0 |
+| passing-arm64e | 14 | 0 | 0 | 0 |
+| passing-o | 14 | 0 | 0 | 0 |
 | passing-osize | 6 | 0 | 0 | 2 |
 
 Identical functions are folded (`thinThen` into `after`, `thinValue` with `cValue`), and the compiler removes the

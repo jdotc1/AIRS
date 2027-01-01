@@ -53,6 +53,8 @@ Read docs/ANALYSIS_CONTRACT.md first, then:
   independently derived recovery expectation. Reason frequency in supplied reports is
   prioritization input, not representative prevalence or permission to widen support
   (docs/ROADMAP.md).
+- No Swift reference reader takes a field from an instruction word outside the decoder module
+  (scripts/swift_arm64_fields.py; tests/test_swift_arm64_fields.py checks it).
 - Reuse the existing Lumen and owned component implementations where they meet the
   requirement (CONTRIBUTING.md).
 - Commit synthetic fixtures and sanitized, scope-specific verification summaries. Do

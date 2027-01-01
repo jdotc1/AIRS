@@ -20,6 +20,8 @@ import swift_view_trees_code as C
 import swift_view_trees_literals as L
 
 A = D.A
+W = D.W  # the decoder module
+sources, modelled_access = W.data_sources, W.modelled_access
 
 # What a callee may receive (§8.10): x0 to x8 and x20.
 ARGUMENTS = frozenset((0, 1, 2, 3, 4, 5, 6, 7, 8, 20))
@@ -74,65 +76,6 @@ MANGLED_HELPERS = tuple(tuple(None if w == 'BL' else int(w, 16) for w in text.sp
     'd503237f a9be4ff4 a9017bfd 910043fd aa0003f3 f9400000 92400008 f100001f fa401900 54000120 '
     'f9400029 9360fd28 8b29c020 aa0803e1 d2800002 d2800003 BL f9000260 a9417bfd a8c24ff4 d65f0fff',
 ))
-
-
-def sources(word, kind):
-    """The general registers that a word of data processing reads; 31 stands for `sp` only where the
-    word takes `sp`. A word that only sets flags has none."""
-    rd, rn, rm, ra = word & 31, word >> 5 & 31, word >> 16 & 31, word >> 10 & 31
-    def general(*registers):
-        return tuple(r for r in registers if r != 31)
-    if kind == 'vector' or word >> 25 & 7 == 7:  # a general register moved into a vector one
-        moved = word & 0x7F3FFC00 == 0x1E270000 or word & 0x7F3EFC00 == 0x1E220000 \
-            or word & 0xBFE0FC00 == 0x0E000C00 or word & 0xFFE0FC00 == 0x4E001C00 or word & 0xFFFFFC00 == 0x9EAF0000 \
-            or word & 0x7F3E0000 == 0x1E020000  # the last one: SCVTF and UCVTF with a number of fraction bits
-        return general(rn) if moved else ()
-    if word & 0xFFF00000 == 0xD5100000:  # MSR of a register
-        return general(rd)
-    group = word >> 25 & 15
-    if group in (8, 9):
-        family = word >> 23 & 7
-        if family == 2:  # add, sub: `sp` as rn; CMP and CMN write flags only
-            return () if word >> 29 & 1 and rd == 31 else (rn,)
-        if family == 4:
-            return () if word >> 29 & 3 == 3 and rd == 31 else general(rn)
-        if family == 5:
-            return general(rd) if word >> 29 & 3 == 3 else ()
-        if family == 6:
-            return general(rn, rd) if word >> 29 & 3 == 1 else general(rn)
-        return general(rn, rm) if family == 7 else ()
-    if group not in (5, 13):
-        return ()
-    if not word >> 28 & 1:
-        if word >> 29 & 1 and rd == 31:  # TST, CMP, CMN
-            return ()
-        if word >> 24 & 1 and word >> 21 & 1:  # extended: `sp` as rn
-            return (rn, *general(rm))
-        return general(rn, rm)
-    if word >> 24 & 1:
-        return general(rn, rm, ra)
-    family = word >> 21 & 7
-    if family == 2:  # CCMN, CCMP
-        return ()
-    if family == 6 and word >> 30 & 1:
-        return general(rn)
-    return general(rn, rm)
-
-
-def modelled_access(word):
-    """Is this load or store one of the listed ones: `LDR`, `LDUR`, `LDP`, `LDPSW`, `LDRS*`, the literal
-    forms, `STR`, `STUR` and `STP`, of general or vector registers, with any addressing form?"""
-    if word & 0x3B000000 == 0x18000000:  # literal
-        return True
-    if word & 0x3A000000 == 0x28000000:  # pair; not the non-temporal LDNP and STNP
-        return word >> 23 & 3 != 0
-    if word & 0x3A000000 != 0x38000000:  # exclusives, ordered forms, vector structures
-        return False
-    if word >> 24 & 1:  # unsigned offset
-        return True
-    if word >> 21 & 1:  # register offset; not atomics
-        return word >> 10 & 3 == 2
-    return word >> 10 & 3 != 2  # not the unprivileged LDTR and STTR
 
 
 def address(region, constant=0, loaded=()):
@@ -256,9 +199,9 @@ def proven_function(words, base, first, end, pointed):
         succ = []
         while i < end:
             w, e = ins[i]
-            if w & 0xFFFFFC1F == 0xD65F0000 or w in (0xD65F0FFF, 0xD65F0BFF): break
-            if w & 0xFFFFFC1F == 0xD61F0000 or w & 0xFEFFF800 == 0xD61F0800:   # BR, BRAA..
-                target = w >> 5 & 31
+            if W.ret_register(w) is not None or W.is_authenticated_return(w): break
+            if W.is_br(w):   # BR, BRAA..
+                target = W.rn(w)
                 why = None
                 if sp != 0: why = 'sp is not that of the entry'
                 elif any(regs.get(r) != ('e', r) for r in range(19, 31)): why = 'a saved register is not restored'
@@ -266,10 +209,10 @@ def proven_function(words, base, first, end, pointed):
                 elif regs.get(target) != 'loaded': why = 'the target is not a plain load'
                 seen_br[i] = why
                 break
-            if w & 0xFFFFF01F == 0xD503201F or w >> 16 == 0xDAC1:
+            if W.keeps_address(w):
                 i += 1
-            elif w & 0xFFE0001F == 0xD4200000 or (e is not None and e.kind == 'trap') or w == 0: break
-            elif w & 0xFC000000 == 0x94000000 or w & 0xFFFFFC1F == 0xD63F0000 or w & 0xFEFFF800 == 0xD63F0800:
+            elif W.is_brk(w) or (e is not None and e.kind == 'trap') or w == 0: break
+            elif W.is_bl(w) or W.is_blr(w):
                 for r in range(19): regs.pop(r, None)
                 regs[30] = 'return'; called = True; i += 1
             elif e is None:
@@ -286,7 +229,7 @@ def proven_function(words, base, first, end, pointed):
                 held = regs.get(rn) if rn is not None and rn != 31 else None
                 origin = sp if rn == 31 else held[1] if isinstance(held, tuple) and held[0] == 'sp' else None
                 at = None if origin is None or e.offset is None else origin + e.offset
-                indexed = w & 0x3B200C00 == 0x38200800
+                indexed = W.is_register_offset(w)
                 loads = []
                 if e.kind == 'load':
                     for n, r in enumerate(e.registers):
@@ -313,11 +256,11 @@ def proven_function(words, base, first, end, pointed):
                 i += 1
             else:
                 new = None
-                if e.kind == 'add' and w >> 31 and e.value is not None:
+                if e.kind == 'add' and W.is_x_form(w) and e.value is not None:
                     src = sp if e.rn == 31 else regs.get(e.rn)
                     if e.rn != 31: src = src[1] if isinstance(src, tuple) and src[0] == 'sp' else None
                     if src is not None: new = ('sp', src + A._signed(e.value & ((1 << 64) - 1), 64))
-                elif e.kind == 'move' and w >> 31 and e.rm != 31: new = regs.get(e.rm)
+                elif e.kind == 'move' and W.is_x_form(w) and e.rm != 31: new = regs.get(e.rm)
                 for r in e.writes: regs.pop(r, None)
                 if e.writes_sp:
                     sp = new[1] if new and e.rd == 31 else None
@@ -338,7 +281,7 @@ def proven_function(words, base, first, end, pointed):
             if merged != old:
                 states[s] = merged
                 if s not in work: work.append(s)
-    brs = [i for i in range(first, end) if words[i] & 0xFFFFFC1F == 0xD61F0000 or words[i] & 0xFEFFF800 == 0xD61F0800]
+    brs = [i for i in range(first, end) if W.is_br(words[i])]
     for i in brs:
         if seen_br.get(i, 'the BR is not reached by direct branches') is not None:
             return False, seen_br.get(i, 'not reached')
@@ -592,13 +535,13 @@ class Image:
                             callee(to)
                     break
                 if effect is None:
-                    if not (word & 0xFFFFF01F == 0xD503201F or word >> 16 == 0xDAC1):
+                    if not W.keeps_address(word):
                         everything()  # on this path nothing can be added to that
                         break
                 elif kind in ('load', 'store', 'update'):
-                    if word & 0xFFFFFC00 == 0xC89FFC00 and effect.rn != 31 and effect.rn not in frame:
+                    if W.is_stlr_x(word) and effect.rn != 31 and effect.rn not in frame:
                         # `STLR Xt, [Xn]`, as lazy witness table accessors have it: a store of 8 bytes
-                        rt = word & 31
+                        rt = W.rd(word)
                         got |= alive & {effect.rn, rt}
                         if rt in frame:
                             unplaced()
@@ -611,11 +554,11 @@ class Image:
                     base = sp if rn == 31 else frame.get(rn)
                     if rn is not None and rn != 31:
                         got |= alive & {rn}
-                    indexed = word & 0x3B200C00 == 0x38200800
+                    indexed = W.is_register_offset(word)
                     if indexed:
-                        got |= alive & {word >> 16 & 31}
+                        got |= alive & {W.rm(word)}
                     stored = () if kind == 'load' or effect.vector else effect.registers
-                    if rn in frame and base is None or indexed and word >> 16 & 31 in frame \
+                    if rn in frame and base is None or indexed and W.rm(word) in frame \
                             or any(r in frame for r in stored):  # a frame address is used or stored
                         unplaced()
                     at = base + effect.offset if base is not None and effect.offset is not None else None
@@ -675,7 +618,7 @@ class Image:
                             not effect.writes and not effect.writes_sp
                             or kind not in ('add', 'move') or kind == 'add' and effect.value is None):
                         unplaced()
-                    if kind in ('add', 'move') and word >> 31:
+                    if kind in ('add', 'move') and W.is_x_form(word):
                         if kind == 'add' and effect.value is not None:
                             source = sp if effect.rn == 31 else frame.get(effect.rn)
                             if source is not None:
@@ -1036,9 +979,9 @@ class FunctionFlow:
             self.step(state, effect, place)
         else:
             word = self.image.word(place)
-            if word & 0xFFFFF01F == 0xD503201F:  # a hint
+            if W.is_hint(word):
                 return
-            if word >> 16 == 0xDAC1:  # §8.4.2: signing and authentication keep an address
+            if W.is_signing_group(word):  # §8.4.2: signing and authentication keep an address
                 return
             self.reaches_outside(state, range(32))  # any of them may be used by it
             for register in range(31):  # a word that is not modelled
@@ -1454,7 +1397,7 @@ class FunctionFlow:
             if later is None or later.kind in ('load', 'store', 'update') \
                     and not modelled_access(self.image.word(at)):
                 word = self.image.word(at)
-                if not (word & 0xFFFFF01F == 0xD503201F or word >> 16 == 0xDAC1):
+                if not W.keeps_address(word):
                     return False
                 continue
             if later.kind in ('load', 'store', 'update') and later.rn == 31:
@@ -1688,24 +1631,24 @@ class FunctionFlow:
         if kind in ('load', 'store', 'update'):
             return self.memory(state, effect, place)
         word, value, rd = self.image.word(place), None, effect.rd
-        plain = word & 0xDFE0FC00 == 0xCB000000 and rd != 31
+        plain = W.subtracts_x_unshifted(word) and rd != 31
         # The only form that takes `sp` is the extended one; it may shift.
-        if plain or word & 0xDFE0E3E0 == 0xCB2063E0 and word >> 10 & 7 <= 4 and (rd != 31 or not word >> 29 & 1):
-            one = regs.get(word >> 5 & 31)  # SUB or SUBS of two registers
+        if plain or W.subtracts_x_from_sp(word) and (rd != 31 or not W.sets_flags_bit(word)):
+            one = regs.get(W.rn(word))  # SUB or SUBS of two registers
             if one and one[0] == 'a' and one[1] != 'res':
-                regs[word & 31] = self.dynamic(state, place)  # the effect of SUBS has no `rd`
+                regs[W.rd(word)] = self.dynamic(state, place)  # the effect of SUBS has no `rd`
                 return
         if kind == 'constant':
             value = ('c', effect.value)
         elif kind == 'move':
-            value = None if effect.rm == 31 or not word >> 31 else regs.get(effect.rm)
-        elif kind == 'add' and word >> 31:
+            value = None if effect.rm == 31 or not W.is_x_form(word) else regs.get(effect.rm)
+        elif kind == 'add' and W.is_x_form(word):
             source = regs.get(effect.rn)
             if source and source[0] == 'a':
                 value = shift(source, A._signed(effect.value & ((1 << 64) - 1), 64))
             elif source and source[0] == 'c':
                 value = ('c', (source[1] + effect.value) & ((1 << 64) - 1))
-        elif kind in ('add_shifted', 'add_extended') and effect.operation == 'add' and not effect.value and word >> 31:
+        elif kind in ('add_shifted', 'add_extended') and effect.operation == 'add' and not effect.value and W.is_x_form(word):
             one = regs.get(effect.rn)
             two = regs.get(effect.rm)
             for base, offset in ((one, two), (two, one)):
@@ -1719,7 +1662,7 @@ class FunctionFlow:
                         if beyond or (other and other[1] != metadata[1]):
                             state.spent |= {base}  # no element of it counts
                         state.tuples[base] = metadata
-        if kind in ('add', 'add_shifted', 'add_extended') and word >> 31 and (rd != 31 or effect.writes_sp):
+        if kind in ('add', 'add_shifted', 'add_extended') and W.is_x_form(word) and (rd != 31 or effect.writes_sp):
             given = [regs.get(r) for r in sources(word, kind)]
             if any(one and one[0] == 'l' for one in given):  # still an address there, or something else
                 value = lost_address(*given)
@@ -1740,9 +1683,9 @@ class FunctionFlow:
         """The address of a load or store at `[Xn, Xm]`: that of `ADD Xd, Xn, Xm` when one is an
         address and the other a loaded offset and nothing shifts or extends; else one that is lost in its
         region for a load and none for a store."""
-        rn, rm = word >> 5 & 31, word >> 16 & 31
+        rn, rm = W.rn(word), W.rm(word)
         one, two = state.regs.get(rn), state.regs.get(rm) if rm != 31 else None
-        if word >> 13 & 7 == 3 and not word >> 12 & 1:
+        if W.offset_option(word) == 3 and not W.is_scaled(word):
             for base, offset in ((one, two), (two, one)):
                 if base and base[0] == 'a' and offset and offset[0] == 'offset':
                     term = offset[1][1], offset[2]
@@ -1775,7 +1718,7 @@ class FunctionFlow:
         at = shift(base, effect.offset) if base and base[0] == 'a' and effect.offset is not None else None
         lost = base if base and base[0] == 'l' else None
         word = self.image.word(place)
-        if word & 0x3B200C00 == 0x38200800 and effect.kind in ('load', 'store'):
+        if W.is_register_offset(word) and effect.kind in ('load', 'store'):
             at, lost = self.indexed(state, word, effect.kind), None
             if at and at[0] == 'l':
                 at, lost = None, at
