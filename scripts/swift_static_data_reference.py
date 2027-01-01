@@ -38,7 +38,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v12'
+MODEL = 'swift-static-data-v13'
 FLOW_MODEL = 'swift-address-flow-v10'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
@@ -128,6 +128,8 @@ BRANCHES = frozenset((B, COND, BR, RET, TRAP, BL, BLR))
 # result(f, a) is ('r', f, a); size(v) is ('z', v); signed(v) is ('g', v); large(v) is
 # ('o', v); either(V) is ('u', V). None, or no entry, is nothing known.
 ENTRY = tuple(('e', r) for r in range(8))
+KEYS = ('IA', 'IB', 'DA', 'DB')
+HELPER_STEPS = 256  # §5.9: instructions of all ways through a helper
 
 
 def classify(word: int, address: int):
@@ -1808,6 +1810,304 @@ def spelled(name: bytes) -> str:
     return ''.join(chr(b) if 0x21 <= b <= 0x7E and b not in b',%' else '%%%02x' % b for b in name)
 
 
+WITNESS_TABLE_GETTER = 'swift_getWitnessTable'
+
+
+def signed_value(state, word: int) -> bool:
+    """§5.9: `PACIA` to `PACDB` with a register, and their forms with zero, keep the address that is signed.
+    The value becomes ('z', address, key, discriminator or None)."""
+    if not (word & 0xFFFFF000 == 0xDAC10000 or word & 0xFFFFF3E0 == 0xDAC123E0):
+        return False
+    register = word & 31
+    held = state.regs.get(register)
+    if held is None or held[0] not in ('a', 'g'):
+        return False
+    modifier = word >> 5 & 31
+    if word & 0x2000:
+        discriminator = 0
+    else:
+        known = state.regs.get(modifier)
+        discriminator = known[1] if modifier != 31 and known and known[0] == 'c' else None
+    state.regs[register] = ('z', held[1], KEYS[word >> 10 & 3], discriminator)
+    return True
+
+
+def helper_summary(flow, start, caller, getter_conformances, bound_of, conditions_of, cache_zero, work):
+    """§5.9: what the local helper at `start` returns, when every way to a return gives either the content of
+    one word C that is not zero, or the result of `swift_getWitnessTable` which it stored to C. `caller` holds
+    the values of x0 to x7 at the call. (reason or None, keys of the row)."""
+    number = flow.function[start]
+    first, end = flow.starts[number], flow.ends[number]
+    entry = State({**dict(enumerate(ENTRY)), 31: ('s', 0)})
+    # (word index, state, whether C was found zero, what the getter was given, whether its result is in C,
+    # whether the metadata was asked for)
+    pending, steps = [(first, entry, None, None, False, False)], 0
+    caches, getters = set(), []
+
+    def passed(value):
+        """A value of the helper in terms of the instantiator's."""
+        if value is not None and value[0] == 'e':
+            return caller.get(value[1])
+        return value
+
+    def address_of(base, offset):
+        value = passed(base)
+        if value is None or value[0] not in ('a', 'p', 'g'):
+            return None
+        return (value[1] + offset) & MASK
+
+    while pending:
+        index, state, tested, given, stored, called = pending.pop()
+        while True:
+            steps += 1
+            if steps > HELPER_STEPS:
+                return 'helperTooLong', None
+            if not first <= index < end:
+                return 'helperLeaves', None
+            work(8)
+            op = flow.ops[index]
+            what, effect, place = op[0], op[1], flow.base + 4 * index
+            word, regs = flow.words[index], state.regs
+            rt, rn = word & 31, word >> 5 & 31
+            index += 1
+            if what == RET:
+                value = regs.get(0)
+                if not (value == ('H', 'cached') and tested is False or value == ('W',) and stored):
+                    return 'helperResult', None
+                break
+            if what == TRAP:
+                break
+            if what in (DATA, REFUSED):
+                return 'helperUnreadWord', None
+            if what == BR:
+                return 'helperIndirectBranch', None
+            if what == B:
+                index = (op[3] - flow.base) // 4
+                if not first < index < end:
+                    return 'helperLeaves', None
+            elif what == COND:
+                target = (op[3] - flow.base) // 4
+                # Only `CBZ` and `CBNZ` of the word that was loaded from C.
+                if word & 0xFE000000 != 0xB4000000 or regs.get(rt) != ('H', 'cached') or tested is not None:
+                    return 'helperBranch', None
+                if not first < target < end:
+                    return 'helperLeaves', None
+                nonzero = target if word >> 24 & 1 else index
+                zero = index if word >> 24 & 1 else target
+                empty = state.copy()
+                del empty.regs[rt]
+                pending.append((zero, empty, True, given, stored, called))
+                index, tested = nonzero, False
+            elif what in (BL, BLR):
+                if what == BL and flow.symbol_of(op[3]) == WITNESS_TABLE_GETTER:
+                    if tested is not True or given is not None:
+                        return 'helperNoTest' if tested is None else 'helperGetterPlace', None
+                    if called and (regs.get(1) or ('',))[0] != 'R':
+                        return 'helperMetadata', None
+                    if ('T',) in (passed(regs.get(0)), passed(regs.get(1))):
+                        return 'helperTablePassed', None
+                    given = (passed(regs.get(0)), regs.get(1), regs.get(2), place)
+                    result = ('W',)
+                else:
+                    if what == BL:
+                        target = ('a', op[3])
+                    else:
+                        target = passed(regs.get(effect.rn))
+                    symbol = flow.symbol_of(target[1]) if target else None
+                    if target is None or target[0] not in ('a', 'g', 'z') or not (symbol or target[1] in flow.function):
+                        return 'helperIndirectCall' if what == BLR else 'helperOtherCall', None
+                    if tested is not True or given is not None or called:
+                        return 'helperNoTest' if tested is None else 'helperOtherCall', None
+                    if passed(regs.get(0)) == ('T',):
+                        return 'helperTablePassed', None
+                    called = True
+                    call = [('from', 'accessor'), ('symbol', symbol) if symbol else ('address', hexadecimal(target[1]))]
+                    request = passed(regs.get(0))
+                    if request is not None and request[0] == 'c':
+                        call.append(('request', request[1]))
+                    result = ('R', tuple(call))
+                for register in [r for r in regs if r <= 18 or r == 30]:
+                    del regs[register]
+                state.forget_above()
+                regs[0] = result
+            elif word & 0xFFFFFC00 in (0xC8DFFC00, 0xC89FFC00) or (
+                    word & 0xFFC00000 in (0xF9400000, 0xF9000000) and (regs.get(rn) or ('',))[0] != 's'):
+                load = word & 0x00400000 != 0
+                offset = (word >> 10 & 0xFFF) * 8 if word & 0x01000000 else 0
+                address = address_of(regs.get(rn), offset)
+                if address is None:
+                    return 'helperCacheAddress', None
+                caches.add(address)
+                if len(caches) > 1:
+                    return 'helperCacheDiffers', None
+                if load:
+                    if tested is not None:
+                        return 'helperLoad', None
+                    regs[rt] = ('H', 'cached')
+                else:
+                    if regs.get(rt) != ('W',):
+                        return 'helperStore', None
+                    stored = True
+            elif what == MEMORY and (effect.rn is None or (regs.get(effect.rn) or ('',))[0] != 's'):
+                return 'helperStore' if effect.kind != 'load' else 'helperLoad', None
+            elif word & 0xFFFFFFE0 == 0xAA1F03E0:
+                regs[rt] = ('c', 0)
+            elif not signed_value(state, word):
+                flow.step(state, op, place, Facts())
+        if given is not None:
+            getters.append(given)
+    if not getters or not caches:
+        return 'helperNoGetter', None
+    if len(set(getters)) != 1:
+        return 'helperGetterDiffers', None
+    conformance, metadata, arguments, getter = getters[0]
+    cache = caches.pop()
+    keys = [('form', 'cachedWitnessTable'), ('helper', hexadecimal(start)), ('cache', hexadecimal(cache))]
+    zero = cache_zero(cache)
+    if zero is None:
+        return 'helperCacheAddress', None
+    keys += [('cacheZero', zero), ('getter', hexadecimal(getter))]
+    if conformance is not None and conformance[0] in ('a', 'g', 'z') and conformance[1] in getter_conformances:
+        keys += [('conformance', hexadecimal(conformance[1])), ('conditions', conditions_of(conformance[1]))]
+    elif conformance is not None and conformance[0] == 'b' and not conformance[2]:
+        symbol = bound_of(conformance[1])
+        if symbol and symbol.endswith('Mc'):
+            keys.append(('conformanceSymbol', symbol))
+    if metadata is not None and metadata[0] == 'R':
+        keys.append(('metadata', dict(metadata[1])))
+    elif passed(metadata) == ENTRY[1]:
+        keys.append(('metadata', {'from': 'entry(x1)'}))
+    else:
+        return 'helperMetadata', None
+    after_call = metadata[0] == 'R'
+    given_arguments = passed(arguments)
+    if given_arguments == ('c', 0):
+        keys.append(('arguments', 'none'))
+    elif given_arguments == ENTRY[2]:
+        keys.append(('arguments', 'entry(x2)'))
+    else:
+        keys.append(('argumentsReason', 'leftByCall' if arguments is None and after_call else 'notStated'))
+    return None, tuple(keys)
+
+
+def filled_words(flow, start, words: int, conformances, bound_of, work=lambda amount: None,
+                 conditions_of=lambda address: 0, cache_zero=lambda address: None):
+    """§5.9: (reason or None, rows) of what the instantiator at `start` stores in the words 1 to `words` - 1
+    of the table that it receives in x0. Every store goes to the frame or to such a word, and the only call is
+    `swift_getWitnessTable`; else the reason, and no rows. A row says nothing that one way to a return does
+    not say like every other."""
+    number = flow.function.get(start)
+    if number is None:
+        return 'notAFunction', []
+    first, end = flow.starts[number], flow.ends[number]
+    table, metadata = ENTRY[0], ENTRY[1]
+    incoming = {first: (State({**dict(enumerate(ENTRY)), 31: ('s', 0)}), {})}
+    pending, returned = [first], None
+    facts = Facts()
+
+    def joined(one, other):
+        """The words that two ways store: a row stands when both have it."""
+        return {key: one[key] if one.get(key) == other.get(key) else {'index': key, 'reason': 'notOnEveryWay'}
+                for key in one.keys() | other.keys()}
+
+    while pending:
+        index = heapq.heappop(pending)
+        state, stored = incoming[index]
+        state, stored = state.copy(), dict(stored)
+        if index >= end:
+            return 'leaves', []
+        work(8)
+        op = flow.ops[index]
+        what, effect, place = op[0], op[1], flow.base + 4 * index
+        regs = state.regs
+        successors = [index + 1]
+        if what == RET:
+            returned = stored if returned is None else joined(returned, stored)
+            continue
+        if what == TRAP:
+            continue
+        if what in (DATA, REFUSED):
+            return 'unreadWord', []
+        if what in (BR, BLR):
+            return 'indirectBranch', []
+        if what in (B, COND):
+            target = (op[3] - flow.base) // 4
+            if not first < target < end:
+                return 'leaves', []
+            successors = [target] if what == B else [index + 1, target]
+        elif what == BL and flow.symbol_of(op[3]) != WITNESS_TABLE_GETTER:
+            if op[3] not in flow.function:
+                return 'otherCall', []
+            given = [regs.get(r) for r in range(8)]
+            if any(v is not None and v[0] == 's' and any(
+                    d >= v[1] and value == table for d, value in state.slots.items()) for v in given):
+                return 'otherCall', []  # the callee gets the table
+            # A register may still hold the table. The summary refuses a helper that hands it on.
+            caller = {r: ('T',) if regs[r] == table else regs[r] for r in range(8) if r in regs}
+            why, keys = helper_summary(flow, op[3], caller, conformances, bound_of, conditions_of, cache_zero, work)
+            if why:
+                return why, []
+            for register in [r for r in regs if r <= 18 or r == 30]:
+                del regs[register]
+            state.forget_above()
+            regs[0] = ('k', keys + (('call', hexadecimal(place)),))
+        elif what == BL:
+            array = regs.get(2)
+            if table in (regs.get(0), regs.get(1), array) or (array is not None and array[0] == 's' and any(
+                    d >= array[1] and value == table for d, value in state.slots.items())):
+                return 'tableLeaves', []
+            conformance, found = regs.get(0), []
+            if conformance is not None and conformance[0] in ('a', 'g', 'z') and conformance[1] in conformances:
+                found.append(('conformance', hexadecimal(conformance[1])))
+            elif conformance is not None and conformance[0] == 'b' and not conformance[2]:
+                symbol = bound_of(conformance[1])
+                if symbol and symbol.endswith('Mc'):
+                    found.append(('conformanceSymbol', symbol))
+            if found:
+                found += [('form', 'witnessTable'), ('call', hexadecimal(place))]
+                if regs.get(1) == metadata:
+                    found.append(('metadata', 'entry(x1)'))
+            for register in [r for r in regs if r <= 18 or r == 30]:
+                del regs[register]
+            state.forget_above()
+            if found:
+                regs[0] = ('k', tuple(found))
+        elif what == MEMORY and effect.kind != 'load' and (regs.get(effect.rn) or ('',))[0] != 's':
+            # A sum with an entry value is not kept, so the table is reached from `entry(x0)` alone.
+            if (regs.get(effect.rn) != table or effect.kind != 'store' or effect.vector or effect.width != 8
+                    or len(effect.registers) != 1 or effect.step != 0 or effect.offset is None):
+                return 'unknownStore', []
+            offset = effect.offset
+            if offset % 8 or not 8 <= offset < 8 * words:
+                return 'outsidePattern', []
+            value = regs.get(effect.registers[0])
+            if value == table:
+                return 'tableLeaves', []
+            row = {'index': offset // 8, 'from': hexadecimal(place)}
+            if value is not None and value[0] == 'k':
+                row.update(value[1])
+            else:
+                row['reason'] = 'storedValue'
+            stored[offset // 8] = row
+        elif not signed_value(state, flow.words[index]):
+            flow.step(state, op, place, facts)
+        for successor in successors:
+            held = incoming.get(successor)
+            if held is None:
+                incoming[successor] = (state.copy(), dict(stored))
+            else:
+                merged = joined(held[1], stored)
+                changed = held[0].meet(state)
+                if not changed and merged == held[1]:
+                    continue
+                incoming[successor] = (held[0], merged)
+            if successor not in pending:
+                heapq.heappush(pending, successor)
+    if returned is None:
+        return 'noReturn', []
+    return None, [returned[key] for key in sorted(returned)]
+
+
 class Place:
     def __init__(self, segment, name, address, size, writable):
         self.segment, self.name, self.address, self.end = segment, name, address, address + size
@@ -3181,6 +3481,8 @@ class Reader:
             row = direct()
             if image.u32(at) and (row is None or row['targetKind'] != 'code' or not add('instantiator', row)):
                 return None
+            if image.u32(at):
+                self.filled(more['instantiation'], int(row['address'], 16))
             at += 4
             if image.u32(at) and not add('privateData', direct()):
                 return None
@@ -3196,6 +3498,22 @@ class Reader:
         if packs:
             more['packs'] = packs
         return size, more, rows, names
+
+    def filled(self, instantiation: dict, start: int):
+        """`filled` or `filledReason` of an instantiation with an instantiator."""
+        known = {int(found['address'], 16) for found in self.metadata['conformances']}
+        reason, rows = filled_words(self.flow, start, instantiation['words'], known, self.bound_symbol, self.m.work,
+                                    lambda address: self.image.u32(address + 12) >> 8 & 0xFF, self.zero_word)
+        if reason:
+            instantiation['filledReason'] = reason
+        elif rows:
+            instantiation['filled'] = rows
+
+    def zero_word(self, address: int):
+        """Whether the file holds zero in the writable 8 bytes at `address`; None when they are none."""
+        if not self.writable_record(address, 8):
+            return None
+        return not int.from_bytes(self.image.read(address, 8), 'little')
 
     # §5.10 Static arrays and objects
     def array_count(self, address: int):
