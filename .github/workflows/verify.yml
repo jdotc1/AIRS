@@ -83,14 +83,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Select Xcode 27 from the runner
+      - name: Select Xcode 27.3 or newer from the runner
         run: |
+          # The pinned Lumen release is built and tested with Xcode 27.3.
           developer_dir="$(xcode-select -p)"
           version="$(DEVELOPER_DIR="$developer_dir" xcodebuild -version)"; version="${version%%$'\n'*}"
           case "$version" in
-            "Xcode 27."*) ;;
+            "Xcode 27."[3-9]*) ;;
             *)
-              candidate="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1)"
+              candidate="$(ls -d /Applications/Xcode_27.[3-9]*.app 2>/dev/null | sort -V | tail -n 1)"
               if [ -n "$candidate" ]; then
                 developer_dir="$candidate/Contents/Developer"
                 version="$(DEVELOPER_DIR="$developer_dir" xcodebuild -version)"; version="${version%%$'\n'*}"
@@ -98,8 +99,8 @@ jobs:
               ;;
           esac
           case "$version" in
-            "Xcode 27."*) ;;
-            *) echo "::error::expected Xcode 27, found $version at $developer_dir"; exit 1 ;;
+            "Xcode 27."[3-9]*) ;;
+            *) echo "::error::expected Xcode 27.3 or newer, found $version at $developer_dir"; exit 1 ;;
           esac
           echo "Selected $version at $developer_dir"
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"

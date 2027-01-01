@@ -538,6 +538,7 @@ struct SwiftViewTreeSources {
             forgetAboveLow(&state)
             if let target, let index = program.function(at: target) {
                 let lost = try program.viewLosses(index, &resolver.work)
+                if lost.throughFrame { state.low = Self.below }
                 for register in 19...28 where lost.registers >> UInt32(register) & 1 != 0 {
                     state.registers[register] = 0
                 }

@@ -74,9 +74,10 @@ def restored_registers(flow, number) -> set:
 
 
 def lost_by_call(flow, target):
-    """§8.5: the static data contract's losses of a call; with a refused word all of x19 to x28."""
-    registers, frame, refused = flow.lost_by_call(target)
-    return tuple(range(19, 29)) if refused else registers, frame, refused
+    """§8.5: the static data contract's losses of a call, where a refused word loses all of x19 to x28 and
+    a call that can write through x29 loses the frame, and the registers of x19 to x29 that it receives."""
+    registers, frame, refused, received, through = flow.lost_by_call(target)
+    return tuple(range(19, 29)) if refused else registers, frame or through, refused, received
 
 
 class ConstantFlow(D.Flow):
@@ -153,7 +154,7 @@ class ConstantFlow(D.Flow):
             state.regs.pop(register, None)
             if value is not None:
                 state.set(register, value)
-        lost, every, refused = lost_by_call(self, target)
+        lost, every, refused, _ = lost_by_call(self, target)
         if number is not None and (body is None or depth >= D.SHORT_DEPTH or refused):
             for register in lost:  # a short one has been read through
                 state.regs.pop(register, None)

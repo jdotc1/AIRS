@@ -270,7 +270,8 @@ to `x28` what a function of the image loses by §8.5; the rest of `x19` to `x29`
 that loses the frame by §8.5 counts as given a frame address. `swift_retain`, `objc_retain`,
 `swift_unknownObjectRetain`, `swift_bridgeObjectRetain` and their four releases (leading underscores
 aside) do nothing to a box, and the retains give `x0` back. For any other callee a box pointer in
-`x0` to `x8` or `x20` is `givenToACall`; so is a box pointer in the frame when one of those
+`x0` to `x8` or `x20`, or in a register of `x19` to `x29` that the callee receives by §8.5, is
+`givenToACall`; so is a box pointer in the frame when one of those
 registers holds a frame address, or the callee loses the frame. Once a frame address has been given or
 stored away, or a word has computed with it, every call forgets the frame, and a box pointer in the
 frame, or stored there later, is `givenToACall` at the next call, whatever its registers hold. `swift_allocObject` gives a new box of metadata `x0` and size
@@ -366,7 +367,10 @@ does not store, and every frame word when it stores at `sp` and never moves `sp`
 losses it has those of the function that it ends into by a final `B`, and so on, as long as each has
 no other branch, return or trap. With a refused word in it, or in any function along its final `B`s,
 straight or not, it loses `x19` to `x28` and the frame. A register that a function before it on this way
-stores is not lost by a function that writes it only by loading it back, 8 bytes from `sp` or `x29`. All of
+stores is not lost by a function that writes it only by loading it back, 8 bytes from `sp` or `x29`. It also
+loses a register that a function loses that it calls, when none on the way stores it. And it **receives** each
+register of `x19` to `x29` that it, or a function that it reaches by a call or a branch, reads and none
+on the way stores; when that is `x29`, read by another word than a load from it, it loses the frame. All of
 this is the static data contract's rule, except that there a function with a refused word keeps what it
 stores. A register that a short function saves and
 loads back is still lost when the function that its final `B` leads to loses it. After every call
@@ -525,7 +529,7 @@ At entry `sp` is offset 0 of the frame and `x8` is offset 0 of the result region
 An **address** is (region, constant, loaded offsets). The regions are the **result region** (the
 incoming `x8`), the **frame** (constants from the entry `sp`), and one **dynamic region** for each word
 `SUB` or `SUBS Xd, Xn, Xm` (64-bit, no shift; or Xn is `sp`, which only the extended form takes, with
-`UXTX` and a shift of 0 to 4) whose Xn holds an address in the frame or in a dynamic
+`UXTX` and a shift of 0 to 4, and where Xd of a `SUB` can be `sp`, too) whose Xn holds an address in the frame or in a dynamic
 region; executing such a word again forgets everything about its region. Nothing else is a region, and
 different regions are disjoint. A **loaded offset** (M, k) is a 32-bit word loaded at constant k > 0
 from metadata M. Two addresses are the same when region, constant and the multiset of loaded offsets
@@ -674,8 +678,9 @@ or, for a base in the frame or result region, for the rest of F. A value of a sp
 #### Calls
 
 Every call forgets `x0` to `x18` and `x30`, except what is said below, and a zero in `x21`. A function of the
-image that is not read through, an accessor or the helper too, also loses what §8.5 says of `x19` to `x28`,
-and one that loses the frame there receives the address in `sp` beside its registers. A callee **receives** the
+image that is not read through, an accessor or the helper too, also loses what §8.5 says of `x19` to `x28`.
+Beside its registers it receives those of `x19` to `x29` that §8.5 says, and, when it loses the frame there,
+the address in `sp`; no tuple is consumed by that. A callee **receives** the
 registers listed for it. When it receives an address, every live value of that region is lost
 (`usedByCall`), whatever address of the region it was given, and the result region becomes dirty if
 that is the region. An address in a frame cell at or above a received frame address is received too, and so on from that
@@ -834,7 +839,8 @@ and a value given to it is lost.
 
 A callee can neither read nor write what it does not receive. This rule stands on its own, and another
 contract may cite it. It decides which of `x0` to `x8`, `x20` and the 8 cells at `sp` a callee receives,
-beside the lists of §8.10. An address reachable from what it does receive is received as §8.10 says.
+beside the lists of §8.10. An address reachable from what it does receive is received as §8.10 says. It says nothing of `x19` to `x29`: which of them a function of the image
+receives, §8.5 says, and both hold.
 
 **The stack probe.** A call of `___chkstk_darwin` receives nothing, makes only `x9`, `x16`, `x17` and `x30`
 unknown, and changes no cell at or above `sp`.

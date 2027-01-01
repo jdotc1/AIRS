@@ -388,10 +388,11 @@ class Image:
 
     def lost_by_call(self, target):
         """§8.5: (the registers of x19 to x28 that a call of a function of the image loses, whether it
-        can write the frame of its caller)."""
+        can write the frame of its caller, the registers of x19 to x29 that it receives)."""
         if self.calls is None:
             self.calls = D.Flow(self.base, self.words, self.starts, self.data)
-        return L.lost_by_call(self.calls, target)[:2]
+        lost, frame, _, received = L.lost_by_call(self.calls, target)
+        return lost, frame, received
 
     def word(self, place):
         return self.words[(place - self.base) // 4]
@@ -1044,14 +1045,14 @@ class FunctionFlow:
             del state.regs[21]
 
     def not_read_through(self, state, target):
-        """What a function of the image that is not read through loses beside that (§8.5). One that can
-        write its caller's frame receives the address in `sp`."""
+        """What a function of the image that is not read through receives and loses beside that (§8.5). One
+        that can write its caller's frame receives the address in `sp`."""
         if target in self.image.startset:
-            registers, frame = self.image.lost_by_call(target)
+            registers, frame, received = self.image.lost_by_call(target)
+            if frame or received:
+                self.taken(state, (*received, 31) if frame else received, listed=False)
             for register in registers:
                 state.regs.pop(register, None)
-            if frame:
-                self.taken(state, (31,))
 
     # ---- calls
     def received(self, state, registers):
@@ -1092,9 +1093,10 @@ class FunctionFlow:
             if at[1] == 'res':
                 state.dirty = True
 
-    def taken(self, state, registers, own=False):
-        """A callee reads or writes what these registers point to. With `own`, the address in `x8` is where it
-        makes its result: that one write leaves the result region clean."""
+    def taken(self, state, registers, own=False, listed=True):
+        """A callee reads or writes what these registers point to. One on a list takes a tuple that it is
+        given with its metadata. With `own`, the address in `x8` is where it makes its result: that one write
+        leaves the result region clean."""
         metadata = [v[1] for v in (state.regs.get(r) for r in registers) if v and v[0] == 'meta']
         result = state.regs.pop(8) if own else None
         queue = self.received(state, registers)
@@ -1102,7 +1104,7 @@ class FunctionFlow:
         if own:
             state.regs[8] = result
             queue.append(result)
-        if registers is not RECEIVED:
+        if listed and registers is not RECEIVED:
             for value in [state.regs.get(r) for r in registers]:
                 if value in state.tuples and state.tuples[value][1] in metadata:
                     self.consume(state, value)
@@ -1515,7 +1517,7 @@ class FunctionFlow:
         if plain or word & 0xDFE0E3E0 == 0xCB2063E0 and word >> 10 & 7 <= 4 and (rd != 31 or not word >> 29 & 1):
             one = regs.get(word >> 5 & 31)  # SUB or SUBS of two registers
             if one and one[0] == 'a' and one[1] != 'res':
-                regs[word & 31] = self.dynamic(state, place)  # `rd` is absent where it is `sp`
+                regs[word & 31] = self.dynamic(state, place)  # the effect of SUBS has no `rd`
                 return
         if kind == 'constant':
             value = ('c', effect.value)

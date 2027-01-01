@@ -432,6 +432,20 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         }
     }
 
+    /// x23 and x24 are sp; then sub sp, sp, x9, uxtx and mov x24, sp, or a SUBS that writes x24.
+    func testWhatASubMakesAnAddressOfItsOwn() throws {
+        for words in [[0xcb29_63ff, 0x9100_03f8], [0xeb29_63f8], [0xeb09_02f8]] as [[UInt32]] {
+            var f = Function.tuple()
+            f.emit(0x9100_03f7, 0x9100_03f8)
+            for word in words { f.emit(word) }
+            f.emit(Self.mov(8, 24), Self.mov(0, 31)); f.place()
+            f.emit(Self.mov(8, 23), Self.mov(0, 31)); f.place()
+            f.witness(0x20, from: 24, to: 21, metadata: 19); f.consume(); f.emit(Self.ret)
+            // At the same address the second one would have written over the first.
+            XCTAssertEqual(try outcomes(f), ["slot 0 T", "notATupleElement"], String(words[0], radix: 16))
+        }
+    }
+
     /// A value at the start of the result region and one at another place of it.
     func testASecondValueInTheResultRegion() throws {
         var f = Function.tuple()
@@ -475,6 +489,31 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         XCTAssertEqual(try outcomes(f, through: [skip, write]), ["usedByCall"])
         // str x21, [sp, #-16]! and ldr x21, [sp], #16 around it.
         XCTAssertEqual(try outcomes(f, through: [0xf81f_0ff5, skip, write, 0xf841_07f5]), ["slot 0 T"])
+    }
+
+    /// §8.5: what such a function, or one that it calls, reads and does not save is received.
+    func testARegisterThatACalleeReadsIsReceived() throws {
+        let skip: UInt32 = 0xb400_0040, store: UInt32 = 0xf900_02bf  // cbz x0 over str xzr, [x21]
+        let save: UInt32 = 0xf81f_0ff5, back: UInt32 = 0xf841_07f5  // str x21, [sp, #-16]!; ldr x21, [sp], #16
+        var f = Function.tuple()
+        f.element(); f.emit(Self.mov(0, 31)); f.call(0x4000); f.consume(); f.emit(Self.ret)
+        // Before this rule the place was stated as element 0, though the callee wrote over it.
+        for words in [[skip, store], [skip, 0xf900_02b5], [skip, 0xd61f_02a0]] {  // str x21, [x21]; br x21
+            XCTAssertEqual(try outcomes(f, through: words), ["usedByCall"], String(words[1], radix: 16))
+        }
+        XCTAssertEqual(try outcomes(f, through: [save, skip, store, back]), ["slot 0 T"])
+        XCTAssertEqual(try outcomes(f, through: [skip, 0xf900_005f]), ["slot 0 T"])  // str xzr, [x2]
+    }
+
+    /// The buffer with the value is at sp, and x29 is sp+32.
+    func testAStoreThroughTheFramePointerWritesTheCallersFrame() throws {
+        let skip: UInt32 = 0xb400_0040, store: UInt32 = 0xf81e_03bf  // cbz x0 over stur xzr, [x29, #-32]
+        var f = Function.tuple()
+        f.emit(0x9100_83fd, 0x9100_03f8, Self.mov(8, 24), Self.mov(0, 31)); f.place()
+        f.emit(Self.mov(8, 31), Self.mov(0, 31)); f.call(0x4000)
+        f.witness(0x20, from: 24, to: 21, metadata: 19); f.consume(); f.emit(Self.ret)
+        XCTAssertEqual(try outcomes(f, through: [skip, store]), ["usedByCall"])
+        XCTAssertEqual(try outcomes(f, through: [0xa9bf_7bfd, skip, store, 0xa8c1_7bfd]), ["slot 0 T"])
     }
 
     func testAStoreAtSPWithoutAFrameWritesTheCallers() throws {

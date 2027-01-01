@@ -248,6 +248,21 @@ class UnsafeRegions(unittest.TestCase):
         for word, expected in ((0xCB2863F6, 1), (0xCB286FF6, 1), (0xCB2843F6, 'resultNotFollowed')):
             self.assertEqual(flow_with(PAIR + SECOND + [word] + rest), [expected], hex(word))
 
+    def test_a_sub_from_sp_moves_sp(self):
+        # x23 is the old sp; sub sp, sp, x8, uxtx; x22 is the new one. Two values stand at two places.
+        made = PAIR + SECOND + [add_imm(23, 31, 0), 0xCB2863FF, add_imm(22, 31, 0)]
+        for register in (22, 23):
+            made += [mov(8, register), mov(0, 31), bl(BUTTON)]
+        self.assertEqual(flow_with(made + witness(0x20, 19, 22) + witness(0x20, 21, 23)), [0, 1])
+
+    def test_subs_writes_its_register(self):
+        # x22 and x23 are sp, then subs x22, sp, x8, uxtx or, with sp in x9 too, subs x22, x9, x10.
+        for word in (0xEB2863F6, 0xEB0A0136):
+            made = PAIR + SECOND + [add_imm(register, 31, 0) for register in (9, 22, 23)] + [word]
+            for register in (22, 23):
+                made += [mov(8, register), mov(0, 31), bl(BUTTON)]
+            self.assertEqual(flow_with(made + witness(0x20, 19, 22) + witness(0x20, 21, 23)), [0, 1], hex(word))
+
 
 class ResultRegion(unittest.TestCase):
     def test_a_second_value_in_it(self):
@@ -378,6 +393,48 @@ class CalleesThatAreNotReadThrough(unittest.TestCase):
         self.assertEqual(flow_with(body, self.WRITES, accessors=[0]), [0, 'usedByCall'])
         self.assertEqual(flow_with(body, [to(1, 0x14000000)], self.WRITES), [0, 'usedByCall'])
         self.assertEqual(flow_with(body, self.SAVES), [0, 1])
+
+    def test_a_register_that_it_reads_is_received(self):
+        # Before this rule both buttons were stated as elements, though element 0 was written over through x19.
+        body, lost = PAIR + SECOND + built(19) + built(21) + [mov(0, 31), to(0)], ['usedByCall'] * 2
+        save, back, skip = 0xF81F0FF3, 0xF84107F3, cbz(0, 2)  # str x19, [sp, #-16]!; ldr x19, [sp], #16
+        self.assertEqual(flow_with(body, [skip, STR_ZR_X19, RET]), lost)
+        self.assertEqual(flow_with(body, [save, skip, STR_ZR_X19, back, RET]), [0, 1])
+        self.assertEqual(flow_with(body, [skip, 0xF9000273, RET]), lost)    # str x19, [x19]
+        self.assertEqual(flow_with(body, [skip, 0xF90002D5, RET]), lost)    # str x21, [x22]
+        self.assertEqual(flow_with(body, [skip, 0xD61F0260, RET]), lost)    # br x19
+        # Four short functions deep, where the last one is no longer read through.
+        chain = [[to(n, 0x14000000)] for n in (1, 2, 3)]
+        self.assertEqual(flow_with(body, *chain, [STR_ZR_X19, RET]), lost)
+        self.assertEqual(flow_with(body, *chain, [save, STR_ZR_X19, back, RET]), [0, 1])
+        # In a function that it calls.
+        self.assertEqual(flow_with(body, [skip, to(1), RET], [STR_ZR_X19, RET]), lost)
+        self.assertEqual(flow_with(body, [save, skip, to(1), back, RET], [STR_ZR_X19, RET]), [0, 1])
+        # With the tuple's base in x19 and its metadata in x20: received, not consumed.
+        self.assertEqual(flow_with(body, [skip, STR_ZR_X19, mov(9, 20), RET]), lost)
+
+    def test_what_8_11_does_not_hand_over_x19_still_does(self):
+        # The callee reads no argument; the code that it calls writes through x19, which holds the only address.
+        callee, outlined = [cbz(9, 2), to(1), RET], [STR_ZR_X19, RET]
+        words = image_of([cbz(9, 2), ['bl', 1], RET], outlined)
+        self.assertEqual(words.receives(BASE), (frozenset(), False))
+        body = PAIR + SECOND + built(19) + built(21) + [mov(0, 31), to(0)]
+        self.assertEqual(flow_with(body, callee, outlined), ['usedByCall', 'usedByCall'])
+
+    def test_a_register_that_a_function_which_it_calls_writes_is_lost(self):
+        body = PAIR + SECOND + built(19) + [mov(0, 31), to(0)] + built(21)
+        self.assertEqual(flow_with(body, [cbz(0, 2), to(1), RET], self.WRITES), [0, 'usedByCall'])
+        self.assertEqual(flow_with(body, [cbz(0, 2), to(1), RET], self.SAVES), [0, 1])
+
+    def test_a_store_through_x29_writes_the_callers_frame(self):
+        # Element 1's address is at sp+32, where the call receives it; the callee puts element 0's there.
+        body = PAIR + SECOND + [add_imm(29, 31, 0)] + built(19) + [0xF90013F5, mov(0, 31), mov(1, 31), to(0),
+                                                                    ldr(23, 31, 0x20)] + built(23)
+        store, push, pop = 0xF90013B3, 0xA9BF7BFD, 0xA8C17BFD  # str x19, [x29, #0x20]; stp, ldp of x29 and x30
+        self.assertNotIn(1, flow_with(body, [cbz(1, 2), store, RET]))
+        self.assertNotIn(1, flow_with(body, [cbz(1, 2), 0xF81F03BF, RET]))    # stur xzr, [x29, #-16]
+        self.assertEqual(flow_with(body, [push, cbz(1, 2), store, pop, RET]), ['usedByCall', 1])
+        self.assertEqual(flow_with(body, [cbz(1, 2), mov(9, 9), RET]), ['usedByCall', 1])
 
     def test_a_store_at_sp_without_a_frame_of_its_own_writes_the_callers(self):
         # Before this rule the first button was stated as element 0, though its buffer was written over.

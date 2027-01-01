@@ -11,7 +11,7 @@ let package = Package(
         .library(name: "AIRSEntitlements", targets: ["AIRSEntitlements"])
     ],
     dependencies: [.package(path: "Vendor/EntitlementDiff"),
-                   .package(path: "Vendor/Lumen-1.3.0")],
+                   .package(url: "https://github.com/jdotc1/Lumen.git", exact: "2.1.1")],
     targets: [
         .executableTarget(name: "AIRSEntitlementCLI", dependencies: [
             "AIRSEntitlements",
@@ -25,8 +25,8 @@ let package = Package(
         .executableTarget(
             name: "AIRSApp",
             dependencies: ["AIRSCore", "AIRSEntitlements",
-                .product(name: "LumenTokens", package: "Lumen-1.3.0"),
-                .product(name: "LumenUI", package: "Lumen-1.3.0"),
+                .product(name: "LumenTokens", package: "Lumen"),
+                .product(name: "LumenUI", package: "Lumen"),
                 .product(name: "EntitlementDiffCore", package: "EntitlementDiff"),
                 .product(name: "EntitlementDiffModel", package: "EntitlementDiff"),
                 .product(name: "EntitlementDiffSecurity", package: "EntitlementDiff")

@@ -822,13 +822,17 @@ struct SwiftViewTreeSlots {
         if state.registers[21] == .constant(0) { state.registers[21] = nil }
     }
 
-    /// What the function `index` loses beside that, when the flow does not read it through (§8.5). One that can
-    /// write its caller's frame receives the address in `sp`.
+    /// What the function `index` receives and loses beside that, when the flow does not read it through (§8.5). One
+    /// that can write its caller's frame receives the address in `sp`.
     mutating func notReadThrough(_ index: Int, _ state: inout State,
-                                         _ resolver: inout SMResolver) throws {
+                                 _ resolver: inout SMResolver) throws {
         let lost = try program.viewLosses(index, &resolver.work)
+        var given = lost.frame ? Self.named(state.stack) : []
+        for register in 19...29 where lost.received >> UInt32(register) & 1 != 0 {
+            given += Self.named(state.registers[register])
+        }
+        if !given.isEmpty { try receipt(given, &state, &resolver) }
         for register in 19...28 where lost.registers >> UInt32(register) & 1 != 0 { state.registers[register] = nil }
-        if lost.frame { try receipt(Self.named(state.stack), &state, &resolver) }
     }
 
     /// The symbol of a bound import slot that nothing writes after binding.

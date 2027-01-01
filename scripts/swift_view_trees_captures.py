@@ -269,11 +269,11 @@ class Run:
         else:
             raise Lost
 
-    def call(self, name, target, place, literal, site=None, lost=(), frame=False):
+    def call(self, name, target, place, literal, site=None, lost=(), frame=False, received=()):
         """`lost` and `frame`: what a function of the image does not keep (§8.5). One that can write its
-        caller's frame is given the address in `sp`."""
+        caller's frame is given the address in `sp`, and each what it receives in x19 to x29."""
         bare = name.lstrip('_') if name else None
-        given = [self.regs.get(r) for r in (*ARGUMENTS, *((31,) if frame else ()))]
+        given = [self.regs.get(r) for r in (*ARGUMENTS, *received, *((31,) if frame else ()))]
         if bare in RETAINS:
             returned = self.regs.get(0) if 'etain' in bare else None
         else:
@@ -423,8 +423,8 @@ class Captures:
                     raise Lost  # it runs off its end
                 except Lost:
                     raise Unread from None
-        lost, frame = ((), False) if number is None else L.lost_by_call(flow, target)[:2]
-        run.call(name, target, place, [run.regs.get(r) for r in range(3)], site, lost, frame)
+        lost, frame, _, received = ((), False, False, ()) if number is None else L.lost_by_call(flow, target)
+        run.call(name, target, place, [run.regs.get(r) for r in range(3)], site, lost, frame, received)
 
     def values(self, box: dict, types: list, layout=lambda name: None) -> list:
         """One record for each capture type of a box. `layout(name)` gives (size, alignment) of a type
