@@ -1,5 +1,4 @@
-/// Contract 8.10: tuples that move whole or as another type, what lies in a modifier, how far a listed callee writes,
-/// and what an unsafe region reaches.
+/// Contract 8.10: tuples that move whole or as another type, what lies in a modifier, how far a listed callee writes what an unsafe region reaches.
 extension SwiftViewTreeSlots {
     /// Is the type that the metadata `moved` names the whole of the tuple: N itself, `TupleView<N>`, or `TupleContent`
     /// of exactly the elements of N, in order?
@@ -83,19 +82,6 @@ extension SwiftViewTreeSlots {
     mutating func giveAway(_ value: Value?, _ state: inout State) {
         for one in Self.named(value).flatMap(reached) {
             for held in state.live.keys where held.region == one.region { lose(held, "usedByCall", &state) }
-        }
-    }
-
-    /// §8.5: an unsafe region makes unsafe every region that an address in one of its cells points to.
-    mutating func closeUnsafe(_ state: inout State, _ resolver: inout SMResolver) throws {
-        while !state.unsafe.isEmpty {
-            try resolver.work.add(values: 1 + state.cells.count)
-            let more = state.cells.filter { cell, held in
-                state.unsafe.contains(cell.region)
-                    && Self.named(held).contains { !state.unsafe.contains($0.region) }
-            }
-            if more.isEmpty { return }
-            for held in more.values { escape(held, &state) }
         }
     }
 

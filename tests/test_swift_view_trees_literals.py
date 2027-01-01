@@ -115,6 +115,12 @@ class LiteralTests(unittest.TestCase):
         self.check(over(b""), reason="notConstant")
         self.check(over(b"code"), "code")
 
+    def test_a_frame_word_whose_address_a_call_is_given(self):
+        # The string is at sp+16 over a call that is given sp+16, or sp+32, which is above it.
+        for address, expected in ((0x910043E0, None), (0x910083E0, "abc")):
+            found = answer(small(b"abc") + [0xA90107E0, address, 0x94000200, 0xA94107E0])
+            self.check(found, expected) if expected else self.check(found, reason="notConstant")
+
     def test_a_tail_of_outlined_code_writes_the_frame(self):
         # The string is kept at sp+16 over a call of a function that ends into one that stores there.
         main = small(b"abc") + [0xA90107E0, (0, 0x94000000), 0xA94107E0, 0x94000100, RET]

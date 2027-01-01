@@ -229,7 +229,7 @@ class Code:
             else:
                 value = None
                 if op[0] in (D.BL, D.BLR):  # a call keeps x19 to x28 only, outlined code maybe less
-                    lost = L.lost_registers(flow, op[3]) if op[0] == D.BL else set()
+                    lost = L.lost_by_call(flow, op[3])[0] if op[0] == D.BL else ()
                     held = {r: v for r, v in held.items() if 19 <= r <= 28 and r not in lost}
                     continue
                 for register in op[2]:

@@ -391,7 +391,7 @@ class Image:
         can write the frame of its caller)."""
         if self.calls is None:
             self.calls = D.Flow(self.base, self.words, self.starts, self.data)
-        return L.lost_registers(self.calls, target), L.loses_frame(self.calls, target)
+        return L.lost_by_call(self.calls, target)[:2]
 
     def word(self, place):
         return self.words[(place - self.base) // 4]
@@ -412,7 +412,7 @@ class Image:
         """The symbol of a bound import slot that nothing writes after binding, or None."""
         name = self.code.bound_symbol(slot)
         segment = name and self.code.image.segment_of(slot, 8)
-        return name if segment is not None and segment.name in ('__DATA_CONST', '__AUTH_CONST') else None
+        return name if segment is not None and segment.name in (b'__DATA_CONST', b'__AUTH_CONST') else None
 
     def closed_tail(self, function):
         """Every `BR` of the function leaves it with a closed frame, and the function is closed inside."""
@@ -833,7 +833,7 @@ class FunctionFlow:
             if what == D.BR:  # a tail call
                 given = state.regs.get(8) == address('res')
                 self.indirect(state, effect.rn)
-                self.close_unsafe(state)
+                self.close(state)
                 self.leave(state, place, given)
                 return []
             if kind == 'branch':
@@ -852,7 +852,6 @@ class FunctionFlow:
                     self.exits.add(self.end)
                 return [t for t in (effect.target, place + 4) if self.function <= t < self.end]
             self.word(state, what, effect, place, 0)
-            self.close_unsafe(state)
             place += 4
             if place in self.leaders:
                 return [place]
@@ -861,7 +860,25 @@ class FunctionFlow:
                     self.exits.add(self.end)
                 return []
 
+    def close(self, state):
+        """An unsafe region makes unsafe every region that an address in one of its cells points to."""
+        while state.unsafe:
+            more = [held for cell, held in state.cells.items() if cell[1] in state.unsafe
+                    and any(at[1] not in state.unsafe for at in named(held))]
+            if not more:
+                break
+            for held in more:
+                self.escapes(state, held)
+
     def word(self, state, what, effect, place, depth):
+        self.one_word(state, what, effect, place, depth)
+        self.close(state)
+
+    def call(self, state, target, place, depth):
+        self.one_call(state, target, place, depth)
+        self.close(state)
+
+    def one_word(self, state, what, effect, place, depth):
         self.moving = place  # the word that moves a value, in F or in a body read through
         if effect is not None and effect.kind in ('load', 'store', 'update') \
                 and not modelled_access(self.image.word(place)):
@@ -1004,16 +1021,6 @@ class FunctionFlow:
         for register in registers:
             self.escapes(state, state.regs.get(register))
 
-    def close_unsafe(self, state):
-        """§8.5: an unsafe region makes unsafe every region that an address in one of its cells points to."""
-        while state.unsafe:
-            more = [held for cell, held in state.cells.items() if cell[1] in state.unsafe
-                    and any(at[1] not in state.unsafe for at in named(held))]
-            if not more:
-                return
-            for held in more:
-                self.escapes(state, held)
-
     def escapes(self, state, value):
         """An address is where the flow does not follow it: its region is unsafe until it is made again."""
         for at in self.given_away(state, value):
@@ -1085,22 +1092,28 @@ class FunctionFlow:
             if at[1] == 'res':
                 state.dirty = True
 
-    def taken(self, state, registers):
-        """A callee reads or writes what these registers point to."""
+    def taken(self, state, registers, own=False):
+        """A callee reads or writes what these registers point to. With `own`, the address in `x8` is where it
+        makes its result: that one write leaves the result region clean."""
         metadata = [v[1] for v in (state.regs.get(r) for r in registers) if v and v[0] == 'meta']
+        result = state.regs.pop(8) if own else None
         queue = self.received(state, registers)
+        made = len(queue) if own else None
+        if own:
+            state.regs[8] = result
+            queue.append(result)
         if registers is not RECEIVED:
             for value in [state.regs.get(r) for r in registers]:
                 if value in state.tuples and state.tuples[value][1] in metadata:
                     self.consume(state, value)
         seen = set()
-        for value in queue:  # grows: what a received address leads to is received too
+        for i, value in enumerate(queue):  # grows: what a received address leads to is received too
             if value in seen:
                 continue
             seen.add(value)
             queue += self.exposed(value)
             self.forget_region(state, value[1])
-            if value[1] == 'res':
+            if value[1] == 'res' and i != made:
                 state.dirty = True
             if value[1] == 'frame':  # an address in a frame cell that the callee can read
                 for cell, held in state.cells.items():
@@ -1116,7 +1129,7 @@ class FunctionFlow:
         return ('meta', identity, proof, place, text, tuple(parts) if parts else None,
                 len(parts) if parts else None)
 
-    def call(self, state, target, place, depth):
+    def one_call(self, state, target, place, depth):
         image, regs = self.image, state.regs
         self.moving = place
         name = image.symbol(target)
@@ -1137,7 +1150,6 @@ class FunctionFlow:
             self.called(state, target, place, depth, name)
         finally:
             self.takes = outer
-        self.close_unsafe(state)
         if not self.read_through:  # what the callee does not receive can come back: `pass(p) -> p`
             for register, value in kept.items():
                 state.regs.setdefault(register, lost_address(value))
@@ -1187,9 +1199,10 @@ class FunctionFlow:
                 if value[0] == place:
                     del state.live[at]
             result = regs.get(8)
-            self.taken(state, RECEIVED)
-            if result == address('res'):  # what the initializer writes there is the value: a fresh region
+            own = result == address('res')
+            if own:  # what the initializer writes there is the value: a fresh region
                 state.dirty = False
+            self.taken(state, RECEIVED, own)
             self.clobber(state)
             if result and result[0] == 'a':
                 self.put(state, result, (place, (), place))
@@ -1341,7 +1354,6 @@ class FunctionFlow:
                 return False
             try:
                 self.word(trial, what, effect, place, depth)
-                self.close_unsafe(trial)
             except Declined as error:
                 if str(error) == 'flowLimit':
                     raise
@@ -1461,10 +1473,12 @@ class FunctionFlow:
         if kind in ('load', 'store', 'update'):
             return self.memory(state, effect, place)
         word, value, rd = self.image.word(place), None, effect.rd
-        if word & 0x7F20FC00 in (0x4B000000, 0x6B000000) and word >> 31 and word & 31 != 31:
+        plain = word & 0xDFE0FC00 == 0xCB000000 and rd != 31
+        # The only form that takes `sp` is the extended one; it may shift.
+        if plain or word & 0xDFE0E3E0 == 0xCB2063E0 and word >> 10 & 7 <= 4 and (rd != 31 or not word >> 29 & 1):
             one = regs.get(word >> 5 & 31)  # SUB or SUBS of two registers
             if one and one[0] == 'a' and one[1] != 'res':
-                regs[word & 31] = self.dynamic(state, place)
+                regs[word & 31] = self.dynamic(state, place)  # `rd` is absent where it is `sp`
                 return
         if kind == 'constant':
             value = ('c', effect.value)

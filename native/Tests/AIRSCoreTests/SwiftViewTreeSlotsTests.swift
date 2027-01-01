@@ -407,6 +407,40 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         XCTAssertEqual(try outcomes(f), ["notATupleElement"])
     }
 
+    /// The address of a buffer with a region of its own is at sp+72; the address of the frame goes outside or not.
+    func testWhatACellOfAnUnsafeRegionPointsTo() throws {
+        let keep: UInt32 = 0xf900_27f8, outside: [UInt32] = [0x9100_03e9, 0xf900_0329]  // str x24; mov x9, sp; str x9, [x25]
+        for (words, expected) in [([keep] + outside, "usedByCall"), (outside + [keep], "usedByCall"), ([keep], "slot 0 T")] {
+            var f = Function.tuple()
+            f.emit(Self.mov(21, 22)); f.base(); f.buffer(24)
+            for word in words { f.emit(word) }
+            f.emit(Self.mov(8, 24), Self.mov(0, 31)); f.place()
+            f.emit(Self.mov(8, 31), Self.mov(0, 31)); f.call(0x500c)
+            f.witness(0x20, from: 24, to: 21, metadata: 19); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected])
+        }
+    }
+
+    /// sub x24, sp, x9, uxtx without and with a shift; uxtw gives no buffer.
+    func testABufferMadeFromTheStackPointer() throws {
+        for (word, expected) in [(0xcb29_63f8, "slot 0 T"), (0xcb29_6ff8, "slot 0 T"), (0xcb29_43f8, "resultNotFollowed")]
+            as [(UInt32, String)] {
+            var f = Function.tuple()
+            f.emit(Self.mov(21, 22)); f.base(); f.emit(word, Self.mov(8, 24), Self.mov(0, 31)); f.place()
+            f.witness(0x20, from: 24, to: 21, metadata: 19); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected], String(word, radix: 16))
+        }
+    }
+
+    /// A value at the start of the result region and one at another place of it.
+    func testASecondValueInTheResultRegion() throws {
+        var f = Function.tuple()
+        f.emit(Self.mov(8, 22)); f.place()
+        f.build(24); f.emit(0x9100_42d9)  // add x25, x22, #16
+        f.witness(0x20, from: 24, to: 25, metadata: 19); f.emit(Self.ret)
+        XCTAssertEqual(try outcomes(f), ["notATupleElement", "notATupleElement"])
+    }
+
     func testResultAndTheFinalBranch() throws {
         var f = Function()
         f.place(); f.emit(Self.ret)
@@ -754,7 +788,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         var state = SwiftViewTreeSlots.State()
         state.unsafe = [.frame]
         state.cells[.init(region: .frame, constant: -8)] = .address(result)
-        try flow.closeUnsafe(&state, &resolver)
+        flow.close(&state)
         XCTAssertEqual(state.unsafe, [.frame, .result])
     }
 

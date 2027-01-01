@@ -9,7 +9,7 @@ final class SwiftViewTreesTests: XCTestCase {
     private static let digests: [String: String] = [
         "forms-arm64e": "b2dce5f9e53253c4df19354dd9aa4c9116487fde77b486f5d75680cd45257eec",
         "forms-o": "6060c41cf5e4b0d30b8edcf511ab4b027e8c1c98bab62bc6c2b868818b4e393a",
-        "forms-onone": "9d6ab430c498477af6cd9d13be8e7226553057af0bc4484d616f935ca6361f1c",
+        "forms-onone": "eb1b0843c8545f70452c41341f7c36f2821603a385832422ff104f9619bd632b",
         "forms-osize": "3849f5da64417eb57ef5b9022357dd031913d21369817e527c73b8b53921d27f",
         "kept-arm64e": "8995093be8a1a551fb6bb2e6d0338048e2cdec93e7dd1baa839f5c3ee9d85291",
         "kept-o": "84355734777bdfe850549b9b6c5ac2b61d2f738312635d20686465e94c7ea792",
@@ -25,7 +25,7 @@ final class SwiftViewTreesTests: XCTestCase {
         "shelf-osize": "da88176ecd22b01d32b790fe3a44a2e620a937afbdfdb15720bb0bbe42d0de52",
         "slots-arm64e": "c80951412eaf80f8494299129ea35ad4dc751f3186a1903665ef5d5455567fa7",
         "slots-o": "d872554fa4c63267a5862585b417d61f5da57066ebd36d1469462db0b6b84bc1",
-        "slots-onone": "46bcb79b0fe7d78676b1563ebd305f199969990b5da93dced55dd6713d0fa0de",
+        "slots-onone": "63b3b89466bff048b519c7c9b0b3689a521d39d44476e251ec6311833842b4f3",
         "slots-osize": "df2bd6412cc09093af57ee716e8275d3e6b17f1e92962db94a5ae666e7f4b023",
         "stored-arm64e": "9a9b6cc76203109e689f5796ce30cc5dcee4f9080a64cbf5c334b4f269e6c28d",
         "stored-o": "243ec7b80af6a0d03b45a640541e94ca17512621e83c4e4c38ed87a04e0088f6",

@@ -73,42 +73,10 @@ def restored_registers(flow, number) -> set:
     return stored & loaded & set(range(19, 29)) if framed else set()
 
 
-def ended_into(flow, target, straight=False):
-    """The number of the function at `target` and of each one that it ends into by `B`; with
-    `straight`, only as long as the function has no other branch, return or trap."""
-    seen = set()
-    while (number := flow.function.get(target)) is not None and number not in seen:
-        seen.add(number)
-        yield number
-        ops = flow.ops[flow.starts[number]:flow.ends[number]]
-        if not ops or ops[-1][0] != D.B or straight and any(
-                op[0] in (D.B, D.COND, D.BR, D.RET, D.TRAP) for op in ops[:-1]):
-            break
-        target = ops[-1][3]
-
-
-def refused_below(flow, target) -> bool:
-    """Whether the function at `target`, or one that it ends into by `B`, holds a word of unknown
-    effect."""
-    return any(flow.summary(number)[2] for number in ended_into(flow, target))
-
-
-def lost_registers(flow, target) -> set:
-    """Of x19 to x28, what a call of a function of the image does not keep. The compiler's outliner
-    makes functions under no calling convention at -Osize: what one writes and does not save is lost,
-    and so is what a function writes that such a straight one branches to."""
-    lost = set(range(19, 29)) if refused_below(flow, target) else set()
-    for number in ended_into(flow, target, straight=True):
-        lost.update(flow.summary(number)[0])
-    return lost
-
-
-def loses_frame(flow, target) -> bool:
-    """Whether a call of a function of the image can write the frame of its caller without being given
-    an address in it: the function, or one that it ends into as above, stores at `sp` and never moves
-    `sp`, or holds a refused word."""
-    return refused_below(flow, target) or any(
-        flow.summary(number)[1] for number in ended_into(flow, target, straight=True))
+def lost_by_call(flow, target):
+    """§8.5: the static data contract's losses of a call; with a refused word all of x19 to x28."""
+    registers, frame, refused = flow.lost_by_call(target)
+    return tuple(range(19, 29)) if refused else registers, frame, refused
 
 
 class ConstantFlow(D.Flow):
@@ -153,6 +121,8 @@ class ConstantFlow(D.Flow):
                 formed = ('k', first[1] | second[1], tuple(sorted(set(first[2]) | set(second[2]))))
         if formed is None:
             return super().step(state, op, place, facts)
+        if any(regs.get(r, ' ')[0] == 's' for r in D.computes(word)):  # an address in the frame that moves
+            state.low = D.BELOW
         if rd != 31:
             regs.pop(rd, None)
             if formed != 'unknown':
@@ -176,19 +146,20 @@ class ConstantFlow(D.Flow):
         kept = {} if number is None else {r: state.regs.get(r) for r in restored_registers(self, number)}
         body = None if number is None else self.short(target)
         if body is not None and self.ops[body[-1]][0] == D.B:  # what it goes on to runs after its loads
-            for register in lost_registers(self, self.ops[body[-1]][3]):
+            for register in lost_by_call(self, self.ops[body[-1]][3])[0]:
                 kept.pop(register, None)
         super().call(state, target, place, facts, depth)
         for register, value in kept.items():  # reading a short one through does not follow its frame
             state.regs.pop(register, None)
             if value is not None:
                 state.set(register, value)
-        if number is not None and (body is None or depth >= D.SHORT_DEPTH or refused_below(self, target)):
-            for register in lost_registers(self, target):  # a short one has been read through
+        lost, every, refused = lost_by_call(self, target)
+        if number is not None and (body is None or depth >= D.SHORT_DEPTH or refused):
+            for register in lost:  # a short one has been read through
                 state.regs.pop(register, None)
             if self.is_zero(state.regs.get(21)):
                 del state.regs[21]
-            if loses_frame(self, target):
+            if every:
                 state.slots.clear()
         if literal and all(value and value[0] == 'k' for value in literal[:2]):
             # The result is the String: its two words stand for (address, count, isASCII).

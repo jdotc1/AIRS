@@ -204,6 +204,26 @@ class FlowTests(unittest.TestCase):
             found = used(words, starts=(0, 5))
             self.assertEqual((DATA, 'accessed', BASE + 12, 19) in found, kept, callee)
 
+    def test_a_call_loses_what_the_functions_lose_that_the_callee_ends_into(self):
+        long, skip, refused = [0xD503201F] * 16, 0xB4000040, 0xFFFFFFFF  # CBZ x0 over one word
+        keeps = [ADRP_X0, move(19, 0), 0, load(1, 19), RET], 19
+        stores = [ADRP_X0, store(0, 31, 16), 0, load(2, 31, 16), load(1, 2), RET], 2
+        for (main, base), first, last, kept in (
+                (keeps, long, [move(19, 0), RET], False), (keeps, long, [move(21, 0), RET], True),
+                (keeps, long, [store(19, 31), move(19, 0), RET], True),
+                # An epilogue that functions share loads back what the first one stored, and nothing else.
+                (keeps, [store(19, 31)] + long, [load(19, 31), RET], True), (keeps, long, [load(19, 31), RET], False),
+                (keeps, [store(19, 31)] + long, [move(19, 0), RET], False),
+                (stores, long, [store(0, 31, 16), RET], False),
+                (stores, long, [0xD10083FF, store(0, 31, 16), 0x910083FF, RET], True),
+                # Behind a function with another branch only a refused word counts.
+                (keeps, [skip, 0xD503201F], [move(19, 0), RET], True), (keeps, [skip, 0xD503201F], [refused, RET], False)):
+            second = len(main) + len(first) + 1
+            words = main + first + [0] + long + last
+            words[2], words[second - 1] = branch(2, BASE + 4 * len(main)), branch(second - 1, BASE + 4 * second, False)
+            found = used(words, starts=(0, len(main), second))
+            self.assertEqual((DATA, 'accessed', BASE + 4 * (len(main) - 2), base) in found, kept, (first, last))
+
     def test_the_flow_goes_through_a_short_function(self):
         words = [ADRP_X0, 0, load(1, 0), RET, add(0, 0, 8), RET]
         words[1] = branch(1, BASE + 16)

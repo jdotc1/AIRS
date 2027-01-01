@@ -226,15 +226,15 @@ class Run:
             for register in (rn, rm):
                 value = self.regs.get(register)
                 self.held(value if register != 31 else None, 'computedWith')
+            framed = any(v and v[0] == 'sp' for v in (self.regs.get(rn), self.regs.get(rm)))
+            for _, kept in list(self.frame.values()) if framed else ():  # it can be any of them
+                self.held(kept, 'computedWith')
             if not (opc & 1 if simd else opc):  # a store to a place that is not followed
                 if not simd:
                     self.held(self.get(rd), 'storedElsewhere')
-                if any(v and v[0] == 'sp' for v in (self.regs.get(rn), self.regs.get(rm))):
+                if framed:
                     self.frame.clear()
             else:
-                if any(v and v[0] == 'sp' for v in (self.regs.get(rn), self.regs.get(rm))):
-                    for _, kept in self.frame.values():  # it can be any of them
-                        self.held(kept, 'computedWith')
                 if simd:
                     self.vector.pop(rd, None)
                 else:
@@ -290,6 +290,9 @@ class Run:
             self.regs.pop(register, None)
         if self.regs.get(21) == ('k', 0):  # a caller passes null in it to a callee that can throw
             del self.regs[21]
+        if self.frame_address_out:  # whoever is called may have found a box there
+            for _, kept in list(self.frame.values()):
+                self.held(kept, 'givenToACall')
         if frame_given:
             self.frame.clear()
         if bare == ALLOCATION:
@@ -420,8 +423,7 @@ class Captures:
                     raise Lost  # it runs off its end
                 except Lost:
                     raise Unread from None
-        lost, frame = ((), False) if number is None else \
-            (L.lost_registers(flow, target), L.loses_frame(flow, target))
+        lost, frame = ((), False) if number is None else L.lost_by_call(flow, target)[:2]
         run.call(name, target, place, [run.regs.get(r) for r in range(3)], site, lost, frame)
 
     def values(self, box: dict, types: list, layout=lambda name: None) -> list:
