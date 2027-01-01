@@ -24,12 +24,20 @@ class SlotCallTruthTests(unittest.TestCase):
         same table and slot at every row of the images, and under `contextKeepsTables` the same type where it states one."""
         found = {'calleeKeepsFrame': 0, 'calleeKeepsSpills': 0, 'storesKeepSpills': 0, 'contextKeepsTables': 0}
         for name in T.image_names():
-            records = {record['address']: record for record in T.load_truth(name)['records']}
+            truth = T.load_truth(name)
+            records = {record['address']: record for record in truth['records']}
+            gaps = {gap['address'] for gap in truth['gaps']}
             for row in T.document_of(name)['calls']:
                 likely = row.get('likely', {})
                 if likely.get('assumption') in found:
-                    found[likely['assumption']] += 1
+                    # In the beside images the compiler keeps value witnesses itself and calls them as pointers, so
+                    # its IR names no table there.
+                    if name.startswith('passing-beside-') and (
+                            row['address'] in gaps or records[row['address']].get('kind') == 'function'):
+                        self.assertEqual(likely['table'], 'valueWitness', (name, row['address']))
+                        continue
                     record = records[row['address']]
+                    found[likely['assumption']] += 1
                     self.assertEqual((likely['table'], likely['offset']), (record['table'], record['slotOffset']),
                                      (name, row['address']))
                     if likely['assumption'] == 'contextKeepsTables':

@@ -774,7 +774,7 @@ def document(rows, outside=1):
     ways = sum("ways" in call for call in calls)
     if ways:
         counts["ways"] = ways
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v24",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v25",
             "flowModel": "swift-slot-flow-v14", "slotModel": "swift-dispatch-slots-v4",
             "metadataModel": "swift-runtime-metadata-v2", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
@@ -1683,6 +1683,7 @@ load("swift_slot_calls_cases_v21", HERE / "cases_v21.py").build(globals())
 load("swift_slot_calls_cases_v22", HERE / "cases_v22.py").build(globals())
 load("swift_slot_calls_cases_v23", HERE / "cases_v23.py").build(globals())
 load("swift_slot_calls_cases_v24", HERE / "cases_v24.py").build(globals())
+load("swift_slot_calls_cases_loaded_pairs", HERE / "cases_loaded_pairs.py").build(globals())
 
 
 def files():

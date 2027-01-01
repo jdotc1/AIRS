@@ -288,6 +288,11 @@ struct SCFlow {
     private(set) var blockCopies = Set<UInt64>()
     /// The loads whose base is SP or x29 or holds an address in the frame or in a sized stack block.
     private(set) var framedLoads = Set<UInt64>()
+    /// §5.4, kept memory: what is noted of each function, by its start.
+    private(set) var keptNotes: [UInt64: SCKeptNotes] = [:]
+    /// Those of the function at hand, noted in the recording pass of its run alone, not along one way (§5.5).
+    private var runNotes = SCKeptNotes()
+    private var notesKept = false
     /// §3: the pairs of loads of the functions read so far, by the address of the first.
     private(set) var paired: [UInt64: SCPairedLoad] = [:]
     /// By the start of a function, the positions that a branch or a case leads to.
@@ -505,6 +510,12 @@ struct SCFlow {
         return result
     }
 
+    /// §3, async returns: whether the function is async.
+    func isAsyncFunction(_ body: SDBody) -> Bool {
+        asynchronous.contains(body.address(0))
+            || body.instructions.contains { !$0.isData && $0.word == 0xb244_03bd }
+    }
+
     private mutating func run(_ index: Int, _ resolver: inout SMResolver) throws -> [SCSite] {
         let body = program.body(index)
         sites = []
@@ -540,7 +551,7 @@ struct SCFlow {
         notePairs(body, targets)
         (checks, behind) = returnChecks(body, leader, Set(listed.values.joined()))
         isAsync = asynchronous.contains(body.address(0))
-        returnsAsync = isAsync || body.instructions.contains { !$0.isData && $0.word == 0xb244_03bd }
+        returnsAsync = isAsyncFunction(body)
         returnBlocks = returnsAsync ? try layReturnBlocks(body, listed, opened, &resolver) : SCReturnBlocks()
         silentWords = nil
         exits = []
@@ -644,10 +655,14 @@ struct SCFlow {
         }
         if keepsStates { keep(body, states, leader) }
         records = true
+        runNotes = SCKeptNotes()
+        notesKept = true
+        defer { notesKept = false }
         for at in 0..<blocks {
             box.take(states, at)
             try walk(body, starts[at]..<starts[at + 1], &box.state, leader, &resolver)
         }
+        keptNotes[body.address(0)] = runNotes
     }
 
     /// The blocks that are still to walk, taken lowest first.
@@ -938,6 +953,7 @@ struct SCFlow {
                 try noteCall(target, address, &state, &resolver)
             }
             if records, let effect = instruction.effect { leaves(body, position, effect, &state) }
+            if notesKept, !inCallee, let effect = instruction.effect { noteBranch(body, effect, state) }
             if records, context != nil, let effect = instruction.effect { noteContextWay(body, position, effect, &state) }
             let symbol = imported(instruction, &state)
             if records { uses(instruction, symbol, position, &state) }
@@ -947,8 +963,10 @@ struct SCFlow {
             if effect.kind == .call || effect.kind == .callRegister {
                 callPlace = address
                 flagPlace = nil
+                walked = []
                 try call(effect.target, symbol: symbol, depth: 0, word: address, linked: true, chain: [], &state,
                          &resolver)
+                if notesKept, !walked.isEmpty { runNotes.walks[address] = walked }
                 flagPlace = nil
             } else if SCStack.writesFlags(instruction.word) {
                 flagPlace = address
@@ -995,6 +1013,38 @@ struct SCFlow {
                     return value.marks == SIMD8<Int32>() && !terms.hasWord(value.term) ? value.term : 0
                 }))
                 }
+
+    /// §5.4, kept memory: a branch that leaves the function, with whether it hands on x0.
+    private mutating func noteBranch(_ body: SDBody, _ effect: ARM64Effect, _ state: State) {
+        guard effect.kind == .branch || effect.kind == .branchIf, let target = effect.target,
+              body.index(of: target) == nil else { return }
+        let handsOn = terms[state.registers[0].term] == .arg(0)
+        runNotes.branches[target] = handsOn || runNotes.branches[target] == true
+    }
+
+    /// §5.4, kept memory: what the base of a load says, and whether the load reads the flags of an async frame.
+    private mutating func noteBase(_ word: UInt32, _ address: UInt64, _ effect: ARM64Effect, _ base: Int32,
+                                   _ resolver: inout SMResolver) throws {
+        let found = baseKinds(base)
+        // The base belongs to the walk, which the BL of the function names; a load of its own names itself.
+        let place = inCallee ? callPlace : address
+        if !found.isEmpty {
+            runNotes.bases[place, default: [:]][address] = found
+        } else {
+            runNotes.bases[place]?[address] = nil
+        }
+        guard !inCallee, word & 0xffc0_0000 == 0xf940_0000, let offset = effect.offset else { return }
+        let value: UInt64
+        switch terms[base] {
+        case .page(let page): value = page
+        case .address(let exact): value = exact
+        default: return
+        }
+        if try bound(value &+ UInt64(bitPattern: Int64(offset)), &resolver)
+            == "swift_async_extendedFramePointerFlags" {
+            runNotes.readsAsyncFlags = true
+        }
+    }
 
     /// §5.4: a `RET` form, or a branch that leaves the function.
     private mutating func leaves(_ body: SDBody, _ position: Int, _ effect: ARM64Effect, _ state: inout State) {
@@ -1334,6 +1384,9 @@ struct SCFlow {
 
         // A register of the load of which nothing else is known holds a word of it.
         if loadsWords {
+            if notesKept, let rn = effect.rn.map(Int.init) {
+                try noteBase(word, address, effect, state.registers[rn].term, &resolver)
+            }
             for index in 0..<Int(effect.registerCount) {
                 let register = effect.register(index)
                 if register == 31 || results.values.contains(where: { $0.register == register }) { continue }

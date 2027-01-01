@@ -152,6 +152,12 @@ struct SCBuilding {
     var returnedValues: [SCResult: SCPassed] = [:]
     var internalStarts = Set<UInt64>()
     var notInternal: [UInt64: Int] = [:]
+    /// §5.4, kept memory: the functions that keep an async context (clause 1), and those that can be the rest of
+    /// a coroutine (clause 3).
+    var contextKeepers = Set<UInt64>()
+    var coroutineRests = Set<UInt64>()
+    /// The functions whose address a code word gives, or that of a record of them (§5.2, condition 1).
+    private(set) var codeGiven = Set<UInt64>()
     /// The functions that D gives for each of its async function pointer records.
     var staticRecords: [UInt64: Set<UInt64>] = [:]
     /// The starts of functions that are no stub and no data word, and for each the leaf test of §5.4.
@@ -596,6 +602,7 @@ struct SCBuilding {
                 reads[index] = try read(index, strict: true, ground, &flow)
             }
         }
+        findKeptMemory(program, flow)
 
         var items = 0
         var rows: [SwiftSlotCalls.Call] = []
@@ -1256,6 +1263,7 @@ struct SCBuilding {
             coded.formUnion(led(value))
         }
 
+        codeGiven = coded
         try resolver.work.add(values: named.count)
         stated = named
 

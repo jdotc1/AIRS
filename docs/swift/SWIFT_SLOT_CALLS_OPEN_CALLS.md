@@ -1,7 +1,7 @@
 # Swift slot calls: what the file alone does not say
 
 These are AIRS's own numbers, of AIRS's own app: an optimized arm64 build with its symbols stripped, of source that reports version 0.4.0
-(image SHA-256 `9029b19595717b1547cd79bbf188b51153d4f94249b9b53ac57a2682012713f3`), read with `swift-slot-calls-v24`. They are of one
+(image SHA-256 `9029b19595717b1547cd79bbf188b51153d4f94249b9b53ac57a2682012713f3`), read with `swift-slot-calls-v25`. They are of one
 image and say nothing of another. The row kinds, reasons and assumptions are those of the
 [slot call contract](SWIFT_SLOT_CALLS_CONTRACT.md). The tables are counted from the document by `scripts/swift_slot_calls_census.py`,
 which fails when they do not add up to its counts; the last column and the open cases come from separate studies.
@@ -11,7 +11,7 @@ A further rule is built only when a measurement beforehand shows at least 50 row
 
 | State | `proven` | `notSlot` | `unknown` | `function` | `indicated` | `convention` | `jumpTable` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Rows | 36,340 | 18,977 | 6,524 | 2,903 | 533 | 479 | 7 |
+| Rows | 36,340 | 18,977 | 6,612 | 2,815 | 533 | 479 | 7 |
 
 | `proven`, by convention | Rows | `proven`, by openness | Rows |
 | --- | ---: | --- | ---: |
@@ -32,7 +32,8 @@ These are `unknown` with no `likely`, or with a `likely` that is `unknown` too. 
 | `otherEntry` | The function can be entered at a place that its branches do not show, so none of its calls is read. | 442 | 54 | `0x100034c90` | In part: *Parked targets*, below. |
 | `untypedTable`, table at a positive offset | The table pointer was read at a positive offset of something whose type is not known. | 151 | 52 | `0x100056830` | Not studied for this group; see *Table rows*. |
 | `otherEntry`; `brIsTailCall` gives no answer | As `otherEntry`, and still so when `brIsTailCall` is assumed. | 133 | 62 | `0x10004005c` | In part: *Parked targets*, below. |
-| `untypedTable`, slot load only | The row lists no load that gave the table pointer, and the image states no type for it. | 97 | 91 | `0x100033dbc` | Not studied for this group; see *Table rows*. |
+| `untypedTable`, slot load only | The row lists no load that gave the table pointer, and the image states no type for it. | 108 | 102 | `0x100033dbc` | Not studied for this group; see *Table rows*. 11 of them were `function` rows before v25. |
+| `untracked`, `contextNotSet` | The target and `x20` were loaded side by side from memory where the function may keep unrelated values, and `x20` is also used otherwise. | 77 | 61 | `0x1000217b0` | `function` rows before v25. Most were right, but the image does not say which; see *Loaded pairs in kept memory*. |
 | `noTable`, `contextNotSet` | The target and `x20` stand side by side, but `x20` is also used otherwise, so they are not read as a function value. | 74 | 70 | `0x10006d788` | Not studied. |
 | `untypedTable`, table at a negative offset | The table pointer was read at a negative offset other than -8, and nothing states its type. | 65 | 10 | `0x100073584` | Not studied for this group; see *Table rows*. |
 | `tableExtent` | A switch over all cases: the image says where its table of jumps starts, not where it ends. | 62 | 62 | `0x10002f748` | No rule built. Counted (v23): in 55 of 62 all entries lie before the next address that is referred to, which would be an assumption. A few have a bound check that could be proven (not counted). |
@@ -48,7 +49,7 @@ These are `unknown` with no `likely`, or with a `likely` that is `unknown` too. 
 | `noTable`, `noSibling` | The target is a loaded word or an argument of no table, and `x20` does not hold the word beside it. | 4 | 3 | `0x1004430bc` | Not studied. |
 | `receiverNotProven` | The table is that of `x20`, and the function is not proven to get an object there. | 1 | 1 | `0x1006b37f4` | Not studied. |
 | `untypedTable`, table at -8 | The table pointer is the word in front of something that is not proven to be metadata. | 1 | 1 | `0x10115bfa4` | Not studied. |
-| All | | 1,787 | 695 | | |
+| All | | 1,875 | 761 | | |
 
 ## Rows with only a `likely`
 
@@ -67,6 +68,11 @@ Each says what one assumption would give (contract §8.1). No assumption is chec
 
 The sizes here and in the last column above are not counted by the census script. Those marked v23 were taken on the model before this one.
 
+- **Loaded pairs in kept memory.** Two words loaded side by side were read as a stored function value by v17 to v24. Out of the context of an async function that
+  was wrong at 7 calls when two programs were compared with the compiler: unrelated values stand side by side there. Since v25 such a pair counts only when `x20` is set
+  for that call alone, also in a function that can be the rest of a coroutine. This gives up 88 rows here. In the comparison it took 89 of 1,069 confirmed rows of
+  an unstripped build of this app and 188 of 736 of the packages, among them 87 of 93 in async functions. What the words were stored as, by the part of the function that
+  ran before, would tell the two apart: not studied.
 - **Parked targets of async functions** (v23). An async function jumps to a target that it kept in its frame over an earlier call. Of 571 rows (558
   of this cause in 62 functions, and 13 jumps through a witness), a rule that is not built would give 15 proven and 192 likely (`contextKeepsTables`) and leave 364 open:
   counted by a separate script on the functions concerned only. How much else that rule would move is not measured.

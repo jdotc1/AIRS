@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v24`, flow `swift-slot-flow-v14`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v25`, flow `swift-slot-flow-v14`.
 - Model v14 follows the stack pointer of a callee to tell whether it writes its caller's frame (§3), and adds `likely`
   under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1). Model v16 keeps an address of the frame without its number where paths differ (D §4.2).
   In the images of this folder it gave rows to `passing` at arm64e (8 rows) and at arm64 `-O` (5), and two
@@ -28,6 +28,10 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
 - Model v23 finds an async return behind a place where paths meet (§3, *stretches*), and takes fewer words of the data for an address inside a function
   (§3, *Words that lead behind a start*). So fewer functions have another entry, and §5.5 reads more of them. The flow is that of v21. A row that v22 proves stays proven, with the same table, offset and targets;
   one whose `v` is joined can gain `ways`, and then has no `also`. A joined row that had a `convention` as it stood keeps it where v22 said `waysDiffer`.
+- Model v25 corrects wrong `function` rows of v17 to v24. In memory where a function keeps its own values from one of its parts to
+  the next, unrelated words stand side by side, so a loaded pair counts there only when `x20` is set for this call (§5.4). Other loaded
+  pairs say with `contextAlsoRead` that it is not. Compared with the compiler this takes 89 of 1,069 right loaded pairs
+  in an application and 188 of 736 in a set of packages, 87 of 93 in their async functions.
 - Model v24 (flow `swift-slot-flow-v14`) takes the page of an `ADRP` everywhere only to the `ADD`s that it reaches (§3, *Where a page goes*), so more functions are internal (§5.2); knows `swift_getOpaqueTypeMetadata` and `…2` as functions that give metadata (§3);
   and has the row `notSlot` with the reason `accessorResume` for the call that ends an access through the coroutine accessor of another image (§3, §4).
 - It builds on the slot contract, called S here, on
@@ -89,7 +93,7 @@ Each `PAC`, `AUT` and `XPAC` word writes `Xd` only. A `BLR` form is a call, a `B
 in the flow, for the short functions and for the words of a callee (D §4.3), and for the ends of blocks (D §4.4). `AUTIA` and the other words without `Z` and the `BLRA` and
 `BRA` forms take the modifier from the register named; register 31 there is the stack pointer.
 
-## 3. Flow (`swift-slot-flow-v13`)
+## 3. Flow (`swift-slot-flow-v14`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
 two differences. One is stated under *Addresses that move*. The other: a block that nothing reaches starts with nothing known and then passes its state on like any
@@ -949,13 +953,43 @@ The condition holds when there is at least one write of the site and every user 
 a transparent call.
 
 **Row.** `block` (below) comes first. When §4 proves no table kind, `v` does not have the form of §5.3 (a) and (b), `v` and `x` are siblings
-and `x20` is set for this call or `pair` is `loaded`: `state` `function`, `call` `swift`, `context` `x20`, `pair`. It says:
-the branch passes in `x20` the word that stands beside its target; for another `pair` than `loaded` it says as well that
-nothing else in the function uses that value. It does not say that the callee reads it. A loaded pair needs no more: `x20`
+and `x20` is set for this call, or `pair` is `loaded` and the pair is not out of *kept memory* (below): `state` `function`, `call` `swift`, `context` `x20`, `pair`, and
+`contextAlsoRead` true when `pair` is `loaded` and `x20` is not set for this call. It says:
+the branch passes in `x20` the word that stands beside its target; without `contextAlsoRead` it says as well that
+nothing else in the function uses that value. It does not say that the callee reads it. A loaded pair out of other memory needs no more: `x20`
 is where a context belongs, and the word beside the code in memory is that context, also when the function retains it
-before the call or releases it behind. The two words are the same values as at their loads, followed as all values are: a
+before the call or releases it behind. This is how compilers lay out a stored function value, and no proof (§10). The two words are the same values as at their loads, followed as all values are: a
 first word that was held over a call in a register that the call does not keep is nothing known, and the row stays as it was. A function with another entry has `otherEntry` rows as before; a `BR` form
 that is no tail call by §3 gives its function another entry, so P applies to `BLR` forms and tail calls.
+
+**Kept memory.** A compiler keeps unrelated values side by side only where it keeps the values of a function itself: in its
+stack frame, in the context of an async function and in the frame of a coroutine. Words in the stack frame make no pair by the
+lines above. A pair is *out of kept memory* when one of these holds for the function `g` that holds the site:
+
+1. `g` *keeps an async context*: it is async (§3, *Async returns*); or a 64-bit `LDR` with an unsigned offset in it reads a pointer
+   slot that binds `_swift_async_extendedFramePointerFlags`, as images for systems before macOS 12 do in place of the word of
+   §3; or a `B` in a function that keeps an async context leads to its start. Any base counts, since such a function also loads
+   the address of its context, or of its parent's, out of memory and out of its frame.
+2. The innermost term of the base of a load of the pair is `arg(x22)`.
+3. `g` *can be the rest of a coroutine*: a code word gives its address, as in the last part of condition 1 of §5.2; or a `B` leads to its start from a function that can be one, with `arg(x0)` in `x0` before the branch. And the
+   innermost term of the base of a load of the pair is `arg(x0)` or a `word`, or nothing is known of the base, as of a joined
+   one. The rest of a coroutine gets the buffer in `x0`, and its frame is that buffer or what the first word of it leads to.
+   The first part of the coroutine hands out the address of the rest, so a code word gives it; a table or a record names the first part and never the rest, and
+   an address that only data gives is none of a rest;
+   the linker and the compiler fold equal rests into one body that others branch to.
+4. The base of a load of the pair is an address in the frame of `g` of which the flow has lost the number (D §4.2), or nothing is
+   known of it and some way leads to the load from a word that is no load, writes the base register and reads `SP` or `x29`, with no other
+   write of that register between. A `word` is not nothing known here.
+5. Some way from the start of `g` leads to a load of the pair in `g` itself without a word that writes its base register, and that register
+   is none of `x0` to `x8`, `x20` and `x22`. Such a function was cut out of others and works on their registers, so nothing is
+   known of the memory.
+
+`B` stands for conditional branches too. The functions of 1 and 3 are the least sets that these lines give. The *base* is the
+term that the base register of the load holds in front of it, and for a load in a callee that is walked through, in front of it on that walk, so that one
+load can have another base at each of the calls that lead through it. A base that holds a number, `zero` included, counts as one of which nothing is known; for an `either` a line holds when it holds for one of its arms, at any
+depth. And *a load of the pair* is a load of any arm that is a pair by a
+line with `loaded`. The rule asks what is known of the memory and never what the words look like: a pair out of kept memory can be a stored function value that lives over a suspension, and its row
+is then as open as it was before v17.
 
 **`block`.** `v` is `load(returned(p, 0), 16, q)`, `p` a `BL` to a stub of `__Block_copy`, and `x0` holds
 `returned(p, 0)` at the site. Row: `state` `function`, `call` `block`, `context` `x0`. It needs no other
@@ -1059,7 +1093,7 @@ decided and changes no other key.
 | `by` | When | `at` |
 | --- | --- | --- |
 | `targetUnknown` | the target register holds nothing known | none |
-| `contextNotSet` | `v` and `x` are siblings by another line than `loaded`, `v` does not have the form of §5.3 (a) and (b), but `x20` is not set for this call | the lowest write of the site, a write of `x20`, that has a user which is neither a pair call for the same `v` and `x` nor a transparent call, or from which a way reaches a data word; none when a way from the start of the function has no write |
+| `contextNotSet` | `v` and `x` are siblings, by the line `loaded` only in a pair out of kept memory; `v` does not have the form of §5.3 (a) and (b), but `x20` is not set for this call | the lowest write of the site, a write of `x20`, that has a user which is neither a pair call for the same `v` and `x` nor a transparent call, or from which a way reaches a data word; none when a way from the start of the function has no write |
 | as `openReason` | `v` is `arg`, `returned` or `either`, with at most an `IA` mark: why its set is not closed, by the table above. That there is no pair is not said here | below |
 | `noSibling` | `v` is a `load`, a `word` or a `stackArg`, and `v` and `x` are no siblings by the table of this section. It does not say what `x20` holds: two words that are loaded side by side from the frame are no siblings by that table either | the load of `v`, `p`; none for a `stackArg` |
 | `noRule` | any other `v`, for which this section has no rule, such as a `code`; and siblings where `v` has the form of §5.3 (a) and (b) | none |
@@ -1186,7 +1220,7 @@ Neither error key says that the callee throws.
 
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
-call      address! function! form! state! tailCall reason refusal pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
+call      address! function! form! state! tailCall reason refusal pair call context contextAlsoRead contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
           jumpTable targets symbols closed complete openReason openDetail convention conventionReason role metadataFrom metadataFromReason contextSource contextSourceReason record self errorCleared errorTested discriminator symbol target ways likely
 ways      at! and keys of a call (§5.5)
 likely    assumption! and keys of a call and at asyncContext importedAccessor (§8.1)
@@ -1211,6 +1245,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
 | `refusal` | of a row with the `reason` `untracked` or `noTable` and of a `function` row with `closed` false (§5.4) |
+| `contextAlsoRead` | true in a `function` row of a loaded pair in which `x20` is not set for this call (§5.4): the function also uses the word in `x20` otherwise. Else left out |
 | `pair`, `call`, `context`, `openDetail` | of a `function` row, §5.4. `pair` is `arguments`, `stackArguments`, `loaded` or `returned`, and is left out of a context row; `call` is `swift`, `block` or `unstated`; `context` is `x20` for `swift`, `x0` for `block`, and for `unstated` `none` when no target takes a context, else left out. `openDetail` is a number for `notInternal` and an address otherwise |
 | `contextBy`, `contextFrom` | of a context row, §5.4: `targets`; and, when known, `argument`, `ownContext`, `loaded` or `new` |
 | `convention`, `conventionReason` | §5.3, one of the two in each row whose target has the form of (a) and (b) there, whatever proves it. A row with the `state` `convention` has `table`, `offset` and `loads` too, and no `basis`, `targets`, `closed` or base keys |
@@ -1463,7 +1498,11 @@ value that is passed `inout` over a wait can hold them, and the callee can put o
   loaded pointer, a witness jump, an async return or a direct async call: compilers load `x30` again before these.
 - An own metadata rests on the ABI of the value witness table and the checks of §5.1, not on a proof of every caller.
 - A pair of loads says that two adjacent words were read and passed as a target and `x20`. Two adjacent fields of different
-  things that a function happens to pass so look the same.
+  things that a function happens to pass so look the same. Kept memory (§5.4) is the one place where a compiler does so as a
+  rule. `contextAlsoRead` marks the rows that rest on the layout alone. Without it a row
+  out of kept memory can still be wrong, when a function calls a pointer that it kept and hands its neighbour over in `x20` for it
+  alone, as with a kept witness beside `self`. And line 5 of kept memory asks only for loads in the function itself: a pair that a callee
+  loads, one that is walked through and was cut out of the function too, is not seen to come from a register that nobody wrote.
 - A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
 - An open set says nothing about how large the true set is.
 - That a callee stays above an address in the middle of an array that it is given is what compilers write; it is not shown.
