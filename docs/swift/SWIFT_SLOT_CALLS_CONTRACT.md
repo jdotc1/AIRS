@@ -1048,7 +1048,7 @@ count together, at most 16. Where one place is refused, or one way is in the end
 | `role` | when `conventionReason` is `waysDiffer` and every way has a `convention` with this one `role` |
 | `loads` | when they are the same for every way, else left out |
 | `self`, `errorCleared`, `errorTested`, `tailCall` | what the row had |
-| `ways` | one object for each way, ascending by `at`, the address of the last word of its block. It has each key of this table but `role`, `self`, `errorCleared`, `errorTested` and `tailCall` that is not the same for every way, with its value there. The base keys count as one here: where one of them differs, each way has all that it has. So do `convention` and `conventionReason`, and `closed` and `openReason`. A way that stands behind others has `then`, the addresses of the last words of the blocks of those, in the order in which they run; ways with one `at` stand in the order of `then`, compared word by word as numbers, a shorter one first |
+| `ways` | one object for each way, ascending by `at`, the address of the last word of its block. It has each key of this table but `role`, `self`, `errorCleared`, `errorTested` and `tailCall` that is not the same for every way, with its value there. The base keys count as one here: where one of them differs, each way has all that it has. So do `convention` and `conventionReason`, and `closed` and `openReason`. A way that stands behind others has `then`: the address of the last word of each way that it took the place of, and of no other block, in the order in which they run. Ways with one `at` stand in the order of `then`, compared word by word as numbers; only where one list is the beginning of the other does the shorter stand first, and none counts as the empty list |
 
 **Limits.** This section counts its work by itself, from 0. When it meets a limit, or the document with its rows and the `likely` of
 `calleeKeepsFrame` and `brIsTailCall` is over one, every row stays as it was, its `likely` included.
@@ -1284,17 +1284,17 @@ has a slot that the callee does not write and that no longer belongs to the valu
 **`storesKeepSpills`.** A store through an address of which nothing is known makes every slot above the lowest address that went out unknown (D §4.2): it could
 point into the frame. In compiled code it is nearly always an address in the heap, or in an object that the function was given.
 
-> What `calleeKeepsSpills` says holds; and a store whose base register holds nothing that the flow knows to be an address of the frame writes no spilled table.
+> What `calleeKeepsSpills` says holds; and a store through registers that hold nothing that the flow knows to be an address of the frame writes no spilled table.
 
 The flow is that of `calleeKeepsSpills`, and with it, where such a store of the function whose flow is walked, or of a callee that it walks through, makes the slots above
-the lowest address that went out unknown, the spilled tables stay. The base is the register that the word names. It counts as known to be of the frame when it is `SP` or `x29`,
-or holds `stack(d)` or an address of the frame without its number: a store through one of these forgets what it did, whatever its offset is. An exclusive store, a store
-of a vector register and a store that writes its base back are stores like any other.
+the lowest address that went out unknown, the spilled tables stay. The address counts as known to be of the frame when the base is `SP` or `x29`, or when the base or an offset register
+holds `stack(d)` or an address of the frame without its number: such a store forgets what it did. A store here is a word that the table of effects calls a store or an update,
+exclusive stores and atomics that load and store included; pairs, vector and structure stores and stores that write their base back are among them. A word that the table refuses forgets what it did.
 The functions read again are those of `calleeKeepsSpills` and those whose flow asks for a store that loses a spilled table otherwise. A row gets its `likely` as there, and none where the reading of
 `calleeKeepsFrame` or of `calleeKeepsSpills` gave one, also when those keys were taken off for a limit. When one of these readings met a limit itself, this one gives nothing.
 
 The assumption is not checked, and it can be false. The function can have put an address of its frame into memory and have read it back, or got it back from a call: the flow then knows nothing of it, and a store
-through it can reach the slot. An `inout` value or a buffer whose address goes through an object is such a case. The row then names the table that was in the slot before.
+through it can reach the slot. An `inout` value or a buffer whose address goes through an object is such a case, and so is an address that is computed with an index into a buffer of the frame and that the flow lost. The row then names the table that was in the slot before.
 
 ## 9. Checks
 
