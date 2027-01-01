@@ -23,9 +23,11 @@ struct SCBaseKinds: OptionSet {
 
 /// §5.4, kept memory: what the recording pass of one function notes for it.
 struct SCKeptNotes {
-    /// By the address of a load, also of one in a callee that the flow walks through; one that says nothing is
-    /// left out.
-    var bases: [UInt64: SCBaseKinds] = [:]
+    /// By a word of the function, then by the address of a load that it performs: its own, or one of the
+    /// callees that the walk of its `BL` goes through. One that says nothing is left out.
+    var bases: [UInt64: [UInt64: SCBaseKinds]] = [:]
+    /// By a `BL` of the function, the words of the callees that its walk goes through.
+    var walks: [UInt64: [Range<UInt64>]] = [:]
     /// The places outside the function that its branches lead to, true where one has `arg(x0)` in x0.
     var branches: [UInt64: Bool] = [:]
     /// Clause 1: a load of its own reads the pointer slot of `_swift_async_extendedFramePointerFlags`.
@@ -105,10 +107,15 @@ extension SCFlow {
             return [.buffer, .unknown]
         }
         var current = term
-        while let child = terms[current].child { current = child }
+        while let child = terms[current].child {
+            // A rounded size is nothing known, whatever it was rounded from.
+            if case .aligned = terms[current] { break }
+            current = child
+        }
         return switch terms[current] {
         case .arg(22): .context
         case .arg(0), .word: .buffer
+        case .zero, .constant, .aligned: [.buffer, .unknown]
         // A line holds when it holds for one of the arms.
         case .either(_, _, let first, let second): baseKinds(first).union(baseKinds(second))
         default: []

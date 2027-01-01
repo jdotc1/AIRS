@@ -215,7 +215,7 @@ extension SCBuilding {
                 // §5.4: the second word of a loaded pair is where a context belongs, whatever else reads it, but
                 // for a pair out of kept memory.
                 guard name == "loaded" else { continue }
-                let loads = loadsOfPair(site.target.term, site.x20, start, flow)
+                let loads = try loadsOfPair(site.target.term, site.x20, start, flow, at: at, context!)
                 if try isOutOfKeptMemory(loads, context!, start, &writes) { continue }
                 sites[position].contextAlsoRead = true
             }
