@@ -215,7 +215,7 @@ the form of a value witness call; they are scored by themselves, never as proven
 | onone | indicated | 76 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 14 | 0 | 27 | 0 | 13 | 0 | 0 |
 | o | protocolWitness | 20 | 0 | 29 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 578 | 0 | 482 | 0 | 0 | 0 | 7 |
+| o | valueWitness | 580 | 0 | 482 | 0 | 0 | 0 | 7 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | o | indicated | 95 | 0 | 0 | 0 | 0 | 0 | 4 |
 | osize | class | 7 | 0 | 12 | 0 | 6 | 0 | 0 |
@@ -225,7 +225,7 @@ the form of a value witness call; they are scored by themselves, never as proven
 | osize | indicated | 61 | 0 | 0 | 0 | 0 | 0 | 6 |
 | arm64e | class | 34 | 0 | 6 | 0 | 13 | 0 | 3 |
 | arm64e | protocolWitness | 20 | 0 | 30 | 0 | 19 | 0 | 0 |
-| arm64e | valueWitness | 1025 | 0 | 90 | 0 | 0 | 0 | 6 |
+| arm64e | valueWitness | 1027 | 0 | 90 | 0 | 0 | 0 | 6 |
 | arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 39 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 35 | 0 | 0 | 0 | 0 |
@@ -233,9 +233,9 @@ the form of a value witness call; they are scored by themselves, never as proven
 | library | indicated | 49 | 0 | 0 | 0 | 0 | 0 | 0 |
 | macos11 | class | 19 | 0 | 50 | 0 | 18 | 0 | 0 |
 | macos11 | protocolWitness | 38 | 0 | 29 | 0 | 37 | 0 | 0 |
-| macos11 | valueWitness | 244 | 0 | 283 | 0 | 0 | 0 | 6 |
+| macos11 | valueWitness | 246 | 0 | 283 | 0 | 0 | 0 | 6 |
 | macos11 | jumpTable | 4 | 0 | 1 | 0 | 0 | 0 | 0 |
-| macos11 | indicated | 64 | 0 | 0 | 0 | 0 | 0 | 48 |
+| macos11 | indicated | 64 | 0 | 0 | 0 | 0 | 0 | 53 |
 | opcodes | class | 9 | 0 | 24 | 0 | 9 | 0 | 0 |
 | opcodes | protocolWitness | 20 | 0 | 19 | 0 | 19 | 0 | 0 |
 | opcodes | valueWitness | 30 | 0 | 160 | 0 | 0 | 0 | 0 |
@@ -257,16 +257,16 @@ open row of a slot has only `openReason`, which stands under `by` here.
 | `contextNotSet` |  | 14 | 86 | 0 | 0 | 93 |
 | `exportedClass` |  | 0 | 0 | 0 | 14 | 0 |
 | `noRule` |  | 0 | 42 | 0 | 0 | 0 |
-| `noSibling` |  | 284 | 3 | 0 | 0 | 284 |
-| `notInternal` | 1 | 0 | 28 | 3 | 0 | 31 |
+| `noSibling` |  | 295 | 3 | 0 | 0 | 295 |
+| `notInternal` | 1 | 0 | 31 | 3 | 0 | 34 |
 | `notInternal` | 2 | 0 | 51 | 81 | 0 | 0 |
 | `notInternal` | 5 | 0 | 0 | 3 | 0 | 0 |
-| `outsideImage` |  | 0 | 0 | 0 | 902 | 0 |
+| `outsideImage` |  | 0 | 0 | 0 | 908 | 0 |
 | `resultUnknown` |  | 12 | 0 | 0 | 0 | 12 |
 | `runtimeTable` |  | 0 | 0 | 0 | 88 | 0 |
 | `targetUnknown` |  | 70 | 0 | 0 | 0 | 0 |
 | `waysDiffer` |  | 0 | 0 | 0 | 8 | 0 |
-| all | | 385 | 248 | 115 | 2278 | 480 |
+| all | | 396 | 251 | 115 | 2284 | 494 |
 <!--/refusals-->
 
 ## Words of proven records
@@ -298,11 +298,12 @@ the context of a box destroyer, with `cases_v12.py` to `cases_v14.py` also `synt
 `synthetic-parts-arm64e`, for value tables that the async context keeps, with `cases_v23.py` also `synthetic-words`,
 for the words of the data that lead behind the start of a function, with `cases_v24.py` also
 `synthetic-accessors`, for the end of an access through an imported coroutine accessor and the metadata of an opaque
-type (that file also holds the cases of where the page of an `ADRP` goes), and `cases.json`. Each of the <!--cases-->1174<!--/--> cases changes bytes of one of
+type (that file also holds the cases of where the page of an `ADRP` goes), with `cases_loaded_pairs.py` also the cases
+of memory where a function keeps its own values (§5.4, *Kept memory*), and `cases.json`. Each of the <!--cases-->1226<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->98<!--/--> images and each case, and for <!--copies-->2352<!--/--> copies of the images with a few bytes
+for each of the <!--images-->101<!--/--> images and each case, and for <!--copies-->2424<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph and the table of the refusals from the files. A second reader must give the same.
 
 ## Closures images
@@ -342,6 +343,9 @@ are neither closed nor open), function rows that are open, the jumps of async fu
 | closures-onone | 4 | 2 | 1 | 8 | 11 | 0 | 0 | 0 | 0 | 84 | 0 |
 | closures-osize | 3 | 0 | 0 | 11 | 4 | 0 | 0 | 0 | 0 | 29 | 0 |
 | passing-arm64e | 9 | 14 | 0 | 8 | 11 | 0 | 0 | 0 | 0 | 9 | 0 |
+| passing-beside-arm64e | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 16 | 0 |
+| passing-beside-o | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 16 | 0 |
+| passing-beside-o-macos11 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 14 | 0 |
 | passing-o | 9 | 14 | 0 | 8 | 13 | 0 | 0 | 0 | 0 | 7 | 0 |
 | passing-osize | 3 | 6 | 0 | 2 | 4 | 0 | 0 | 0 | 0 | 11 | 0 |
 | restored-arm64e | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
@@ -411,6 +415,12 @@ What the compiler did not produce:
   non-throwing ones the context can stay in `x20`.
 - At `-Osize` the outliner takes the branches of the loops with many live values and of the async calls into
   functions of its own, and three merged functions have branches that cannot be tied. These are gaps.
+
+`sources/Beside.swift`, images `passing-beside-{o,arm64e,o-macos11}`: two words that stand side by side in memory where
+a function keeps its own values and are no function value (§5.4, *Kept memory*). An async function loads a destroy
+witness out of its context beside an object, and the two have the shape of a function value. The image for macOS 11
+reads the async flags, by which an async context is known there. The stored closures that the other functions of the
+file call out of their contexts are open rows.
 
 ## Restored images
 

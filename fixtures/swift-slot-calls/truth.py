@@ -2148,9 +2148,14 @@ def score_functions(document: dict, truth: dict) -> dict:
 
     for record in truth["records"]:
         kind = record.get("kind")
+        address = record["address"]
+        # A branch through a slot of a table is no call of a function value, in whichever image it stands.
+        if record.get("throughSlot") and record.get("table") in ("classMetadata", "protocolWitness", "valueWitness") \
+                and rows.get(address, {}).get("state") == "function":
+            bad(address, f'a function value at a {record["table"]} call')
+            continue
         if kind not in ("function", "asyncReturn", "asyncDirect"):
             continue
-        address = record["address"]
         row = rows.get(address)
         if row is None:
             counts["notFound"] += 1

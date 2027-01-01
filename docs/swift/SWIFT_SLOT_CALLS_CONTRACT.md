@@ -970,10 +970,11 @@ lines above. A pair is *out of kept memory* when one of these holds for the func
    §3; or a `B` in a function that keeps an async context leads to its start. Any base counts, since such a function also loads
    the address of its context, or of its parent's, out of memory and out of its frame.
 2. The innermost term of the base of a load of the pair is `arg(x22)`.
-3. `g` *can be the rest of a coroutine*: condition 1 or 3 of §5.2 fails for it, so that something other than a call can lead to
-   its start; or a `B` leads to its start from a function that can be one, with `arg(x0)` in `x0` before the branch. And the
+3. `g` *can be the rest of a coroutine*: a code word gives its address, as in the last part of condition 1 of §5.2; or a `B` leads to its start from a function that can be one, with `arg(x0)` in `x0` before the branch. And the
    innermost term of the base of a load of the pair is `arg(x0)` or a `word`, or nothing is known of the base, as of a joined
-   one. The rest of a coroutine gets the buffer in `x0`, and its frame is that buffer or what the first word of it leads to;
+   one. The rest of a coroutine gets the buffer in `x0`, and its frame is that buffer or what the first word of it leads to.
+   The first part of the coroutine hands out the address of the rest, so a code word gives it; a table or a record names the first part and never the rest, and
+   an address that only data gives is none of a rest;
    the linker and the compiler fold equal rests into one body that others branch to.
 4. The base of a load of the pair is an address in the frame of `g` of which the flow has lost the number (D §4.2), or nothing is
    known of it and some way leads to the load from a word that is no load, writes the base register and reads `SP` or `x29`, with no other
@@ -1090,7 +1091,7 @@ decided and changes no other key.
 | `by` | When | `at` |
 | --- | --- | --- |
 | `targetUnknown` | the target register holds nothing known | none |
-| `contextNotSet` | `v` and `x` are siblings by another line than `loaded`, `v` does not have the form of §5.3 (a) and (b), but `x20` is not set for this call | the lowest write of the site, a write of `x20`, that has a user which is neither a pair call for the same `v` and `x` nor a transparent call, or from which a way reaches a data word; none when a way from the start of the function has no write |
+| `contextNotSet` | `v` and `x` are siblings, by the line `loaded` only in a pair out of kept memory; `v` does not have the form of §5.3 (a) and (b), but `x20` is not set for this call | the lowest write of the site, a write of `x20`, that has a user which is neither a pair call for the same `v` and `x` nor a transparent call, or from which a way reaches a data word; none when a way from the start of the function has no write |
 | as `openReason` | `v` is `arg`, `returned` or `either`, with at most an `IA` mark: why its set is not closed, by the table above. That there is no pair is not said here | below |
 | `noSibling` | `v` is a `load`, a `word` or a `stackArg`, and `v` and `x` are no siblings by the table of this section. It does not say what `x20` holds: two words that are loaded side by side from the frame are no siblings by that table either | the load of `v`, `p`; none for a `stackArg` |
 | `noRule` | any other `v`, for which this section has no rule, such as a `code`; and siblings where `v` has the form of §5.3 (a) and (b) | none |

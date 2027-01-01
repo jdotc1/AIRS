@@ -101,3 +101,21 @@ public func keptBeside(_ holder: Holder, _ n: Int) async {
     see(step(n &+ 1))
     see(day(n &+ 2))
 }
+
+// A coroutine keeps values in its frame in the same way. The rest of it, behind the yield, gets the frame through
+// the buffer, and reads what it needs to destroy the value from there, beside the object.
+public final class Shelf: @unchecked Sendable {
+    public var token: Token
+    public var count: Int
+    public init(_ token: Token) { self.token = token; count = 0 }
+    public var held: Int {
+        _read {
+            let when = day(count)
+            let token = make(count)
+            yield count
+            see(when)
+            see(day(count &+ 1))
+            use(token)
+        }
+    }
+}

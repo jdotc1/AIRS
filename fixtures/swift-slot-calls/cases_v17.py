@@ -57,11 +57,11 @@ def build(G):
     ldp = G["ldp"]
     retain = [mov(0, 20), bl("stub.retain")]
     case("v17-pair-with-x20-used-again", "5.4 loaded", "the word in x20 is also passed in x0: it is still the second word",
-         [base, p, q, site(blr(19), "blr", pair(2)), mov(0, 20), restore, RET])
+         [base, p, q, site(blr(19), "blr", {**pair(2), "contextAlsoRead": True}), mov(0, 20), restore, RET])
     case("v17-pair-retained-before-the-call", "5.4 loaded", "x19 and x20 keep the two words over the call",
-         [base, p, q, *retain, site(blr(19), "blr", pair(2)), restore, RET])
+         [base, p, q, *retain, site(blr(19), "blr", {**pair(2), "contextAlsoRead": True}), restore, RET])
     case("v17-ldp-pair-retained-before-the-call", "5.4 loaded", "one load of two registers, the same line",
-         [base, At("p", ldp(19, 20, 9)), *retain, site(blr(19), "blr", pair(1)), restore, RET])
+         [base, At("p", ldp(19, 20, 9)), *retain, site(blr(19), "blr", {**pair(1), "contextAlsoRead": True}), restore, RET])
     case("v17-first-word-in-a-register-that-a-call-forgets", "5.4 loaded", "x8 is nothing known behind the call",
          [base, ldr(8, 9), ldr(20, 9, 8), *retain, site(blr(8), "blr", {
              "state": "unknown", "reason": "untracked", "refusal": {"by": "targetUnknown"}}), restore, RET])

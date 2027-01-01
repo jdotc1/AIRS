@@ -43,7 +43,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v24'
+MODEL = 'swift-slot-calls-v25'
 FLOW_MODEL = 'swift-slot-flow-v14'
 
 # What §3 adds to D's instruction kinds.
@@ -139,6 +139,9 @@ swift_getTypeByMangledNameInContext swift_getTypeByMangledNameInContext2
 swift_getTypeByMangledNameInContextInMetadataState swift_getTypeByMangledNameInContextInMetadataState2
 swift_arrayInitWithCopy swift_arrayDestroy swift_dynamicCast objc_retain objc_release objc_opt_self memcpy
 memmove memset bzero __chkstk_darwin __stack_chk_fail""".split())
+# §5.4, kept memory: images for systems before macOS 12 read this where later ones set the word of an async
+# function.
+ASYNC_FLAGS = 'swift_async_extendedFramePointerFlags'  # named as `binding` names it, without the underscore of Mach-O
 # Where the terms that name a word keep it.
 NAMED_AT = {'load': 3, 'isa': 2, 'word': 1, 'returned': 1, 'either': 1}
 
@@ -346,6 +349,36 @@ def built_on(term, p):
     return any(isinstance(part, tuple) and part and built_on(part, p) for part in term)
 
 
+def arms(term):
+    """The terms that `term` stands for: itself, or those of the arms of an `either`, at any depth."""
+    if term[0] == 'either':
+        yield from arms(term[3])
+        yield from arms(term[4])
+    else:
+        yield term
+
+
+def innermosts(term):
+    """The terms that the chains of single steps of the arms of `term` start with."""
+    for arm in arms(term):
+        while arm[0] in ('load', 'plus', 'blend', 'isa', 'half', 'offset', 'code', 'amount'):
+            arm = arm[1]
+        if arm[0] == 'either':
+            yield from innermosts(arm)
+        else:
+            yield arm
+
+
+def reads_frame(word, effect):
+    """Whether the word reads SP or x29."""
+    if 29 in D.source_registers(word, effect):
+        return True
+    if effect.kind in ('load', 'store', 'update'):
+        return effect.rn == 31
+    # Of the other words, ADD and SUB of an immediate or an extended register read 31 as SP.
+    return W.rn(word) == 31 and (word & 0x1F800000 == 0x11000000 or word & 0x1FE00000 == 0x0B200000)
+
+
 def words_of(term):
     """The addresses of the loads whose words the term is built on."""
     if term[0] == 'word':
@@ -497,6 +530,9 @@ class Flow(D.Flow):
         self.chain: list = []  # the BLs of the walks that are open
         self.exits: dict = {}  # address of a return: what x0 and x1 hold there
         self.framed: set = set()  # loads of 8-byte registers whose base held a frame address
+        # start of a function: {p: what the base register of the load at p holds in front of it} (§5.4)
+        self.bases: dict = {}
+        self.extended: set = set()  # starts of the functions that read the async flags (§5.4)
         self.block_first = 0  # the first word of the instruction block that the flow reads
         self.limit = None
         self.base_memo: dict = {}
@@ -871,6 +907,12 @@ class Flow(D.Flow):
         base = regs.get(rn)
         step = effect.step if number else None
         far = kind == 'load' and self.maybe_memory(state, effect, number, place)
+        if eights:
+            self.bases.setdefault(self.home, {})[place] = base
+            if not self.walking and base is not None and base[0] in ('p', 'a') and offset is not None \
+                    and self.words[(place - self.base) // 4] & 0xFFC00000 == 0xF9400000 \
+                    and self.reader.binding((base[1] + offset) & MASK) == ASYNC_FLAGS:
+                self.extended.add(self.home)
         if base == D.MAYBE and kind == 'load':
             base = None
         if base is not None and base[0] == 's' and offset is not None and not self.walking:
@@ -1470,6 +1512,7 @@ class Flow(D.Flow):
             for held in (self.sites, self.reached, self.calls, self.used, self.exits):
                 for place in range(first, end, 4):
                     held.pop(place, None)
+            self.bases.pop(first, None)
             for held in (self.stacked, self.walked):
                 for key in [key for key in held if key[0] == first]:
                     del held[key]
@@ -2094,6 +2137,8 @@ class Reader:
         self.unfixed = None  # the symbols that a slot binds which can be written after load
         self.internal: dict = {}
         self.not_internal: dict = {}
+        self.coroutine_rests: set = set()  # §5.4, kept memory, clause 3: the starts of those functions
+        self.async_keepers: set = set()  # and those of clause 1
         self.values: dict = {}
 
     def table_jumps(self, base):
@@ -4008,6 +4053,9 @@ class Reader:
             else:
                 candidates[f] = number
         led = self.word_led(candidates, named=sorted(self.named_addresses))
+        # §5.4, kept memory: the first part of a coroutine hands out the address of its rest, so code gives it.
+        self.async_keepers, self.coroutine_rests = self.kept_functions(
+            flow, starts, {f for f in starts if f in self.given})
         self.failing = {}  # f: the word outside the code, or the branch, by which it fails
         for f in candidates:
             if f in led:
@@ -5202,6 +5250,99 @@ class Reader:
             return 'returned' if x[1] == v[1] and v[2] == 0 and x[2] == 1 else None
         return None
 
+    def pair_loads(self, flow, v, x):
+        """§5.4: the addresses of the loads of the `loaded` pairs that `v` and `x`, which are siblings, are."""
+        if v[0] == 'either':
+            if x[0] == 'either':
+                for one, two in zip(v[3:], x[3:]):
+                    yield from self.pair_loads(flow, one, two)
+        elif self.sibling_line(flow, v, x) == 'loaded':
+            if v[0] == 'load':
+                yield from (*places(v[3]), *places(x[3]))
+            else:
+                yield from (*places(v[1]), *places(x[1]))
+
+    def kept_functions(self, flow, starts, rests):
+        """§5.4, kept memory, clauses 1 and 3: the starts of the functions that keep an async context and of those
+        that can be the rest of a coroutine, `rests` and what a branch from one of them leads to."""
+        jumps: dict = {}  # number of a function: [(a start that a B of it leads to, whether x0 holds arg(x0))]
+        for place, regs in flow.calls.items():
+            index = (place - flow.base) // 4
+            if flow.ops[index][0] not in (D.B, D.COND):
+                continue
+            number = bisect_right(flow.starts, index) - 1
+            if number >= 0:
+                x0 = regs.get(0)
+                jumps.setdefault(number, []).append((flow.ops[index][3], x0 is not None and x0[:2] == ('arg', 0)))
+
+        def least(found, carried):
+            pending = list(found)
+            while pending:
+                for target, x0 in jumps.get(flow.function[pending.pop()], ()):
+                    self.m.work(1)
+                    if target not in found and (x0 or not carried):
+                        found.add(target)
+                        pending.append(target)
+            return found
+
+        keepers = {f for number, f in enumerate(starts) if f in flow.extended or self.is_async(flow, number)}
+        return least(keepers, False), least(rests, True)
+
+    def ways_back(self, flow, number, index, register):
+        """The ways back from the word at `index` to the last write of `register`: the words that write it, and
+        whether a way reaches the start of the function without one."""
+        first, before = flow.starts[number], self.before(number)
+        writes, from_start = [], index == first
+        seen, pending = set(), list(before.get(index, ()))
+        while pending:
+            i = pending.pop()
+            if i in seen:
+                continue
+            seen.add(i)
+            self.m.work(1)
+            if self.writes(flow, i, register):
+                writes.append(i)
+                continue
+            from_start = from_start or i == first
+            pending += before.get(i, ())
+        return writes, from_start
+
+    def kept_clause(self, flow, number, v, x):
+        """§5.4, kept memory: the number of the first clause by which the `loaded` pair `v`, `x` is out of it,
+        else None."""
+        start = flow.base + 4 * flow.starts[number]
+        if start in self.async_keepers:
+            return 1
+        places_of = sorted(set(self.pair_loads(flow, v, x)))
+        held = flow.bases.get(start, {})
+        bases = [held.get(place) for place in places_of]
+        if any(base is not None and any(t[:2] == ('arg', 22) for t in innermosts(base)) for base in bases):
+            return 2
+        unknown = [base is None or is_joined(base) for base in bases]
+        if start in self.coroutine_rests and any(
+                nothing or any(t[0] == 'word' or t[:2] == ('arg', 0) for t in innermosts(base))
+                for base, nothing in zip(bases, unknown)):
+            return 3
+        # Clauses 4 and 5 go back from each load to the writes of its base register.
+        ways = []
+        for place, base, nothing in zip(places_of, bases, unknown):
+            index = (place - flow.base) // 4
+            if not flow.starts[number] <= index < flow.ends[number]:
+                continue  # a load of a callee that the flow walks through
+            register = W.rn(flow.words[index])
+            ways.append((base, nothing, register, self.ways_back(flow, number, index, register)))
+        for base, nothing, _, (writes, _) in ways:
+            if base is not None and any(arm[0] == D.MAYBE[0] for arm in arms(base)):
+                return 4
+            # A pointer that is reloaded from the frame is no address of the frame.
+            if nothing and any(flow.ops[i][1].kind not in ('load', 'update')
+                               and reads_frame(flow.words[i], flow.ops[i][1]) for i in writes):
+                return 4
+        if any(from_start and register > 8 and register not in (20, 22)
+               for _, _, register, (_, from_start) in ways):
+            return 5
+        return None
+
     def siblings(self, flow, v, x):
         """(True, `pair` or None) when the two terms are siblings, else None."""
         def marks(one, two):
@@ -5577,10 +5718,14 @@ class Reader:
         elif not witness_form(raw):
             x = regs.get(20)
             pair = self.siblings(flow, raw, x)
-            if pair and (form.startswith('blr') or index in self.tails) \
-                    and (pair[1] == 'loaded' or self.x20_set(flow, index, number, raw, x)):
-                # §5.4: the second word of the same pair is where a context belongs, whatever else reads it.
-                found = {'call': 'swift', 'context': 'x20', 'pair': pair[1]}
+            if pair and (form.startswith('blr') or index in self.tails):
+                # §5.4: out of memory that keeps no values of a function, the second word of a loaded pair is
+                # where a context belongs, whatever else reads it. Every other pair asks that x20 is set.
+                alone = self.x20_set(flow, index, number, raw, x)
+                if alone or pair[1] == 'loaded' and self.kept_clause(flow, number, raw, x) is None:
+                    found = {'call': 'swift', 'context': 'x20', 'pair': pair[1]}
+                    if not alone:
+                        found['contextAlsoRead'] = True
         mark = mark_of(raw)
         if found is None and raw[0] == 'arg' and mark is None and form in ('blr', 'br') \
                 and not self.closed_set(flow, raw, function)['closed']:
@@ -5612,7 +5757,8 @@ class Reader:
             return {'by': 'targetUnknown'}
         x, mark = regs.get(20), mark_of(v)
         siblings = self.siblings(flow, v, x)
-        if siblings and siblings[1] != 'loaded' and not witness_form(v):
+        if siblings and not witness_form(v) \
+                and (siblings[1] != 'loaded' or self.kept_clause(flow, number, v, x) is not None):
             unset = self.x20_unset(flow, index, number, v, x)
             if unset is not None:
                 return compact({'by': 'contextNotSet',
@@ -5982,7 +6128,7 @@ class Reader:
         state = flow.entering[way, chain[0]].copy()
         # The facts of the words that run now are thrown away: the row is worked out over those of the final run.
         names = ('sites', 'reached', 'calls', 'exits', 'accessed', 'used', 'stacked', 'walked', 'framed', 'taken',
-                 'crossed', 'spared')
+                 'crossed', 'spared', 'bases')
         kept = {name: getattr(flow, name) for name in names}
         for name, held in kept.items():
             setattr(flow, name, type(held)())
