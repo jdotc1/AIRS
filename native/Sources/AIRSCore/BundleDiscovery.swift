@@ -40,7 +40,7 @@ public struct BundleDiscoveryResult: Identifiable, Sendable {
     public var resourceDeclarations: BundleResourceDeclarations? = nil
 }
 
-/// Narrow adaptation of MacScope ReconstructionContainerManifestBuilder's
+/// Narrow adaptation of donor ReconstructionContainerManifestBuilder's
 /// descriptor-relative, no-follow traversal, and ArtifactClassifier's magic-byte
 /// classification. No content attachments, hashes or reconstruction dependencies.
 public struct BundleDiscovery: Sendable {

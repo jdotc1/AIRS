@@ -37,12 +37,11 @@ python3 -B scripts/security_delta_corpus.py --check-manifests docs/security-delt
 python3 -B scripts/security_delta_prepare.py --manifests docs/security-delta-real-corpus/cases --output "$AIRS_OUTPUT_ROOT" --plan-only
 ```
 
-`AIRS_OUTPUT_ROOT` must be an explicitly selected local root. On an installation
-with the shared storage guard, run writing operations through its registered
-entry adapter, for example:
+`AIRS_OUTPUT_ROOT` must be an explicitly selected local root. Run writing
+operations like this:
 
 ```sh
-storage-guard run --entry scripts/security_delta_prepare.py -- --manifests docs/security-delta-real-corpus/cases --output "$AIRS_OUTPUT_ROOT"
+python3 -B scripts/security_delta_prepare.py --manifests docs/security-delta-real-corpus/cases --output "$AIRS_OUTPUT_ROOT"
 ```
 
 The acquisition command uses authenticated `gh` only for public publisher asset
@@ -98,7 +97,7 @@ The method applies 17 owned mutations in memory; original evidence is preserved.
 ## Independent adjudication
 
 ```sh
-storage-guard run --entry scripts/security_delta_case_evaluator.py -- \
+python3 -B scripts/security_delta_case_evaluator.py \
   --manifests docs/security-delta-real-corpus/cases \
   --cache "$AIRS_OUTPUT_ROOT/security-delta-real-corpus" \
   --sources "$AIRS_OUTPUT_ROOT/security-delta-real-corpus/acquisitions.json" \

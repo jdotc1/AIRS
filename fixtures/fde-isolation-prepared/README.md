@@ -13,8 +13,7 @@ model remains arm64-bounded-equivalent-compact-v39. No parser policy changes.
 prepare.py reuses tests/test_dwarf_cfi.py's original literal CIE and record helper,
 tests/test_rbit_x_candidate.py's small typed image helper, and AIRS's existing
 FunctionRange/Section/UnwindEntry/UnwindTable types. It does not create another
-CFI decoder, invoke a compiler or import MacScope internals. Existing MacScope-
-derived instruction components are reused through AIRS, unchanged.
+CFI decoder, invoke a compiler or import donor-tool internals. Existing donor-derived instruction components are reused through AIRS, unchanged.
 
 The local unsupported program is exactly 0x0a 0x0b: balanced
 DW_CFA_remember_state / DW_CFA_restore_state. Both take no operands; the pair saves
@@ -82,7 +81,7 @@ failures, local unsupported semantics, range overlap and global budget exhaustio
 Never drop unsupported FDE headers from ambiguity detection; never refund global
 budgets to skip a failure. The entire selected FDE program still needs supported
 interpretation, including bytes after the last observed PC. No per-PC mixed-rule,
-expression, asynchronous, MacScope, GUI, release or distribution scope is added.
+expression, asynchronous, importing-app, GUI, release or distribution scope is added.
 
 Static review found and corrected an inherited slice-size omission: appending the
 CFI section now also extends slice_size to the combined data length. The correction

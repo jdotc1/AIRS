@@ -1,6 +1,6 @@
 import Foundation
 
-// Adapted from MacScope ReconstructionBatchScheduler's bounded task budget,
+// Adapted from donor ReconstructionBatchScheduler's bounded task budget,
 // terminal outcomes and execution-generation discipline. AIRS uses one child.
 public enum ImageBatchStatus: String, Codable, Sendable {
     case queued, running, completed, failed, cancelled, notStarted, duplicate

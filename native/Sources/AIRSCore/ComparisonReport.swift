@@ -109,7 +109,7 @@ public struct ComparisonContext: Codable, Sendable {
     }
 }
 
-/// Retains MacScope-style recorded pair selection, not authenticated source identity.
+/// Retains donor-style recorded pair selection, not authenticated source identity.
 public struct ComparisonManualPair: Codable, Equatable, Sendable {
     public let baselineID: String
     public let currentID: String

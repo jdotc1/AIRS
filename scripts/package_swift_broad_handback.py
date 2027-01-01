@@ -870,7 +870,7 @@ def parser():
     p.add_argument('--head', default='HEAD')
     output_mode = p.add_mutually_exclusive_group(required=True)
     output_mode.add_argument('--output', type=Path, help='Legacy explicit output file')
-    output_mode.add_argument('--output-dir', type=Path, help='Actual existing export root, also recognized by storage-guard')
+    output_mode.add_argument('--output-dir', type=Path, help='Actual existing export root')
     p.add_argument('--archive-name', help='Safe single filename; required with --output-dir only')
     for name in ('primary-capture', 'second-capture', 'qualification', 'ledger', 'source-clearance', 'marker'):
         p.add_argument('--' + name, type=Path, required=True)

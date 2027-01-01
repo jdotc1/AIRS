@@ -1,6 +1,6 @@
 """Structural Swift synchronous throw-return edges, independently of unwind audits.
 
-Reuse AIRS decoding/admission and MacScope's ordinary SwiftCC x21 error rule.
+Reuse AIRS decoding/admission and the donor tool's ordinary SwiftCC x21 error rule.
 Declaration recognition implements only a complete documented bounded free-function
 mangling subset. Symbols and bytes are evidence, not runtime authentication.
 """

@@ -7,7 +7,7 @@ models. No vector, memory, CFI, loop or asynchronous scope expands.
 ## Exact controls and meaning
 
 Mask `0x7ffffc00` must equal `0x5ac01400`; sf selects W/X. Only source and
-destination register fields vary. The owned MacScope one-source dispatch already
+destination register fields vary. The donor one-source dispatch already
 recognizes CLS at this opcode; its mapping is reused without donor modifications.
 The transfer reuses AIRS's CLZ state, raw-source, write and recovery handling.
 

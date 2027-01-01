@@ -1,4 +1,4 @@
-// Owned scalar loop shape adapted from MacScope A64Oracle control_flow.s.
+// Owned scalar loop shape adapted from donor A64Oracle control_flow.s.
 // CMP/B.EQ replaces CBZ; W ADDS replaces X ADD. Inspect only, never execute.
 .section __TEXT,__text,regular,pure_instructions
 .p2align 2

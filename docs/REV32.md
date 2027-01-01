@@ -8,7 +8,7 @@ No vector, memory, CFI, loop or asynchronous scope expands.
 
 ## Exact controls and shared state handling
 
-Mask `0xfffffc00` must equal `0xdac00800`. Only Rd and Rn vary. The owned MacScope
+Mask `0xfffffc00` must equal `0xdac00800`. Only Rd and Rn vary. The donor
 one-source mapping distinguishes this X form from W REV at the same opcode and
 from X full-register REV at the next opcode. Donor code/tests are unchanged.
 The unmodeled W opcode3 neighbor, CLS and vector forms remain refused; refusal

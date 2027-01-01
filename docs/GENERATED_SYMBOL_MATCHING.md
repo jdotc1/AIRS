@@ -2,8 +2,8 @@
 
 Baseline: public main 44d5953, TBZ/TBNZ merged in PR33 using accepted
 TEST_BIT_BRANCH_RESULTS.md receipts. This source-only comparison increment adapts
-the owned MacScope FunctionVersionFingerprinting.isGeneratedName guard from
-Services/VersionMatching/FunctionVersionFingerprint.swift. MacScope remains
+the donor FunctionVersionFingerprinting.isGeneratedName guard from
+Services/VersionMatching/FunctionVersionFingerprint.swift. The donor tool remains
 read-only; no donor framework, lifecycle or fingerprint serialization is copied.
 
 ## Behavior

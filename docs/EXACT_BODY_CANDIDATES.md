@@ -1,9 +1,9 @@
 # Opt-in exact-body review candidates
 
 Baseline: public main bf1e3c8, fingerprint producer merged in PR36 with accepted
-FUNCTION_BODY_FINGERPRINTS.md results reused. This bounded phase adapts MacScope
+FUNCTION_BODY_FINGERPRINTS.md results reused. This bounded phase adapts donor
 FunctionVersionMatcher.applyUniqueKeyPhase: count one snapshot of unmatched keys,
-accept only one candidate on each side, and never guess ties. MacScope is read-only.
+accept only one candidate on each side, and never guess ties. The donor tool is read-only.
 AIRS uses its own saved-report contracts and exact-byte fingerprint kind.
 
 ## Use
@@ -83,6 +83,6 @@ uniqueness test. The reviewer ran no tests, builds, hashes, writes or target cod
 
 This is Python API/CLI matching. Native-app activation, annotation preservation,
 GUI controls and GUI acceptance remain separate work. Native compilation is
-unchanged, so no build/launch was required. MacScope remained read-only. Installed
+unchanged, so no build/launch was required. The donor tool remained read-only. Installed
 app, settings and stores are unchanged. No package, release, installation or corpus
 work is included. Imported digest admission is structural, never authentication.

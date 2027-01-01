@@ -1,10 +1,10 @@
 # Native observation labels for selected comparison pairs
 
 Baseline: public main 5bc78fa, selected-source fact binding merged in public PR5.
-This bounded increment extends the MacScope UnwindAuditComparator-style separation
+This bounded increment extends the donor UnwindAuditComparator-style separation
 of matching from audit observations to all selected AIRS pairs. It reuses the
 existing host finding signature instead of implementing a second comparator.
-MacScope remains read-only and no donor framework/dependency is imported.
+The donor tool remains read-only and no donor framework/dependency is imported.
 
 ## Explicit API
 
@@ -123,6 +123,6 @@ groups. Detailed logs remain private; generated build products are removed after
 retaining receipts. Build success is not GUI or installed-app acceptance. No user
 report or binary corpus is used.
 
-No packaging, signing, installation, production settings/store change or MacScope
+No packaging, signing, installation, production settings/store change or donor
 mutation is claimed by this qualification. Installed app, settings and stores
 remain unchanged; public integration does not activate native workflows.

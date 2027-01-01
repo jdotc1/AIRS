@@ -1,10 +1,10 @@
 # Native evidence for selected unique-symbol pairs
 
 Baseline: public main 1b778a2, exact-image offset validation merged in public PR7.
-This bounded increment adapts MacScope FunctionVersionMatcher's manual-pin
+This bounded increment adapts donor FunctionVersionMatcher's manual-pin
 precedence and unique-key/no-guess pattern to AIRS's existing Python symbol phase.
 The precise usable-name policy and snapshot phase order remain AIRS host behavior;
-the donor's iterative body/CFG/call propagation is not imported. MacScope remains
+the donor's iterative body/CFG/call propagation is not imported. The donor tool remains
 read-only and no framework/dependency is added.
 
 ## Explicit API and selected-pair rules
@@ -82,6 +82,6 @@ host policy parity and conservative duplicate handling. Detailed logs remain
 private; generated build products are removed after retaining receipts. Build
 success is not GUI or installed-app acceptance.
 
-No packaging, signing, installation, production settings/store change or MacScope
+No packaging, signing, installation, production settings/store change or donor
 mutation is claimed by this qualification. Installed app, settings and stores
 remain unchanged; public integration does not activate native workflows.

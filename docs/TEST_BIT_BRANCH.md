@@ -1,7 +1,7 @@
 # TBZ/TBNZ v50
 
-Model `arm64-bounded-test-bit-branch-v50` adds exact TBZ/TBNZ using the owned
-MacScope decodeTestAndBranch mapping. Donor reads are confined to the supplied
+Model `arm64-bounded-test-bit-branch-v50` adds exact TBZ/TBNZ using the
+donor decodeTestAndBranch mapping. Donor reads are confined to the supplied
 read-only checkout. Bit b5 comes from instruction bit 31 and bits b4:0 from
 instruction bits 23:19. Low-bit forms test W bits 0–31; high-bit forms test X
 bits 32–63. Rt31 is ZR, never SP. Signed imm14 is scaled by four from the preferred

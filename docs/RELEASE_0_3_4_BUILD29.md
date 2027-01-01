@@ -17,11 +17,11 @@ or corpus run was performed to publish this release.
 
 New publication files and release metadata passed the public sanitation gate.
 First checksums were computed for the new release assets only; GitHub uploaded
-sizes/digests matched them. Private raw captures, handback ZIPs, custody records,
+sizes/digests matched them. Private raw captures, source package ZIPs, custody records,
 local paths and development history are not release attachments. Older release
 records remain historical; build 28 rollback remains preserved locally.
 
 Preview status is retained. Structural eligibility does not prove runtime
 execution, trust or source reconstruction. The qualification attachment records
 scope, limits, reused evidence, the owned installed probe, known macOS diagnostics
-and outstanding clean-machine/minimum-OS/Intel/MacScope acceptance boundaries.
+and outstanding clean-machine/minimum-OS/Intel/importing-app acceptance boundaries.

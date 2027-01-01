@@ -47,8 +47,9 @@ acceptance additionally records the actual PID/path and production-data metadata
 before and after this isolated run. Accepted engine/comparison/signing results for
 unchanged inputs are reused; only new profile behavior receives fresh checks.
 
-Settings review retains its existing `AIRS_SETTINGS_REVIEW=1`, UUID-bound root,
-bundle identifier and isolated preferences requirements. Changing the parent does
+Settings review exists in debug builds only; release builds ignore its variables.
+It retains its existing `AIRS_SETTINGS_REVIEW=1`, UUID-bound root, bundle
+identifier and isolated preferences requirements. Changing the parent does
 not relax those checks, permit an already-used root, or enable production stores.
 Native navigation tests use `AIRS_TEST_OUTPUT_ROOT` when supplied and otherwise
 create uniquely named scratch directories under the operating system temporary

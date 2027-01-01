@@ -24,6 +24,15 @@ struct AIRSWindowView: View {
                     if navigation.showsSwiftTypes {
                         SwiftTypesView(workspace: navigation.swiftTypes,
                             blocked: audit.isBusy || entitlements.isBusy)
+                    } else if navigation.page == .swiftFunctions {
+                        SwiftFunctionsView(session: navigation.swiftSession,
+                            blocked: audit.isBusy || entitlements.isBusy)
+                    } else if navigation.page == .swiftViews {
+                        SwiftViewsPage(session: navigation.swiftSession,
+                            blocked: audit.isBusy || entitlements.isBusy)
+                    } else if navigation.page == .swiftData {
+                        SwiftDataPage(session: navigation.swiftSession,
+                            blocked: audit.isBusy || entitlements.isBusy)
                     } else if navigation.showsSwiftFlow {
                         SwiftFlowView(workspace: navigation.swiftFlow, audit: audit)
                     } else if navigation.showsEntitlements {
@@ -160,6 +169,12 @@ struct AIRSWindowView: View {
             set:{if !$0 {fileOpen.dismissDecodeInventoryError()}})) {
                 Button("OK",role:.cancel) {fileOpen.dismissDecodeInventoryError()}
             } message: {Text(fileOpen.decodeInventoryError ?? "")}
+        .alert("Reading of \(navigation.swiftSession.fileName ?? "the file") is still running.", isPresented: Binding(
+            get: { navigation.swiftSession.asksToStop },
+            set: { if !$0 { navigation.swiftSession.asksToStop = false } })) {
+                Button("Stop and Open") { navigation.swiftSession.stopAndOpen() }
+                Button("Keep Reading", role: .cancel) { navigation.swiftSession.keepReading() }
+            } message: { Text("Opening another file stops it, and what it had not finished is lost.") }
         .dropDestination(for: URL.self) { urls, _ in
             guard !navigation.isSwiftBusy, !urls.isEmpty, !fileOpen.blocksActions, !audit.blocksFileOpen, !entitlements.isBusy else { return false }
             fileOpen.open(urls, audit: audit, entitlements: entitlements, navigation: navigation)
@@ -176,19 +191,21 @@ struct AIRSWindowView: View {
             + entitlementIDs.sorted{$0.uuidString<$1.uuidString}.map{.init(family:.entitlements,historyID:$0)}
     }
     private var windowTitle: String {
-        if navigation.showsSwiftTypes { return "Swift Types" }
+        if navigation.showsSwiftSession {
+            return navigation.destination(audit: audit, entitlements: entitlements).title
+        }
         if navigation.showsSwiftFlow { return "Swift Error Flow" }
         return navigation.showsEntitlements ? "Entitlements" : "Unwind Analysis"
     }
     private var isWorking: Bool {
-        navigation.isSwiftBusy || fileOpen.isBusy || (navigation.showsEntitlements ? entitlements.isWorking : audit.isBusy)
+        navigation.isSwiftBusy || (navigation.showsSwiftSession && navigation.swiftSession.running != nil) || fileOpen.isBusy || (navigation.showsEntitlements ? entitlements.isWorking : audit.isBusy)
     }
     private var currentStatus: String {
-        navigation.showsSwiftTypes ? navigation.swiftTypes.status :
+        navigation.showsSwiftSession ? navigation.swiftSession.statusLine :
         navigation.showsSwiftFlow ? navigation.swiftFlow.status : fileOpen.isBusy ? fileOpen.status : (navigation.showsEntitlements ? entitlements.status : audit.status)
     }
     private var cancelAction: (() -> Void)? {
-        navigation.swiftTypes.isBusy ? (navigation.swiftTypes.canCancel ? navigation.swiftTypes.cancel : nil) :
+        navigation.swiftSession.isBusy || (navigation.showsSwiftSession && navigation.swiftSession.running != nil) ? navigation.swiftSession.cancelAction :
         navigation.swiftFlow.isBusy ? navigation.swiftFlow.cancel : fileOpen.isBusy ? (fileOpen.canCancel ? fileOpen.cancel : nil) :
             (navigation.showsEntitlements ? (entitlements.canCancel ? entitlements.cancel : nil) :
                 (audit.isBusy && audit.canCancel ? audit.cancel : nil))
@@ -216,7 +233,7 @@ private struct AIRSSidebar: View {
                     ], shortcuts: false)
             }
             LumenSourceList(sections: navigation.workspace(audit: audit, entitlements: entitlements) == .unwind ? [
-                section("Swift", [.swiftTypes, .swiftFlow]),
+                section("Swift", [.swiftTypes, .swiftFunctions, .swiftViews, .swiftData, .swiftFlow]),
                 section("Unwind", [.audit, .auditBatch, .auditHistory, .auditLibrary])
             ] : [section("Entitlements", [.entitlements, .entitlementBatch, .entitlementHistory,
                                            .entitlementLibrary, .entitlementRecovery])], selection: Binding(
@@ -254,9 +271,9 @@ private struct AIRSWindowToolbar: ToolbarContent {
             HStack(spacing: Lumen.Space.s5) {
                 HStack(spacing: Lumen.Space.s5) {
                     Menu {
-                        if navigation.showsSwiftTypes {
-                            Button("Binary or App…", action: navigation.swiftTypes.chooseInput)
-                            Button("Saved Swift Types Report…", action: navigation.swiftTypes.chooseSaved)
+                        if navigation.showsSwiftSession {
+                            Button("Binary or App…", action: navigation.swiftSession.chooseInput)
+                            Button("Saved Swift Types Report…", action: navigation.swiftSession.chooseSaved)
                         } else if navigation.showsSwiftFlow {
                             Button("Binary or App…", action: navigation.swiftFlow.chooseInput)
                             Button("Saved Swift Report…", action: navigation.swiftFlow.openSaved)
@@ -302,7 +319,10 @@ private struct AIRSWindowToolbar: ToolbarContent {
                                : navigation.destination(audit: audit, entitlements: entitlements) != .audit))
                 }
                 LumenToolbarDivider()
-                if navigation.showsSwiftTypes {
+                if navigation.page == .swiftFunctions || navigation.page == .swiftViews || navigation.page == .swiftData {
+                    SwiftExportMenu(page: navigation.page, session: navigation.swiftSession)
+                        .disabled(fileOpen.blocksActions)
+                } else if navigation.showsSwiftTypes {
                     Menu {
                         Button("Interface as Swift Text…") { navigation.swiftTypes.chooseExport(.interface) }
                         Button("Evidence as JSON…") { navigation.swiftTypes.chooseExport(.evidence) }
@@ -333,5 +353,60 @@ private struct AIRSWindowToolbar: ToolbarContent {
             .controlSize(.regular)
         }
         .lumenToolbarPlatter(chromeStyle)
+    }
+}
+
+/// The exports of the pages that show a document of the open file. Each writes the reader's own bytes.
+private struct SwiftExportMenu: View {
+    let page: AIRSPage
+    let session: SwiftSession
+
+    var body: some View {
+        Menu {
+            switch page {
+            case .swiftFunctions:
+                Button("Function Tables as JSON…") {
+                    if let map = session.functions.value?.0 {
+                        session.export({ map.canonicalData() }, suggested: session.exportName(".swift-function-map.json"))
+                    }
+                }
+                .disabled(session.functions.value == nil)
+                Button("Calls as JSON…") {
+                    if let calls = session.calls.value {
+                        session.export({ calls.canonicalData() }, suggested: session.exportName(".swift-slot-calls.json"))
+                    }
+                }
+                .disabled(session.calls.value == nil)
+                Button("Calls as JSON Lines…") {
+                    if let calls = session.calls.value {
+                        session.export({ calls.lines() }, suggested: session.exportName(".swift-slot-calls.jsonl"))
+                    }
+                }
+                .disabled(session.calls.value == nil)
+            case .swiftViews:
+                Button("View Tree as JSON…") {
+                    if let views = session.views.value {
+                        session.export({ views.canonicalData() }, suggested: session.exportName(".swift-view-trees.json"))
+                    }
+                }
+                .disabled(session.views.value == nil)
+            default:
+                Button("Static Data as JSON…") {
+                    if let data = session.data.value {
+                        session.export({ data.canonicalData() }, suggested: session.exportName(".swift-static-data.json"))
+                    }
+                }
+                .disabled(session.data.value == nil)
+                Button("Static Data as JSON Lines…") {
+                    if let data = session.data.value {
+                        session.export({ data.lines() }, suggested: session.exportName(".swift-static-data.jsonl"))
+                    }
+                }
+                .disabled(session.data.value == nil)
+            }
+        } label: {
+            Label("Export", systemImage: "square.and.arrow.up")
+        }
+        .disabled(session.isBusy)
     }
 }

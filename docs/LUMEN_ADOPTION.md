@@ -1,6 +1,6 @@
 # Lumen adoption and remaining UI gaps
 
-AIRS uses the public `LumenUI` and `LumenTokens` SwiftPM products at tag `v2.1.1`, resolved to `238d146fdd987ace1d4cc1bf7a6e974657299c52` in `native/Package.resolved`. The app uses Lumen's standard metrics and installs a theme store with Lumen's core and code packs and its built-in themes only; the store reads no theme folder and saves no choice. The existing status-bar content slot owns the busy indicator and Cancel action, and the workspace switcher routes through AIRS's existing task and navigation guards. The older `native/Vendor/Lumen` snapshot remains in the repository for historical provenance and is not linked.
+AIRS uses the public `LumenUI` and `LumenTokens` SwiftPM products at tag `v2.1.3`, resolved to `e0c42d9b8587d5b411c8fbf7e429077d2aec6d63` in `native/Package.resolved`. The app uses Lumen's standard metrics and installs a theme store with Lumen's core and code packs and its built-in themes only; the store reads no theme folder and saves no choice. The existing status-bar content slot owns the busy indicator and Cancel action, and the workspace switcher routes through AIRS's existing task and navigation guards.
 
 Since 1.5.0 a window with a sidebar comes to rest: the view that measures the system's selection inset measures once for a window and a width. Earlier releases measured at every layout, which kept a processor core partly busy for as long as an AIRS window was open.
 

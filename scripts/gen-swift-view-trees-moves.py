@@ -20,7 +20,9 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import os
 import re
+import shlex
 import subprocess
 from typing import NamedTuple
 
@@ -134,7 +136,7 @@ def compile_samples(samples: dict[int, str], scratch: Path, level: str) -> Path:
             text += body
             lines.update({line: number for line in range(start, text.count("\n") + 1)})
         source.write_text(text)
-        build = subprocess.run(["agent-compile", "xcrun", "swiftc", "-parse-as-library", "-emit-library", level,
+        build = subprocess.run([*shlex.split(os.environ.get("AIRS_COMPILE_PREFIX", "")), "xcrun", "swiftc", "-parse-as-library", "-emit-library", level,
                                 "-target", "arm64-apple-macos15.0", "-module-name", "Moves",
                                 "-o", str(library), str(source)], capture_output=True, text=True)
         if not build.returncode:

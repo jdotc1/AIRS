@@ -1,7 +1,7 @@
 # Bounded SP-relative X stack slots
 
 Development model: `arm64-bounded-x-stack-v35`, following accepted v34 UDIV.
-Schema 1 and product version stay unchanged. This isolated lane is not a release.
+Schema 1 and product version stay unchanged. This isolated change is not a release.
 
 ## Selected addressing form
 
@@ -19,8 +19,8 @@ W unsigned SP accesses and pair operations retain their prior contract. Unsuppor
 spellings decline without claiming that every such encoding is ISA-invalid.
 
 The scalar size/opc/Rn/Rt and immediate scaling were adapted from the read-only
-owned MacScope `ARM64Decoder+LoadsStores.swift` loadStoreScalarForm and
- decodeLoadStoreRegister. No MacScope source or tests were changed or run.
+donor `ARM64Decoder+LoadsStores.swift` loadStoreScalarForm and
+ decodeLoadStoreRegister. No donor source or tests were changed or run.
 Arm's primary instruction reference describes the unsigned-offset form and X
 scale of eight:
 https://documentation-service.arm.com/static/67e40f3398aa3c3b6eea6a85

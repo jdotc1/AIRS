@@ -97,7 +97,7 @@ class PerformanceMeasurements:
         elif 'total_timing_unavailable' not in self.errors:self.errors.append('total_timing_unavailable')
         rss=dict(status='unavailable',raw_value=None,raw_unit=None,bytes=None,
             source='getrusage(RUSAGE_SELF).ru_maxrss',scope='Python process lifetime high-water RSS; not interval peak',
-            excludes=['compiler processes','native processes','Git helper children','storage-guard parent'])
+            excludes=['compiler processes','native processes','Git helper children','wrapper parent process'])
         try:
             raw=self.rusage();unit={'darwin':'bytes','linux':'KiB'}.get(self.platform)
             if unit is None or not isinstance(raw,(int,float)) or not math.isfinite(raw) or raw<=0:raise ValueError()

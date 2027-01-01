@@ -71,10 +71,6 @@ public struct SwiftViewTrees: Sendable {
     public var declined: [Declined] = []
 
     public func canonicalData() -> Data {
-        var counts: [String: Int] = [:]
-        for row in rows {
-            counts[row.kind == "unknown" ? "unknown:" + (row.role ?? "") : row.kind, default: 0] += 1
-        }
         var rowValues: [SMJSON] = []
         for (id, row) in rows.enumerated() {
             var b = SMBuilder()

@@ -4,7 +4,7 @@ Endpoint baseline: rewritten public main 7c2c474. The historical endpoint-bindin
 qualification is reused; repository recreation invalidated the old PR-history links. This increment continues the bounded host adaptation of manual
 pair review. It reuses AIRS structural NSDictionary configuration comparison
 from its existing batch/reuse code; no donor configuration DTO is assumed.
-MacScope remains read-only.
+The donor tool remains read-only.
 
 ## Explicit API and limits
 
@@ -53,5 +53,5 @@ the compatibility-only boundary. The reviewer performed no checks or writes.
 Detailed qualification logs are retained privately. Accepted endpoint,
 codec, Python matching/analysis and distribution results are reused. Native build
 products are removed after retaining logs. Build success is not GUI acceptance.
-No launch, packaging, release, installation, store/settings change or MacScope
+No launch, packaging, release, installation, store/settings change or donor
 mutation is included.

@@ -39,7 +39,7 @@ and 2 for input errors; status 0 does not mean all calls were recovered.
 
 The implementation reuses AIRS Mach-O admission, ARM64 instruction decoding,
 input resolution and protected atomic exports. The x21 convention follows the
-same ordinary-throws distinction used by MacScope. No MacScope source is changed
+same ordinary-throws distinction used by the donor tool. No donor source is changed
 and no runtime dependency or external demangler is introduced. Primary references:
 
 - https://github.com/swiftlang/swift/blob/main/docs/ABI/CallingConventionSummary.rst

@@ -34,7 +34,7 @@ v48/v49 architecture/boundary admission and future-label handling.
 The real AIRSApp debug product built successfully in 3.86 seconds under the
 exclusive shared native gate. Eight new native methods passed: four MOVK and four
 CompareBranchReportTests. Other test bundles ran zero methods. Build/test logs
-are retained in local-evidence/macscope-reuse-v49. No launch was required for
+are retained as local evidence. No launch was required for
 this analysis/model-registry change; compilation is not GUI acceptance.
 
 Independent read-only semantic/fixture review found no actionable defect. It
@@ -46,11 +46,11 @@ The reviewer performed no execution or writes.
 
 MOVK's eight new state/recovery and three emission method results are reused;
 historical instruction/CFI/UI/distribution evidence is not replayed. Three new
-arithmetic boundary methods adapted from owned MacScope boundary cases
+arithmetic boundary methods adapted from donor boundary cases
 pass without changing production arithmetic: MADD width wrapping, MNEG minimum
 and overflowing products, and shifted CMN NZCV/less-than conditions.
 
-MacScope remained read-only. Target instructions were interpreted as data, never
+The donor tool remained read-only. Target instructions were interpreted as data, never
 executed. No corpus, GUI, package, signing, notarization, release, install or user
 store operation occurred. Clean-machine/minimum-OS/Intel/offline release gaps
 remain open. START_HERE.md and docs/VERIFICATION.md referenced by historical

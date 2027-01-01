@@ -1,11 +1,11 @@
 # Native selected-source comparison facts
 
 Baseline: public main a0b64fb, row accounting merged in public PR4. This bounded
-increment extends the side-specific selected-endpoint lookup used by MacScope
+increment extends the side-specific selected-endpoint lookup used by the donor
 UnwindAuditComparator to all selected AIRS comparison rows. The donor assumes
 matcher-owned IDs; AIRS imports instead fail explicitly on missing or contradictory
 selected facts, never silently dropping endpoints. No donor framework is imported
-and MacScope remains read-only.
+and the donor tool remains read-only.
 
 ## Explicit API
 
@@ -76,5 +76,5 @@ changes, compatibility, endpoint, codec, Python, GUI and distribution results ar
 reused within their original scopes. Build success is not GUI acceptance.
 
 This qualification performs no packaging, signing, installation, production
-settings/store change or MacScope mutation. Installed app and existing settings/
+settings/store change or donor mutation. Installed app and existing settings/
 stores remain unchanged. Public integration does not activate native workflows.

@@ -1,5 +1,4 @@
 """New complete signed-division images; accepted source images are not replayed."""
-from pathlib import Path
 import struct
 import unittest
 
@@ -7,9 +6,10 @@ from airs import ANALYSIS_MODEL_VERSION
 from airs.engine import audit_path
 from airs.report import dumps, load_report
 from test_rbit_x_candidate import NOP
+from output_paths import output_root
 from test_udiv_w_emission import owned_macho
 
-OUTPUT = Path(__file__).resolve().parents[1] / 'local-evidence/w-sdiv-owned-images'
+OUTPUT = output_root() / 'w-sdiv-owned-images'
 
 
 def signed_macho(encoding, *, unknown_numerator=False):

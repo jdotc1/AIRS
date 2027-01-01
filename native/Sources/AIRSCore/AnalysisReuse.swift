@@ -7,7 +7,7 @@ public struct AnalysisReuseHit: Sendable {
     public let generatedAt: Date
 }
 
-/// Adapted from MacScope NativeDecompilerProcessRuntime's RequestKey/CacheKey,
+/// Adapted from donor NativeDecompilerProcessRuntime's RequestKey/CacheKey,
 /// validated-success admission and bounded cache. AIRS persists a library reference;
 /// no XPC/runtime handle or mutable report is cached. Only owned default audits enroll.
 public actor AnalysisReuse {
@@ -142,7 +142,7 @@ public actor AnalysisReuse {
                 removals.append(file)
             } else { candidates.append((file, old)) }
         }
-        // Adapt MacScope's bounded replacement/trim policy. Enrollment time is
+        // Adapt the donor tool's bounded replacement/trim policy. Enrollment time is
         // persisted; lookup does not touch disk merely to update cache recency.
         candidates.sort {
             if $0.1.generatedAt != $1.1.generatedAt { return $0.1.generatedAt < $1.1.generatedAt }

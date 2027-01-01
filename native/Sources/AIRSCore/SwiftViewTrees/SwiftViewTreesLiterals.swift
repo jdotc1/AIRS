@@ -100,6 +100,7 @@ struct SwiftViewTreeLiterals {
     /// the registers of `wanted`. Empty when no constant of the function is stated.
     mutating func calls(_ function: UInt64, wanted: [String: [Int]], tails: [UInt64: SwiftViewTreeTails.Tail] = [:],
                         _ work: inout SMWork) throws -> [Call] {
+        try Task.checkCancellation()
         guard let index = program.function(at: function) else { return [] }
         let body = program.body(index)
         let count = body.instructions.count
@@ -150,6 +151,7 @@ struct SwiftViewTreeLiterals {
             let end = ends[start]!
             try work.add(end - start + state.slots.count)
             steps += 1
+            if steps & 15 == 0 { try Task.checkCancellation() }
             if steps > 64 * starts.count { return [] }
             for position in start..<end { step(body, position, &state, lost[position] ?? .init(), nil) }
             for next in successors(body, end - 1) {

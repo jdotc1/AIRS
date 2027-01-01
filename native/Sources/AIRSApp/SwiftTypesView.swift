@@ -58,7 +58,7 @@ struct SwiftTypesView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: Lumen.Space.s4) {
-            LumenPageHeader("Swift Types", subtitle: subtitle) {
+            LumenPageHeader("Types", subtitle: subtitle) {
                 if let content = workspace.content {
                     if content.choices.count > 1 {
                         Picker("Architecture", selection: Binding(
@@ -68,12 +68,9 @@ struct SwiftTypesView: View {
                         }
                         .fixedSize().disabled(workspace.isBusy || blocked)
                     }
-                    Button("Open…", action: workspace.chooseInput).disabled(workspace.isBusy || blocked)
-                    Menu("Export") {
-                        Button("Interface as Swift Text…") { workspace.chooseExport(.interface) }
-                        Button("Evidence as JSON…") { workspace.chooseExport(.evidence) }
-                    }
-                    .fixedSize().disabled(workspace.isBusy || blocked)
+                }
+                if workspace.session.canGoBack {
+                    Button("Back", systemImage: "chevron.backward") { workspace.session.back() }
                 }
             }
             if let declined = workspace.content?.declined, declined.sentence != nil || !declined.expected.isEmpty {
@@ -101,22 +98,11 @@ struct SwiftTypesView: View {
                 .compactMap { $0 }.joined(separator: " · "))
     }
 
-    private var emptyState: some View {
-        ScrollView {
-            VStack(spacing: Lumen.Space.s2) {
-                LumenEmptyState(systemImage: "curlybraces", title: "Read the types of an app",
-                    message: "Open a Swift app, framework binary or library. AIRS reads its type records as data and never runs it.")
-                    .fixedSize(horizontal: false, vertical: true)
-                if workspace.isBusy {
-                    ProgressView(workspace.status).controlSize(.small)
-                } else {
-                    Button("Open Binary or App…", action: workspace.chooseInput)
-                        .buttonStyle(.borderedProminent).disabled(blocked)
-                }
-            }
-            .padding(Lumen.Space.s7)
-            .padding(.top, Lumen.Space.s7)
-            .frame(maxWidth: .infinity)
+    @ViewBuilder private var emptyState: some View {
+        if workspace.session.isOpening {
+            SwiftOpeningView(session: workspace.session)
+        } else {
+            SwiftNoFileView(session: workspace.session, blocked: blocked)
         }
     }
 }

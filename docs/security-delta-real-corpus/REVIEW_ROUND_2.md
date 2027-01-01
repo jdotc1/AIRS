@@ -29,7 +29,7 @@ The review explicitly rejected treating state-model tests as visible native UI
 acceptance. Visible historical review has been inspected separately; remaining
 native interactions and environment-specific gates are recorded in RESULTS.md.
 No release, signing, installed-source acceptance, clean-machine, minimum-OS or
-MacScope acceptance is established by this review.
+importing-app acceptance is established by this review.
 
 ## Closure and later field coverage
 

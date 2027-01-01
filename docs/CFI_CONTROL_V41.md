@@ -42,11 +42,11 @@ budget integration.
 `tests/test_cfi_v41_integration.py` supplies literal positive rows, nested and
 non-aliasing state, initial-rule restoration, fixed-width byte order, current-PC
 restoration, unknown precedence, late failures, budgets, historical defaults and
-unrelated-FDE preservation. These are authored tests; this implementation lane
-has not executed tests or builds. Composed qualification is owned by the parent
-integration lane. No existing receipt is represented as v41 runtime evidence.
+unrelated-FDE preservation. These are authored tests; they were not executed
+and nothing was built when this note was written. Composed qualification is a
+later step. No existing receipt is represented as v41 runtime evidence.
 
 Composed qualification subsequently passed the27-method Python selection,
 both native builds and focused native admission/signature/lifecycle tests.
 See PR5_CURRENT_BASELINE_RESULTS.md; the authoring-only note above records the
-earlier lane checkpoint, and does not invalidate the later receipt.
+earlier checkpoint, and does not invalidate the later receipt.

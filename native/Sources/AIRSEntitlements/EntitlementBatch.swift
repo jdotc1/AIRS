@@ -77,7 +77,7 @@ public enum EntitlementBatchError: Error, LocalizedError, Sendable {
 }
 
 /// Adapted from AIRS ImageBatchRunner's bounded serial queue and retention boundary,
-/// originally informed by MacScope's reconstruction scheduler. No UI or scene state.
+/// originally informed by the donor tool's reconstruction scheduler. No UI or scene state.
 public actor EntitlementBatchRunner {
     public static let maximumPairs = 16
     public static let maximumTotalBytes = 128 * 1_048_576

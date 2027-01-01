@@ -92,7 +92,7 @@ public struct InspectionProjectCatalog:Codable,Sendable {
         let store=InspectionProjectStore(root:physical)
         var rows:[Row]=[]
         rows.reserveCapacity(ids.count)
-        // Adapt MacScope's immutable snapshot-list materialization/cancellation
+        // Adapt the donor tool's immutable snapshot-list materialization/cancellation
         // pattern; the catalog admits at most 64 manifests of at most 2 MiB each.
         for id in ids.sorted(by:{$0.uuidString < $1.uuidString}) {
             try Task.checkCancellation()

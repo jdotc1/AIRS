@@ -11,7 +11,7 @@ public struct AssessmentCheckResult: Sendable {
 public protocol AssessmentChecking: Sendable {
     func check(_ kind:AssessmentKind,at url:URL) async throws -> AssessmentCheckResult
 }
-/// MacScope's typed verifier adapted without its plugin trust policy. The static
+/// The donor tool's typed verifier adapted without its plugin trust policy. The static
 /// operation uses explicit strict/all-architecture/nested flags and no requirement.
 public actor NativeAssessmentChecker: AssessmentChecking {
     public init() {}

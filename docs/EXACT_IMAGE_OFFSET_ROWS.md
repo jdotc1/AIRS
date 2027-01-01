@@ -3,9 +3,9 @@
 Baseline: public main e287ee6, matched-change label verification merged in public
 PR6. This bounded increment applies AIRS's existing Python exact-image precedence
 and numeric-offset grouping contract. It reuses the unique-group/no-guess pattern
-from MacScope FunctionVersionMatcher; the donor matcher does not supply AIRS's
+from donor FunctionVersionMatcher; the donor matcher does not supply AIRS's
 exact-image phase or its precedence rule. No donor framework is imported and
-MacScope remains read-only.
+the donor tool remains read-only.
 
 ## Explicit API
 
@@ -82,6 +82,6 @@ host/donor attribution and conservative group handling. Detailed logs remain
 private; generated native build products are removed after retaining receipts.
 Build success is not GUI or installed-app acceptance.
 
-No packaging, signing, installation, production settings/store change or MacScope
+No packaging, signing, installation, production settings/store change or donor
 mutation is claimed by this qualification. Installed app, settings and stores
 remain unchanged; public integration does not activate native workflows.

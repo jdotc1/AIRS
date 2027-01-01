@@ -5,6 +5,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     'release_content', Path(__file__).resolve().parents[1] / 'scripts/check-release-content.py')
@@ -50,6 +51,62 @@ class ReleaseContentTests(unittest.TestCase):
             release_content.check(self.app)
 
 
+class AppCoverageTests(unittest.TestCase):
+    setUp = ReleaseContentTests.setUp
+
+    def run_check(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            release_content.check(self.app)
+        return output.getvalue()
+
+    def refused(self, path, payload, message):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
+        with self.assertRaisesRegex(ValueError, message):
+            self.run_check()
+        path.unlink()
+
+    def test_all_of_contents_but_frameworks_is_read(self):
+        path = '/' + 'Users/' + 'person'
+        for name in ('Resources/note.txt', 'Resources/ThirdPartyNotices/x.txt', 'Helpers/tool'):
+            with self.subTest(name=name):
+                self.refused(self.contents / name, path.encode(), 'Private path')
+        self.refused(self.executable, path.encode('utf-16-le'), 'Private path')
+        framework = self.contents / 'Frameworks/Python.framework/lib.py'
+        framework.parent.mkdir(parents=True)
+        framework.write_text(path)
+        self.run_check()
+
+    def test_debug_only_switches_refuse(self):
+        for name in release_content.DEBUG_ONLY_SWITCHES:
+            with self.subTest(name=name):
+                self.refused(self.executable, name, 'Debug-only switch')
+
+    def test_embedded_signature_is_not_read(self):
+        secret = ('/' + 'Users/' + 'person').encode()
+        header = b'\xcf\xfa\xed\xfe' + bytes(12) + (1).to_bytes(4, 'little') + bytes(12)
+        command = b''.join(value.to_bytes(4, 'little') for value in (0x1d, 16, 48, len(secret)))
+        self.executable.write_bytes(header + command + secret)
+        self.run_check()
+        self.executable.write_bytes(header + command + secret + b' ' + secret)
+        with self.assertRaisesRegex(ValueError, 'Private path'):
+            self.run_check()
+
+    def test_private_list_covers_content_and_names(self):
+        listing = Path(self.temp.name) / 'names.txt'
+        listing.write_text('zebraworks\n')
+        with patch.dict('os.environ', {'AIRS_PRIVATE_PATTERNS': str(listing)}):
+            self.refused(self.contents / 'Resources/a.txt', b'ZebraWorks', 'Private name')
+            self.refused(self.contents / 'Resources/zebraworks.txt', b'ok', 'in a file name')
+            self.assertIn('checked against 1', self.run_check())
+
+    def test_absent_list_is_reported(self):
+        missing = release_content.gate
+        with patch.object(missing, 'use_private_list', return_value=0):
+            self.executable.write_bytes(b'owned')
+            self.assertIn('NOT checked', self.run_check())
+
+
 class LumenSourceTests(unittest.TestCase):
     def test_public_package_gate_checks_only_compiled_lumen_products(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -66,50 +123,35 @@ class LumenSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Publication marker'):
                 release_content.check_public_lumen_source(root)
 
+    def package(self, directory):
+        root = Path(directory)
+        (root / 'Package.swift').write_text('package')
+        (root / 'LICENSE').write_text('MIT')
+        for name in ('LumenTokens', 'LumenUI'):
+            (root / 'Sources' / name).mkdir(parents=True)
+            (root / 'Sources' / name / 'Owned.swift').write_text('owned code')
+        return root
+
     def test_private_and_authorship_markers_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'Package.swift').write_text('package')
-            (root / 'Sources').mkdir()
-            (root / 'Sources/One.swift').write_text('owned code')
-            source = root / 'Sources/Two.swift'
+            root = self.package(directory)
+            source = root / 'Sources/LumenUI/Two.swift'
             for marker in ('/Users/' 'person/project', 'Generated with ' + 'Codex',
                            'sk-proj-' + 'x' * 30):
                 source.write_text(marker)
                 with self.assertRaisesRegex(ValueError, 'Publication marker'):
-                    release_content.check_source(root)
+                    release_content.check_public_lumen_source(root)
 
     def test_hidden_development_file_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / '.env').write_text('fixture')
+            root = self.package(directory)
+            (root / 'Sources/LumenUI/.env').write_text('fixture')
             with self.assertRaisesRegex(ValueError, 'Unexpected hidden'):
-                release_content.check_source(root)
+                release_content.check_public_lumen_source(root)
 
-    def test_root_license_is_allowed_and_inspected(self):
+    def test_missing_package_input_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'Package.swift').write_text('package')
-            (root / 'Sources').mkdir()
-            (root / 'Sources/One.swift').write_text('owned code')
-            license_file = root / 'LICENSE'
-            license_file.write_text('MIT License')
-            with contextlib.redirect_stdout(io.StringIO()):
-                release_content.check_source(root)
-            license_file.write_text('/Users/' 'person/private')
-            with self.assertRaisesRegex(ValueError, 'Publication marker'):
-                release_content.check_source(root)
-
-    def test_license_exception_does_not_admit_other_files(self):
-        for name in ('UNREVIEWED.txt', 'LICENSE/extra.txt'):
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                (root / 'Package.swift').write_text('package')
-                (root / 'Sources').mkdir()
-                (root / 'Sources/One.swift').write_text('owned code')
-                (root / 'Sources/Two.swift').write_text('owned code')
-                extra = root / name
-                extra.parent.mkdir(parents=True, exist_ok=True)
-                extra.write_text('unreviewed')
-                with self.assertRaisesRegex(ValueError, 'Unexpected source payload'):
-                    release_content.check_source(root)
+            root = self.package(directory)
+            (root / 'LICENSE').unlink()
+            with self.assertRaisesRegex(ValueError, 'Missing or linked'):
+                release_content.check_public_lumen_source(root)

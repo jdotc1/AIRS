@@ -1,6 +1,6 @@
 // Maintainer-owned source preparation only. Never execute the selected image.
 // Reuse AIRS RBIT/CLZ literal sequences and compact leaf-record pattern.
-// MacScope owned scalar one-source decoder/evaluator supplies width semantics.
+// The donor tool's scalar one-source decoder/evaluator supplies width semantics.
 .section __TEXT,__text,regular,pure_instructions
 .p2align 2
 .globl _airs_wrbit_constant

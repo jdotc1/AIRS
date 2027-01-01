@@ -1,6 +1,6 @@
 // Maintainer-owned inspection fixtures. PREPARED ONLY: never execute this image.
 // Reuse: AIRS canonical/high-multiply compact records and saved-pair patterns;
-// AIRS loops.S / owned MacScope control_flow.s branch and counted-loop shapes.
+// AIRS loops.S / donor control_flow.s branch and counted-loop shapes.
 // No CFI is synthesized here: explicit compact rules are the controlled input.
 .section __TEXT,__text,regular,pure_instructions
 .p2align 2

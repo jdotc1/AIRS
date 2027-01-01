@@ -65,8 +65,13 @@ public struct EngineConfiguration: Sendable {
             python = URL(fileURLWithPath: path)
         }
 
+        #if DEBUG
+        let developmentOverride = environment["AIRS_ENGINE_BOOTSTRAP"]
+        #else
+        let developmentOverride: String? = nil
+        #endif
         let bootstrap: URL
-        if let override = environment["AIRS_ENGINE_BOOTSTRAP"], !override.isEmpty {
+        if let override = developmentOverride, !override.isEmpty {
             bootstrap = try absoluteFileURL(override, label: "Engine bootstrap")
         } else {
             let bundled = bundle.resourceURL?.appendingPathComponent("Engine/airs_cli.py")
@@ -84,7 +89,7 @@ public struct EngineConfiguration: Sendable {
                     .deletingLastPathComponent()
                     .appendingPathComponent("airs_cli.py")
                 #else
-                throw EngineError.configuration("The app's owned engine source is missing. Rebuild or replace the app, or set AIRS_ENGINE_BOOTSTRAP for an explicit development override.")
+                throw EngineError.configuration("The app's owned engine source is missing. Rebuild or replace the app.")
                 #endif
             }
         }
@@ -97,8 +102,7 @@ public struct EngineConfiguration: Sendable {
               sourceIsDirectory.boolValue else {
             throw EngineError.configuration(
                 "The local analysis engine was not found. Build this checkout with " +
-                "scripts/package-app.sh, or set AIRS_ENGINE_BOOTSTRAP to its " +
-                "airs_cli.py. You can still open an existing audit JSON report."
+                "scripts/package-app.sh. You can still open an existing audit JSON report."
             )
         }
         return EngineConfiguration(pythonExecutable: python, bootstrap: bootstrap, isBundled: usingBundled)

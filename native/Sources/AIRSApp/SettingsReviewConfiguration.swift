@@ -23,6 +23,7 @@ struct SettingsReviewConfiguration {
     let root: URL
     let suite: String
 
+    #if DEBUG
     static func parse(environment: [String: String], bundleIdentifier: String?) throws -> Self? {
         let keys = ["AIRS_SETTINGS_REVIEW", "AIRS_SETTINGS_REVIEW_ROOT", "AIRS_SETTINGS_REVIEW_SUITE"]
         guard keys.contains(where: { environment[$0] != nil }) else { return nil }
@@ -50,6 +51,7 @@ struct SettingsReviewConfiguration {
         }
         return Self(root: root, suite: suite)
     }
+    #endif
 
     func preferences() throws -> UserDefaults {
         guard let defaults = UserDefaults(suiteName: suite) else { throw ReviewError.preferencesUnavailable }

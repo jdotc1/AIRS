@@ -10,7 +10,7 @@ inputs only after a specifically authorized run. Never execute the target.
 
 Reuse: AIRS canonical frame/owned call helpers and existing split-metadata parser
 test; the owned sink shape is already retained in the AIRS nonleaf fixture using
-MacScope-derived control-flow patterns. No MacScope source changes or new dependency.
+donor-derived control-flow patterns. No donor source changes or new dependency.
 
 Each case has exactly two independently delimited functions and eight words:
 frame 0x100001000–0x100001018; sink 0x100001018–0x100001020. Two calls are

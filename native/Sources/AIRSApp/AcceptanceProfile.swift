@@ -18,10 +18,15 @@ struct AcceptanceProfile {
         guard arguments.contains(where: { $0.hasPrefix("--acceptance-") }) else { return nil }
         guard arguments.count == 7, arguments[1] == "--acceptance-profile",
               arguments[3] == "--acceptance-report", arguments[5] == "--acceptance-comparison",
-              bundleIdentifier == "dev.airs.app",
-              !environment.keys.contains(where: { $0.hasPrefix("AIRS_SETTINGS_REVIEW") || $0 == "AIRS_COMPARISON_REVIEW_FIXTURE" }) else {
+              bundleIdentifier == "dev.airs.app" else {
             throw Failure.invalidArguments
         }
+        #if DEBUG
+        // Review switches exist only in development builds; the two profiles never combine.
+        guard !environment.keys.contains(where: { $0.hasPrefix("AIRS_SETTINGS_REVIEW") || $0 == "AIRS_COMPARISON_REVIEW_FIXTURE" }) else {
+            throw Failure.invalidArguments
+        }
+        #endif
         let parent = try SettingsReviewConfiguration.reviewParent(environment: environment)
         let root = URL(fileURLWithPath: arguments[2], isDirectory: true).standardizedFileURL
         let prefix = "AIRS-acceptance-"

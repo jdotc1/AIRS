@@ -7,10 +7,11 @@ import sys
 import unittest
 from airs.engine import audit_path
 from airs.report import dumps,load_report
+from output_paths import output_root
 from test_udiv_w_emission import owned_macho
 
 ROOT=Path(__file__).resolve().parents[1]
-OUTPUT=ROOT/'local-evidence/body-fingerprint-v1'
+OUTPUT = output_root() / 'body-fingerprint-v1'
 
 
 def new_image(value,unknown=False):

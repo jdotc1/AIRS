@@ -38,6 +38,6 @@ in the measured corpus. Native workspace evidence is its composed 33-method
 receipt and local build/launch record; unchanged checks are reused.
 
 Track A's real-application and archive/native receipts remain in
-`docs/security-delta-real-corpus`. Integration does not imply MacScope acceptance,
+`docs/security-delta-real-corpus`. Integration does not imply importing-app acceptance,
 clean-machine acceptance, or minimum-OS runtime acceptance. New packaged artifact
 build/signing/notarization/installation evidence is recorded separately.

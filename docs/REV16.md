@@ -13,7 +13,7 @@ vector forms, new memory/CFI/loop behavior and asynchronous scope remain exclude
 
 With mask `0x7ffffc00`, the instruction must equal `0x5ac00400`; sf selects
 W/X. All nonoperand controls except sf are fixed. Rd/Rn31 mean discard/zero,
-never SP. The mapping reuses the owned MacScope one-source dispatch already
+never SP. The mapping reuses the donor one-source dispatch already
 adapted for REV. No donor files or tests changed.
 
 Arm's A64 REV16 entry in the [2025 instruction reference](https://documentation-service.arm.com/static/67e40f3398aa3c3b6eea6a85),

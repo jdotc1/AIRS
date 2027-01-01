@@ -1,7 +1,7 @@
 import Foundation
 
 public extension ComparisonReport {
-    /// Adapts MacScope's selected-endpoint lookup to validated AIRS report data.
+    /// Adapts the donor tool's selected-endpoint lookup to validated AIRS report data.
     /// This binds declared identities and manual row facts only. It does not
     /// authenticate reports, validate configuration identity or recompute changes.
     func validateManualPairEndpoints(baselineData: Data, currentData: Data) throws {

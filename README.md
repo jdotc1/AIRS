@@ -29,24 +29,29 @@ It has two parts:
   functions and the paths their success and error returns take, within stated limits
   ([Swift error flow](docs/SWIFT_ERROR_FLOW.md)).
 - **Swift types.** A Swift image keeps a description of its own types, protocols and
-  conformances after it is stripped. AIRS reads that description from one ARM64 slice,
-  shows it as declarations and as the structure of SwiftUI views, and gives a reason for
-  each record it could not read ([Swift Types](docs/NATIVE_SWIFT_TYPES.md)). The
-  [`airs-entitlements`](docs/ENTITLEMENT_CLI.md) command writes the same evidence
-  ([reader contract](docs/swift/SWIFT_RUNTIME_METADATA_CONTRACT.md)). It also reads which
-  functions the same tables name as methods, overrides, protocol witnesses and parts of
-  async functions
-  ([function map contract](docs/swift/SWIFT_FUNCTION_MAP_CONTRACT.md)), finds the small
-  records that code reaches by address, such as cached type names and capture layouts
-  ([static data contract](docs/swift/SWIFT_STATIC_DATA_CONTRACT.md)). For the records it states,
-  it says which bytes refer to something else, so that a record can be written again
-  ([references contract](docs/swift/SWIFT_REFERENCES_CONTRACT.md)). It also lists the types,
-  fields and conformances that differ between two builds
-  ([comparison contract](docs/swift/SWIFT_METADATA_COMPARISON_CONTRACT.md)). For a SwiftUI
-  app it also reads which types stand where in the static type of each `body`, and the
-  actions and content closures that code proves, with the stored property that an action is read
-  from and the place of its result where code proves them
+  conformances after it is stripped. AIRS reads it from one ARM64 slice, shows it as
+  declarations, and gives a reason for each record it could not read
+  ([Swift Types](docs/NATIVE_SWIFT_TYPES.md),
+  [reader contract](docs/swift/SWIFT_RUNTIME_METADATA_CONTRACT.md)). It also lists what
+  differs between the types of two builds
+  ([comparison contract](docs/swift/SWIFT_METADATA_COMPARISON_CONTRACT.md)).
+- **Functions and calls.** AIRS reads which functions the same tables name as methods,
+  overrides, protocol witnesses and parts of async functions
+  ([function map contract](docs/swift/SWIFT_FUNCTION_MAP_CONTRACT.md)), and where calls
+  through tables, function values and witnesses go
+  ([slot call contract](docs/swift/SWIFT_SLOT_CALLS_CONTRACT.md)).
+- **Views and buttons.** For a SwiftUI app, AIRS reads which types stand where in the
+  static type of each `body`, and which functions its button actions run where the code
+  proves it
   ([view tree contract](docs/swift/SWIFT_VIEW_TREES_CONTRACT.md)).
+- **Constants and text.** AIRS finds the strings, arrays, objects and smaller records that
+  code reaches by address
+  ([static data contract](docs/swift/SWIFT_STATIC_DATA_CONTRACT.md)). For Swift records it
+  can say which bytes refer to something else, so that a record can be written again
+  ([references contract](docs/swift/SWIFT_REFERENCES_CONTRACT.md)).
+- **In the application and on the command line.** The application shows these readings on
+  [four pages](docs/NATIVE_SWIFT_PAGES.md). [`airs-entitlements`](docs/ENTITLEMENT_CLI.md) writes
+  these Swift documents as files, except for the references, which have no command yet.
 - **Saved reports.** Results are saved as files that can be reopened, summarised and
   compared across builds ([examples](docs/SAVED_REPORT_COMMAND_EXAMPLES.md)).
 
@@ -138,7 +143,7 @@ Owned regression fixtures and public schemas are included. `SOURCE_FILES.txt`,
 source import and are kept as records of it.
 
 AIRS and Lumen are licensed under the [MIT License](LICENSE). AIRS uses the
-public Lumen 2.1.1 release pinned in `native/Package.resolved`; the older
+public Lumen 2.1.3 release pinned in `native/Package.resolved`; the older
 vendored snapshot remains for historical provenance and is not linked.
 EntitlementDiff keeps its MIT license, and Python's licenses accompany the
 packaged runtime. See [third-party notices](THIRD_PARTY_NOTICES.md).

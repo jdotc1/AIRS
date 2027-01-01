@@ -624,7 +624,7 @@ class HarnessTests(unittest.TestCase):
         # The summary records the digests of arm64.py and cfg.py: an edit to either file
         # moves its pin, also where no row changes.
         expected = {
-            'summary.json': '87a159a0f5b8ee379517d71183e4d696df6adefdf120df4b67545ab02244a63c',
+            'summary.json': 'a2d88feb7e3f82b4388bf6ae60c57284ebe1020a44d0b59349ec9abbd168893b',
             'disagreements.tsv': '2a04057e5624cec91bc79e7d85f5c1b4906f9ca1eda8a1036d9ab9f3c0e0dbd7',
             'rows.tsv.gz': 'a64d19c600eee63fb6e4216af73d0bd327a34f395114b0d57e1c287607229d8a',
         }

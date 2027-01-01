@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-from publication_gate import GateError, check_git, inspect_bytes
+from publication_gate import (GateError, NO_PRIVATE_LIST, check_git, inspect_branch,
+                              use_private_list)
 
 
 def main():
@@ -17,9 +18,12 @@ def main():
         raise GateError('Unexpected public destination')
     common = Path(subprocess.check_output(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir']).decode().strip())
     receipt = common / 'airs-publication-receipt.json'
+    if not use_private_list(root):
+        print(NO_PRIVATE_LIST, file=sys.stderr)
     for line in sys.stdin:
         local_ref, local_oid, remote_ref, remote_oid = line.split()
-        inspect_bytes((local_ref + remote_ref).encode(), 'outgoing ref')
+        for ref in (local_ref, remote_ref):
+            inspect_branch(ref)
         if local_oid == '0' * 40: continue
         check_git(root, baseline, local_oid, receipt)
     print('Outgoing source gate passed; public text/assets require the publication-plan gate.')

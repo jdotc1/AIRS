@@ -4,7 +4,7 @@
 
 Track A qualifies the existing AIRS pure component-security-delta analyzer and
 archive boundary. It does not add default capture behavior, a trust verdict,
-malware classification, a compliance assertion or MacScope integration. Build 26
+malware classification, a compliance assertion or integration into another app. Build 26
 remains the current release. The acquisition/oracle/evaluator are opt-in test
 facilities; third-party application code is never executed or modified.
 
@@ -54,7 +54,7 @@ archive bytes/digests, exact app path, and redirect/source records locally.
 Downloads and extracted third-party payloads remain outside tracked source.
 Only manifests, hashes, independently expected facts, owned fixtures, harness
 code and sanitized results may be public. Never embed local absolute roots,
-credentials, user files or third-party binaries in a public handback.
+credentials, user files or third-party binaries in a public package.
 
 Each acquisition and capture is separately recorded; it is not an atomic app
 snapshot. Reuse accepted immutable byte identities and verification receipts.
@@ -91,7 +91,7 @@ workflow status. Record both numerator and denominator for every target. A
 missing input, license, platform facility or permission is blocked/skipped with
 a concrete reason, never a pass. Report requested versus achieved strata and
 language provenance rather than attributing implementation language by name.
-AIRS acceptance does not establish MacScope integration acceptance.
+AIRS acceptance does not establish acceptance of any integration.
 
 ## Qualified corpus and conservative oracle boundaries
 

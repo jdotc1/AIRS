@@ -303,6 +303,7 @@ struct SwiftViewTreeSlots {
         }
         var flow = SwiftViewTreeSlots(program: program, stubs: stubs, types: types)
         for function in order {
+            try Task.checkCancellation()
             // An initializer that the table does not list is not known to write its result to x8.
             var places: [UInt64: Bool] = [:]
             for entry in rows[function] ?? [] {
@@ -436,6 +437,7 @@ struct SwiftViewTreeSlots {
         while next < queue.count {
             let block = queue[next]
             next += 1
+            if next & 15 == 0 { try Task.checkCancellation() }
             listed.remove(block)
             evaluated[block, default: 0] += 1
             if evaluated[block, default: 0] > 16 { throw Declined(reason: "flowLimit") }

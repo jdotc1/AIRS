@@ -185,7 +185,7 @@ struct FindingDetailView: View {
                 LimitationsView(title: "Report limitations", limitations: report.limitations)
                 if permitsHandoff {
                     SectionCard("Export a handoff") {
-                        Text("Create versioned JSON containing the image identity, function range, and selected evidence for a proposed MacScope adapter.")
+                        Text("Create versioned JSON containing the image identity, function range, and selected evidence for a proposed adapter in an importing app.")
                             .font(.callout).foregroundStyle(.secondary)
                         Button(action: exportHandoff) {
                             Label("Export Handoff JSON…", systemImage: "square.and.arrow.up")

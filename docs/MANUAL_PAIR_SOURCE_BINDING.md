@@ -1,9 +1,9 @@
 # Native manual-pair endpoint binding
 
 Baseline: public main 1428611, comparison-context codec merged in PR40 using its
-accepted NATIVE_COMPARISON_CONTEXT.md results. This bounded helper adapts MacScope
+accepted NATIVE_COMPARISON_CONTEXT.md results. This bounded helper adapts donor
 FunctionVersionMatcher.validatedPins and side-specific known-endpoint lookup to
-AIRS source reports. MacScope is read-only and no donor framework is imported.
+AIRS source reports. The donor tool is read-only and no donor framework is imported.
 
 ## Explicit API
 
@@ -62,5 +62,5 @@ Accepted comparison-codec, fingerprint, Python analysis/matching and distributio
 results were reused. Logs are retained at local-evidence/manual-pair-source-binding.
 The regenerated native/.build cache was removed after retaining receipts. Build
 success is not GUI or installed-app acceptance. Installed app, settings and stores
-are unchanged. No launch, packaging, installation, release or MacScope mutation
+are unchanged. No launch, packaging, installation, release or donor mutation
 is included.

@@ -43,7 +43,7 @@ separate new-artifact receipts. The new small owned probe source in
 `fixtures/swift-error-flow/native-broad` supports first native command routing;
 it supplies no additional credit to the accepted broad corpus. It is compiled
 and inspected as data, never loaded or executed. Existing clean-machine,
-minimum-OS, Intel and MacScope qualification limits remain unchanged.
+minimum-OS, Intel and importing-app qualification limits remain unchanged.
 
 ## First native route correction
 

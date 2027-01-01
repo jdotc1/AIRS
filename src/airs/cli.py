@@ -55,7 +55,7 @@ def _parser() -> argparse.ArgumentParser:
                       help="Pair two saved finding IDs for review; repeat for one-to-one pairs")
     diff.add_argument("--match-exact-bodies", action="store_true",
                       help="Suggest unique remaining exact-body matches for review; imported digests are not identity proof")
-    handoff = commands.add_parser("handoff", help="Export a selected finding using the proposed MacScope adapter contract")
+    handoff = commands.add_parser("handoff", help="Export a selected finding using the proposed import adapter contract")
     handoff.add_argument("--report", type=Path, required=True)
     handoff.add_argument("--finding-id", required=True)
     handoff.add_argument("--output", type=Path)

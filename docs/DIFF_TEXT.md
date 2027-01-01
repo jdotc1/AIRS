@@ -27,7 +27,7 @@ partial result on a size error.
 Four new synthetic methods in `tests/test_diff_text.py` cover counts and status
 boundaries, string/key escaping, clipping, and exact/insufficient byte caps. They
 are authored and unrun; no build, test, hash, corpus pass or binary analysis was
-performed in this lane. CLI wiring and first validation belong to the parent.
+performed with this change. CLI wiring and first validation are later steps.
 
 Resume qualification: the supplied focused text-rendering methods subsequently
 passed in the composed development receipts. The original authoring-only note

@@ -61,7 +61,7 @@ front ends without coupling analysis to a window lifecycle.
 | [engine.py](../src/airs/engine.py) | Input resolution, function/rule joins, global budgets, deterministic finding identities, and report assembly. |
 | [report.py](../src/airs/report.py) | Report validation, bounded JSON serialization/import, escaped static HTML, and protected atomic output. |
 | [diff.py](../src/airs/diff.py) | Conservative function matching and comparison of findings, scopes, encodings, and evidence. |
-| [bridge.py](../src/airs/bridge.py) | Export-only proposed MacScope handoff and destination-identity predicate. |
+| [bridge.py](../src/airs/bridge.py) | Export-only proposed handoff to an importing app and destination-identity predicate. |
 | [cli.py](../src/airs/cli.py), [bootstrap](../airs_cli.py) | Command dispatch, process exit/error conventions, and isolated access to the owned engine source. |
 | [AuditReport.swift](../native/Sources/AIRSCore/AuditReport.swift), [ComparisonReport.swift](../native/Sources/AIRSCore/ComparisonReport.swift) | Native versioned models, structural validation, bounded reads, and comparison decoding. |
 | [EngineConfiguration.swift](../native/Sources/AIRSCore/EngineConfiguration.swift), [EngineRunner.swift](../native/Sources/AIRSCore/EngineRunner.swift) | Interpreter/bootstrap discovery and ownership of one cancellable local process. |
@@ -268,8 +268,8 @@ Future work should extend an explicit boundary:
   and observation contracts before replacing unresolved outcomes.
 - **Batch/history support:** add image inventory, scheduling, storage, and
   identity-aware selection above the single-image engine API.
-- **MacScope adapter:** consume the exported identity/ranges, verify the
-  destination, and use a transport confirmed from MacScope’s actual surface.
+- **Importing-app adapter:** consume the exported identity/ranges, verify the
+  destination, and use a transport confirmed from that app’s actual surface.
 - **Alternative engine/runtime distribution:** retain versioned artifacts where
   practical; decide on a native port or redistributed Python from measured
   performance and packaging needs.

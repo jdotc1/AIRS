@@ -3,6 +3,7 @@
 import argparse
 import base64
 from collections import deque
+import hashlib
 import io
 import json
 import os
@@ -20,11 +21,119 @@ MAXIMUM_ENTRIES = 20000
 MAX_ARCHIVE_LINK_STEPS = 8192
 PUBLIC_EMAILS = {'138259519+jdotc1@users.noreply.github.com', 'noreply@github.com'}
 
+# Machine-specific path forms, with or without a trailing slash. A name must follow,
+# and the neutral account or volume name "example" stays usable in fixtures.
+# The patterns are written so that this file does not match itself.
+NAME = rb'[A-Za-z0-9._-]+'
+NEUTRAL = rb'(?!example(?![A-Za-z0-9._-]))'
+PATH_PATTERNS = (
+    rb'/(?:Users|home)/' + NEUTRAL + NAME,
+    rb'/private/(?:var|tmp)/' + NEUTRAL + NAME,
+    rb'/var/' rb'folders/' + NEUTRAL + rb'[A-Za-z0-9_+-]+',
+    rb'/Vol' rb'umes/' + NEUTRAL + NAME,
+    rb'file:///(?:Users|home)/' + NEUTRAL + NAME,
+    rb'(?i:%2F(?:Users|home)%2F)' + NEUTRAL + NAME,
+    ('/Us' 'ers/').encode('utf-16-le') + rb'(?!e\x00x\x00a\x00m\x00p\x00l\x00e\x00)(?:[A-Za-z0-9._-]\x00)+',
+)
+
+# Words that must not be introduced by added lines, messages or new names. Files
+# that have to spell them are listed; their other content is still checked.
+ASSISTANT_WORDS = re.compile(rb'\b(?:claude|codex|chatgpt|openai|anthropic)\b', re.I)
+PROCESS_WORDS = re.compile(
+    rb'USER_DEFERRED|STAGED_LOCAL|LOCAL_USER_ROOT|(?<![\w-])handback(?![\w-])'
+    rb'|\b(?:implementation|release|integration)[ -]lane\b', re.I)
+CHECKER_FILES = {'scripts/publication_gate.py', 'scripts/check-release-content.py',
+                 'tests/test_publication_gate.py', 'tests/test_release_content.py',
+                 '.github/workflows/publication-gate.yml'}
+PROCESS_WORD_FILES = CHECKER_FILES | {
+    'scripts/package_swift_broad_handback.py', 'scripts/package-swift-handback.py',
+    'scripts/swift_broad_qualification.py', 'tests/test_swift_broad_qualification_harness.py',
+    'tests/test_swift_broad_handback_packager.py', 'docs/swift/BROAD_PACKAGING.md'}
+# Head names may begin with this prefix by the repository's convention.
+HEAD_PREFIX = re.compile(r'(?<![\w.-])claude/[A-Za-z0-9._/-]+')
+
+# Names that must never be written into a public file come from an untracked local
+# list: one regular expression per line, "#" comments, and "allow: TEXT" for an exact
+# published identifier that is removed before the expressions are applied.
+# "allow-in: PATH :: TEXT" removes an exact text only in files whose path is PATH or
+# ends with "/PATH"; it does not admit the text in messages, names or other files.
+PRIVATE_LIST_VARIABLE = 'AIRS_PRIVATE_PATTERNS'
+PRIVATE_LIST_NAME = 'airs-private-patterns.txt'
+NO_PRIVATE_LIST = ('No local private-name list: private names were NOT checked. Set ' + PRIVATE_LIST_VARIABLE
+                   + ' or create ' + PRIVATE_LIST_NAME + ' in the git common directory.')
+
+
 class GateError(ValueError):
     pass
 
 
-def inspect_bytes(data, label):
+private_names = {'allow': (), 'allow_in': (), 'patterns': (), 'source': None}
+
+
+def use_private_list(root):
+    """Load the local list, if any, and return how many expressions it holds."""
+    value = os.environ.get(PRIVATE_LIST_VARIABLE)
+    if value:
+        path = Path(value)
+        if not path.is_file():
+            raise GateError('The configured private-name list does not exist')
+    else:
+        found = subprocess.run(['git', '-C', str(root), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                               capture_output=True, text=True)
+        path = Path(found.stdout.strip()) / PRIVATE_LIST_NAME if not found.returncode else None
+        if path is not None and not path.is_file():
+            path = None
+    allow, allow_in, patterns, source = [], [], [], None
+    if path is not None:
+        source = path.read_text(encoding='utf-8')
+        for line in filter(None, (line.strip() for line in source.splitlines())):
+            if line.startswith('#'):
+                continue
+            if line.startswith('allow:'):
+                allow.append(line.removeprefix('allow:').strip().encode())
+                continue
+            if line.startswith('allow-in:'):
+                where, separator, text = line.removeprefix('allow-in:').partition(' :: ')
+                if not (separator and where.strip() and text.strip()):
+                    raise GateError('Incomplete allow-in line in the private-name list')
+                allow_in.append((where.strip(), text.strip().encode()))
+                continue
+            try:
+                patterns.append(re.compile(line.encode(), re.I))
+            except re.error:
+                # The expression is private too: do not echo it.
+                raise GateError('Unreadable expression in the private-name list') from None
+        if not patterns:
+            raise GateError('The private-name list holds no expression')
+    private_names.update(allow=tuple(sorted(filter(None, allow), key=len, reverse=True)),
+                         allow_in=tuple(allow_in), patterns=tuple(patterns), source=source)
+    return len(patterns)
+
+
+def inspect_private_names(data, label, path=None):
+    for where, literal in private_names['allow_in']:
+        if path is not None and (path == where or path.endswith('/' + where)):
+            data = data.replace(literal, b' ')
+    for literal in private_names['allow']:
+        data = data.replace(literal, b' ')
+    if any(pattern.search(data) for pattern in private_names['patterns']):
+        raise GateError('Private name detected; matching bytes withheld (' + label + ')')
+
+
+def inspect_words(data, label, path=None):
+    """Assistant names and internal process wording in text that is being added."""
+    if path not in CHECKER_FILES and ASSISTANT_WORDS.search(data):
+        raise GateError('Assistant name in added text; matching bytes withheld (' + label + ')')
+    if path not in PROCESS_WORD_FILES and PROCESS_WORDS.search(data):
+        raise GateError('Internal process wording in added text; matching bytes withheld (' + label + ')')
+
+
+def inspect_branch(name):
+    inspect_bytes(name.encode(), 'branch name')
+    inspect_words(HEAD_PREFIX.sub(' ', name).encode(), 'branch name')
+
+
+def inspect_bytes(data, label, path=None):
     # Upstream standard-library lookup defaults contain no account identity.
     # Admit only the complete quoted literals, never arbitrary home paths.
     shorthand_data = data
@@ -35,7 +144,7 @@ def inspect_bytes(data, label):
             shorthand_data = token.sub(lambda match: b' ' * len(match[0]), shorthand_data)
     # Construct patterns without embedding examples of forbidden private text.
     patterns = [
-        rb'/(?:Users|home)/(?!example(?:/|\b))[^/\s\x00]+/',
+        *PATH_PATTERNS,
         rb'~/(?:Developer|Documents|Desktop|Library)(?:/|\b)',
         rb'Developer/' + rb'Codex\b',
         rb'/(?:private/)?tmp/' + rb'claude-[^/\s]+',
@@ -45,9 +154,13 @@ def inspect_bytes(data, label):
         rb'sk-(?:proj-)?[A-Za-z0-9_-]{24,}',
         rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----',
     ]
-    if any(re.search(pattern, shorthand_data if index == 1 else data, re.I)
-           for index, pattern in enumerate(patterns)):
+    # Path forms are case-sensitive: prose such as "Home/End" is not a directory.
+    tilde = patterns[len(PATH_PATTERNS)]
+    if any(re.search(pattern, shorthand_data if pattern is tilde else data,
+                     0 if pattern in PATH_PATTERNS else re.I)
+           for pattern in patterns):
         raise GateError('Private publication marker detected; matching bytes withheld (' + label + ')')
+    inspect_private_names(data, label, path)
 
 
 def inspect_identity(email):
@@ -57,6 +170,7 @@ def inspect_identity(email):
 
 def inspect_message(message):
     inspect_bytes(message.encode(), 'message')
+    inspect_words(HEAD_PREFIX.sub(' ', message).encode(), 'message')
     if re.search(r'^Co-authored-by:', message, re.I | re.M):
         raise GateError('Unapproved co-author trailer')
 
@@ -204,7 +318,7 @@ def inspect_payload(data, name, maximum_bytes=MAXIMUM_BYTES):
         else:
             if name.lower().endswith(('.zip', '.gz', '.tgz', '.tar', '.xz', '.7z', '.rar', '.dmg', '.pkg')) or payload.startswith((b'\x1f\x8b', b'7z\xbc\xaf\x27\x1c', b'Rar!', b'\xfd7zXZ')) or payload[257:262] == b'ustar':
                 raise GateError('Unsupported or malformed archive; separate accepted qualification required')
-            inspect_bytes(payload, 'asset content')
+            inspect_bytes(payload, 'asset content', name)
     visit(data, name)
 
 
@@ -214,13 +328,20 @@ def scanner_identity():
     return base64.b64encode(Path(__file__).read_bytes()).decode()
 
 
+def private_identity():
+    source = private_names['source']
+    return None if source is None else hashlib.sha256(source.encode()).hexdigest()
+
+
 def load_receipt(path):
     if path and Path(path).exists():
         receipt = json.loads(Path(path).read_text())
         if receipt.get('scanner') != scanner_identity():
             raise GateError('Receipt policy changed; retain accepted evidence and qualify changed policy scope explicitly')
-        return receipt
-    return {'schema_version': 1, 'scanner': scanner_identity(), 'files': {}, 'objects': {}, 'commits': {}}
+        if receipt.get('private_list') == private_identity():
+            return receipt
+    return {'schema_version': 1, 'scanner': scanner_identity(), 'private_list': private_identity(),
+            'files': {}, 'objects': {}, 'commits': {}}
 
 
 def save_receipt(path, receipt):
@@ -265,6 +386,7 @@ def git(root, *args):
 
 
 def check_git(root, base, head, receipt_path=None):
+    use_private_list(root)
     receipt = load_receipt(receipt_path)
     base = git(root, 'rev-parse', '--verify', '--end-of-options', base + '^{commit}').decode().strip()
     target = git(root, 'rev-parse', '--verify', '--end-of-options', head).decode().strip()
@@ -305,6 +427,16 @@ def check_git(root, base, head, receipt_path=None):
                 if size > MAXIMUM_BYTES: raise GateError('Source object exceeds inspection bound')
                 inspect_payload(git(root, 'cat-file', 'blob', oid), name)
                 receipt['objects'][key] = True
+            # Words are judged on added lines and on new names, per commit.
+            patch = git(root, 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--unified=0',
+                        '--no-renames', previous, revision, '--', name)
+            hunks = patch[patch.find(b'\n@@'):] if b'\n@@' in patch else b''
+            added = b'\n'.join(line[1:] for line in hunks.split(b'\n') if line.startswith(b'+'))
+            inspect_words(added, 'added lines', name)
+        created = git(root, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=A', previous, revision)
+        for raw in filter(None, created.split(b'\0')):
+            if raw.decode() not in CHECKER_FILES:
+                inspect_words(raw, 'file name')
         receipt['commits'][revision] = True; inspected += 1
     save_receipt(receipt_path, receipt)
     return {'head': commit, 'inspected_commits': inspected, 'reused_commits': reused}
@@ -340,8 +472,14 @@ def main():
     parser.add_argument('--plan', type=Path)
     args = parser.parse_args()
     result = {}
+    count = use_private_list(args.root)
+    result['private_names'] = f'checked against {count} local expressions' if count else NO_PRIVATE_LIST
+    if not count:
+        print(NO_PRIVATE_LIST, file=sys.stderr)
     if args.plan:
         plan = json.loads(args.plan.read_text()); validate_plan(plan)
+        for item in plan['text']:
+            inspect_message(Path(item).read_text(encoding='utf-8'))
         args.base, args.head = plan['base'], plan['head']
         args.file += [Path(p) for p in plan['text'] + plan['assets']]
     if not args.base and not args.file:

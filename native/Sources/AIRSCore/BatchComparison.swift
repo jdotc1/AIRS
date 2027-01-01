@@ -21,7 +21,7 @@ public struct BatchComparisonPlan: Identifiable, Sendable {
         self.baseline = baseline; self.current = current
     }
 
-    // MacScope FunctionVersionMatcher: accept a key only when unique on BOTH sides.
+    // Donor FunctionVersionMatcher: accept a key only when unique on BOTH sides.
     // Suggestions are never submitted without the user's explicit confirmation.
     public var suggestions: [BatchImagePair] {
         current.items.compactMap { item in
@@ -34,7 +34,7 @@ public struct BatchComparisonPlan: Identifiable, Sendable {
     }
 
     public func validate(_ pairs: [BatchImagePair]) throws {
-        // Adapted from MacScope validatedPins: existence and one-to-one ownership.
+        // Adapted from donor validatedPins: existence and one-to-one ownership.
         guard pairs.count <= 16, Set(pairs.map(\.baselineID)).count == pairs.count,
               Set(pairs.map(\.currentID)).count == pairs.count,
               pairs.allSatisfy({ pair in baseline.items.contains { $0.id == pair.baselineID }

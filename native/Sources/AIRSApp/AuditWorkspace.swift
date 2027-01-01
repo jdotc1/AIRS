@@ -118,7 +118,7 @@ private actor DocumentWorker {
               object["schema_version"] as? Int == 1,
               object["report_kind"] as? String == "airs.macscope_handoff",
               object["integration_status"] as? String == "proposed_export_contract" else {
-            throw ReportError.invalidContents("Unsupported MacScope handoff format.")
+            throw ReportError.invalidContents("Unsupported handoff format.")
         }
     }
 
@@ -943,7 +943,7 @@ final class AuditWorkspace: ObservableObject {
         guard !isBusy else { return }
         let panel = NSOpenPanel()
         panel.title = "Retain Bound Request Archive"
-        panel.message = "Retain an AIRS bound request to associate its exact consumer receipts. This does not navigate or launch MacScope."
+        panel.message = "Retain an AIRS bound request to associate its exact consumer receipts. This does not navigate or launch the receiving app."
         panel.allowedContentTypes = [UTType(filenameExtension:"airsreview") ?? .json,.json]
         panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK,let url = panel.url else { return }

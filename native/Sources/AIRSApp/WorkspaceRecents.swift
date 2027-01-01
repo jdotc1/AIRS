@@ -1,6 +1,6 @@
 import AppKit
 
-// Reused from MacScope's WorkspaceRecents: keep the system list injectable.
+// Reused from another tool's WorkspaceRecents: keep the system list injectable.
 @MainActor
 protocol WorkspaceRecentsRecording {
     func noteRecentDocument(_ url: URL)

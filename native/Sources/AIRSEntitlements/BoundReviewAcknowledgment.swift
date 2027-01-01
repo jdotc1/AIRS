@@ -2,7 +2,7 @@ import Foundation
 import AIRSCore
 import EntitlementDiffCore
 
-/// Imported issuer claims, not a live MacScope observation or signed attestation.
+/// Imported issuer claims, not a live observation of the consumer or signed attestation.
 public struct BoundReviewAcknowledgment: Sendable {
     public static let kind = "airs.macscope_bound_acknowledgment"
     public let id: UUID

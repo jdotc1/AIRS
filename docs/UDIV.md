@@ -8,8 +8,8 @@ UDIV was introduced under model `arm64-bounded-udiv-v34`, following v33 RBIT.
 It is retained in 0.3.1 model `arm64-bounded-x-stack-v35`; schema remains 1.
 
 The decoder fixes every nonoperand bit with mask `0xffe0fc00` and value
-`0x9ac00800`. Rd, Rn and Rm use the owned MacScope two-source field mapping.
-Only scalar X UDIV is added; W UDIV and SDIV remain unresolved. MacScope's
+`0x9ac00800`. Rd, Rn and Rm use the donor two-source field mapping.
+Only scalar X UDIV is added; W UDIV and SDIV remain unresolved. The donor tool's
 `ARM64Decoder+DataProcessingRegister.decodeDataProcessingTwoSource` and
 `MacIRBuilder` division intrinsic were inspected read-only. AIRS reuses its
 existing register helpers, PathState, frame guard, recovery and report codecs;

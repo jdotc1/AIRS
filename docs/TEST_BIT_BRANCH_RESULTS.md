@@ -50,7 +50,7 @@ The reviewer performed no tests, builds, hashes or writes.
 
 ## Boundaries
 
-MacScope is read-only. Installed app, settings and stores are unchanged. No GUI,
+The donor tool is read-only. Installed app, settings and stores are unchanged. No GUI,
 corpus, packaging, signing, notarization, release or install action is included.
 Development-Mac source/native qualification does not close clean-machine,
 minimum-macOS, Intel-app or offline release gaps. Public binary remains build12.
