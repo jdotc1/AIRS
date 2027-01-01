@@ -123,11 +123,11 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
     func testElementsOfATuple() throws {
         var f = Function.tuple()
         f.element(); f.element(0x30); f.consume(); f.emit(Self.ret)
-        XCTAssertEqual(try outcomes(f), ["slot 0 T", "slot 1 T"])
+        XCTAssertEqual(try outcomes(f), ["slot 0", "slot 1"])
         // A word of the metadata that is no offset of an element.
         f = .tuple()
         f.element(); f.element(0x30); f.element(0x38); f.consume(); f.emit(Self.ret)
-        XCTAssertEqual(try outcomes(f), ["slot 0 T", "slot 1 T", "notATupleElement"])
+        XCTAssertEqual(try outcomes(f), ["slot 0", "slot 1", "notATupleElement"])
         // No consumption: nothing but the flow's own end.
         f = .tuple()
         f.element(); f.element(0x30); f.emit(Self.ret)
@@ -135,18 +135,18 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         // Built in place, the second element's address reaches the first.
         f = .tuple()
         f.emit(Self.mov(8, 21)); f.place(); f.emit(Self.mov(8, 26)); f.place(); f.consume(); f.emit(Self.ret)
-        XCTAssertEqual(try outcomes(f), ["usedByCall", "slot 1 T"])
+        XCTAssertEqual(try outcomes(f), ["usedByCall", "slot 1"])
     }
 
     func testSecondWriteAndSpentBases() throws {
         // Element 0 twice: the base is spent, and no value of it is an element.
         var f = Function.tuple()
         f.element(); f.element(0x30); f.element(); f.consume(); f.emit(Self.ret)
-        XCTAssertEqual(try outcomes(f), ["writtenOver", "notATupleElement", "notATupleElement"])
+        XCTAssertEqual(try outcomes(f), ["writtenOver", "writtenOver", "notATupleElement"])
         // Taken from: the values written after it are no elements.
         f = .tuple()
         f.element(); f.element(0x30); f.consume(); f.element(); f.element(0x30); f.consume(); f.emit(Self.ret)
-        XCTAssertEqual(try outcomes(f), ["slot 0 T", "slot 1 T", "notATupleElement", "notATupleElement"])
+        XCTAssertEqual(try outcomes(f), ["slot 0", "slot 1", "notATupleElement", "notATupleElement"])
     }
 
     func testCallees() throws {
@@ -160,12 +160,12 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         // With its metadata the tuple is consumed first.
         var f = Function.tuple()
         f.element(); f.element(0x30); f.emit(Self.mov(0, 21), Self.mov(1, 20)); f.call(0x5004); f.emit(Self.ret)
-        XCTAssertEqual(try outcomes(f), ["slot 0 T", "slot 1 T"])
+        XCTAssertEqual(try outcomes(f), ["slot 0", "slot 1"])
     }
 
     func testTitleInitializerIsListed() throws {
         // x0 and x1 are received, x2 is not.
-        for (register, expected) in [(1, "usedByCall"), (2, "slot 0 T")] {
+        for (register, expected) in [(1, "usedByCall"), (2, "slot 0")] {
             var f = Function.tuple()
             f.element(); f.emit(Self.mov(0, 31), Self.mov(1, 31), Self.mov(register, 21)); f.call(0x5010)
             f.consume(); f.emit(Self.ret)
@@ -175,7 +175,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
 
     func testGenericAccessor() throws {
         // Its two registers are received, x2 is not; a callee on no list receives x2 too.
-        for (register, expected) in [(1, "usedByCall"), (2, "slot 0 T")] {
+        for (register, expected) in [(1, "usedByCall"), (2, "slot 0")] {
             var f = Function.tuple()
             f.element(); f.emit(Self.mov(0, 31), Self.mov(1, 31), Self.mov(register, 21)); f.call(0x3000)
             f.consume(); f.emit(Self.ret)
@@ -186,7 +186,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
     func testWhatACallMayHaveWritten() throws {
         // str x20, [sp, #0x40]; a callee receives sp+0x38 or sp+0x50; ldr x20, [sp, #0x40]. A cell that the callee
         // may have written reads as nothing, so the take is found in no table and is a callee on no list.
-        for (received, expected) in [(0x38, "usedByCall"), (0x50, "slot 0 T")] {
+        for (received, expected) in [(0x38, "usedByCall"), (0x50, "slot 0")] {
             var f = Function.tuple()
             f.emit(0xf900_23f4, 0x9100_03e0 | UInt32(received) << 10, Self.mov(1, 31)); f.call(0x5010)
             f.emit(Self.mov(20, 31), 0xf940_23f4); f.element(); f.consume(); f.emit(Self.ret)
@@ -204,7 +204,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
     func testAnAddressInAWordThatIsNotModelled() throws {
         // and x9, x21, x9; mov w9, w21; fmov d0, x21; then str w21, [sp, #0x60], a store, and cmp x21, x9, which writes flags.
         for (word, expected) in [(UInt32(0x8a09_02a9), "usedByCall"), (0x2a15_03e9, "usedByCall"),
-                                 (0x9e67_02a0, "usedByCall"), (0xb900_63f5, "slot 0 T"), (0xeb09_02bf, "slot 0 T"), (0x6940_26a8, "slot 0 T"), (0x7828_6aa9, "usedByCall"), (0x7868_6aa9, "slot 0 T")] {
+                                 (0x9e67_02a0, "usedByCall"), (0xb900_63f5, "slot 0"), (0xeb09_02bf, "slot 0"), (0x6940_26a8, "slot 0"), (0x7828_6aa9, "usedByCall"), (0x7868_6aa9, "slot 0")] {
             var f = Function.tuple()
             f.element(); f.emit(word); f.consume(); f.emit(Self.ret)
             XCTAssertEqual(try outcomes(f), [expected], String(word, radix: 16))
@@ -324,7 +324,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
             var f = Function.tuple()
             f.element(); f.emit(0x9101_02ac, word); f.consume(); f.emit(Self.ret)
             let found = try outcomes(f)
-            XCTAssertEqual(found, [unsafe ? "usedByCall" : "slot 0 T"], form)
+            XCTAssertEqual(found, [unsafe ? "usedByCall" : "slot 0"], form)
             print("FORM", String(format: "%08x", word), found, form)
         }
     }
@@ -342,7 +342,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         var f = Function.tuple()
         f.element(); f.emit(Self.mov(19, 21), 0xcb29_63e9, 0x9100_013f, Self.mov(0, 31)); f.call(0x4000)
         f.consume(); f.emit(Self.ret)
-        XCTAssertEqual(try outcomes(f, through: body(0x30, 0x5008)), ["slot 0 T"])
+        XCTAssertEqual(try outcomes(f, through: body(0x30, 0x5008)), ["slot 0"])
         // Not loaded again: the store is one to a cell outside the frame.
         XCTAssertEqual(try outcomes(f, through: body(0x30, 0x5008, reload: false)), ["usedByCall"])
         // A word that is not modelled in the body cancels the rule: ldar x10, [x12].
@@ -358,7 +358,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         for (byte, kept) in [(UInt32(0x64), false), (0x67, false), (0x68, true), (0x5f, true)] {
             var f = Function.tuple()
             f.emit(0xf900_33f5, 0x3900_03ff | byte << 10, 0xf940_33f5); f.element(); f.consume(); f.emit(Self.ret)
-            XCTAssertEqual(try outcomes(f) == ["slot 0 T"], kept, String(byte, radix: 16))
+            XCTAssertEqual(try outcomes(f) == ["slot 0"], kept, String(byte, radix: 16))
         }
     }
 
@@ -376,7 +376,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
     }
 
     func testModifiers() throws {
-        for (kept, expected) in [(true, "slot 0 T modified 1"), (false, "usedByCall")] {
+        for (kept, expected) in [(true, "slot 0 modified 1"), (false, "usedByCall")] {
             var f = Function.tuple()
             f.build(24); f.buffer(27)
             f.emit(Self.mov(23, 20), Self.mov(20, 24), Self.mov(8, kept ? 27 : 31))
@@ -388,7 +388,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
     }
 
     func testCopyAndTake() throws {
-        for (slot, expected) in [(0x10, "slot 0 T"), (0x20, "slot 0 T"), (0x8, "notATupleElement")] {
+        for (slot, expected) in [(0x10, "slot 0"), (0x20, "slot 0"), (0x8, "notATupleElement")] {
             var f = Function.tuple()
             f.build(24); f.witness(slot, from: 24, to: 21, metadata: 19); f.consume(); f.emit(Self.ret)
             XCTAssertEqual(try outcomes(f), [expected], "\(slot)")
@@ -410,7 +410,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
     /// The address of a buffer with a region of its own is at sp+72; the address of the frame goes outside or not.
     func testWhatACellOfAnUnsafeRegionPointsTo() throws {
         let keep: UInt32 = 0xf900_27f8, outside: [UInt32] = [0x9100_03e9, 0xf900_0329]  // str x24; mov x9, sp; str x9, [x25]
-        for (words, expected) in [([keep] + outside, "usedByCall"), (outside + [keep], "usedByCall"), ([keep], "slot 0 T")] {
+        for (words, expected) in [([keep] + outside, "usedByCall"), (outside + [keep], "usedByCall"), ([keep], "slot 0")] {
             var f = Function.tuple()
             f.emit(Self.mov(21, 22)); f.base(); f.buffer(24)
             for word in words { f.emit(word) }
@@ -423,7 +423,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
 
     /// sub x24, sp, x9, uxtx without and with a shift; uxtw gives no buffer.
     func testABufferMadeFromTheStackPointer() throws {
-        for (word, expected) in [(0xcb29_63f8, "slot 0 T"), (0xcb29_6ff8, "slot 0 T"), (0xcb29_43f8, "resultNotFollowed")]
+        for (word, expected) in [(0xcb29_63f8, "slot 0"), (0xcb29_6ff8, "slot 0"), (0xcb29_43f8, "resultNotFollowed")]
             as [(UInt32, String)] {
             var f = Function.tuple()
             f.emit(Self.mov(21, 22)); f.base(); f.emit(word, Self.mov(8, 24), Self.mov(0, 31)); f.place()
@@ -442,7 +442,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
             f.emit(Self.mov(8, 23), Self.mov(0, 31)); f.place()
             f.witness(0x20, from: 24, to: 21, metadata: 19); f.consume(); f.emit(Self.ret)
             // At the same address the second one would have written over the first.
-            XCTAssertEqual(try outcomes(f), ["slot 0 T", "notATupleElement"], String(words[0], radix: 16))
+            XCTAssertEqual(try outcomes(f), ["slot 0", "notATupleElement"], String(words[0], radix: 16))
         }
     }
 
@@ -464,7 +464,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         f.emit(0xb400_0040); f.place(); f.emit(Self.ret)
         XCTAssertEqual(try outcomes(f), ["unlikeOnPaths"])
         // A tuple built in the result region is consumed at a return, and at a final B only when x8 holds it.
-        for (kept, expected) in [(true, "slot 0 T"), (false, "notATupleElement")] {
+        for (kept, expected) in [(true, "slot 0"), (false, "notATupleElement")] {
             var f = Function.tuple()
             f.emit(Self.mov(21, 22)); f.base(); f.element()
             f.emit(Self.mov(8, kept ? 22 : 31))
@@ -488,7 +488,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         // Before this rule the place was stated as element 0 of the tuple that x21 no longer names.
         XCTAssertEqual(try outcomes(f, through: [skip, write]), ["usedByCall"])
         // str x21, [sp, #-16]! and ldr x21, [sp], #16 around it.
-        XCTAssertEqual(try outcomes(f, through: [0xf81f_0ff5, skip, write, 0xf841_07f5]), ["slot 0 T"])
+        XCTAssertEqual(try outcomes(f, through: [0xf81f_0ff5, skip, write, 0xf841_07f5]), ["slot 0"])
     }
 
     /// §8.5: what such a function, or one that it calls, reads and does not save is received.
@@ -501,8 +501,8 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         for words in [[skip, store], [skip, 0xf900_02b5], [skip, 0xd61f_02a0]] {  // str x21, [x21]; br x21
             XCTAssertEqual(try outcomes(f, through: words), ["usedByCall"], String(words[1], radix: 16))
         }
-        XCTAssertEqual(try outcomes(f, through: [save, skip, store, back]), ["slot 0 T"])
-        XCTAssertEqual(try outcomes(f, through: [skip, 0xf900_005f]), ["slot 0 T"])  // str xzr, [x2]
+        XCTAssertEqual(try outcomes(f, through: [save, skip, store, back]), ["slot 0"])
+        XCTAssertEqual(try outcomes(f, through: [skip, 0xf900_005f]), ["slot 0"])  // str xzr, [x2]
     }
 
     /// The buffer with the value is at sp, and x29 is sp+32.
@@ -513,7 +513,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         f.emit(Self.mov(8, 31), Self.mov(0, 31)); f.call(0x4000)
         f.witness(0x20, from: 24, to: 21, metadata: 19); f.consume(); f.emit(Self.ret)
         XCTAssertEqual(try outcomes(f, through: [skip, store]), ["usedByCall"])
-        XCTAssertEqual(try outcomes(f, through: [0xa9bf_7bfd, skip, store, 0xa8c1_7bfd]), ["slot 0 T"])
+        XCTAssertEqual(try outcomes(f, through: [0xa9bf_7bfd, skip, store, 0xa8c1_7bfd]), ["slot 0"])
     }
 
     func testAStoreAtSPWithoutAFrameWritesTheCallers() throws {
@@ -523,7 +523,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         // Before this rule the place was stated as element 0, though the callee wrote over it.
         XCTAssertEqual(try outcomes(f, through: [skip, store]), ["usedByCall"])
         // sub sp, sp, #0x40 and add sp, sp, #0x40 around it.
-        XCTAssertEqual(try outcomes(f, through: [0xd101_03ff, skip, store, 0x9101_03ff]), ["slot 0 T"])
+        XCTAssertEqual(try outcomes(f, through: [0xd101_03ff, skip, store, 0x9101_03ff]), ["slot 0"])
     }
 
     /// The number of elements in x21 over a call: with 1 the second element is none; a zero is no number.
@@ -567,11 +567,11 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         }
         // Before this rule the place was stated, though one path wrote over it.
         XCTAssertEqual(try joined(21, 26, [store]), ["usedByCall"])
-        XCTAssertEqual(try joined(27, 28, [store]), ["slot 0 T"])
+        XCTAssertEqual(try joined(27, 28, [store]), ["slot 0"])
         // add x23, x23, x9: still an address there, which makes nothing unsafe.
-        XCTAssertEqual(try joined(21, 26, [Self.add(23, 23, 9)]), ["slot 0 T"])
+        XCTAssertEqual(try joined(21, 26, [Self.add(23, 23, 9)]), ["slot 0"])
         // str x24, [sp, #0x40]; a call that is given sp+0x38; then ldr x23, [sp, #0x40].
-        for (more, expected) in [([store], "usedByCall"), ([], "slot 0 T")] {
+        for (more, expected) in [([store], "usedByCall"), ([], "slot 0")] {
             var f = Function.tuple()
             f.buffer(24); f.emit(0xf900_23f8, 0x9100_e3e0, Self.mov(1, 31)); f.call(0x5010)
             f.emit(Self.mov(8, 24), Self.mov(0, 31)); f.place(); f.emit(0xf940_23f7)
@@ -587,7 +587,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
             ([0x3dc0_13e0, 0x3d80_17e0], "usedByCall"),                             // q0
             ([0xb940_43e9, 0xb940_47ea, 0xb900_53e9, 0xb900_57ea], "usedByCall"),   // w9 and w10
             ([0xf940_23e9, 0xf900_2be9], "usedByCall"),                             // x9, which is followed
-            ([0x3dc0_1be0, 0x3d80_17e0], "slot 0 T"),                               // q0 from sp+0x60
+            ([0x3dc0_1be0, 0x3d80_17e0], "slot 0"),                               // q0 from sp+0x60
         ]
         for (copy, expected) in copies {
             var f = Function.tuple()
@@ -601,7 +601,8 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
 
     func testAWholeValueEndsWhatLiesInsideIt() throws {
         // A take of the pair, and of its first element, from an address that is not known.
-        for (metadata, expected) in [(20, "writtenOver"), (19, "slot 1 T")] {
+        // An accessor gives no name, so neither is known to be the first element's type.
+        for (metadata, expected) in [(20, "writtenOver"), (19, "writtenOver")] {
             var f = Function.tuple()
             f.element(0x30); f.witness(0x28, from: 27, to: 21, metadata: metadata); f.consume(); f.emit(Self.ret)
             XCTAssertEqual(try outcomes(f), [expected], "\(metadata)")
@@ -610,8 +611,8 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
 
     func testAnAddressStoredOutsideReachesWhatComesLater() throws {
         // str x24, [x27]; str x24, [sp, #0x60]; str q24, [x27], a vector register: then the place, and a call with x27.
-        for (store, expected) in [(UInt32(0xf900_0378), "usedByCall"), (0xf900_33f8, "slot 0 T"),
-                                  (0x3d80_0378, "slot 0 T")] {
+        for (store, expected) in [(UInt32(0xf900_0378), "usedByCall"), (0xf900_33f8, "slot 0"),
+                                  (0x3d80_0378, "slot 0")] {
             var f = Function.tuple()
             f.buffer(24); f.emit(store, Self.mov(8, 24), Self.mov(0, 31)); f.place()
             f.emit(Self.mov(0, 27)); f.call(0x500c)
@@ -708,7 +709,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
 
     /// `BL` or `B` from the word `at` of the first function to the function `to`.
     private static func go(_ opcode: UInt32, at: Int, to: Int) -> UInt32 {
-        opcode | UInt32((to * 0x100 - at * 4) / 4) & 0x3ff_ffff
+        opcode | UInt32(truncatingIfNeeded: (to * 0x100 - at * 4) / 4) & 0x3ff_ffff
     }
 
     func testWhatAFunctionOfTheImageReceives() throws {
@@ -753,7 +754,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
 
     func testHowFarACalleeWrites() throws {
         // bzero(tuple base, 32) reaches element 1, whose offset is loaded.
-        for (clear, expected) in [(true, ["writtenOver", "writtenOver"]), (false, ["slot 0 T", "slot 1 T"])] {
+        for (clear, expected) in [(true, ["writtenOver", "writtenOver"]), (false, ["slot 0", "slot 1"])] {
             var f = Function.tuple()
             f.element(); f.element(0x30)
             if clear { f.emit(Self.mov(0, 21), 0xd280_0401); f.call(0x5018) }
@@ -764,7 +765,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
 
     func testStackProbeAndThinImport() throws {
         // The probe receives nothing; a struct's initializer or static member has no context register.
-        for (stub, expected) in [(UInt64(0x501c), "slot 0 T"), (0x5020, "slot 0 T"), (0x500c, "usedByCall")] {
+        for (stub, expected) in [(UInt64(0x501c), "slot 0"), (0x5020, "slot 0"), (0x500c, "usedByCall")] {
             var f = Function.tuple()
             f.element(); f.emit(Self.mov(27, 20), Self.mov(20, 21), Self.mov(0, 31), Self.mov(1, 31)); f.call(stub)
             f.emit(Self.mov(20, 27)); f.consume(); f.emit(Self.ret)
@@ -847,4 +848,100 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         }
     }
 
+    /// With names, which a mangled name gives, a take of the first element's type does not reach the others.
+    func testTheFirstElementsTypeDoesNotReachTheOthers() {
+        var flow = flow()
+        flow.proofs[0x10] = ("mangledName", ["A", "B"], 2)
+        let tuple = SwiftViewTreeSlots.Base(metadata: .name("(A, B)"), call: 0x10)
+        let base = SwiftViewTreeSlots.Address(region: .frame, constant: -64)
+        let second = base.adding(.init(metadata: .name("(A, B)"), at: 0x30))
+        for (copied, kept) in [(SwiftViewTreeSlots.Key.name("A"), true), (.call(0x20), false)] {
+            var state = SwiftViewTreeSlots.State()
+            state.setBase(base, tuple)
+            state.live[second] = .init(place: 1, moved: 0)
+            flow.cover(base, .metadata(copied), &state)
+            XCTAssertEqual(state.live[second] != nil, kept, "\(copied)")
+        }
+    }
+
+    func testAWriteBackAndAJoinKeepAFrameAddress() throws {
+        // sub sp; add x9, sp, #0; ldr x10, [x9], #32; ldr x0, [x9]: the second load reads the caller's frame.
+        let down: UInt32 = 0xd100_43ff, form: UInt32 = 0x9100_03e9, load: UInt32 = 0xf940_0120
+        let up: UInt32 = 0x9100_43ff
+        XCTAssertTrue(try received([[down, form, 0xf842_052a, load, up, Self.ret]]).stack)
+        XCTAssertFalse(try received([[down, form, 0xf940_012a, load, up, Self.ret]]).stack)
+        // cbz x11; add x9, sp, #0 on one side and #8 or #0 on the other; b to one load from both.
+        for (other, reaches) in [(UInt32(0x9100_23e9), true), (form, false)] {
+            let words = [down, 0xb400_006b, form, 0x1400_0003, other, 0x1400_0001, load, up, Self.ret]
+            XCTAssertEqual(try received([words]).stack, reaches, "\(other)")
+        }
+    }
+
+    func testAHelperThatReadsThroughItsStackPointerReadsTheSave() throws {
+        // sub sp; str x20, [sp, #8]; bl helper; ldr x20, [sp, #8]
+        let words: [UInt32] = [0xd100_43ff, 0xf900_07f4, Self.go(0x9400_0000, at: 2, to: 1), 0xf940_07f4,
+                               0x9100_43ff, Self.ret]
+        XCTAssertEqual(try received([words, [0xf940_07e0, Self.ret]]).registers >> 20 & 1, 1)
+        XCTAssertEqual(try received([words, [Self.ret]]).registers >> 20 & 1, 0)
+    }
+
+    func testAPathThatRunsOffTheEndReceivesEverything() throws {
+        let off = try received([[Self.mov(9, 10)], [Self.ret]])
+        XCTAssertEqual(off.registers, SwiftViewTreeReceives.arguments)
+        XCTAssertTrue(off.stack)
+        XCTAssertEqual(try received([[Self.mov(9, 10), Self.ret]]), .init(registers: 0, stack: false))
+    }
+
+    func testWhatIsReceivedIsTheLeastFixedPoint() throws {
+        // A function that calls itself, and one of two that call each other.
+        XCTAssertEqual(try received([[Self.go(0x9400_0000, at: 0, to: 0), Self.ret]]).registers, 0)
+        let pair: [[UInt32]] = [[Self.go(0x9400_0000, at: 0, to: 1), Self.ret],
+                                [0xb400_0049, Self.go(0x9400_0000, at: 1, to: -1), 0xf940_0040, Self.ret]]
+        XCTAssertEqual(try received(pair).registers, 1 << 2)
+        // Twelve levels, then ldr x0, [x3].
+        var chain: [[UInt32]] = (1...12).map { _ in [Self.go(0x1400_0000, at: 0, to: 1)] }
+        chain.append([0xf940_0060, Self.ret])
+        XCTAssertEqual(try received(chain).registers, 1 << 3)
+    }
+
+    func testTheRegisterThatCBZTestsIsNotRead() throws {
+        XCTAssertEqual(try received([[0xb400_0020, Self.ret]]).registers, 0)
+        XCTAssertEqual(try received([[0xf940_0009, Self.ret]]).registers, 1)
+    }
+
+    func testACalleeInABodyReadThroughIsGivenAllThatItIsHanded() throws {
+        // mov x0, x21; blr x9: the body does not receive x0, and the callee that it calls does.
+        for (words, expected) in [([Self.mov(0, 21), 0xd63f_0120], ["usedByCall", "usedByCall"]),
+                                  ([Self.mov(9, 21)], ["slot 0", "slot 1"])] {
+            var f = Function.tuple()
+            f.element(); f.element(0x30); f.call(0x4000); f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f, through: words), expected, "\(words)")
+        }
+    }
+
+    func testTheWidthOfASizedWriteAndALengthThatWraps() throws {
+        // sub x0, x21, #4 or #8; mov x1, #8; bzero: only the first reaches into the base, unaligned.
+        for (words, expected) in [([0xd100_12a0, 0xd280_0101], "notATupleElement"),
+                                  ([0xd100_22a0, 0xd280_0101], "slot 0"),
+                                  // mov x0, x21; movn x1, #0; add x1, x1, #1: no byte is written.
+                                  ([Self.mov(0, 21), 0x9280_0001, 0x9100_0421], "slot 0"),
+                                  // A length of 0x7fff0000 costs no more than one of 8.
+                                  ([Self.mov(0, 21), 0xd2af_ffe1], "writtenOver")] as [([UInt32], String)] {
+            var f = Function.tuple()
+            if expected == "writtenOver" { f.element() }
+            for word in words { f.emit(word) }
+            f.call(0x5018)
+            if expected != "writtenOver" { f.element() }
+            f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected], "\(words)")
+        }
+    }
+
+    func testASaveIsLoadedBackBeforeTheRunEnds() {
+        let push: UInt32 = 0xa9bf_7bfd, pop: UInt32 = 0xa8c1_7bfd
+        for (words, saved) in [([push, pop, Self.ret], Set([0])), ([push, Self.ret, pop], [])] {
+            let body = SDBody(start: 0x1000, count: words.count, word: { words[$0] }, isData: { _ in false })
+            XCTAssertEqual(SwiftViewTreeSlots.saves(body), saved, "\(words)")
+        }
+    }
 }

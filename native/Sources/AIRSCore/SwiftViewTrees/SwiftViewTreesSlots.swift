@@ -218,9 +218,8 @@ struct SwiftViewTreeSlots {
 
     let program: SDProgram
     let stubs: [UInt64: String]
-    /// The accessors of the image that are listed: the registers from x0 that each takes, and the name of the type
-    /// it gives when that is not generic.
-    var accessors: [UInt64: (registers: Int, name: String?)] = [:]
+    /// The accessors of the image that are listed: the registers from x0 that each takes.
+    var accessors: [UInt64: Int] = [:]
 
     // What one function's flow gathers.
     var function: UInt64 = 0
@@ -238,7 +237,6 @@ struct SwiftViewTreeSlots {
     var receiving: SwiftViewTreeReceives
     /// What the callee at hand receives, nil for all.
     var takes: SwiftViewTreeReceives.Takes?
-    var readThrough = false
     /// The places whose initializer is not listed.
     var unknownPlaces = Set<UInt64>()
     /// Per function: whether every `BR` of it leaves with a closed frame.
@@ -254,14 +252,14 @@ struct SwiftViewTreeSlots {
         var shared = Set<UInt64>()
         for type in types {
             guard let accessor = type.accessor else { continue }
-            var listed = (registers: 1, name: Optional(type.name))
+            var listed = 1
             if type.flags & 0x80 != 0 {
                 // Another generic kind, or a parameter that is no type, is not listed.
                 guard type.kind == "struct" || type.kind == "enum", let generic = type.generic,
                       generic.parameters.allSatisfy({ $0.kind == "type" }),
                       !generic.requirements.contains(where: \.pack) else { continue }
                 let count = generic.parameters.filter(\.key).count + generic.requirements.filter(\.key).count
-                listed = (registers: count <= 3 ? count + 1 : 2, name: nil)
+                listed = count <= 3 ? count + 1 : 2
             }
             if accessors.updateValue(listed, forKey: accessor) != nil { shared.insert(accessor) }
         }
@@ -923,8 +921,7 @@ struct SwiftViewTreeSlots {
         }
         let outer = takes
         takes = found
-        readThrough = false
-        try called(direct, name, at: address, site: site, level: level, &state, &resolver)
+        let readThrough = try called(direct, name, at: address, site: site, level: level, &state, &resolver)
         takes = outer
         if !readThrough {  // what the callee does not receive can come back: `pass(p) -> p`
             for (register, value) in kept where state.registers[register] == nil {
@@ -933,26 +930,35 @@ struct SwiftViewTreeSlots {
         }
     }
 
+    /// Is the callee read through, so that what came back is all that did?
     mutating func called(_ target: UInt64?, _ name: String?, at address: UInt64, site: UInt64, level: Int,
-                         _ state: inout State, _ resolver: inout SMResolver) throws {
+                         _ state: inout State, _ resolver: inout SMResolver) throws -> Bool {
         if places.contains(address) {
             // Nobody knows that the result of an initializer on no list goes to x8.
-            if !unknownPlaces.contains(address) { return try place(address, &state, &resolver) }
+            if !unknownPlaces.contains(address) {
+                try place(address, &state, &resolver)
+                return false
+            }
             try unlisted(&state, &resolver)
-            return forget(&state)
+            forget(&state)
+            return false
         }
-        if let name { return try imported(name, at: address, site: site, &state, &resolver) }
+        if let name {
+            try imported(name, at: address, site: site, &state, &resolver)
+            return false
+        }
         if let target, let index = program.function(at: target) {
             if try isHelper(program.body(index), &resolver) {
                 try helper(at: address, site: site, &state, &resolver)
-                return try notReadThrough(index, &state, &resolver)
+                try notReadThrough(index, &state, &resolver)
+                return false
             }
             if let accessor = accessors[target] {
-                try listed(accessor.registers, at: site, &state, &resolver)
+                try listed(accessor, at: site, &state, &resolver)
                 forget(&state)
-                metadata(accessor.name.map(Key.name) ?? .call(address), at: address, proof: "accessor", elements: nil,
-                         &state)
-                return try notReadThrough(index, &state, &resolver)
+                metadata(.call(address), at: address, proof: "accessor", elements: nil, &state)
+                try notReadThrough(index, &state, &resolver)
+                return false
             }
             if level < 3, straight(program.body(index)) {
                 let body = program.body(index)
@@ -962,10 +968,15 @@ struct SwiftViewTreeSlots {
                 if pointer.back {
                     try unlisted(&state, &resolver)
                     forget(&state)
-                    return try notReadThrough(index, &state, &resolver)
+                    try notReadThrough(index, &state, &resolver)
+                    return false
                 }
                 state.registers[30] = nil
-                let saves = Self.saves(body), outer = saved
+                // What the body receives says nothing of what the calls inside it are given.
+                let around = takes
+                takes = nil
+                defer { takes = around }
+                let saves = Self.saves(body), outer = saved, entry = state.stack
                 defer {
                     saved = outer
                     if pointer.unknown { state.stack = nil }  // it can leave `sp` moved
@@ -973,29 +984,34 @@ struct SwiftViewTreeSlots {
                 for (position, inner) in body.instructions.enumerated() {
                     switch inner.effect?.kind {
                     case .return:
-                        readThrough = true
-                        return
+                        return true
                     case .branch:
                         try call(inner, at: body.address(position), site: site, level: level + 1, &state, &resolver)
-                        readThrough = true
-                        return
+                        return true
                     case .call, .callRegister:
                         try call(inner, at: body.address(position), site: site, level: level + 1, &state, &resolver)
                     default:
-                        saving = saves.contains(position)
+                        // Saved only below the `sp` that the body was entered with.
+                        if saves.contains(position), let effect = inner.effect, let offset = effect.offset,
+                           case .address(let top) = entry, case .address(let stack) = state.stack {
+                            let at = stack.moved(Int64(offset))
+                            saving = at.region == top.region && at.offsets == top.offsets
+                                && at.constant &+ 8 * Int64(effect.registerCount) <= top.constant
+                        }
                         try step(inner, at: body.address(position), &state, &resolver)
                         saving = false
                     }
-                    }
-                readThrough = true
-                return
+                }
+                return true
             }
             try unlisted(&state, &resolver)
             forget(&state)
-            return try notReadThrough(index, &state, &resolver)
+            try notReadThrough(index, &state, &resolver)
+            return false
         }
         try unlisted(&state, &resolver)
         forget(&state)
+        return false
     }
 
     /// Does the straight run move `sp` by an amount that is not known, and is `sp` then proven to be back at its
@@ -1226,7 +1242,7 @@ struct SwiftViewTreeSlots {
             if case .address(let source) = second { innerTuple(source, third, &state) }
             if case .address(let source) = second, let base = state.bases[source],
                case .metadata(let given) = third {
-                tuple = spelledByReference(given, state) && wholeTuple(base, given)
+                tuple = wholeTuple(base, given)
                 if tuple { try consume(source, at: site, &state, &resolver) }
             }
             do {
@@ -1421,13 +1437,6 @@ struct SwiftViewTreeSlots {
             || word & 0xff00_0000 == 0xd800_0000
     }
 
-    static func isUnmodelled(_ instruction: SDBody.Instruction) -> Bool {
-        let word = instruction.word
-        if word & 0xffff_f01f == 0xd503_201f || word & 0xffff_c000 == 0xdac1_0000 || isPrefetch(word) { return false }
-        if isAccess(word) { return !access(word).modelled }
-        return instruction.effect == nil || isUnmodelledAccess(word)
-    }
-
     /// A word that is not modelled counts as reading every register, sp included, and forgets x0 to x30, and sp
     /// when it writes sp back.
     mutating func unmodelled(_ instruction: SDBody.Instruction, _ state: inout State) {
@@ -1520,46 +1529,58 @@ struct SwiftViewTreeSlots {
 
     /// The stores of a body that is read through that save registers which the body loads again (case 6).
     static func saves(_ body: SDBody) -> Set<Int> {
-        var depth: Int64 = 0
-        var accesses: [(position: Int, place: Int64, width: Int64, register: Int, load: Bool, general: Bool)] = []
-        var candidates: [Int] = []
-        for (position, instruction) in body.instructions.enumerated() {
-            // A word that is not modelled cancels the rule for the whole body.
-            if isUnmodelled(instruction) { return [] }
-            let word = instruction.word
-            let onStack = word >> 5 & 31 == 31
-            if isAccess(word) {
-                let found = access(word)
-                if onStack && found.modelled && !found.indexed {
-                    let general = !found.vector && found.width == 8 && !found.extends
-                    for (index, register) in found.registers.enumerated() {
-                        accesses.append((position, depth + found.offset + Int64(index) * found.width, found.width,
-                                         register, found.load, general))
+        Set(body.instructions.indices.filter { position in
+            guard let effect = body.instructions[position].effect, effect.kind == .store, !effect.vector,
+                  effect.width == 8, effect.rn == 31 else { return false }
+            let stored = registers(effect)
+            return !stored.isEmpty && stored.allSatisfy { (19...30).contains($0) }
+                && loadedBack(body, position, effect)
+        })
+    }
+
+    private static func registers(_ effect: ARM64Effect) -> [UInt8] {
+        [effect.firstRegister, effect.secondRegister].prefix(Int(effect.registerCount)).map { $0 }
+    }
+
+    /// Is every register of the store at `position` loaded from where it was put, before the run ends, with nothing
+    /// stored there in between and `sp` moved only in ways that are followed?
+    private static func loadedBack(_ body: SDBody, _ position: Int, _ store: ARM64Effect) -> Bool {
+        guard let offset = store.offset, let step = store.step else { return false }
+        var pending: [Int64: UInt8] = [:]  // from the `sp` before the store
+        for (index, register) in registers(store).enumerated() {
+            pending[Int64(offset) + 8 * Int64(index)] = register
+        }
+        var moved = Int64(step)  // `sp` now, from the `sp` before the store
+        for instruction in body.instructions.dropFirst(position + 1) {
+            let effect = instruction.effect
+            if effect?.kind == .return || effect?.kind == .branch { break }
+            let access = effect.map { [.load, .store, .update].contains($0.kind) } ?? false
+            guard let effect, !access || SwiftViewTreeReceives.modelledAccess(instruction.word) else {
+                let word = instruction.word
+                if word & 0xffff_f01f != 0xd503_201f && word >> 16 != 0xdac1 { return false }
+                continue
+            }
+            if access && effect.rn == 31 {
+                guard let offset = effect.offset, let step = effect.step else { return false }
+                let start = moved &+ Int64(offset)
+                if effect.kind == .load {
+                    for (index, register) in registers(effect).enumerated() where effect.width == 8 && !effect.vector {
+                        if pending[start &+ 8 * Int64(index)] == register { pending[start &+ 8 * Int64(index)] = nil }
                     }
-                    if !found.load && general && found.registers.allSatisfy({ (19...30).contains($0) })
-                        && depth + found.offset + Int64(found.registers.count) * 8 <= 0 {
-                        candidates.append(position)
-                    }
-                    depth += found.writeback ?? 0
-                } else if instruction.effect?.writesSP == true {
-                    return []
+                } else {
+                    let size = effect.kind == .store ? Int64(effect.registerCount) * Int64(effect.width)
+                                                     : max(Int64(effect.size), 1)
+                    if pending.keys.contains(where: { start < $0 &+ 8 && $0 < start &+ size }) { return false }
                 }
-            } else if word & 0xff80_03ff == 0x9100_03ff || word & 0xff80_03ff == 0xd100_03ff {  // ADD, SUB sp, sp
-                let immediate = Int64(word >> 10 & 0xfff) << (word >> 22 & 1 == 1 ? 12 : 0)
-                depth += word >> 30 & 1 == 1 ? -immediate : immediate
-            } else if instruction.effect?.writesSP == true {
-                return []
+                moved = moved &+ Int64(step)
+            } else if effect.writesSP {
+                guard effect.kind == .add, effect.rd == 31, effect.rn == 31, let value = effect.value else {
+                    return false
+                }
+                moved = moved &+ Int64(bitPattern: value)
             }
         }
-        return Set(candidates.filter { position in
-            accesses.filter { $0.position == position }.allSatisfy { saved in
-                let next = accesses.first {
-                    $0.position > position && $0.place < saved.place + 8 && saved.place < $0.place + $0.width
-                }
-                return next.map { $0.load && $0.general && $0.place == saved.place && $0.register == saved.register }
-                    ?? false
-            }
-        })
+        return pending.isEmpty
     }
 
     /// A load of `size` bytes from an address or a lost one takes an address out of a cell and gives a register that

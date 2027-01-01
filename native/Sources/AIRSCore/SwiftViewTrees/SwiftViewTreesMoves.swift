@@ -92,15 +92,10 @@ extension SwiftViewTreeSlots {
         state.spent.insert(base)
     }
 
-    /// The reference spells no name for what an accessor of the image returns, so such a name says nothing here.
-    func spelledByReference(_ key: Key, _ state: State) -> Bool {
-        state.calls[key].flatMap { proofs[$0]?.proof } != "accessor"
-    }
-
     /// A tuple that is copied or taken whole as another type does not lend its first element.
     mutating func innerTuple(_ base: Address, _ moved: Value?, _ state: inout State) {
         guard let tuple = state.bases[base] else { return }
-        if case .metadata(let key) = moved, spelledByReference(key, state) {
+        if case .metadata(let key) = moved {
             if wholeTuple(tuple, key) { return }
             if let spelled = text(key), !spelled.isEmpty, spelled == proofs[tuple.call]?.elements?.first { return }
         }
@@ -134,7 +129,7 @@ extension SwiftViewTreeSlots {
             state.cells[one.place] = nil
             giveAway(.address(one.value), &state)
         }
-        if n > 0 { mark(to, (n &+ 7) / 8 * 8, &state) }
+        if n > 0 { mark(to, n, &state) }
         if to.region == .result { state.dirty = true }
         forget(&state)
         state.registers[0] = .address(to)
