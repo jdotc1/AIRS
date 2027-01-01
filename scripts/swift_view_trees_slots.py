@@ -668,7 +668,7 @@ class State:
         self.dirty = False      # something else was written into the result region
 
     def copy(self):
-        other = State()
+        other = type(self)()
         other.regs, other.cells = dict(self.regs), dict(self.cells)
         other.live, other.tuples = dict(self.live), dict(self.tuples)
         other.spent, other.written, other.dirty = self.spent, self.written, self.dirty
@@ -730,6 +730,24 @@ def outside(at, loaded_to, start, size):
         return at[2] >= start + size
     return not theirs - ours and at[2] + 8 <= start
 
+
+
+def only_payload_cases(enum) -> bool:
+    """§8.10: is the enum whose metadata this is `_ConditionalContent<...>.Storage`, which has no case without a
+    payload? Every tag that can be stored in it is then a payload case."""
+    head = 'SwiftUI._ConditionalContent<'
+    name = enum[4] if enum and enum[0] == 'meta' else None
+    if not (name and name.startswith(head)):
+        return False
+    depth = 1
+    for i in range(len(head), len(name)):
+        if name[i] == '<':
+            depth += 1
+        elif name[i] == '>' and name[i - 1] != '-':  # not the arrow of a function type
+            depth -= 1
+            if not depth:
+                return name[i:] == '>.Storage'
+    return False
 
 
 class FunctionFlow:
@@ -849,7 +867,7 @@ class FunctionFlow:
                     self.call(side, effect.target, place, 0)
                     self.leave(side, place, given)
                 if place + 4 >= self.end:
-                    self.exits.add(self.end)
+                    self.run_off(state)
                 return [t for t in (effect.target, place + 4) if self.function <= t < self.end]
             self.word(state, what, effect, place, 0)
             place += 4
@@ -857,8 +875,12 @@ class FunctionFlow:
                 return [place]
             if place >= self.end:
                 if kind != 'call' and what != D.BLR:  # it runs on into the next function
-                    self.exits.add(self.end)
+                    self.run_off(state)
                 return []
+
+    def run_off(self, state):
+        """F runs into the next function: a way out with no result."""
+        self.exits.add(self.end)
 
     def close(self, state):
         """An unsafe region makes unsafe every region that an address in one of its cells points to."""
@@ -1229,6 +1251,14 @@ class FunctionFlow:
             else:
                 self.taken(state, RECEIVED)
                 self.clobber(state)
+        elif name == 'swift_storeEnumTagMultiPayload' and only_payload_cases(regs.get(1)):
+            # a payload case: only the tag is stored, behind the payload of the value at x0
+            value = regs.get(0)
+            if not (value and value[0] == 'a'):
+                self.taken(state, (0, 1, 2))
+            elif value[1] == 'res' and value != address('res'):
+                state.dirty = True
+            self.clobber(state)
         elif name in RELEASES:
             self.clobber(state)
         elif name in RETAINS:
@@ -1677,6 +1707,21 @@ class FunctionFlow:
                 regs[register] = value
 
     # ---- what a row states
+    def slot_of(self, consumed) -> tuple[dict, list]:
+        """`slot` and its evidence, from consumptions that give one M, element and path."""
+        points = sorted({point for point, *_ in consumed})
+        _, metadata, element, path, moved = min(consumed, key=lambda one: (one[0], one[4], one[1][3]))
+        slot = {'function': '0x%x' % self.function, 'element': element,
+                'tuple': {'proof': metadata[2], 'metadata': '0x%x' % metadata[3]},
+                'instance': ['0x%x' % p for p in points], 'path': list(path)}
+        if metadata[4] and metadata[5] and element < len(metadata[5]):
+            slot['tuple']['type'] = metadata[4]
+            slot['elementType'] = metadata[5][element]
+        evidence = ['slot:0x%x' % moved]
+        if element:
+            evidence.append('offset:0x%x' % self.loads[metadata[1], 0x20 + 16 * element])
+        return {'slot': slot}, evidence
+
     def outcome(self, place) -> tuple[dict, list]:
         """(the key of the row, the entries added to its evidence)."""
         if self.declined:
@@ -1685,18 +1730,7 @@ class FunctionFlow:
         if consumed:
             if len({(m[1], e, path) for _, m, e, path, _ in consumed}) != 1:
                 return {'slotUnknown': 'severalElements'}, []
-            points = sorted({point for point, *_ in consumed})
-            _, metadata, element, path, moved = min(consumed, key=lambda one: (one[0], one[4], one[1][3]))
-            slot = {'function': '0x%x' % self.function, 'element': element,
-                    'tuple': {'proof': metadata[2], 'metadata': '0x%x' % metadata[3]},
-                    'instance': ['0x%x' % p for p in points], 'path': list(path)}
-            if metadata[4] and metadata[5] and element < len(metadata[5]):
-                slot['tuple']['type'] = metadata[4]
-                slot['elementType'] = metadata[5][element]
-            evidence = ['slot:0x%x' % moved]
-            if element:
-                evidence.append('offset:0x%x' % self.loads[metadata[1], 0x20 + 16 * element])
-            return {'slot': slot}, evidence
+            return self.slot_of(consumed)
         if self.exits and all(place in self.results.get(x, {}) for x in self.exits):
             found = [self.results[x][place] for x in sorted(self.exits)]
             if len({path for path, _ in found}) == 1:
@@ -1725,7 +1759,8 @@ def add_slots(data: bytes, rows: list, reader, types: list) -> None:
     for _, place, function, through in targets:
         if not through:
             places[function].add(place)
-    flows = {}
+    import swift_view_trees_paths as paths  # it builds on FunctionFlow
+    flows, by_path = {}, {}
     for row, place, function, through in targets:
         if through:
             row['slotUnknown'] = 'sharedTail'
@@ -1735,6 +1770,11 @@ def add_slots(data: bytes, rows: list, reader, types: list) -> None:
         keys, evidence = flows[function].outcome(place)
         if keys.get('slotUnknown') in LOSSES:  # which loss comes first is for the reader itself
             keys = {'slotUnknown': 'notProven'}
+            if function not in by_path:  # §8.12 reads again what §8.10 leaves unproven
+                by_path[function] = paths.PathFlow(image, function, places[function])
+            found = by_path[function].claim(place)
+            if found:
+                keys, evidence = found
         row.update(keys)
         if evidence:
             entries = row['evidence']

@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'scripts'), str(ROOT / 'src')]
 
 import swift_view_trees_reference as R
+import swift_view_trees_paths as P
 import swift_view_trees_slots as S
 
 FIXTURES = ROOT / 'fixtures' / 'swift-view-trees'
@@ -73,6 +74,7 @@ def b(words):
     return 0x14000000 | words & 0x3FFFFFF
 
 
+NOP = 0xD503201F
 STR_ZR_X19 = 0xF900027F                  # str xzr, [x19]
 BLR_X10, RET = 0xD63F0140, 0xD65F03C0
 FRAME = [0xA9BD7BFD]                     # stp x29, x30, [sp, #-0x30]!
@@ -156,6 +158,108 @@ class HandWritten(unittest.TestCase):
         found = flow(body)
         self.assertEqual(element(found[0]), 1)
         self.assertNotIn('slot', found[1])
+
+
+def paths(body):
+    """(element, conditional) that §8.12 states of each button, or None."""
+    items = FRAME + body + END
+    calls = [BASE + 4 * i for i, item in enumerate(items)
+             if isinstance(item, tuple) and item[0](BASE + 4 * i) == bl(BUTTON)[0](BASE + 4 * i)]
+    one = P.PathFlow(Words(items), BASE, calls)
+    claims = [one.claim(place) for place in calls]
+    return [c and (c[0]['slot']['element'], c[0]['slot'].get('conditional', False)) for c in claims]
+
+
+def ran_off(items):
+    """§8.12: as `paths`, of words that are the whole function."""
+    calls = [BASE + 4 * i for i, item in enumerate(items)
+             if isinstance(item, tuple) and item[0](BASE + 4 * i) == bl(BUTTON)[0](BASE + 4 * i)]
+    one = P.PathFlow(Words(items), BASE, calls)
+    claims = [one.claim(place) for place in calls]
+    return [c and (c[0]['slot']['element'], c[0]['slot'].get('conditional', False)) for c in claims]
+
+
+class TheEnumWithoutACaseWithoutAPayload(unittest.TestCase):
+    """§8.10: which types' tag store keeps every value."""
+
+    def test_the_storage_of_a_conditional_content(self):
+        yes = ('SwiftUI._ConditionalContent<A, B>.Storage',
+               'SwiftUI._ConditionalContent<SwiftUI._ConditionalContent<A, B>.Storage, (C) -> D>.Storage')
+        no = ('SwiftUI._ConditionalContent<A, B>', 'Module.Enum<SwiftUI._ConditionalContent<A, B>.Storage>',
+              'SwiftUI._ConditionalContent<A, B>.Other<C>.Storage', 'SwiftUI._ConditionalContent<A, B>?')
+        named = lambda text: ('meta', ('type', text), 'mangledName', 0, text, None, None)
+        self.assertEqual([S.only_payload_cases(named(text)) for text in yes + no], [True, True] + [False] * 4)
+        self.assertFalse(S.only_payload_cases(None))
+
+
+def skipped(words):
+    """`words` on one path, nothing on the other."""
+    return [cbz(1, len(words) + 1)] + words
+
+
+def either(one, other):
+    return [cbz(1, len(one) + 2)] + one + [b(len(other) + 1)] + other
+
+
+class OneStateForEachKindOfPath(unittest.TestCase):
+    """§8.12. The loops, the second run and the two positions are the cases that must state nothing."""
+
+    def test_a_button_of_one_branch(self):
+        self.assertEqual(paths(PAIR + SECOND + built(19) + skipped(built(21))), [(0, False), (1, True)])
+
+    def test_the_two_halves_of_a_branch(self):
+        found = paths(PAIR + SECOND + built(19) + either(built(21), built(21)))
+        self.assertEqual(found, [(0, False), (1, True), (1, True)])
+
+    def test_dropped_on_one_path(self):
+        build = [buffer(), mov(8, 22), bl(BUTTON)]
+        self.assertEqual(paths(PAIR + SECOND + build + skipped(witness(0x20, 21, 22))), [None])
+
+    def test_one_position_or_the_other(self):
+        build = [buffer(), mov(8, 22), bl(BUTTON)]
+        body = PAIR + SECOND + build + either(witness(0x20, 19, 22), witness(0x20, 21, 22))
+        self.assertEqual(paths(body), [None])
+
+    def test_written_over_on_one_path(self):
+        self.assertEqual(paths(PAIR + SECOND + built(19) + built(21) + skipped([STR_ZR_X19]))[0], None)
+
+    def test_given_to_own_code_on_one_path(self):
+        build = [buffer(), mov(8, 22), bl(BUTTON)]
+        body = PAIR + SECOND + build + skipped([mov(0, 22), bl(OWN)]) + witness(0x20, 21, 22)
+        self.assertEqual(paths(body), [None])
+
+    def test_a_place_that_runs_twice(self):
+        again = built(21)
+        self.assertEqual(paths(PAIR + SECOND + again + [cbz(1, 2), b(-len(again) - 1)]), [None])
+
+    def test_destroyed_after_a_second_run(self):
+        # made, taken, made again and destroyed on the same path: the first run speaks for nothing
+        build = [buffer(), mov(8, 22), bl(BUTTON)]
+        again = build + witness(0x10, 21, 22) + witness(0x8, 22, 22)
+        self.assertEqual(paths(PAIR + SECOND + again + [cbz(1, 2), b(-len(again) - 1)]), [None])
+
+    def test_destroyed_after_a_copy_was_taken(self):
+        build = [buffer(), mov(8, 22), bl(BUTTON)]
+        body = PAIR + SECOND + build + witness(0x10, 21, 22) + witness(0x8, 22, 22)
+        self.assertEqual(paths(body), [(1, False)])
+
+    def test_destroyed_before_any_copy(self):
+        build = [buffer(), mov(8, 22), bl(BUTTON)]
+        body = PAIR + SECOND + build + skipped(witness(0x8, 22, 22)) + witness(0x20, 21, 22)
+        self.assertEqual(paths(body), [None])
+
+    def test_a_way_into_the_next_function_without_a_tuple(self):
+        build = [buffer(), mov(8, 22), bl(BUTTON)]
+        pair = PAIR + SECOND + build + witness(0x20, 21, 22)
+        # one way returns the pair; the other runs on with the value still in it
+        self.assertEqual(ran_off(FRAME + pair + [cbz(1, len(END) + 1)] + END + [NOP]), [None])
+        # the neighbour: on the way that runs on, the place did not run
+        self.assertEqual(ran_off(FRAME + PAIR + SECOND + [cbz(1, len(build) + len(witness(0x20, 21, 22)) + len(END) + 1)]
+                                 + build + witness(0x20, 21, 22) + END + [NOP]), [(1, True)])
+
+    def test_in_no_tuple_on_either_way(self):
+        build = [buffer(), mov(8, 22), bl(BUTTON)]
+        self.assertEqual(paths(PAIR + SECOND + skipped(build)), [None])
 
 
 def key(x0=31, x1=31):

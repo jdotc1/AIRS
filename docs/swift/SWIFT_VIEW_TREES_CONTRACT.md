@@ -8,7 +8,7 @@ modifier was given, or that nothing else is there. Whatever the type does not sa
 `unknown`. Nothing is run, nothing is taken from a symbol of the image's own functions, and nothing is
 inferred from names of values or from counting.
 
-- Document kind `airs.swift-view-trees`, schema 1, model `swift-view-trees-v4`.
+- Document kind `airs.swift-view-trees`, schema 1, model `swift-view-trees-v5`.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
   here, and on [SWIFT_FUNCTION_MAP_CONTRACT.md](SWIFT_FUNCTION_MAP_CONTRACT.md), called F. An image
   that M or F refuses is refused here with the same code.
@@ -433,7 +433,9 @@ one root are three counts.
 §8.8 to §8.10 are new in `swift-view-trees-v2`. §8.8 adds rows; §8.9 and §8.10 add keys to `action`
 and `closure` rows and nothing else. No key of `swift-view-trees-v1` has another meaning, so the
 schema stays 1. `swift-view-trees-v3` adds no row and no key (§8.3). `swift-view-trees-v4` adds none
-either: §8.10 and §8.11 let more rows state `slot` or `result`.
+either: §8.10 and §8.11 let more rows state `slot` or `result`. `swift-view-trees-v5` adds no row and one
+key, `slot.conditional` (§8.12); more modifiers are listed, and the tag store of `_ConditionalContent` keeps
+its value (§8.10).
 
 ### 8.8 Places
 
@@ -613,7 +615,7 @@ Only these calls give metadata in `x0`:
   follows the rule for a known address. With any other `Xm`, or with a shift or an extension, a load
   is one through a lost address that names the whole region of each address in `Xn` and `Xm`, and a store makes the region of each address in `Xn` and `Xm` **unsafe**, as the
   `ADD` would. No such word makes a tuple base; only the `ADD` does.
-- **What a body that is read through saves.** In such a body (case 6 below), a 64-bit general store of
+- **What a body that is read through saves.** In such a body (case 7 below), a 64-bit general store of
   `x19` to `x30` only, through `sp`, all of it below the `sp` with which the body was entered, loses
   nothing by itself when every one of its registers is loaded again, 8 bytes through `sp`, from the
   place where it was put, before the body ends, with no other store to that place in between and
@@ -722,11 +724,18 @@ The cases, the first that applies:
 3. `swift_release`, `objc_release`, `swift_unknownObjectRelease`, `swift_bridgeObjectRelease` change no
    value; `swift_retain`, `objc_retain`, `swift_unknownObjectRetain`, `swift_bridgeObjectRetain` also
    keep `x0`.
-4. Any other imported function (a stub with a symbol, or a bound slot, below): on the list, or on no
+4. `swift_storeEnumTagMultiPayload` with an address in `x0`, when `x1` is the metadata of a type whose spelled
+   name begins `SwiftUI._ConditionalContent<` and ends `>.Storage`, that `>` closing the first `<`: no value of
+   the region of `x0` is lost. For a payload case the function stores only the tag, behind the payload; this
+   enum has no case without a payload, so every tag that can be stored in it is such a case, whether `w2` is
+   known or not (a compiler may compute it, when both branches make one call). In the result region, an
+   address other than offset 0 makes the region dirty. For any other type it is the listed callee: a case
+   without a payload also writes the payload area.
+5. Any other imported function (a stub with a symbol, or a bound slot, below): on the list, or on no
    list; then `x0` is metadata if the callee is one of those above. An imported symbol that starts with `$s`
    and ends in `Ma` receives `x0` to `x3` and no stack cell.
-5. The concrete-type helper, then an accessor, as above.
-6. A function of the image that is **read through**: one straight run without a conditional branch,
+6. The concrete-type helper, then an accessor, as above.
+7. A function of the image that is **read through**: one straight run without a conditional branch,
    `BR`, trap or data word that ends in `RET` or in a `B` out of it (a call in turn). Its words act on
    the same state, to three levels. When it cannot be followed, the next case applies. A run **moves `sp`
    by an amount that is not known** when a word sets `sp` other than by `ADD` or `SUB` of an immediate to
@@ -734,7 +743,7 @@ The cases, the first that applies:
    proven to come back: after storing the caller's `x29` it set `x29` from `sp` by an immediate, later set
    `sp` from `x29` by an immediate, and `sp` is at its entry value at the `RET` or final `B`. Otherwise it
    is read through, and `sp` is not known after it.
-7. A callee on no list.
+8. A callee on no list.
 
 **`BLR` and its authenticated forms.** A target that is the witness (M, s):
 
@@ -793,12 +802,13 @@ opaque return type of the last modifier; and without one, when the place calls a
 `SwiftUI` struct and X is that struct.
 
 **`slot`**, when the place has a consumption and all of them give the same M, j and `path`:
-`{function, tuple: {type, proof, metadata}, element, elementType, instance, path}`. `function` F;
+`{function, tuple: {type, proof, metadata}, element, elementType, instance, path, conditional}` (`conditional`: §8.12). `function` F;
 `element` j; `metadata` the address of the call that gives M and `proof` as above; `type` the tuple's
 spelled name and `elementType` its element j, both only when every element name is read; `instance` the
 sorted addresses of the consumption points; `path` the modifiers the value went through, innermost
 first. Metadata, `proof` and the evidence are those of the lowest point. It says that element j of tuple
-M **starts with** the value of the place, on every path to each point. This is weaker than "this is
+M **starts with** the value of the place, on every path to each point, or, with `conditional`, whenever the value
+is made (§8.12). This is weaker than "this is
 element j": an inlined modifier, or one that adds an empty type, leaves no trace, so `[]` does not say
 that there is none. The row is the element only when `elementType` names the row's own type.
 
@@ -820,14 +830,16 @@ way that a reader takes, so no row states it.
 and for `slot` with j > 0, `offset:` the lowest 32-bit load of (M, 0x20 + 16·j) in F.
 
 **Limits.** More than 1,024 live values, or 1,024 dynamic regions, is `flowLimit` for every row of F.
-No other row changes. `slot` adds no rows and changes no id; keys are written in M §12.1's canonical form.
+§8.12 reads again a row that would say `notProven`. No other row changes. `slot` adds no rows and changes no id; keys are written in M §12.1's canonical form.
 
 #### The modifier list
 
 `swift_view_trees_moves.json` is generated by `scripts/gen-swift-view-trees-moves.py`. It calls every
-public method of `View` in the SDK's interfaces on a generic view, in a library that is compiled at
+public method of `View`, of `Scene` and of `ModifiedContent where Modifier == AccessibilityAttachmentModifier` in
+the SDK's interfaces on a generic view or scene, in a library that is compiled at
 `-Onone` and `-O` and never run, and lists the symbols whose calls all have the view in `x20` and the
-result's address in `x8`. A method that the script cannot call, or whose call is inlined, is not listed,
+result's address in `x8`. `popoverCore` is internal: it is proven in the compiler's own copy of `popover`'s
+exported implementation, whose view is in `x20` from the start. A method that the script cannot call, or whose call is inlined, is not listed,
 and a value given to it is lost.
 
 ### 8.11 What a call reads
@@ -870,6 +882,33 @@ longer known) to code that receives them or is not known, or joins paths with di
 **What comes back.** An address in `x0` to `x7` that a function of the image does not receive, and is not
 read through, is a lost address in the same register after the call: the function may return it
 untouched.
+
+### 8.12 One state for each kind of path
+
+A row that §8.10 would leave `notProven` is read again by the flow of §8.10 with one state for each kind of path
+through F. A state also records, for the places of F: those whose call ran, those whose value was lost, and the
+consumptions (place, point, M, j, `path`, moving word). States at one block are the same state, and meet as
+§8.10 says, when they agree in these, in the live values (address, place, `path`), in the tuple bases with their
+metadata, and in spent bases, written elements, unsafe regions and dirty. A place whose call runs twice on a
+path states nothing by this rule. A value is **lost** on a path when §8.10 gives a reason for it; when a destroy or a
+dynamic region made again removes it while no copy of it is held and no consumption of its place is recorded; and
+when it is removed at an element of a tuple base that is already spent, which records nothing.
+
+The exits are those of §8.10, and the end of F where F runs into the next function, which has no
+result and consumes nothing. An exit says of a place: **not run**; **lost**, when its value was lost on the way, or is still held other than
+as the result; **element j** of M under `path`, for each consumption; **result**, when it is the exit's result
+and no consumption took it; otherwise **lost**.
+
+The row states `slot` when at least one exit says element j, all that say an element give the same M, j and
+`path`, and none says **lost** or **result**. Its keys and evidence are those of §8.10. It states nothing when F
+has more than 48 states at one block (`STATE_LIMIT`) or when more than 6,000 blocks are read (`VISIT_TOTAL`).
+
+**`slot.conditional`** is `true` when some exit says **not run**, and is absent otherwise. It reads: whenever the
+value is made, element j of M starts with it. It does not say that the element is made, or that it holds this
+value on every run. Where the place is the only child of an `if`, the element is the one of the `if` itself in
+the block around it, and `elementType` then names the `if`'s type (`Optional` or `_ConditionalContent`), not the
+row's: the row is inside element j, not the element. Two rows with `conditional` may give one element, as the two
+branches of an `if` do; they are then not ordered among themselves.
 
 ## 9. Checks
 
