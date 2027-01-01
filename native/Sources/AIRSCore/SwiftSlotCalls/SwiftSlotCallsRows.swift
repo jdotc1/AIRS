@@ -358,7 +358,11 @@ extension SCBuilding {
         }
 
         // §5.4, after the lines that prove a table kind.
-        if proven == nil && !failed && !open && functionRow(&call, site, start, flow) { return call }
+        if proven == nil && !failed && !open && functionRow(&call, site, start, flow) {
+            // A table that is a `word` is nothing known, also for a function row: no load is listed.
+            if gave != 0, case .load(let base, _, _) = flow.terms[gave], case .word = flow.terms[base] { call.loads = [] }
+            return call
+        }
         // Such a site with nothing else to say is one with nothing known.
         if opaque { call.loads = [] }
 
