@@ -210,6 +210,11 @@ extension SSBuilding {
             row.runtimeNameReason = failure.reason
             return
         }
+        guard nameText + name.utf8.count <= nameTextLimit else {
+            row.runtimeNameReason = "nameLimit"
+            return
+        }
+        nameText += name.utf8.count
         row.runtimeName = name
         guard name.utf8.starts(with: "_Tt".utf8) else { return }
         var parser = SSRuntimeName(name)

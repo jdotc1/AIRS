@@ -209,7 +209,8 @@ for every address point, each step holds, and the names are equal:
 | The string at `n` is read as M §5 reads a name, and is not empty. | `unmappedAddress`, `invalidText` or `emptyName` |
 | The string with its zero byte lies in one section. | `nameNotInSection` |
 
-The first address point, in ascending order, that fails a check gives the reason. Two address points with
+The names of all types of a document have at most 4,194,304 bytes together, taken in the order of `types`; a name
+that would pass that is not stated, with `nameLimit`. The first address point, in ascending order, that fails a check gives the reason. Two address points with
 different names give `severalNames`. A class without `metadata` has its `reason` as `runtimeNameReason`.
 A class that the runtime builds has no `class_ro_t` that this model looks for, also where its pattern holds one.
 
@@ -305,6 +306,7 @@ stands in `wordsReason`:
 | `unmappedAddress` | the 8 × `w` bytes at `t` are not mapped as one range |
 | `outsideSection` | no one section of a segment other than `__TEXT` holds them |
 | `tableOverlap` | another table of the document starts behind `t` and before `t` + 8 × `w`, or the extent of a proven table meets that range |
+| `wordLimit` | with the words of this table, the document would have more than 65,536 words, or their symbols more than 4,194,304 bytes; tables are taken in the order of the conformances |
 
 A stated size that passes these checks is still only stated. A table without `genericWitnessTable` states none.
 
@@ -331,6 +333,9 @@ a base protocol witness without bit 0 is a witness table. `nullReference` when t
 `unmappedAddress` when nothing is mapped where it leads. `accessor` is an address only: nothing is said about
 what the function returns. These pairs count for `repeatedRequirement` and for `requirementDefaults` like the
 elements of F.
+
+In either table a requirement that M declines gives a slot without `role`, `unknown` with M's reason and without a
+content, whatever stands in the word; `offset`, `declaring`, `declaration` and `index` stay.
 
 ## 5. Value witness tables
 
@@ -444,7 +449,8 @@ slot      table! tableKind! state! reason provisional offset role index declarin
 
 `tables` are ordered by address, then kind, then `conformance`; `slots` by table and its kind, then offset as a
 number, those without one last, then `from`. An `unknown` table has no slots. Limits are those of M §3.1, where
-an item is an element of any list in the document.
+an item is an element of any list in the document. What version 4 adds with a bound of its own, the
+`words` of tables (§4) and the keys of §3.5, does not count: an image that version 3 read is not refused for them.
 
 **Lines.** The command can also write JSON lines, each one object in the form of M §12.1: first one with `row`
 `image` that holds every key of the document but the three lists, then one for each element of `types`,

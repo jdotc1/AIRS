@@ -3,12 +3,20 @@ import Foundation
 /// Reads the dispatch tables of a Swift image. It runs the metadata and function map readers first and
 /// walks on from the records that they found.
 public struct SwiftDispatchSlotsReader: Sendable {
+    /// §3.5 and §4: the bounds of what version 4 adds.
+    var nameTextLimit = 4_194_304
+    var wordLimit = 65_536
+    var wordTextLimit = 4_194_304
+
     public init() {}
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
     public func read(_ image: [UInt8]) throws -> SwiftDispatchSlots {
         let parts = try SwiftFunctionMapReader().readResolving(image)
         var building = SSBuilding(resolver: parts.resolver, metadata: parts.metadata, functions: parts.functions)
+        building.nameTextLimit = nameTextLimit
+        building.wordLimit = wordLimit
+        building.wordTextLimit = wordTextLimit
         return try building.document()
     }
 }
@@ -44,6 +52,9 @@ struct SSBuilding {
     /// Elements of lists and bytes of the strings of the image, so that an image is refused early.
     private var items = 0
     private var strings = 0
+    var nameTextLimit = 0, wordLimit = 0, wordTextLimit = 0
+    var nameText = 0
+    private var wordCount = 0, wordText = 0
     var sectionsOfSegment: [Int: [SMSection]] = [:]
     private var typeIndex: [UInt64: Int] = [:]
     private var protocolIndex: [UInt64: Int] = [:]
@@ -93,6 +104,20 @@ struct SSBuilding {
         finish()
         var total = 0, bytes = 0
         result.json.measure(items: &total, strings: &bytes)
+        // The words and the names have bounds of their own (§7).
+        for table in result.tables {
+            for row in table.words {
+                var inside = 0, text = 0
+                row.json.measure(items: &inside, strings: &text)
+                total -= inside + 1
+                bytes -= text
+            }
+        }
+        for row in result.types {
+            let added = [row.runtimeName, row.runtimeNameReason, row.runtimeNameDetailReason, row.privateDiscriminator,
+                         row.enclosingPrivateDiscriminator, row.enclosing]
+            for value in added { bytes -= value?.utf8.count ?? 0 }
+        }
         try SMBudget.require(total <= SMBudget.items && bytes <= SMBudget.strings)
         return result
     }
@@ -198,8 +223,7 @@ struct SSBuilding {
             }
             if type.kind != "class" { try valueKeys(&row, index, generic: generic) }
             else { try runtimeKeys(&row, index) }
-            try count(1 + row.metadata.count, row.valueWitnessSymbol, row.runtimeName, row.privateDiscriminator,
-                      row.enclosingPrivateDiscriminator, row.enclosing)
+            try count(1 + row.metadata.count, row.valueWitnessSymbol)
             result.counts.types[row.reason ?? "metadata", default: 0] += 1
             result.types.append(row)
         }
@@ -887,12 +911,20 @@ struct SSBuilding {
             } else {
                 slot.reason = entry.function.declined ?? "requirementDescriptor"
             }
-            hold(entry.function, in: &slot)
+            if let index = entry.requirement?.index, let position,
+               index < metadata.protocols[position].requirements.count,
+               let reason = metadata.protocols[position].requirements[index].declined {
+                slot.reason = reason
+                slot.content = "unknown"
+            } else {
+                hold(entry.function, in: &slot)
+            }
             try add(slot, table)
         }
         for pair in pairs {
             var slot = SwiftDispatchSlots.Slot(table: item.address, tableKind: "runtimeWitness", from: pair.from)
             slot.role = pair.role
+            var declinedReason: String?
             if let index = pair.index, let position, let address = item.protocol.address {
                 slot.offset = 8 * Int64(index + 1)
                 slot.declaring = address
@@ -905,11 +937,17 @@ struct SSBuilding {
                     slot.calleeAllocated = requirement.calleeAllocated
                 } else {
                     slot.role = nil
+                    declinedReason = requirement.declined
                 }
             } else {
                 slot.declarationSymbol = pair.symbol
             }
-            try resilientData(pair.from + 4, pair.role, into: &slot)
+            if let declinedReason {
+                slot.reason = declinedReason
+                slot.content = "unknown"
+            } else {
+                try resilientData(pair.from + 4, pair.role, into: &slot)
+            }
             if slot.offset == nil, slot.reason == nil { slot.reason = "importedProtocol" }
             try add(slot, table)
         }
@@ -951,8 +989,9 @@ struct SSBuilding {
             else { target = .local(try SMImage.add(element, value)) }
             switch target {
             case .symbol(let symbol):
-                let role = symbol.hasSuffix("Tl") ? "associatedType"
-                    : symbol.hasSuffix("Tn") ? "associatedConformance" : "baseProtocol"
+                let ending = symbol.utf8.suffix(2)
+                let role = ending.elementsEqual("Tl".utf8) ? "associatedType"
+                    : ending.elementsEqual("Tn".utf8) ? "associatedConformance" : "baseProtocol"
                 pairs.append(DataPair(from: element, role: role, symbol: symbol))
             case .local(let address):
                 guard let position, let protocolAddress = item.protocol.address else { continue }
@@ -1063,18 +1102,33 @@ extension SSBuilding {
                 result.tables[position].wordsReason = reason
                 continue
             }
+            let listed = max(stated.words, 1) - 1
+            if wordCount + listed > wordLimit {
+                result.tables[position].wordsReason = "wordLimit"
+                continue
+            }
+            var rows: [SwiftDispatchSlots.PatternWord] = []
+            var text = 0
             for index in 1..<max(stated.words, 1) {
                 if index & 63 == 0 { try Task.checkCancellation() }
                 let row = try patternWord(index, at: first + UInt64(index) * 8)
-                result.tables[position].words.append(row)
+                rows.append(row)
+                text += row.symbol?.utf8.count ?? 0
+                if wordText + text > wordTextLimit { break }
             }
+            if wordText + text > wordTextLimit {
+                result.tables[position].wordsReason = "wordLimit"
+                continue
+            }
+            wordCount += rows.count
+            wordText += text
+            result.tables[position].words = rows
         }
     }
 
     private mutating func patternWord(_ index: Int, at address: UInt64) throws -> SwiftDispatchSlots.PatternWord {
         var held = SwiftDispatchSlots.Slot(table: address, tableKind: "protocolWitness", from: address)
         try word(address, into: &held)
-        try count(1, held.symbol)
         try resolver.work.add(values: 1)
         return .init(index: index, address: address, content: held.content, reason: held.reason,
                      function: held.function, symbol: held.symbol, target: held.target, value: held.value,

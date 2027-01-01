@@ -70,6 +70,12 @@ def held(function: dict):
 # §3.5
 STANDARD = frozenset('abdfiPpqQRrSuVv')
 DEPTH_LIMIT = 64
+NAME_TEXT_LIMIT = 4_194_304
+# §4: words of imported patterns. Neither these nor the keys of §3.5 count against the limits of §7.
+WORD_LIMIT = 65_536
+WORD_TEXT_LIMIT = 4_194_304
+OWN_BOUND = frozenset(('words', 'runtimeName', 'runtimeNameReason', 'runtimeNameDetailReason', 'privateDiscriminator',
+                       'enclosingPrivateDiscriminator', 'enclosing'))
 
 
 class NameParser:
@@ -262,6 +268,7 @@ class Reader:
         self.provisional: set = set()  # address, kind of each provisional table
         self.imported_patterns: list = []  # (table entry, conformance) that may list its words
         self.items = 0
+        self.name_text = self.word_count = self.word_text = 0
 
     def add_items(self, count: int) -> None:
         self.items += count
@@ -456,7 +463,11 @@ class Reader:
         except Declined as error:
             return {'runtimeNameReason': error.reason}
         name = names.pop()
-        self.m.work(len(name.encode('utf-8')))
+        length = len(name.encode('utf-8'))
+        if self.name_text + length > NAME_TEXT_LIMIT:
+            return {'runtimeNameReason': 'nameLimit'}
+        self.name_text += length
+        self.m.work(length)
         return {'runtimeName': name, **name_detail(name, self.types[address].get('name'))}
 
     def superclass(self, address: int):
@@ -821,11 +832,22 @@ class Reader:
                 entry['wordsReason'] = 'outsideSection'
             elif after < len(starts) and starts[after] < end or before and reach[before - 1] > t:
                 entry['wordsReason'] = 'tableOverlap'
+            elif self.word_count + words - 1 > WORD_LIMIT:
+                entry['wordsReason'] = 'wordLimit'
             elif words > 1:
-                entry['words'] = [self.imported_word(index, t + 8 * index) for index in range(1, words)]
+                made, text = [], 0
+                for index in range(1, words):
+                    made.append(self.imported_word(index, t + 8 * index))
+                    text += len(made[-1].get('symbol', '').encode('utf-8'))
+                    if self.word_text + text > WORD_TEXT_LIMIT:
+                        entry['wordsReason'] = 'wordLimit'
+                        break
+                else:
+                    entry['words'] = made
+                    self.word_count += words - 1
+                    self.word_text += text
 
     def imported_word(self, index: int, at: int) -> dict:
-        self.add_items(1)
         self.m.work(8)
         content, keys, reason = self.word(at)
         return compact({'index': index, 'address': hexadecimal(at), 'content': content, 'reason': reason, **keys},
@@ -911,14 +933,21 @@ class Reader:
                 index = requirement['index']
                 offset = 8 * (index + 1)
                 more = self.declared(protocol, index, protocol.requirements[index])
+                if 'declined' in protocol.requirements[index]:
+                    content, keys, why = 'unknown', {}, protocol.requirements[index]['declined']
             elif 'symbol' in requirement:
                 why, more = 'importedProtocol', {'declarationSymbol': requirement['symbol']}
             self.slot(address, 'runtimeWitness', int(element['address'], 16), content, keys, offset, why, **more)
         for element, role, more in data:
-            content, keys, why = self.resilient_data(element + 4, role)
             offset = 8 * (more['index'] + 1) if 'index' in more else None
+            requirement = protocol.requirements[more['index']] if 'index' in more else {}
+            if 'declined' in requirement:
+                content, keys, why = 'unknown', {}, requirement['declined']
+            else:
+                content, keys, why = self.resilient_data(element + 4, role)
+                more = {'role': role, **more}
             self.slot(address, 'runtimeWitness', element, content, keys, offset,
-                      why or (None if offset else 'importedProtocol'), **{'role': role, **more})
+                      why or (None if offset else 'importedProtocol'), **more)
 
     def data_pairs(self, known: dict, protocol, elements) -> list:
         """(address, role, keys of the requirement) for each stored pair that F does not list, because its
@@ -1115,7 +1144,7 @@ def limits(document) -> None:
                 length = lengths[value] = M.utf8_length(value)
             strings += length
         elif isinstance(value, dict):
-            stack.extend(value.values())
+            stack.extend(v for k, v in value.items() if k not in OWN_BOUND)
         elif isinstance(value, list):
             items += len(value)
             stack.extend(value)

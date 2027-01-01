@@ -62,6 +62,33 @@ extension SwiftDispatchSlotsImportedTests {
         let sha256: String
     }
 
+    private struct Bounded: Decodable {
+        let image: String
+        let limit: String
+        let value: Int
+        let sha256: String
+    }
+
+    func testBoundsOfWhatVersion4Adds() throws {
+        let folder = SwiftMetadataFixtures.folder.deletingLastPathComponent()
+            .appendingPathComponent("swift-dispatch-slots-imported")
+        let cases = try JSONDecoder().decode(
+            [Bounded].self, from: Data(contentsOf: folder.appendingPathComponent("limit-cases.json")))
+        XCTAssertFalse(cases.isEmpty)
+        for entry in cases {
+            var reader = SwiftDispatchSlotsReader()
+            switch entry.limit {
+            case "wordLimit": reader.wordLimit = entry.value
+            case "nameTextLimit": reader.nameTextLimit = entry.value
+            default: XCTFail(entry.limit)
+            }
+            let bytes = Array(try Data(contentsOf: folder.appendingPathComponent("images/\(entry.image).macho")))
+            let found = try reader.read(bytes).canonicalData()
+            XCTAssertEqual(SHA256.hash(data: found).map { String(format: "%02x", $0) }.joined(), entry.sha256,
+                           entry.limit)
+        }
+    }
+
     /// Pairs that F lists with a reason: the same bytes as the reference reader's.
     func testChangedPairs() throws {
         let folder = SwiftMetadataFixtures.folder.deletingLastPathComponent()

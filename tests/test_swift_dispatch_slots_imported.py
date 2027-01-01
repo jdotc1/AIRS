@@ -102,8 +102,26 @@ class PairsThatFListsTests(unittest.TestCase):
                 document = R.read_dispatch_slots(bytes(data))
                 row = next(s for s in document['slots'] if s['from'] == case['from'])
                 self.assertEqual({k: row[k] for k in case['slot']}, case['slot'])
-                self.assertNotIn('role', row)
+                self.assertEqual(row.get('role'), case['slot'].get('role'))
                 self.assertEqual(hashlib.sha256(R.canonical(document)).hexdigest(), case['sha256'])
+
+    def test_bounds_of_what_version_4_adds(self):
+        names = {'wordLimit': 'WORD_LIMIT', 'nameTextLimit': 'NAME_TEXT_LIMIT'}
+        reasons = {'wordLimit': ('tables', 'wordsReason'), 'nameTextLimit': ('types', 'runtimeNameReason')}
+        for case in json.loads((FIXTURES / 'limit-cases.json').read_text()):
+            with self.subTest(case['limit']):
+                name, (rows, key) = names[case['limit']], reasons[case['limit']]
+                kept = getattr(R, name)
+                setattr(R, name, case['value'])
+                try:
+                    document = R.read_dispatch_slots(image(case['image']))
+                finally:
+                    setattr(R, name, kept)
+                self.assertEqual(sum(row.get(key) == case['limit'].replace('TextLimit', 'Limit')
+                                     for row in document[rows]), case['left'])
+                self.assertEqual(hashlib.sha256(R.canonical(document)).hexdigest(), case['sha256'])
+        # The words count against no limit of the document.
+        R.limits({'tables': [{'words': [{}] * 2_000_000}]})
 
 
 if __name__ == '__main__':
