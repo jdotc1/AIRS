@@ -353,9 +353,7 @@ def spilled_table(term):
 def handed_bytes(given, d):
     """§8.1: whether a call with these (register, term) is handed the bytes of the slot at `d`."""
     for register, term in given:
-        if term == D.MAYBE:
-            return True
-        if term is not None and term[0] == 's' and term[1] <= d and (register == 8 or term[1] > d - 40):
+        if register != 8 and term is not None and term[0] == 's' and d - 40 < term[1] <= d:
             return True
     return False
 
@@ -2538,13 +2536,16 @@ class Reader:
             found |= front
         return found
 
-    def led_inside(self, flow):
-        """§3: the functions that a signed 32-bit word outside the code leads into behind their start."""
-        found = self.words_inside
+    def led_inside(self, flow, own=False):
+        """§3: the functions that a signed 32-bit word outside the code leads into behind their start. With `own`, as
+        §5.5 asks: from its own address alone, and the words of the pointer slots too."""
+        found = None if own else self.words_inside
         if found is None:
             starts = [flow.base + 4 * start for start in flow.starts]
             ends = [flow.base + 4 * end for end in flow.ends]
-            found = self.words_inside = set()
+            found = set()
+            if not own:
+                self.words_inside = found
 
             class Inside:
                 def __contains__(_, target):
@@ -2553,7 +2554,7 @@ class Reader:
                         found.add(number)
                     return False
 
-            self.word_led(Inside(), dict(self.entry_pointers()))
+            self.word_led(Inside(), () if own else dict(self.entry_pointers()), from_base=not own)
         return found
 
     def ways_into(self, flow, number):
@@ -2919,8 +2920,9 @@ class Reader:
                             yield value
             position += size
 
-    def word_led(self, candidates, slots=(), passed=(), named=()):
+    def word_led(self, candidates, slots=(), passed=(), named=(), from_base=True):
         """§5.2 condition 3: the candidates that a signed 32-bit word outside the code leads to.
+        Without `from_base` each word counts from its own address alone (§5.5).
         A word that stands in one of `slots` is part of a pointer and is passed over, as is one at a `passed` address. {candidate: the lowest such word}."""
         found: dict = {}
         image = self.image
@@ -2945,7 +2947,7 @@ class Reader:
                         continue
                     value = int.from_bytes(blob[at:at + 4], 'little', signed=True)
                     targets = [(start + at + value) & MASK]
-                    if start + at not in own:
+                    if from_base and start + at not in own:
                         targets.append((image.base + value) & MASK)
                         before = bisect_right(named, start + at) - 1
                         if before >= 0 and named[before] >= address:  # relative to a table that starts there
@@ -5319,7 +5321,7 @@ class Reader:
         other.m.worked = 0
         found = []
         try:
-            inside = other.slots_inside(again) | other.led_inside(again)
+            inside = other.slots_inside(again) | other.led_inside(again, True)
             for number, places in sorted(rows.items()):
                 if number in inside:
                     continue

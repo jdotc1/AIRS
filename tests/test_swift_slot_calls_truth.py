@@ -19,6 +19,20 @@ class SlotCallTruthTests(unittest.TestCase):
                 self.assertEqual(result['wrong'], [])
                 self.assertEqual(sum(counts['notFound'] for counts in result['counts'].values()), 0)
 
+    def test_kept_tables_against_the_compiler(self):
+        """§8.1 `calleeKeepsSpills`: the compiler has the same table and slot at every row of the images."""
+        found = 0
+        for name in T.image_names():
+            records = {record['address']: record for record in T.load_truth(name)['records']}
+            for row in T.document_of(name)['calls']:
+                likely = row.get('likely', {})
+                if likely.get('assumption') == 'calleeKeepsSpills':
+                    found += 1
+                    record = records[row['address']]
+                    self.assertEqual((likely['table'], likely['offset']), (record['table'], record['slotOffset']),
+                                     (name, row['address']))
+        self.assertEqual(found, 5)
+
     def test_the_readme_states_the_answers(self):
         names, readme = T.image_names(), (T.FIXTURES / 'README.md').read_text()
         results = {name: T.score(T.document_of(name), T.load_truth(name)) for name in names}

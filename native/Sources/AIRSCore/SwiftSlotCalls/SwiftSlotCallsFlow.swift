@@ -168,11 +168,9 @@ struct SCFlow {
         /// Whether a call with these registers is handed the bytes of the slot at `offset`.
         private static func isHanded(_ offset: Int64, _ registers: InlineArray<32, SCValue>,
                                      _ terms: SCTerms) -> Bool {
-            for register in [0, 1, 2, 3, 4, 5, 6, 7, 8, 20] {
-                let term = registers[register].term
-                if term == SCTerms.frame { return true }
-                if case .stack(let address) = terms[term], address <= offset,
-                   register == 8 || address > offset &- 40 { return true }
+            for register in [0, 1, 2, 3, 4, 5, 6, 7, 20] {
+                if case .stack(let address) = terms[registers[register].term], address <= offset,
+                   address > offset &- 40 { return true }
             }
             return false
         }

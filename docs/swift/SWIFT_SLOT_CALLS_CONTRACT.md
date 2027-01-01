@@ -1018,8 +1018,8 @@ blocks with an edge to `M` are its *ways*; two edges from one block are one way.
 - a block of the chain, or a way, is not reached from the first block along the edges;
 - the function has another entry (§3); or
 - the pointers of the image were not all read, or a pointer slot of the image, or a signed 32-bit word outside the code words
-  taken as a distance from its own address, leads into the function behind its start: something that this flow does not see could enter there. Which words are read so is said in §5.2 for the
-  functions that are led into.
+  taken as a distance from its own address and from nothing else, leads into the function behind its start: something that this flow does not see could enter there. The words are those of the
+  sections that condition 3 of §5.2 reads, and those of the pointer slots too.
 
 **Each way.** The state that the flow passes from the way to `M`, when nothing changes any more, runs through the chain up to
 the site by the rules of §3. The row is then worked out by §4 to §7 as if the site had been reached with that state.
@@ -1255,8 +1255,10 @@ that address (D §4.2): the callee could write past the object. Compiled code ke
 > unless the call is handed its bytes.
 
 A spilled table is an 8-byte slot of the frame that holds the term `load(m, −8)` or `load(load(m, −8), o)`, for any `m` and `o`.
-A call is *handed the bytes* of the slot at `d` when `x8` holds a frame address of at most `d`, when one of `x0` to `x7` or `x20` holds one of at most `d`
-and more than `d − 40`, or when `x0` to `x8` or `x20` holds a frame address without its number (D §4.2).
+A call is *handed the bytes* of the slot at `d` when one of `x0` to `x7` or `x20` holds a frame address of at most `d` and more than `d − 40`. An address in `x8`,
+or one without its number (D §4.2), does not count: `x8` is a scratch register at most calls, an address without its number is mostly that of a buffer that the function
+allocated below its fixed frame, and a slot whose table is used again after the call is no part of a result that the callee writes. That last point is the assumption,
+and it is not checked.
 
 The flow is that of `calleeKeepsFrame`, and with it, where a call of the function whose flow is walked, or of a callee that it walks through, makes the slots above the
 lowest address that went out unknown, the spilled tables stay whose bytes that call is not handed. Nothing else changes: a store through an address that is not known forgets them as before,
@@ -1299,9 +1301,9 @@ has a slot that the callee does not write and that no longer belongs to the valu
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
    finds outside data; every one has one row.
 7. **Likely** (§8.1). No compiled image of the fixtures has one under `calleeKeepsFrame`, so the toolchain truth says nothing
-   about those; the seven under `brIsTailCall` are held against it (§8.1). Each case that has one
+   about those; the seven under `brIsTailCall` (§8.1) and the five under `calleeKeepsSpills`, all right, are held against it. Each case that has one
    says whether it is right, and these are counted apart, by assumption: under `calleeKeepsFrame` six wrong and one right,
-   under `brIsTailCall` one wrong and ten right. That shows what an assumption does when it is false, and not how often
+   under `brIsTailCall` one wrong and 16 right, under `calleeKeepsSpills` two wrong and five right. That shows what an assumption does when it is false, and not how often
    it is.
 
 ## 10. What the reader does not claim
