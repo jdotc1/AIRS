@@ -31,6 +31,7 @@ class State(S.State):
 
 
 class PathFlow(S.FunctionFlow):
+    NOTES = S.FunctionFlow.NOTES + ('fallen', 'ends')
 
     def run(self):
         self.blocks()

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 import collections
+import copy
 import json
 from pathlib import Path
 import re
@@ -775,6 +776,18 @@ class FunctionFlow:
     def lost(self, place, reason):
         self.reasons[place].add(reason)
 
+    # What a reading notes beside its state. A reading that is given up happened on no path, so all of it
+    # is put back with the state.
+    NOTES = ('reasons', 'consumed', 'results', 'exits', 'loads', 'regions', 'read_through', 'moving', 'at')
+
+    def noted(self):
+        held = {name: copy.copy(vars(self)[name]) for name in self.NOTES if name in vars(self)}
+        for value in held.values():
+            if isinstance(value, dict):
+                for key, inner in value.items():
+                    value[key] = copy.copy(inner)
+        return held
+
     # ---- the graph (§8.4.1)
     def blocks(self):
         image, start, end = self.image, self.function, self.end
@@ -1395,11 +1408,13 @@ class FunctionFlow:
         unknown, back = self.sp_of_a_straight_run(function)
         if back:  # nothing that it does to `sp` is seen from outside: it is a callee on no list
             return False
-        trial = state.copy()
+        trial, held = state.copy(), self.noted()
         outer = self.entries, self.saves
         self.entries, self.saves = self.entries + (state.regs.get(31),), dict(self.saves)
         try:
             followed = self.run_through(state, trial, function, depth)
+            if not followed:
+                vars(self).update(held)
             if followed and unknown:  # it can leave `sp` moved
                 state.regs.pop(31, None)
             return followed

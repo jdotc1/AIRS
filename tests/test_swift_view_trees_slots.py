@@ -607,6 +607,38 @@ class UnlistedInitializers(unittest.TestCase):
         self.assertEqual(placed(changed), {'slotUnknown': 'notProven'})
 
 
+class AReadingThatIsGivenUp(unittest.TestCase):
+    """§8.4.2: a body that cannot be followed is a callee on no list, and what was noted while it was
+    tried is put back with the state."""
+
+    def flows(self, main, body):
+        entry = BASE + 4 * (len(FRAME) + len(main) + 1 + len(END))
+        items = FRAME + main + [bl(entry)] + END + body
+        image = Words(items)
+        image.starts, image.startset = [BASE, entry], {BASE, entry}
+        calls = [BASE + 4 * i for i, item in enumerate(items)
+                 if isinstance(item, tuple) and item[0](BASE + 4 * i) == bl(BUTTON)[0](BASE + 4 * i)]
+        first, by_path = S.FunctionFlow(image, BASE, calls), P.PathFlow(image, BASE, calls)
+        claims = [by_path.claim(place) for place in calls]
+        return [element(first.outcome(place)[0]) for place in calls], [c and c[0]['slot']['element'] for c in claims]
+
+    def test_what_it_lost_is_not_lost(self):
+        # The stack is dynamic and unsafe; the body's prologue puts x19 into it, then a branch ends the reading.
+        dynamic = [0xCB2863E9, add_imm(31, 9, 0), add_imm(11, 31, 0), 0x8B0A016C]  # sub x9,sp,x8; mov sp,x9
+        main = PAIR + SECOND + built(19) + built(21) + dynamic
+        push, pop = 0xA9BE4FF4, 0xA8C24FF4    # stp/ldp x20, x19 at [sp, #-32]!
+        self.assertEqual(self.flows(main, [push, cbz(0, 2), pop, RET]), ([0, 1], [0, 1]))
+
+    def test_what_it_consumed_is_not_consumed(self):
+        # The tuple is a buffer of the frame. The body copies it whole to another place.
+        main = [add_imm(19, 31, 64), bl(TUPLE), mov(20, 0)] + SECOND + built(19) + built(21)
+        take = [add_imm(0, 31, 128), mov(1, 19), mov(2, 20), ldur(9, 20, -8), ldr(10, 9, 0x20), BLR_X10]
+        self.assertEqual(self.flows(main, take + [RET])[0][1], 1)
+        first, by_path = self.flows(main, take + [cbz(0, 2), NOP, RET])
+        self.assertNotEqual(first[1], 1)
+        self.assertEqual(by_path[1], None)
+
+
 def image_of(*functions):
     """Several hand-written functions; `['bl' or 'b', n]` goes to the function `n`."""
     starts, at = [], BASE
@@ -750,9 +782,20 @@ class Fixtures(unittest.TestCase):
                 if not slot:
                     continue
                 function = int(slot['function'], 16)
-                hits = {(view, group['group'], one['index']) for view, group in groups for one in group['elements']
-                        if title in (one.get('literals') or ()) and group['function']
-                        and int(group['function'], 16) == function}
+                hits = set()
+                for view, group in groups:
+                    for one in group['elements']:
+                        if title not in (one.get('literals') or ()) or not group['function'] \
+                                or int(group['function'], 16) != function:
+                            continue
+                        path, index = group['group'], one['index']
+                        # §8.12: the only child of an `if` is placed as the `if` in the block around it
+                        parts = path.split('/')
+                        if slot.get('conditional') and slot['elementType'].startswith(
+                                ('SwiftUI._ConditionalContent<', 'Swift.Optional<')) \
+                                and parts[-1] in ('then', 'else') and len(group['elements']) == 1:
+                            path, index = '/'.join(parts[:-2]), int(parts[-2])
+                        hits.add((view, path, index))
                 if not hits:
                     continue
                 checked += 1

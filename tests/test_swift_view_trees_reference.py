@@ -428,7 +428,7 @@ PLACED_SOURCE, PLACED_FUNCTION = ("stored-osize", "source", True), ("stored-osiz
 # The images of version 4. Their stack probe is called through a slot, their own functions read only some of what
 # they are handed, and a modifier is written beside a result. The rows with a `slot` and with a `result`, and the
 # slots whose title stands at that place in the source.
-VERSION_4 = {"orchard-o": (43, 2, 13), "orchard-arm64e": (12, 2, 9)}
+VERSION_4 = {"orchard-o": (45, 2, 15), "orchard-arm64e": (14, 2, 11)}
 # Where the comparison with the source does not know what the type says: the modifiers that `controlSize`,
 # `disabled` and `font` leave, and the title of a section, which is a `Text` of its own.
 NOT_COMPARED = ("_EnvironmentKeyWritingModifier", "_EnvironmentKeyTransformModifier", "Orchard.FormShelf/0/0/")
@@ -449,9 +449,18 @@ class VersionFourTests(unittest.TestCase):
                 if "slot" not in row:
                     continue
                 title, function = titles.get(row["id"]), int(row["slot"]["function"], 16)
-                indexes = {one["index"] for group in groups for one in group["elements"]
-                           if title in (one.get("literals") or ()) and group["function"]
-                           and int(group["function"], 16) == function}
+                indexes = set()
+                for group in groups:
+                    for one in group["elements"]:
+                        if title not in (one.get("literals") or ()) or not group["function"] \
+                                or int(group["function"], 16) != function:
+                            continue
+                        # §8.12: the only child of an `if` is placed as the `if` in the block around it
+                        parts = group["group"].split("/")
+                        alone = (row["slot"].get("conditional") and parts[-1] in ("then", "else")
+                                 and len(group["elements"]) == 1 and row["slot"]["elementType"].startswith(
+                                     ("SwiftUI._ConditionalContent<", "Swift.Optional<")))
+                        indexes.add(int(parts[-2]) if alone else one["index"])
                 if indexes:
                     checked += 1
                     self.assertIn(row["slot"]["element"], indexes, (name, title))
