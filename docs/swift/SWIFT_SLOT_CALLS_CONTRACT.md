@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v19`, flow `swift-slot-flow-v12`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v20`, flow `swift-slot-flow-v12`.
 - Model v14 follows the stack pointer of a callee to tell whether it writes its caller's frame (§3), and adds `likely`
   under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1). Model v16 keeps an address of the frame without its number where paths differ (D §4.2).
   In the images of this folder it gave rows to `passing` at arm64e (8 rows) and at arm64 `-O` (5), and two
@@ -19,6 +19,9 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
   statement of v17 stays.
 - Model v19 goes back behind a way that is not proven by itself (§5.5, *ways behind a way*), and adds `likely` under
   `storesKeepSpills` (§8.1). The flow is that of v18. A row that §5.5 proves has no `likely` any more; every other statement of v18 stays.
+- Model v20 finds an async return behind a conditional branch (§3), takes the sum of an `ADRP` and an `ADD` for an address only where the page
+  reaches the `ADD` (§3, *closed inside*), and reads 32-bit words that lead into a function from their own address alone for a jump with a whole target (§3).
+  So fewer functions have another entry. The flow is that of v19.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -150,19 +153,24 @@ A `BR` form whose term is no `import` and no `address` is an **async return** wh
 comes before the lines of §4, whatever the term is):
 
 1. The function is async and has released its frame there (as for a witness jump).
-2. **The load.** Looking backwards from the branch in its instruction block, beginning with the target register
+2. **The load.** Looking backwards from the branch in its *stretch*, beginning with the target register
    and led on by 64-bit register moves and `PAC`, `AUT` and `XPAC` words as for a pointer jump, the search ends at
    `LDR Xt, [Xb, #8]` (64-bit, unsigned offset) or `LDR Xt, [Xb, #8]!` (64-bit, pre-indexed), or at the same load
    as one half of a pair: `LDP Xt, Xo, [Xb, #8]` or `LDP Xo, Xt, [Xb]` (64-bit, signed offset), with `Xo` neither
    `Xt` nor `Xb`; a pair counts as the unsigned offset form in 3. `Xb` is neither `x29` nor `SP`.
 3. **The context.** One of these, with no call between the first word that it names and the branch:
    a. `Xb` is `x22`, the form is the unsigned offset, and no word after the load writes `x22`;
-   b. `Xb` is not `x22`, its last write before the load in the block is `MOV Xb, X22`, and no word from that move
+   b. `Xb` is not `x22`, its last write before the load in the stretch is `MOV Xb, X22`, and no word from that move
       to the branch writes `x22`;
    c. `Xb` is not `x22`, the form is the unsigned offset, one word after the load is `MOV X22, Xb`, no word
       between the load and that move writes `Xb`, and no word after the move writes `x22`.
 4. In an arm64 image the form is `br`. In an arm64e image it is `braa`, and the last write of its modifier
-   register in the block is `MOVK Xm, #0xD707, LSL #48`.
+   register in the stretch is `MOVK Xm, #0xD707, LSL #48`.
+
+The **stretch** is the instruction block of the branch and, as often as this holds, the block in front of it: the word in front of the first word of the stretch is a
+conditional branch of the function, it is the only word with an edge to that first word (a direct branch, a fall-through, a case of a table jump or of an open switch), and
+nothing states the address of that first word, as *closed inside* below asks of an address. Whoever comes to the branch then ran every word of the stretch in order: the check of the
+stack that compilers write between the load and the jump ends in such a branch. In 2 and 3 a conditional branch is no call and writes no register.
 
 Row: `state` `notSlot`, `reason` `asyncReturn`, `tailCall` true, and `loads` as for any row, also when the context is a `word`. The jump gives its function no other entry.
 The other causes of another entry stay, and `otherEntry` comes first.
@@ -202,8 +210,9 @@ word, named by its base (`SP` or `x29`) and offset, that some path last stored s
 A word of the frame whose slot the flow does not know can be a sum that was spilled, so (1) takes none.
 
 (2) No address inside the function can be such a value: the function is closed inside (below), and no signed 32-bit word
-outside the code and the pointer slots leads into it behind its start, read as in condition 3 of §5.2 (the sum of the
-word and its address, or, for a word of no proven record, of the word and `imageBase`).
+outside the code words, those of the pointer slots included, leads into it behind its start when it is taken as a distance from its own address, and from nothing else, as in §5.5.
+No word is taken as a distance from `imageBase`: the words of an image that are such distances are those of its unwind tables, and the places inside a function that these name,
+its landing pads, are another entry by themselves.
 
 (3) It leaves as a tail call does. The stack pointer holds what it held at the start. For `x29`, `x30` and each of
 `x19`-`x28` that a word of the function stores with `SP` or `x29` as base, on every path back from the `BR` the last word
@@ -216,8 +225,7 @@ must pass: on any run, the first way behind the start by one of them has a targe
 really took. A `BR` that fails gives the function another entry.
 
 A function is closed inside when nothing in the image states an address in it other than its start: no pointer slot resolves to one, no use of D §4.5
-names one, no `ADR` gives one, and no function of the code has both an `ADRP` of a page and a 64-bit `ADD` of an unshifted immediate, in any order,
-whose sum is one. What is left out is a word, never an address: the `ADR`, or the `ADD` behind an `ADRP`, in the block of the
+names one, no `ADR` gives one, and no `ADRP` gives one together with a 64-bit `ADD` of an unshifted immediate that its page reaches. What is left out is a word, never an address: the `ADR`, or the `ADD` behind an `ADRP`, in the block of the
 `BR` of a table jump or an open switch of the function, that forms
 - the anchor, when the `ADD` of the jump writes that register (its `Xd` is the anchor's register), or when the word is
   an `ADR` whose value is its own address, or
@@ -239,6 +247,17 @@ makes by adding an offset to its own start when both came from outside (`s->code
 No function is closed inside, and none has a receiver (§5) or is a value witness (§5.1), when the `pointers` of the image in D's document (D §7) have `declined`, or any fixup chain of it has a format or a start that M §4.1 declines.
 Every rule reads pointers, and F, as S does: M and F with version 2 (M §4.2), so in an image without chained fixups those of its opcodes. Every declaration, method, override and async
 record of F in this contract is that of F read so, not that of F's own document or of the F that D reads (D §5.13). A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
+
+**Where a page goes.** From the word behind an `ADRP`, along every direct branch, taken or not, every fall-through and the cases of table jumps and open switches, a register
+*holds the page*: the one that the `ADRP` writes, and each to which a 64-bit register move copies it from one that holds it, until a word writes that register. A `BL` or `BLR` writes `x0`-`x18` and `x30`.
+The page reaches an `ADD` whose source register holds it there. The page is *lost sight of* when
+
+- a register that holds it is read by any other word than such an `ADD`, a 64-bit register move, or a load or store that has it only as its base, with a constant offset and without writeback;
+- `x0`-`x8`, `x20` or `x22` holds it at a `BL` or `BLR`, or one of these or `x19`-`x29` at a `RET`, at a `BR` form that is neither a table jump nor an open switch, or where the path leaves the function;
+- or the path comes to a refused or a data word while a register holds it.
+
+A page that is lost sight of reaches every such `ADD` of its function, in any order, as if each could have it as its source. The same holds wherever this section asks for an `ADRP` with an `ADD`. The evidence of §5.1 to §5.3
+and of the witness tables goes on to take every `ADRP` of a function with every such `ADD` of it.
 
 | Term | Meaning |
 | --- | --- |
@@ -1295,6 +1314,10 @@ The functions read again are those of `calleeKeepsSpills` and those whose flow a
 
 The assumption is not checked, and it can be false. The function can have put an address of its frame into memory and have read it back, or got it back from a call: the flow then knows nothing of it, and a store
 through it can reach the slot. An `inout` value or a buffer whose address goes through an object is such a case, and so is an address that is computed with an index into a buffer of the frame and that the flow lost. The row then names the table that was in the slot before.
+
+**Why such a slot is rarely written.** This is an argument and no proof, and no row rests on it. What these two assumptions keep is the pointer to a value witness table, or a function that was loaded from
+one. No value of the Swift language has such a pointer as a field: the runtime puts it in front of the metadata, and code loads it from there when it needs it. So a slot of the frame that holds one is a register that the
+compiler saved, whose address it gives to nobody, and it takes for granted that no other store reaches such a slot. Where the assumption is false, the program wrote outside of the object that it had an address of, or the code was not written by a compiler.
 
 ## 9. Checks
 
