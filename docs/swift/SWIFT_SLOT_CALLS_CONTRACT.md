@@ -965,15 +965,26 @@ that is no tail call by §3 gives its function another entry, so P applies to `B
 stack frame, in the context of an async function and in the frame of a coroutine. Words in the stack frame make no pair by the
 lines above. A pair is *out of kept memory* when one of these holds for the function `g` that holds the site:
 
-1. `g` is async (§3, *Async returns*). Any base counts, since such a function also loads the address of its context, or of its
-   parent's, out of memory and out of its frame.
-2. The base of a load of the pair is built on `arg(x22)`.
+1. `g` *keeps an async context*: it is async (§3, *Async returns*); or a 64-bit `LDR` with an unsigned offset in it reads a pointer
+   slot that binds `_swift_async_extendedFramePointerFlags`, as images for systems before macOS 12 do in place of the word of
+   §3; or a `B` in a function that keeps an async context leads to its start. Any base counts, since such a function also loads
+   the address of its context, or of its parent's, out of memory and out of its frame.
+2. The innermost term of the base of a load of the pair is `arg(x22)`.
 3. `g` *can be the rest of a coroutine*: condition 1 or 3 of §5.2 fails for it, so that something other than a call can lead to
-   its start; and the base of a load of the pair is `arg(x0)`, is built on it, or is nothing known. The rest of a
-   coroutine gets the buffer in `x0`, and its frame is that buffer or what the first word of it leads to.
+   its start; or a `B` leads to its start from a function that can be one, with `arg(x0)` in `x0` before the branch. And the
+   innermost term of the base of a load of the pair is `arg(x0)` or a `word`, or nothing is known of the base, as of a joined
+   one. The rest of a coroutine gets the buffer in `x0`, and its frame is that buffer or what the first word of it leads to;
+   the linker and the compiler fold equal rests into one body that others branch to.
+4. The base of a load of the pair is an address in the frame of `g` of which the flow has lost the number (D §4.2), or nothing is
+   known of it and some way leads to the load from a word that writes the base register and reads `SP` or `x29`, with no other
+   write of that register between.
+5. Some way from the start of `g` leads to a load of the pair without a word that writes its base register, and that register
+   is none of `x0` to `x8`, `x20` and `x22`. Such a function was cut out of others and works on their registers, so nothing is
+   known of the memory.
 
-The *base* is the term that the base register of the load holds in front of it. The rule asks what is known of the memory and
-never what the words look like: a pair out of kept memory can be a stored function value that lives over a suspension, and its row
+`B` stands for conditional branches too. The functions of 1 and 3 are the least sets that these lines give. The *base* is the
+term that the base register of the load holds in front of it, and *a load of the pair* is a load of any arm that is a pair by a
+line with `loaded`. The rule asks what is known of the memory and never what the words look like: a pair out of kept memory can be a stored function value that lives over a suspension, and its row
 is then as open as it was before v17.
 
 **`block`.** `v` is `load(returned(p, 0), 16, q)`, `p` a `BL` to a stub of `__Block_copy`, and `x0` holds
@@ -1230,7 +1241,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
 | `refusal` | of a row with the `reason` `untracked` or `noTable` and of a `function` row with `closed` false (§5.4) |
-| `contextAlsoRead` | true in a `function` row with `pair` `loaded` in which `x20` is not set for this call (§5.4): the function also uses the word in `x20` otherwise. Else left out |
+| `contextAlsoRead` | true in a `function` row of a loaded pair in which `x20` is not set for this call (§5.4): the function also uses the word in `x20` otherwise. Else left out |
 | `pair`, `call`, `context`, `openDetail` | of a `function` row, §5.4. `pair` is `arguments`, `stackArguments`, `loaded` or `returned`, and is left out of a context row; `call` is `swift`, `block` or `unstated`; `context` is `x20` for `swift`, `x0` for `block`, and for `unstated` `none` when no target takes a context, else left out. `openDetail` is a number for `notInternal` and an address otherwise |
 | `contextBy`, `contextFrom` | of a context row, §5.4: `targets`; and, when known, `argument`, `ownContext`, `loaded` or `new` |
 | `convention`, `conventionReason` | §5.3, one of the two in each row whose target has the form of (a) and (b) there, whatever proves it. A row with the `state` `convention` has `table`, `offset` and `loads` too, and no `basis`, `targets`, `closed` or base keys |
@@ -1484,7 +1495,9 @@ value that is passed `inout` over a wait can hold them, and the callee can put o
 - An own metadata rests on the ABI of the value witness table and the checks of §5.1, not on a proof of every caller.
 - A pair of loads says that two adjacent words were read and passed as a target and `x20`. Two adjacent fields of different
   things that a function happens to pass so look the same. Kept memory (§5.4) is the one place where a compiler does so as a
-  rule. `contextAlsoRead` marks the rows that rest on the layout alone.
+  rule. `contextAlsoRead` marks the rows that rest on the layout alone. Without it a row
+  out of kept memory can still be wrong, when a function calls a pointer that it kept and hands its neighbour over in `x20` for it
+  alone, as with a kept witness beside `self`.
 - A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
 - An open set says nothing about how large the true set is.
 - That a callee stays above an address in the middle of an array that it is given is what compilers write; it is not shown.
