@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v23`, flow `swift-slot-flow-v13`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v24`, flow `swift-slot-flow-v14`.
 - Model v14 follows the stack pointer of a callee to tell whether it writes its caller's frame (§3), and adds `likely`
   under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1). Model v16 keeps an address of the frame without its number where paths differ (D §4.2).
   In the images of this folder it gave rows to `passing` at arm64e (8 rows) and at arm64 `-O` (5), and two
@@ -28,6 +28,8 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
 - Model v23 finds an async return behind a place where paths meet (§3, *stretches*), and takes fewer words of the data for an address inside a function
   (§3, *Words that lead behind a start*). So fewer functions have another entry, and §5.5 reads more of them. The flow is that of v21. A row that v22 proves stays proven, with the same table, offset and targets;
   one whose `v` is joined can gain `ways`, and then has no `also`. A joined row that had a `convention` as it stood keeps it where v22 said `waysDiffer`.
+- Model v24 (flow `swift-slot-flow-v14`) takes the page of an `ADRP` everywhere only to the `ADD`s that it reaches (§3, *Where a page goes*), so more functions are internal (§5.2); knows `swift_getOpaqueTypeMetadata` and `…2` as functions that give metadata (§3);
+  and has the row `notSlot` with the reason `accessorResume` for the call that ends an access through the coroutine accessor of another image (§3, §4).
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -267,11 +269,18 @@ The page reaches an `ADD` whose source register holds it there. The page is *los
 - a register that holds it is read by any other word than such an `ADD`, a 64-bit register move, or a load or store that has it only as its base, with a constant offset and without writeback
   (a word also reads a register of which it keeps bits, as `MOVK` and `BFM` do; the PAC and AUT hints and `XPACLRI` read those of `x16`, `x17` and `x30` that they work on;
   an atomic, an exclusive or an ordered load or store without an offset has the offset 0; a prefetch is no load, and a word of the system group reads its register);
-- `x0`-`x8`, `x20` or `x22` holds it at a `BL` or `BLR`, or one of these or `x19`-`x29` at a `RET`, at a `BR` form that is neither a table jump nor an open switch, or where the path leaves the function;
+- `x0`-`x8`, `x20` or `x22` holds it at a `BL` or `BLR`, or one of these or `x19`-`x29` at a `RET` or where the path leaves the function;
+- any register holds it at a `BR` form that is neither a table jump nor an open switch: its targets can be words of this function, as those of a computed `goto` are;
+- a path from its `ADRP` comes to a `BL` or `BLR` while a register holds it, in a function for which the unwind data names a handler table: the unwinder enters a landing pad with `x19`-`x28` as they were;
+- any other register than these holds it at a `BL`, `x30` left out, which the `BL` writes, or where the path leaves the function by a direct branch or a fall-through, `x30` included, and the code that follows there *takes the register as it is*: an outlined function can finish the address;
 - or the path comes to a refused or a data word while a register holds it.
 
-A page that is lost sight of reaches every such `ADD` of its function, in any order, as if each could have it as its source. The same holds wherever this section asks for an `ADRP` with an `ADD`. The evidence of §5.1 to §5.3
-and of the witness tables goes on to take every `ADRP` of a function with every such `ADD` of it.
+Code *takes a register as it is* when a path from its first word comes to a word that reads the register before one writes it. The paths are the direct branches, taken or not, the fall-throughs and the cases of table jumps and open switches, through functions too:
+at a `BL` both the word it leads to and the next word follow, and at a `BLR` the next word. They end at a word that writes the register, a `RET`, any other `BR` form, a trap, a data word, and outside the code words. A store of general registers into the frame (D §4.4)
+does not read the registers that it stores: that is how a callee saves them. A refused word reads every register.
+
+An `ADD` is here a 64-bit one of an immediate without a shift; any other word that reads the page loses sight of it. A page that is lost sight of reaches every such `ADD` of its function, in any order, as if each could have it as its source. The same holds wherever this contract asks for an `ADRP` with an `ADD` of one function.
+The sums are those of one function: an address whose `ADD` is in another function than its `ADRP` is not seen. Where the code takes the register as it is, the function's own `ADD`s stand in for it, which is no proof.
 
 | Term | Meaning |
 | --- | --- |
@@ -284,6 +293,7 @@ and of the witness tables goes on to take every `ADRP` of a function with every 
 | `returned(p, i)` | what the `BL` at `p` left in `x`i, `i` 0 or 1 |
 | `either(f, n, a, b)` | `a` when condition `n` holds for the flags of the word at `f`, else `b` |
 | `import(s)` | the pointer to the imported symbol `s` |
+| `resume(s)` | the function that ends the access which the coroutine accessor `s` began |
 | `mask` | the eight bytes that `_swift_isaMask` holds |
 | `isa(t, p)` | `load(t, 0, p)` with `mask` applied |
 | `zero` | the number 0 |
@@ -476,10 +486,17 @@ flow of its own function only. After any other call, `x0` holds the first of the
 | stub of an imported symbol that begins with `$s` and ends in `Ma` | `metadata` of that symbol |
 | stub of `swift_getObjectType`, `swift_getAssociatedTypeWitness` or a function of the list below, and the *mangled name helper* (below) | `metadata` of no type |
 | stub of `swift_getWitnessTable` or `swift_getAssociatedConformanceWitness` | `witness` |
+| stub of an imported symbol `s` that is a *coroutine accessor* | `resume(s)` |
 
 The further functions that give metadata are `swift_getTupleTypeMetadata`, `swift_getTupleTypeMetadata2`, `swift_getTupleTypeMetadata3`, `swift_getFunctionTypeMetadata`, `swift_getFunctionTypeMetadata0`, `swift_getFunctionTypeMetadata1`, `swift_getFunctionTypeMetadata2`, `swift_getFunctionTypeMetadata3`,
-`swift_getMetatypeMetadata`, `swift_getExistentialMetatypeMetadata`, `swift_getExistentialTypeMetadata`, `swift_getGenericMetadata`, `swift_getSingletonMetadata`, `swift_checkMetadataState`, `swift_getDynamicType`, `swift_getForeignTypeMetadata`, `swift_getTypeByMangledNameInContext`,
+`swift_getMetatypeMetadata`, `swift_getExistentialMetatypeMetadata`, `swift_getExistentialTypeMetadata`, `swift_getGenericMetadata`, `swift_getSingletonMetadata`, `swift_checkMetadataState`, `swift_getDynamicType`, `swift_getForeignTypeMetadata`, `swift_getOpaqueTypeMetadata`, `swift_getOpaqueTypeMetadata2`, `swift_getTypeByMangledNameInContext`,
 `swift_getTypeByMangledNameInContext2` and `swift_getTypeByMangledNameInContextInMetadataState2`. A lookup by name can give null; the load of a table in front of null ends the program before any call.
+
+A **coroutine accessor** is a function whose symbol begins with `$s` and ends, in front of an optional `Z` (a static member) and then an optional `Tj` (a dispatch thunk), in `vM`, `vr`, `iM` or `ir`: the modify or the read accessor of a variable or a subscript.
+A mangling is read from the front and its last operator is the outermost, so these letters are the accessor unless they belong to something else. So the symbol has no `.` (a suffix of the compiler's own functions); no decimal number in it,
+which is any run of digits or the end of one, counts bytes from behind it to the end of these two letters or to a place between there and the end of the symbol, that end included (an identifier, as in `$s4main3ivM`); and what stands in front of them does not end in an `A` with nothing but digits and lowercase letters behind it (a run of substitutions).
+This is no whole demangler: a name made by hand could still end so without being an accessor; a compiler's name should not.
+It runs up to the place where the value can be used and returns in `x0` the function that its caller calls once to end the access. `resume(s)` is that function. Only the row of §4 says anything of it: it is no whole target of a tail call, and a load or a sum on it is nothing known.
 
 The **mangled name helper** is a function of F that consists of exactly these words, where `BL` leads to a stub of `swift_getTypeByMangledNameInContext` or `swift_getTypeByMangledNameInContext2`. In an arm64e image, and in no other, `PACIBSP` can come first and `RETAB` can stand for `RET`. As a callee of the table it is never walked through.
 
@@ -498,6 +515,7 @@ The site's target register holds a term `v`. The first that applies decides.
 | `v` | Row |
 | --- | --- |
 | `import(s)` | `notSlot`, reason `importPointer`, `symbol` |
+| `resume(s)` | `notSlot`, reason `accessorResume`, `symbol` |
 | `address(a)` | `notSlot`, reason `constantTarget`, `target` |
 | `load(t, o, p)` | the table is `t` |
 | `code(load(t, o, p))` | the table is `t`, and the call goes through a record: the loaded word leads to an async function pointer, or to that of a coroutine whose caller allocates its frame |
@@ -583,8 +601,8 @@ with self in `x20`; these checks exclude the ways in which the same code can be 
    accessor functions) has `function` `f`, and every pointer slot that resolves to `f`, or to a mapped
    address whose signed 32-bit word leads to `f` (a *record* of `f`), is a word of a table of the kind `class` in S or a method entry of a descriptor.
 3. No `B`, `BL` or conditional branch in a *code word* leads to `f`, but for one of the function that starts at `f`, and no code gives the address `a` of `f` or of a
-   record of it: no use of D §4.5 names it, no `ADR` gives it, and no function has both an `ADRP` of the page of `a` and
-   a 64-bit `ADD` of the unshifted immediate `a` mod 4096, in any order.
+   record of it: no use of D §4.5 names it, no `ADR` gives it, and in no function does an `ADRP` of the page of `a` reach
+   a 64-bit `ADD` of the unshifted immediate `a` mod 4096 (§3, *Where a page goes*; no word is left out here).
 4. The export trie has at most one name at `f`; a stub and its resolver at one address are one.
 
 The **code words** are the words at multiples of 4 of the sections that hold code (F §3), stubs and data words left out,
@@ -637,7 +655,7 @@ A function `f` is **internal** when the image shows every way into it, so that a
    (`0x37`) and no `LC_FUNCTION_VARIANT_FIXUPS` (`0x38`): such a table names further entries, which no export says.
 3. No signed 32-bit word outside the code words leads to `f`, from its own address or from `imageBase`: each word at a multiple of 4 in each section that holds no code, and each at any address in a section named `__swift5_typeref`, as far as it is mapped.
    Each such word is also added to the last address at or before it, in the same section, that the image states: an `ADR`,
-   an `ADRP` with an `ADD` of one function, a use of D §4.5, a pointer slot that resolves in the image, an export, or a
+   an `ADRP` with an `ADD` that its page reaches (§3, no word left out), a use of D §4.5, a pointer slot that resolves in the image, an export, or a
    symbol of `LC_SYMTAB` that is in a section. A table can be read relative to where it starts, as a relative C++ vtable is.
    What stays open: when the image also states an address between the start of such a table and the word, the sum is taken
    from the wrong start.

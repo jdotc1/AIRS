@@ -8,8 +8,11 @@ enum SCPages {
     private static let linked: UInt32 = 1 << 30
 
     /// The positions of those `ADD`s, for the `ADRP` at `page`; nil when the page is lost sight of. `cases`
-    /// holds the case positions of each table jump and open switch. `visited` counts the words read.
-    static func reached(_ body: SDBody, _ page: Int, _ cases: [Int: [Int]], _ visited: inout Int) -> Set<Int>? {
+    /// holds the case positions of each table jump and open switch, `handled` is whether the unwind data names a
+    /// handler table for the function, and `takes` whether the code at an address takes a register as it is.
+    /// `visited` counts the words read.
+    static func reached(_ body: SDBody, _ page: Int, _ cases: [Int: [Int]], handled: Bool,
+                        _ visited: inout Int, takes: (UInt64, Int) throws -> Bool) rethrows -> Set<Int>? {
         var found = Set<Int>()
         let register = body.instructions[page].word & 31
         if register == 31 { return found }
@@ -17,16 +20,28 @@ enum SCPages {
         var held: [Int: UInt32] = [:]
         var pending: [Int] = []
         var lost = false
+        /// The registers that hold the page where a path falls through the end of the function.
+        var fallen: UInt32 = 0
         func go(_ position: Int?, _ holding: UInt32) {
             if holding == 0 { return }
             guard let position, position < body.instructions.count else {
                 if holding & leaving != 0 { lost = true }
+                // Not nil: a fall-through, which is asked about behind the walk.
+                if position != nil { fallen |= holding }
                 return
             }
             let known = held[position] ?? 0
             if known | holding == known { return }
             held[position] = known | holding
             pending.append(position)
+        }
+        func taken(_ target: UInt64, _ registers: UInt32) throws -> Bool {
+            var rest = registers
+            while rest != 0 {
+                if try takes(target, rest.trailingZeroBitCount) { return true }
+                rest &= rest - 1
+            }
+            return false
         }
         go(page + 1, 1 << register)
         while !lost, let position = pending.popLast() {
@@ -48,12 +63,18 @@ enum SCPages {
             } else {
                 if readsOtherwise(word, effect, holding) { return nil }
                 if effect.kind == .call || effect.kind == .callRegister {
-                    if holding & passed != 0 { return nil }
+                    // A landing pad is entered with x19 to x28 as they were.
+                    if holding & passed != 0 || handled && holding != 0 { return nil }
                     holding &= ~linked
+                    // An outlined function can finish the address in any other register.
+                    if let target = effect.target, try taken(target, holding) { return nil }
                 } else {
                     holding &= ~effect.writes
                 }
             }
+            // So can the code that a direct branch out of the function leads to.
+            if effect.kind == .branch || effect.kind == .branchIf, let target = effect.target,
+               body.index(of: target) == nil, try taken(target, holding & ~leaving) { return nil }
             switch effect.kind {
             case .branch:
                 go(effect.target.flatMap { body.index(of: $0) }, holding)
@@ -62,14 +83,18 @@ enum SCPages {
                 go(position + 1, holding)
             case .branchRegister:
                 if let list = cases[position] { for at in list { go(at, holding) } }
-                else if holding & leaving != 0 { return nil }
+                // Its targets can be words of this function, as those of a computed `goto` are.
+                else if holding != 0 { return nil }
             case .return:
                 if holding & leaving != 0 { return nil }
             case .trap: break
             default: go(position + 1, holding)
             }
         }
-        return lost ? nil : found
+        if lost { return nil }
+        // x30 included: what follows the function can take it.
+        if try taken(body.start &+ UInt64(body.instructions.count) &* 4, fallen) { return nil }
+        return found
     }
 
     /// Whether the word reads a register of `holding` in another way than as the base of a load or store with
@@ -99,7 +124,7 @@ enum SCPages {
 
     /// Whether the word reads the register although `SCOperands` does not say so: a system word its register,
     /// a PAC or AUT hint and `XPACLRI` what they work on, and `RETAA` and `RETAB` x30.
-    private static func readsUnnamed(_ word: UInt32, _ register: Int) -> Bool {
+    static func readsUnnamed(_ word: UInt32, _ register: Int) -> Bool {
         // SYS, such as a cache word, WFET and WFIT.
         if word & 0xfff8_0000 == 0xd508_0000 || word & 0xffff_ffc0 == 0xd503_1000 {
             return Int(word & 31) == register

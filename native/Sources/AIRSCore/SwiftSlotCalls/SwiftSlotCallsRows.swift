@@ -273,6 +273,8 @@ extension SCBuilding {
         switch flow.terms[v] {
         case .imported(let symbol):
             call.state = "notSlot"; call.reason = "importPointer"; call.symbol = symbol.string
+        case .resume(let symbol):
+            call.state = "notSlot"; call.reason = "accessorResume"; call.symbol = symbol.string
         case .address(let address):
             call.state = "notSlot"; call.reason = "constantTarget"; call.target = address
         case .load: gave = v

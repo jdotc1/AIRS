@@ -88,10 +88,14 @@ struct SDBody {
         self.start = start
         instructions = (0..<count).map { index in
             let value = word(index), data = isData(index)
-            let effect = data ? nil : Self.authenticated(value) ?? Self.pointerSigning(value)
-                ?? ARM64Effect.decode(value, at: start &+ UInt64(index) &* 4)
+            let effect = data ? nil : Self.effect(value, at: start &+ UInt64(index) &* 4)
             return Instruction(word: value, effect: effect, isData: data)
         }
+    }
+
+    /// What a word at `address` changes, by the table that the flows read; nil for a word that it refuses.
+    static func effect(_ word: UInt32, at address: UInt64) -> ARM64Effect? {
+        authenticated(word) ?? pointerSigning(word) ?? ARM64Effect.decode(word, at: address)
     }
 
     /// PACIA to AUTDZB, XPACI and XPACD: the effects table refuses them, the flow only loses the register.

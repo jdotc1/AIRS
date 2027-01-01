@@ -448,7 +448,9 @@ struct SwiftFunctionDetail: Equatable, Sendable {
                              names: names)
         }
         if let symbol = call.symbol {
-            lines.append(SwiftCallLine(text: "Imported symbol:"))
+            // The accessor itself is not what is called here.
+            let heading = call.reason == "accessorResume" ? "Access begun by:" : "Imported symbol:"
+            lines.append(SwiftCallLine(text: heading))
             lines.append(SwiftCallLine(text: SwiftDeclaration.visible(symbol), isIndented: true))
         }
         if let address = call.target {

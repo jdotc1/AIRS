@@ -129,9 +129,13 @@ def build(G):
                      site(blr(0), "blr", opened if stated else call), RET, *tail[1:]]
         case(name, "3 closed inside", why, all_words, was=None if stated else every_open(all_words))
 
+    # Since v24 a register that holds a page at the BR loses it (§3), so the cases whose page is to stay known write
+    # it over in front of the jump.
+    gone = mov(9, 31)
+
     # Runs: x9 holds the page and is not used; x12 is the sum of x11 and a number.
     page("v20-page-and-an-unrelated-add", "the page does not reach the ADD whose sum with it lies inside",
-         [adrp(9, "probe"), unrelated], False)
+         [adrp(9, "probe"), unrelated, gone], False)
     # Runs: the page is copied to x10, and x12 becomes the address of the second word of the function.
     page("v20-page-through-a-register-move", "MOV X10, X9 hands the page to the ADD",
          [adrp(9, "probe"), mov(10, 9), sum_of(12, 10)], True)
@@ -181,11 +185,10 @@ def build(G):
     # Runs: x10 is the address of the function itself, which a computed jump can add to.
     page("v20-add-gives-the-own-start", "the page reaches an ADD that gives the start: not closed inside",
          [adrp(9, "probe"), sum_of(10, 9, START)], True)
-    # Runs: x9 holds the page and is not used; x12 is a sum of x11. The conditions of §5.2 still take every ADRP with
-    # every ADD, so a place of `probe` is kept there (condition 1).
+    # Runs: x9 holds the page and is not used; x12 is a sum of x11. Since v24 the conditions of §5.2, too, take a page
+    # only to the ADDs that it reaches: no code gives the start.
     page("v20-unrelated-add-whose-sum-is-the-start", "the page does not reach the ADD: no value of the start",
-         [adrp(9, "probe"), sum_of(12, 11, START)], False,
-         call={**NOT_READ, "refusal": {"by": "notInternal", "condition": 1}})
+         [adrp(9, "probe"), sum_of(12, 11, START), gone], False)
 
     # Runs: a hint to the cache, which changes no register; it is no load.
     page("v20-page-under-a-prefetch", "PRFM PLDL1KEEP, [X9] is no load: the page is lost sight of",
@@ -195,7 +198,7 @@ def build(G):
          [adrp(17, "probe"), 0xD503211F, unrelated], True)
     # Runs: x10 is the word at the page, loaded in order.
     page("v20-page-under-an-ordered-load", "LDAR X10, [X9] has the page only as its base, with the offset 0",
-         [adrp(9, "probe"), 0xC8DFFD2A, unrelated], False)
+         [adrp(9, "probe"), 0xC8DFFD2A, unrelated, gone], False)
     # Runs: the cache line of the page is cleaned.
     page("v20-page-in-a-cache-word", "DC CVAU, X9 reads the page: it is lost sight of",
          [adrp(9, "probe"), 0xD50B7B29, unrelated], True)

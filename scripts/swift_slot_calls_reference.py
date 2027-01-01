@@ -43,8 +43,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v23'
-FLOW_MODEL = 'swift-slot-flow-v13'
+MODEL = 'swift-slot-calls-v24'
+FLOW_MODEL = 'swift-slot-flow-v14'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
@@ -68,6 +68,8 @@ ROLE_DISCRIMINATORS = {0: 0xDA4A, 8: 0x04F8, 16: 0xE3BA, 24: 0x8751, 32: 0x48D8,
 METHOD_ROLES = frozenset(S.FUNCTION_REQUIREMENTS)
 VALUE_ROLES = {offset: name for offset, name in S.OPERATIONS + S.ENUM_OPERATIONS}
 ISA_MASK = 'swift_isaMask'
+# §3: the modify or read accessor of a variable or a subscript; `Z` a static member, `Tj` a dispatch thunk.
+COROUTINE_ACCESSOR = re.compile(r'\$s.*(vM|vr|iM|ir)Z?(?:Tj)?', re.DOTALL)
 ALLOCATE = ('swift_allocObject', 'swift_initStackObject')
 METADATA_OF_NONE = (
     'swift_getObjectType', 'swift_getAssociatedTypeWitness', 'swift_getTupleTypeMetadata',
@@ -76,6 +78,7 @@ METADATA_OF_NONE = (
     'swift_getFunctionTypeMetadata3', 'swift_getMetatypeMetadata', 'swift_getExistentialMetatypeMetadata',
     'swift_getExistentialTypeMetadata', 'swift_getGenericMetadata', 'swift_getSingletonMetadata',
     'swift_checkMetadataState', 'swift_getDynamicType', 'swift_getForeignTypeMetadata',
+    'swift_getOpaqueTypeMetadata', 'swift_getOpaqueTypeMetadata2',
     'swift_getTypeByMangledNameInContext', 'swift_getTypeByMangledNameInContext2',
     'swift_getTypeByMangledNameInContextInMetadataState2')
 # §3, the mangled name helper: its words, None for the BL, and whom that calls.
@@ -204,6 +207,23 @@ def read_registers(word, effect):
 
 class Marked(tuple):
     """A term with a mark beside it. Equality and hashing are the term's."""
+
+
+def coroutine_accessor(symbol: str) -> bool:
+    """§3: whether the symbol ends in the letters of a coroutine accessor, and they are the accessor: no part of
+    a suffix, of an identifier or of a run of substitutions."""
+    found = COROUTINE_ACCESSOR.fullmatch(symbol)
+    if found is None or '.' in symbol or re.search(r'A[0-9a-z]*\Z', symbol[:found.start(1)]):
+        return False
+    name = symbol.encode('utf-8', 'surrogateescape')
+    low, high = len(name) - len(symbol[found.end(1):]), len(name)  # behind the two letters, and the end
+    digits = len(str(high))
+    for run in re.finditer(rb'[0-9]+', name):
+        # Each suffix of the run; a longer one counts as a shorter one does, or beyond the end.
+        for first in range(max(run.start(), run.end() - digits), run.end()):
+            if low <= run.end() + int(name[first:run.end()]) <= high:
+                return False
+    return True
 
 
 def mark_of(term):
@@ -526,6 +546,8 @@ class Flow(D.Flow):
         tag = term[0]
         if tag == 'block':
             return term
+        if tag == 'resume':  # §3: only its row says anything of it
+            return None
         if tag == 'amount':
             return term if not k else None
         if tag in ('p', 'a'):
@@ -780,7 +802,7 @@ class Flow(D.Flow):
             if found is not None:
                 return bounded(('load', ('a', found), v - found + a, place))
             return None
-        if tag in ('s', 'block', 'amount'):
+        if tag in ('s', 'block', 'amount', 'resume'):
             return None
         if base == ('import', ISA_MASK) and a == 0:
             return ('mask',)
@@ -886,7 +908,7 @@ class Flow(D.Flow):
                             results.append((r, state.slots.get(base[1] + offset + 8 * i)))
                         else:
                             results.append((r, self.loaded(base, offset + 8 * i, place)))
-                elif effect.width == 4 and offset == 0 and base[0] != 'amount' and not unsettled(base) \
+                elif effect.width == 4 and offset == 0 and base[0] not in ('amount', 'resume') and not unsettled(base) \
                         and not is_joined(base):
                     # LDRSW and LDURSW give offset(t). The other loads that extend a sign
                     # (LDPSW, LDTRSW, LDAPURSW) give nothing.
@@ -1141,6 +1163,8 @@ class Flow(D.Flow):
                 return True, ('metadata', None)
             if symbol in WITNESS_LOOKUPS:
                 return True, ('witness',)
+            if coroutine_accessor(symbol):
+                return True, ('resume', symbol)
         return False, None
 
     def name_helper(self, target):
@@ -2047,6 +2071,9 @@ class Reader:
         self.ways = None  # f: the slot or the word that gives its address
         self.own_read = None  # the words that count from their own address alone
         self.anchors_formed = None
+        self.handled = None
+        self.taking: dict = {}  # (address, register): whether the code there takes it as it is
+        self.other_words = None  # the code words by address
         self.tails: set = set()  # word indices of the tail calls
         self.data = data
         self.records = early  # address of an async function pointer record: its function
@@ -2313,8 +2340,8 @@ class Reader:
             self.m.work(1)
             # A register that the code behind a return or a jump out can read: x0-x8 and x19-x29.
             left = register <= 8 or 19 <= register <= 29
-            if not first <= index < end:
-                if left:
+            if not first <= index < end:  # by a direct branch or a fall-through
+                if left or self.takes(flow, flow.base + 4 * index, register):
                     return None
                 continue
             what, effect, written, writeback = flow.ops[index]
@@ -2324,16 +2351,20 @@ class Reader:
             if what in (D.BL, D.BLR):
                 if what == D.BLR and reads_of_branch(word, effect, register):
                     return None
-                if register <= 8 or register in (20, 22):
+                # The unwinder enters a landing pad with x19-x28 as they were at the call.
+                if number in self.handlers(flow) or register <= 8 or register in (20, 22):
                     return None
                 if register != 30:  # a callee can leave any other register as it was
+                    if what == D.BL and self.takes(flow, effect.target, register):
+                        return None  # it can be an outlined function that finishes the address
                     stack.append((index + 1, register))
-            elif what in (D.BR, D.RET):
-                if reads_of_branch(word, effect, register):
+            elif what == D.BR:
+                # A BR that nothing explains can lead to a word of this function, as a computed goto does.
+                if reads_of_branch(word, effect, register) or index not in self.edges:
                     return None
-                if what == D.BR and index in self.edges:
-                    stack.extend(((address - flow.base) // 4, register) for address in self.edges[index][1])
-                elif left:
+                stack.extend(((address - flow.base) // 4, register) for address in self.edges[index][1])
+            elif what == D.RET:
+                if reads_of_branch(word, effect, register) or left:
                     return None
             elif what == D.B:
                 stack.append(((flow.ops[index][3] - flow.base) // 4, register))
@@ -2359,6 +2390,80 @@ class Reader:
                 if register not in written or what == D.MEMORY and effect.vector and effect.rn != register:
                     stack.append((index + 1, register))
         return reached
+
+    def takes(self, flow, address, register):
+        """§3: whether the code at `address` takes `register` as it is: a path from there, through functions
+        too, comes to a word that reads it before one writes it."""
+        known = self.taking.get((address, register))
+        if known is not None:
+            return known
+        before, stack = {address: None}, [address]  # each word passed, with the one it was reached from
+        while stack:
+            at = stack.pop()
+            found = self.taking.get((at, register))
+            if found is False:
+                continue
+            read, following = (True, ()) if found else self.taken_by(flow, at, register)
+            if read:  # and so does each word on the way here
+                while at is not None:
+                    self.taking[at, register] = True
+                    at = before[at]
+                return True
+            for target in following:
+                if target not in before:
+                    before[target] = at
+                    stack.append(target)
+        for at in before:
+            self.taking[at, register] = False
+        return False
+
+    def taken_by(self, flow, address, register):
+        """§3: of the word at `address`, whether it reads `register`, and else the words that a path goes on to
+        with the register as it was."""
+        self.m.work(1)
+        index = (address - flow.base) // 4
+        inside = 0 <= index < len(flow.words)
+        if inside:
+            word, op = flow.words[index], flow.ops[index]
+        else:  # another section of code; a stub, a data word and what is no code end the path
+            if self.other_words is None:
+                self.other_words = dict(self.code_words())
+            word = self.other_words.get(address)
+            if word is None:
+                return False, ()
+            form = branch_form(word) is not None or word in (0xD65F0BFF, 0xD65F0FFF)
+            op = added(word) if form else D.classify(word, address)
+        what, effect, written, target = op
+        if what == D.DATA:
+            return False, ()
+        if what == D.REFUSED:
+            return True, ()
+        following = address + 4
+        if what == D.BL:
+            return False, (effect.target, following)
+        if what == D.B:
+            return False, (target,)
+        if what in (D.BR, D.RET, D.BLR):
+            if reads_of_branch(word, effect, register):
+                return True, ()
+            if what == D.BLR:
+                return False, (following,)
+            return False, self.edges[index][1] if what == D.BR and inside and index in self.edges else ()
+        # A store of general registers into the frame (D §4.4) is how a callee saves them: it reads its base alone.
+        # Atomics and store exclusives are of another kind.
+        if (what == D.MEMORY and effect.kind == 'store' and not effect.vector and effect.rn in (29, 31)
+                and effect.offset is not None):
+            if register == effect.rn:
+                return True, ()
+        else:
+            read = (W.rd(word), W.rn(word)) if effect is None else \
+                tuple(D.source_registers(word, effect)) + W.hint_reads(word)
+            if register in read:
+                return True, ()
+        if what == D.TRAP or register in written and not (what == D.MEMORY and effect.vector
+                                                          and effect.rn != register):
+            return False, ()
+        return False, (target, following) if what == D.COND else (following,)
 
     def prepare_receivers(self, flow):
         mapped = self.s.map
@@ -2458,18 +2563,19 @@ class Reader:
         self.states = states = [set() for _ in starts]  # §8.1: the addresses that the words of a function state
         for number, start in enumerate(flow.starts):
             end = flow.ends[number]
-            pages, immediates, counted = set(), set(), set()
+            immediates, counted = set(), set()
+            left_out = False  # an ADD of the function forms an anchor
             self.m.work(end - start)
             for index in range(start, end):
                 op = flow.ops[index]
                 if op[0] == D.DATA:
                     continue
                 word = flow.words[index]
-                if W.is_adrp(word):
-                    pages.add(A.decode_effect(word, flow.base + 4 * index).value)
-                elif W.add_x_immediate(word) is not None:
+                if W.add_x_immediate(word) is not None:
                     immediates.add(W.add_x_immediate(word)[2])
-                    if index not in forming:
+                    if index in forming:
+                        left_out = True
+                    else:
                         counted.add(W.add_x_immediate(word)[2])
                 elif W.is_adr(word):
                     value = A.decode_effect(word, flow.base + 4 * index).value
@@ -2478,14 +2584,14 @@ class Reader:
                         starts_given[number].add(value)
                         states[number].add(value)
                     given.update(leads_to(value))
-            self.m.work(len(pages) * len(immediates))
-            for page in pages:
-                for immediate in immediates:
-                    named.add((page + immediate) & MASK)
-                    given.update(leads_to((page + immediate) & MASK))
-            # §3: for "closed inside" an ADRP goes only with the ADDs that its page reaches.
+            # §3, where a page goes: an ADRP goes only with the ADDs that its page reaches. §5.2 leaves no word out.
+            formed = self.page_sums(flow, number, immediates, frozenset()) if immediates else set()
+            for value in formed:
+                named.add(value)
+                given.update(leads_to(value))
+            # §3: for "closed inside" the words of the anchors are left out.
             if counted:
-                sums = self.page_sums(flow, number, counted, forming)
+                sums = self.page_sums(flow, number, counted, forming) if left_out else formed
                 stated.update(sums)
                 starts_given[number].update(sums)
                 states[number].update(sums)
@@ -2777,6 +2883,12 @@ class Reader:
 
     # §3 Other entries ----------------------------------------------------------
 
+    def handlers(self, flow):
+        """`handler_functions`, read once."""
+        if self.handled is None:
+            self.handled = self.handler_functions(flow)
+        return self.handled
+
     def handler_functions(self, flow):
         """The numbers of the functions that the unwind data names a handler table for."""
         found, table = None, None
@@ -2875,7 +2987,7 @@ class Reader:
                 into = flow.number_of(op[3])
                 if into is not None and (into != number or op[0] == D.BL) and target != flow.starts[into]:
                     found.setdefault(into, []).append(('middle', index, None))
-        for number in self.handler_functions(flow):
+        for number in self.handlers(flow):
             found.setdefault(number, []).append(('handler', None, None))
         return found
 
@@ -5599,6 +5711,8 @@ class Reader:
             row.update(state='unknown', reason='untracked')
         elif v[0] == 'import':
             row.update(state='notSlot', reason='importPointer', symbol=v[1])
+        elif v[0] == 'resume':  # §4: the call that ends an access through an imported coroutine accessor
+            row.update(state='notSlot', reason='accessorResume', symbol=v[1])
         elif v[0] == 'a':
             row.update(state='notSlot', reason='constantTarget', target=hexadecimal(v[1]))
         elif t is None:

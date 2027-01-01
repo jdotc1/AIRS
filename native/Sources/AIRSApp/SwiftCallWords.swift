@@ -42,6 +42,7 @@ enum SwiftCallWords {
         case "pointersNotRead": "the pointers of the image were not read"
         case "importPointer": "the branch goes to an imported function"
         case "constantTarget": "the branch goes to one fixed address"
+        case "accessorResume": "the call ends an access that an accessor in another image began"
         case "asyncReturn": "the branch returns from an async function"
         default: nil
         }
