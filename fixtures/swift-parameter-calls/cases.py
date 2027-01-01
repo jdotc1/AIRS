@@ -33,7 +33,7 @@ G = load("swift_slot_calls_cases", HERE.parent / "swift-slot-calls" / "cases.py"
 At, RET, NOP, SP, XZR, B = G.At, G.RET, G.NOP, G.SP, G.XZR, G.B
 adr, adrp, ldr, ldr_lo, mov, movz, blr, br, blraaz, bl, b, cbz, signing = (
     G.adr, G.adrp, G.ldr, G.ldr_lo, G.mov, G.movz, G.blr, G.br, G.blraaz, G.bl, G.b, G.cbz, G.signing)
-ldr_register = G.ldr_register
+add = G.add
 
 IMAGE = "synthetic-parameter-calls"
 
@@ -475,7 +475,7 @@ case("two-selects-of-two-conditions", "4", "two joined words and no pairing: unp
 
 case("a-way-that-cannot-be-followed-back", "3 way by way",
      "one way lacks the context and its place further back is refused: it keeps its function",
-     {"f": PAIR, "m": [cbz(2, "else"), adr(0, "t1"), mov(1, XZR), b("join"), At("else", adr(0, "t2")), ldr_register(1, 3, 4),
+     {"f": PAIR, "m": [cbz(2, "else"), adr(0, "t1"), mov(1, XZR), b("join"), At("else", adr(0, "t2")), add(1, 3, 4),
                        At("join", bl("f"))]},
      [function("f", P(0, calls=[pair_call()], functions=["t1", "t2"], context=1,
                       callers=[caller("m.join", "bl", F("t1", "null"), F("t2", "unknown"))],

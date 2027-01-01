@@ -10,8 +10,7 @@ and whether that is all. It covers arm64 and arm64e.
   The image, its refusals, limits, pointers and the form of a document are those of P. **Sites**, **terms**, **marks**,
   **other entries**, **internal**, what is **passed**, **results** and the rows of P are used as P states them and are not
   repeated here. This model changes none of them, and P's document is what it was.
-- Two readers implement it without sharing code. For any input, both must give the same document bytes or the same
-  refusal code, unless one of them refuses with `workLimit`.
+- Two readers implement it without sharing code. For any input, both give the same document bytes or the same refusal code, unless one of them refuses with `workLimit`.
 
 ## 1. What a row means
 
@@ -43,8 +42,8 @@ a code word that leads to the start of `f`, as in condition 5 of P §5.2. A `BL`
   `(h, r)` is a parameter and one of the values of `c` for `r` (§3) is `parameter` `q`.
 - The **parameters** are the least set of pairs that have a call through them or are handed on to a parameter.
 
-A saved word is covered where the flow of P follows it. Handing it to an indirect call, an import or a function that is
-not read makes no parameter.
+A saved word is covered where the flow of P follows it; handing it to an indirect call, an import or an unread function
+makes no parameter.
 
 ## 3. What a caller passes
 
@@ -62,7 +61,9 @@ the flow of the function that holds it and never in that of a walk (as in P §5.
 | `either(f, n, a, b)` | the values of `a` and those of `b` |
 | any other | `unknown`, with the first reason below that applies |
 
-`null` is a value here. P §5.2 holds it for nothing known, so a row of P can be open where this model is complete.
+A term that is, or is built on, a joined load (P §3) counts as nothing known, here and in §4 and §6; a `word` is a term
+and is not nothing known. `null` is a value here. P §5.2 holds it for nothing known, so a row of P can be open where
+this model is complete.
 
 | `reason` | When |
 | --- | --- |
@@ -70,7 +71,7 @@ the flow of the function that holds it and never in that of a walk (as in P §5.
 | `notTracked` | nothing is known of `r`, also not way by way (below) |
 | `context` | a root (§6) of `t` is `arg(x20)` or `arg(x22)`, also through several loads: a context, a capture box or `self` |
 | `stackArgument` | `t` is a `stackArg` |
-| `loaded` | `t` is a `load` or a `word`, or is built on one |
+| `loaded` | `t` is a `load` or a `word`, or is built on one; `isa`, `half`, `offset` and `code` terms are not loads by themselves |
 | `result` | `t` is a `returned` |
 | `address` | `t` is an address that is not the start of such a function |
 | `other` | any other |
@@ -85,23 +86,24 @@ is found are those of §5.5. The state of each way gives the values, and with a 
 table above. When the first place is refused, the call gives what the state before the branch gives, `unknown`
 `notTracked` for a target of which nothing is known. A way that knows nothing of a register of the reading is looked at
 from further back: first every way that lacks the target, until no such way can be replaced, then every way that lacks
-the context. Each time the ways that lack it are taken in the order of the `ways` of P §5.5, and each is replaced by the
-ways behind it. **A way whose place further back is refused, or whose replacement would make more than 16 ways, stays as
-it is**, and lacks only what it lacked: `unknown` `notTracked` for a target, `from` `unknown` for a context. So the
-targets of a reading do not depend on its second register. The call gives what all ways give, each once. P §5.5 counts
-its work by itself and keeps a row when that runs out; that limit is not used here: this work is the document's, and a
-document over its limit is refused. A value that a way states stands also when another way states `unknown`. This
-changes no row of P.
+the context. This goes in rounds: the ways that lack it when a round starts are taken in the order of the `ways` of P
+§5.5 (the address of the last word of the way, then its `then`), and each is replaced by the ways behind it. **A way
+whose place further back is refused, or whose replacement would make more than 16 ways, stays as it is**, and lacks only
+what it lacked: `unknown` `notTracked` for a target, `from` `unknown` for a context. So the targets of a reading do not
+depend on its second register. The call gives what all ways give, each once. P §5.5 counts its work by itself and keeps
+a row when that runs out; that limit is not used here: this work is the document's, and a document over its limit is
+refused. A value that a way states stands also when another way states `unknown`. This changes no row of P.
 
 ## 4. Pointer and context
 
 P §5.4 states a pair `arguments`: `x20` takes the register behind the one that holds the target. A call through `(f, q)`
-whose row in P has that pair has `contextRegister` `q + 1`. The **context registers** of a parameter `(f, q)` are the
-least set with: those of the calls through it; and `x`m, `m` of 0 to 7, when a direct call `c` gives, in a reading for
-`r` and `n` of a callee `(h, r)` that has the context register `n`, the value `parameter` `q` together with the context
-`argument` `m`: way by way and arm by arm, so the value and the register come from one path. A thunk can so hold the
-context in any register. With one element the parameter has it as `contextRegister`. With more, the pairing of the
-parameter is not one register: it has `contextAmbiguous`, no `pairs`, and the values passed to it have no `context`.
+whose row in P has that pair has `contextRegister` `q + 1`, when `q` is under 7. The **context registers** of a
+parameter `(f, q)` are the least set with: those of the calls through it; and `x`m, `m` of 0 to 7, when a direct call
+`c` gives, in a reading for `r` and `n` of a callee `(h, r)` that has the context register `n`, the value `parameter`
+`q` together with the context `argument` `m`: way by way and arm by arm, so the value and the register come from one
+path. A thunk can so hold the context in any register. With one element the parameter has it as `contextRegister`. With
+more, the pairing of the parameter is not one register: it has `contextAmbiguous`, no `pairs`, and the values passed to
+it have no `context`.
 
 **The order.** The solution is found in this order, and each step is a least solution over the steps before it, so there
 is one result: (1) the parameters, reading each direct call for the target alone; (2) the context registers; (3) the
@@ -155,10 +157,10 @@ there is no result: the row has `limit` true, empty lists in `summary`, no `pair
 complete. **Limits of the pairs.** When the walk of §4 from `(f, q, n)` reaches more than 256 triples and steps, counted
 together and each once, or `pairs` would have more than 256 elements, the row has `pairsOverLimit` true and no `pairs`.
 Its summary, state and `complete` are what they are. So a parameter with `complete` true and a `contextRegister` or
-`contextAmbiguous` that has no `pairs` says which of the two it is. Every limit is a count of a set, so both readers
-meet it at the same rows. A reader may work out what arrives once for each set of parameters, triples or steps that
-reach one another and share it with all that reach that set, so that the callers of a hub are not walked once for each
-parameter that reaches it. The bytes do not depend on this. The walks count as work.
+`contextAmbiguous` that has no `pairs` says which of the two it is. A row over the limit of `R` or of targets has no
+such walk and no `pairsOverLimit`. Every limit is a count of a set, so both readers meet it at the same rows. A reader
+may work out what arrives once for each set of parameters, triples or steps that reach one another and share it with all
+that reach that set; the bytes do not depend on this. The walks count as work.
 
 `state` is the first that applies, and `complete` is true for the last two states and for no other:
 
@@ -225,7 +227,7 @@ not state:
 | `x20` `targets` | a context row (P §5.4): some function that can arrive reads `x20`. `from` is its `contextFrom` |
 | `errorCleared`, `errorTested` | P §7: `x21` holds zero at the call, or is tested behind it. It does not say that the callee throws |
 
-`observed` is left out when it would hold `basis` alone. Argument registers, `x8` and results are not stated.
+`observed` is left out when it would hold `basis` alone. Argument registers and results are not stated.
 
 ## 8. Document
 
@@ -234,7 +236,7 @@ document   kind! schemaVersion! model! slotCallModel! flowModel! slotModel! meta
 function   address! internal! condition at parameters!
 parameter  register! state! complete! openReason limit pairsOverLimit summary! pairs calls! handedOn! callers! contextRegister contextAmbiguous moreCallers unknownAt
 summary    functions! symbols! null
-pair       kind! address symbol from! register at
+pair       kind! address symbol from! at
 call       address! form! targetCount! complete! openReason contextRegister authenticated observed
 observed   basis! x20 from errorCleared errorTested
 handedOn   at! function! register!
@@ -254,7 +256,7 @@ counts     sites! outsideFunctions! calls! callsComplete! callsOpen! notCovered!
 | `form` of a caller | `bl`, `b` or `conditional` |
 | `targetCount`, `complete`, `openReason` of a call | those of its parameter; the count is that of the targets in the summary |
 | `authenticated` of a call | true when the word handed in is a signed pointer: the `form` authenticates, or `v` has a mark; else left out |
-| `pairs` | of a parameter with `contextRegister` that is over neither limit, each once; ascending by `kind` (`function`, `import`, `null`), `address` or `symbol`, `from` in the order `null`, `new`, `loaded`, `ownContext`, `argument`, `unpaired`, `unknown`, then `register` and `at`, none first |
+| `pairs` | of a parameter with `contextRegister` that is over neither limit, each once; ascending by `kind` (`function`, `import`, `null`), `address` or `symbol`, `from` in the order `null`, `new`, `loaded`, `ownContext`, `argument`, `unpaired`, `unknown`, then `at`, none first |
 | `passes` | each value with its context once; ascending by `kind` in the order `function`, `import`, `null`, `parameter`, `unknown`; then by `address`, `symbol`, `register` or `reason`; then by `from`, in the order of `pairs`, and `register` |
 | `context` of `passes` | of every value for a parameter with `contextRegister` but the two of §3, and of no other |
 | `address`, `symbol`, `register`, `reason` of `passes` | of `function`, `import`, `parameter`, `unknown` |
@@ -266,33 +268,32 @@ counts     sites! outsideFunctions! calls! callsComplete! callsOpen! notCovered!
 | `counts.functions`, `counts.internal`, `counts.parameters`, `counts.callers` | the functions listed, those with `internal` true, their parameters, and the caller objects of all parameters |
 | `counts.passes` | from each `kind` that occurs to the number of values in all caller objects |
 
-`image` is as P writes it. Addresses are written as P writes them. With `pointers` declined in `image`, no function is
-internal (condition 4). Lines are as in the [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) §7, with `row` `image` and
-`function`. Limits are those of M §3.1, an item being an element of any list; a document over a limit is refused, never
-cut. Finding `R` and reading calls way by way count as work. The limits of a row and of its pairs (§5) end no document.
+`image` and addresses are as P writes them. With `pointers` declined in `image`, no function is internal (condition 4).
+Lines are as in the [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) §7, with `row` `image` and `function`. Limits are
+those of M §3.1, an item being an element of any list; a document over a limit is refused, never cut. Finding `R` and
+reading calls way by way count as work. The limits of a row and of its pairs (§5) end no document.
 
 ## 9. Checks
 
-1. **Cases.** `fixtures/swift-parameter-calls/cases.py` writes a hand-made image and states, for each case, the whole
-   document that follows from this contract. No reader takes part.
+1. **Cases.** `fixtures/swift-parameter-calls/cases.py` writes an image and states by hand each case's whole document.
 2. **Two readers** give the same bytes for the cases and for the committed slot call images that `cases.py` names.
 3. **Accounting.** In every document `sites` = `calls` + the sum of `notCovered` + the sum of `elsewhere`, and
    `parameters` = the sum of `state`, `calls` = `callsComplete` + the sum of `callsOpen`. `sites` and `outsideFunctions`
    are those of P's document of the same image.
-4. **Against P.** For each call through `(f, q)` that is complete and whose row in P is closed, the two lists of targets are
-   the same, unless this model read a call of the walk way by way.
-5. **Toolchain truth.** The `passed` records of the slot call truth describe tables only. For function values, SIL of
-   the whole module gives for each direct `apply` of a function what each argument is: a `function_ref`, directly or
-   behind `thin_to_thick_function`, `partial_apply` or a conversion; `nil`; a parameter; or not settled, and the same of
-   the argument beside it for the context. A row with `complete` true whose summary lacks a function that the compiler
-   passes is wrong, and so is a pair that no one `apply` or chain of them passes, unless `from` says `unpaired` or
-   `unknown`, and `internal` true for a function that the compiler enters in another way.
+4. **Against P.** For each call through `(f, q)` that is complete and whose row in P is closed, the two lists of targets
+   are the same, unless this model read a call of the walk way by way.
+5. **Toolchain truth.** For function values, SIL of the whole module gives for each direct `apply` of a function what
+   each argument is: a `function_ref`, directly or behind `thin_to_thick_function`, `partial_apply` or a conversion;
+   `nil`; a parameter; the result of a direct `apply`, followed to the returns; or not settled. A row with `complete`
+   true whose summary lacks a function that the compiler passes is wrong, and so is a pair whose function it does not
+   pass, unless `from` says `unpaired` or `unknown`, and `internal` true for a function that the compiler enters in
+   another way. `truth.py` beside `cases.py` checks this; which context goes with which function it does not check.
 
 ## 10. What the reader does not claim
 
 - Nothing that P §10 excludes: a function entered by a computed address, run into from the function before it, or found
   through the unwind sections has callers that are not listed, whatever `internal` says.
 - What §6 counts as not covered is not followed: a function whose pointer the compiler kept there has no parameter for it.
-- A caller that is listed is not said to run. Functions that the linker folded into one are one function here.
-- A complete list says what can arrive, not what each call site reaches, and no caller is paired with a call site.
+- Functions that the linker folded into one are one function here. A caller that is listed is not said to run, and a
+  complete list says what can arrive, not what each call site reaches.
 - The contexts of `pairs` are described by where a caller had them: two `loaded` ones can be one object or two.
