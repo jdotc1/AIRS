@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""Write docs/swift/swift_view_trees_moves.json: the modifiers of `View` that a slot goes through (§8.10).
+"""Write docs/swift/swift_view_trees_moves.json: what §8.10 reads of SwiftUI: the modifiers of `View` that a
+slot goes through, and the constructors and static members whose metatype is thin.
 
 A modifier is listed when the compiler, given a call of it, passes the view it is called on in x20
 and the place of the result in x8. One function is written for each public method of `View` in the
 SDK's interfaces, with the method's own parameters, into a library that is compiled at -Onone and -O
 and never run; the registers are read from it. A declaration that does not compile, or whose call is
 inlined, is not listed.
+
+`thinSelf` names the constructors, static functions and static getters of structs and enums that
+SwiftUI and SwiftUICore export, read from their `.tbd` files and demangled: a call of one has no
+context register. They stand by context, the shared beginning of the symbol once. Above 400 KB the
+types whose name begins with `_` are left out.
 """
 from __future__ import annotations
 
@@ -171,6 +177,99 @@ def read(library: Path, samples: dict[int, str]) -> dict[str, bool]:
     return found
 
 
+NOMINAL = {"Structure", "Enum", "BoundGenericStructure", "BoundGenericEnum"}
+DOUBTFUL = {"ThrowsAnnotation", "AsyncAnnotation", "TypedThrowsAnnotation", "ProtocolWitness", "DispatchThunk",
+            "MergedFunction", "PartialApplyForwarder", "CurryThunk", "Suffix"}
+
+
+def thin(tree: str) -> bool:
+    """§8.10: a constructor, static function or static getter of a struct or an enum, whose metatype is thin, so that
+    a call of it has no context register. `tree` is what `swift-demangle --tree-only` prints for the symbol."""
+    nodes = [(len(m.group(1)) // 2, m.group(2)) for m in re.finditer(r"^( *)kind=(\w+)", tree, re.M)]
+    if not nodes or DOUBTFUL & {kind for _, kind in nodes}:
+        return False
+
+    def kids(i):
+        depth, found = nodes[i][0], []
+        for j in range(i + 1, len(nodes)):
+            if nodes[j][0] <= depth:
+                break
+            if nodes[j][0] == depth + 1:
+                found.append(j)
+        return found
+
+    top = [i for i, (depth, _) in enumerate(nodes) if depth == 1]
+    if len(top) != 1:
+        return False
+    member, i = None, top[0]
+    if nodes[i][1] == "Allocator":
+        member = i
+    elif nodes[i][1] == "Static" and kids(i):
+        i = kids(i)[0]
+        if nodes[i][1] == "Function":
+            member = i
+        elif nodes[i][1] == "Getter" and kids(i):
+            member = kids(i)[0]
+    if member is None or not kids(member):
+        return False
+    context = kids(member)[0]
+    if nodes[context][1] == "Extension" and len(kids(context)) > 1:
+        context = kids(context)[1]
+    return nodes[context][1] in NOMINAL
+
+
+def thin_self(sdk: str) -> list[str]:
+    """The exported symbols of SwiftUI and SwiftUICore that `thin` accepts."""
+    symbols: set[str] = set()
+    for module in ("SwiftUI", "SwiftUICore"):
+        stubs = Path(sdk, "System/Library/Frameworks", module + ".framework", module + ".tbd").read_text()
+        symbols.update(s for s in re.findall(r"_(\$s[A-Za-z0-9_$]+)", stubs) if s.endswith(("fC", "FZ", "vgZ")))
+    ordered, found = sorted(symbols), []
+    for start in range(0, len(ordered), 400):
+        batch = ordered[start:start + 400]
+        printed = subprocess.run(["xcrun", "swift-demangle", "--tree-only", *batch], capture_output=True,
+                                 text=True, check=True).stdout
+        trees = re.split(r"^Demangling for .*$\n", printed, flags=re.M)[1:]
+        if len(trees) != len(batch):
+            raise SystemExit("swift-demangle: %d trees for %d symbols" % (len(trees), len(batch)))
+        found.extend(symbol for symbol, tree in zip(batch, trees) if thin(tree))
+    return found
+
+
+def context(symbol: str) -> str:
+    """The symbol up to the end of its nominal type, or of its module."""
+    at = 2
+    end = at
+    while True:
+        if symbol.startswith(("So", "s", "S"), at) and at == 2:
+            at += 2 if symbol.startswith("So", at) else 1
+            end = at
+            if symbol[2] == "S" and symbol[3:4] != "o":
+                return symbol[:4]
+            continue
+        match = re.compile(r"\d+").match(symbol, at)
+        if not match:
+            return symbol[:end]
+        after = match.end() + int(match.group())
+        if symbol[after:after + 1] in ("V", "O", "C"):
+            at = end = after + 1
+        elif at == 2:
+            at = end = after
+        else:
+            return symbol[:end]
+
+
+def grouped(symbols: list[str]) -> dict[str, list[str]]:
+    """{context: [the rest of each symbol]}; above 400 KB without the types whose name begins with `_`."""
+    found: dict[str, list[str]] = {}
+    for symbol in symbols:
+        prefix = context(symbol)
+        found.setdefault(prefix, []).append(symbol[len(prefix):])
+    if len(json.dumps(found, separators=(",", ":"))) > 400_000:
+        found = {p: r for p, r in found.items() if not re.search(r"\d+_\w*[VOC]$", p)}
+    return found
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--scratch", required=True, type=Path)
@@ -191,9 +290,13 @@ def main(argv=None) -> None:
         for name, right in read(compile_samples(samples, options.scratch, level), samples).items():
             found[name] = right and found.get(name, True)
     document = {"sdk": version, "declarations": len(lines), "samples": written, "compiled": len(samples),
-                "modifiers": sorted(name for name, right in found.items() if right)}
-    OUTPUT.write_text(json.dumps(document, indent=1) + "\n")
-    print({k: v for k, v in document.items() if k != "modifiers"}, "listed", len(document["modifiers"]),
+                "modifiers": sorted(name for name, right in found.items() if right),
+                "thinSelf": grouped(thin_self(sdk))}
+    listed = json.dumps(document.pop("thinSelf"), separators=(",", ":"))
+    OUTPUT.write_text(json.dumps(document, indent=1)[:-2] + ',\n "thinSelf": ' + listed + "\n}\n")
+    document["thinSelf"] = json.loads(listed)
+    print({k: v for k, v in document.items() if k not in ("modifiers", "thinSelf")}, "listed",
+          len(document["modifiers"]), "thin", len(document["thinSelf"]),
           "seen with other registers", sorted(name for name, right in found.items() if not right))
 
 

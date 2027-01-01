@@ -8,7 +8,7 @@ modifier was given, or that nothing else is there. Whatever the type does not sa
 `unknown`. Nothing is run, nothing is taken from a symbol of the image's own functions, and nothing is
 inferred from names of values or from counting.
 
-- Document kind `airs.swift-view-trees`, schema 1, model `swift-view-trees-v3`.
+- Document kind `airs.swift-view-trees`, schema 1, model `swift-view-trees-v4`.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
   here, and on [SWIFT_FUNCTION_MAP_CONTRACT.md](SWIFT_FUNCTION_MAP_CONTRACT.md), called F. An image
   that M or F refuses is refused here with the same code.
@@ -422,7 +422,8 @@ one root are three counts.
 
 §8.8 to §8.10 are new in `swift-view-trees-v2`. §8.8 adds rows; §8.9 and §8.10 add keys to `action`
 and `closure` rows and nothing else. No key of `swift-view-trees-v1` has another meaning, so the
-schema stays 1. `swift-view-trees-v3` adds no row and no key (§8.3).
+schema stays 1. `swift-view-trees-v3` adds no row and no key (§8.3). `swift-view-trees-v4` adds none
+either: §8.10 and §8.11 let more rows state `slot` or `result`.
 
 ### 8.8 Places
 
@@ -444,7 +445,8 @@ has `call:` c and, when c ≠ i, `through:` i after it. 8.7 orders by (c, i).
 On an `action` or `closure` row that has no `function`, except a row of an initializer that is not in
 the list (`unlistedInitializer`), which gets neither `source` nor `sourceUnknown`. The address flow of
 [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), over registers and frame cells (kept
-as that flow keeps them, over calls too, less what a call loses by §8.5), proves on every path to c:
+as that flow keeps them, over calls too, less what a call loses by §8.5; §8.11 belongs to the slot flow
+alone), proves on every path to c:
 
 1. the function register holds the word loaded from P and the context register the word loaded from P+8;
 2. P = B + o, B any value, o the offset added last: a 32-bit word loaded by `LDRSW` from M + k
@@ -483,10 +485,19 @@ evidence (c ≠ i) has `slotUnknown: sharedTail`. The places of F are the c of i
 
 The words of F. A block ends after every `B`, conditional branch, `RET`, trap and data word, and
 begins at every target inside F of a `B` or conditional branch. The reader declines F, for every row:
-`flowLimit` when F has more than 16,384 words; `functionNotRead` when a `BR` is reached, or when a
-word that is not reached is neither a `NOP`, a trap nor a data word. A path that ends in a trap or data
+`flowLimit` when F has more than 16,384 words; `functionNotRead` when a `BR` is reached and F's jumps are
+not tail calls, or when a word that is not reached is neither a `NOP`, a trap nor a data word. A path that ends in a trap or data
 word has no say. A `B` whose target is outside F is a call, then an exit. A conditional branch whose target is
-outside F is the same on its taken side, which has a state of its own. `RET` is an exit. The end of F
+outside F is the same on its taken side, which has a state of its own. `RET` is an exit.
+
+**Tail jumps.** A reached `BR` or `BRAA`-form is a tail call when all of this holds for F, read from the
+words alone, and it ends its block. It is then the `BLR` of its register, followed by an exit.
+- No address inside F, past its first word, is held by data or formed by a word of F.
+- Every `BR` form of F is reached by direct branches from its first word, with `sp` as at entry, `x19` to
+  `x30` as at entry, a frame that was made and taken down (`sp` was lowered, F has made a call and has
+  loaded `x30` back), and its target register loaded as 8 bytes. A dispatch before the frame is made is
+  therefore no tail call.
+- F hands out no return address (the slot calls contract, D §4.4). The end of F
 behind a word that is no `B`, call, return or trap, or behind a conditional branch, is an exit without a
 result: the words run on into the next function.
 
@@ -578,7 +589,7 @@ Only these calls give metadata in `x0`:
   makes the result region dirty if that is one of them. A **wiped** cell reads as nothing known, but an
   address that stood in it stays there as a lost address.
 - A store to a known address: every live value whose first 8 bytes it overlaps is lost
-  (`writtenOver`); its cells are forgotten (one that its bytes overlap only in part is wiped); a store into the result region makes it dirty; an element it
+  (`writtenOver`); its cells are forgotten (one that its bytes overlap only in part is wiped); a store into the result region makes it dirty (but see **Beside the value**); an element it
   writes is marked written. A 64-bit general store of a register then records what it holds in the
   cell. An address stored into a cell that is not in the frame (a dynamic region counts as outside), or
   stored through a base that is no known address, makes the region it points into **unsafe** from that word
@@ -629,6 +640,13 @@ constant `x1` for `swift_getTupleTypeMetadata`, and the number of names when the
 beyond it is no element, and the base is spent. An address that is a tuple base of two different M is
 spent.
 
+The **whole tuple's type** of a tuple N is N itself, `TupleView<N>`, or `TupleContent<A, B, ...>` with
+exactly the names of N's elements in order (two or more; with or without `Pack{...}` around them), of
+`SwiftUI` or `SwiftUICore`.
+
+**A tuple built in element.** When a tuple base is consumed, the values of another tuple base inside it
+that was not consumed are lost (`notATupleElement`).
+
 A value that **arrives** at an address replaces what stood there (the other place's value is
 `writtenOver`) and writes it. A whole value that is written at an address, one that arrives or one that
 a copy or take writes without a value of a place, also ends (`writtenOver`) every other value that may lie
@@ -647,8 +665,8 @@ and one that loses the frame there receives the address in `sp` beside its regis
 registers listed for it. When it receives an address, every live value of that region is lost
 (`usedByCall`), whatever address of the region it was given, and the result region becomes dirty if
 that is the region. An address in a frame cell at or above a received frame address is received too, and so on from that
-address.
-A callee that is on no list receives `x0` to `x8`, `x20` and the 8 cells at `sp` to `sp`+56.
+address. A callee that is on no list receives what §8.11 says of it, at most `x0` to `x8`, `x20` and the 8
+cells at `sp` to `sp`+56.
 
 Lists give every address a callee can read or write. They are: the concrete-type helper (`x0`, `x1`);
 the accessors above; the value witnesses at 0x30 (`x0` to `x2`) and 0x38 (`x0` to `x3`); and these
@@ -676,18 +694,22 @@ result goes to `x8`, which may hold a left-over address.
 The cases, the first that applies:
 
 1. **The place's own call**, when the callee is in the initializer table. Earlier values of the same place are forgotten. It receives as a callee on
-   no list, except that its own write of the result region does not make it dirty. The value then
-   starts at the address in `x8` as it stood before the call, with an empty `path`; when that is no
-   address, `resultNotFollowed`. This holds for every listed initializer.
+   no list, except that its own write of the result region does not make it dirty; and when `x8` held
+   offset 0 of the result region, the region is no longer dirty from earlier writes (unsafe stays). The
+   value then starts at the address in `x8` as it stood before the call, with an empty `path`; when that is
+   no address, `resultNotFollowed`. This holds for every listed initializer.
 2. **A listed modifier** (the symbol, leading underscores aside, is in
    `swift_view_trees_moves.json`). When a value is live at `x20` and `x8` holds an address, the value
    leaves `x20`, the call receives as a callee on no list (`x8` and `x20` aside), and the value arrives
-   at `x8` with `modifier:<symbol>` appended to its `path`. Otherwise the call is one on no list.
+   at `x8` with `modifier:<symbol>` appended to its `path`. Otherwise the call is one on no list. When
+   `x20` is a tuple base, its elements are lost first (`notATupleElement`), the base is spent and nothing
+   at it moves.
 3. `swift_release`, `objc_release`, `swift_unknownObjectRelease`, `swift_bridgeObjectRelease` change no
    value; `swift_retain`, `objc_retain`, `swift_unknownObjectRetain`, `swift_bridgeObjectRetain` also
    keep `x0`.
-4. Any other imported function (a stub with a symbol): on the list, or on no list; then `x0` is metadata if the callee is
-   one of those above.
+4. Any other imported function (a stub with a symbol, or a bound slot, below): on the list, or on no
+   list; then `x0` is metadata if the callee is one of those above. An imported symbol that starts with `$s`
+   and ends in `Ma` receives `x0` to `x3` and no stack cell.
 5. The concrete-type helper, then an accessor, as above.
 6. A function of the image that is **read through**: one straight run without a conditional branch,
    `BR`, trap or data word that ends in `RET` or in a `B` out of it (a call in turn). Its words act on
@@ -700,15 +722,31 @@ The cases, the first that applies:
   elements are lost and the base is spent. Destroy is never a consumption.
 - s = 0x10 or 0x18 (copy), 0x20 or 0x28 (take), with destination `x0`, source `x1` and metadata `x2`,
   **when `x0` holds an address**; a copy or take whose `x0` holds none is a callee on no list.
-  When `x1` is a tuple base of N and `x2` is N, or reads `SwiftUI.TupleView<N>` for the name of N, the
-  tuple is **consumed** and no element moves. Otherwise the value at exactly `x1` arrives at `x0`; a take
+  When `x1` is a tuple base of N and `x2` is the **whole tuple's type** (Tuples and elements), the
+  tuple is **consumed** and no element moves. When `x1` is a tuple base of N, spent or not, and `x2` is
+  neither the whole tuple's type nor the type of N's element 0, both read, its elements are lost
+  (`notATupleElement`), the base is spent and nothing at it arrives. Otherwise the value at exactly `x1` arrives at `x0`; a take
   removes it from `x1` and spends `x1` if that is a tuple base. When no value arrives, what stood at
   `x0` is lost (`writtenOver`) and `x0` is written. The call gives `x0` back.
-- s = 0x30 or 0x38: a listed callee.
+- A tag store (0x38) whose `w1` is the constant 0 on every path writes nothing at `x0`.
+- s = 0x30 or 0x38: a listed callee, but for the tag store above.
 - A lost address in `x0` or `x1` of a destroy, copy or take is received. A copy or take gives it back in
   `x0`.
 
-Any other `BLR` is a callee on no list.
+A target that is a constant equal to the start of a function of the image is a `BL` of that function. A
+target that is the 8-byte word loaded, at a constant address, from a bound import slot with no addend in
+`__DATA_CONST` or `__AUTH_CONST` is a call of that import; a slot in any other segment is not. Any other
+`BLR` is a callee on no list.
+
+**Sized writes.** `memcpy`, `memmove`, `memset` and `bzero` with a constant length n below 2^31 in `x2`
+(`x1` for `bzero`) and an address in `x0` (for the copies, in `x1` too) write [x0, x0+n) and read [x1,
+x1+n). A cell or value of a region is outside a range only when that is certain: it has the range's loaded
+offsets and none of its first 8 bytes lie in it; or it has all of them and more, and its constant is at or
+beyond the range's end; or the range's address has all of its loaded offsets and more, and its constant
++ 8 is at or below the range's start. All else of the region is inside and is lost, wiped or made dirty as
+by a store. Every address that stands, stood or is saved in a cell of the range read is received, and on
+from it. The first three give `x0` back. At the place's own call, and in every other case, they are
+listed callees.
 
 #### Meet
 
@@ -723,10 +761,16 @@ written elements, unsafe regions and dirty are united.
 if b was not already spent, the flow notes for its place the point (the word of F; for a word of a
 function read through, F's call), M, j, `path` and the moving word. b is spent.
 
-At each exit, every tuple base in the result region is consumed, at a final `B` and on the taken side of
-a conditional branch out of F only when `x8` held the result region's address before the call, and at the
-end of F without a branch not at all. Then, if a value is live at offset 0 of the result region, that
+At each exit, every tuple base in the result region is consumed, at a final `B`, a tail `BR` and on the
+taken side of a conditional branch out of F only when `x8` held the result region's address before the
+call, and at the end of F without a branch not at all. Then, if a value is live at offset 0 of the result region, that
 address is no tuple base and the region is not dirty, the exit has that result.
+
+**Beside the value.** A store, or a copy or take, at (M, 0x24) + c of the result region, where M is
+`SwiftUI.ModifiedContent<X, ...>` and X is the type of the value at offset 0, does not make the region
+dirty: it writes the modifier. X is the type of that value when, with a `path`, its name begins with the
+opaque return type of the last modifier; and without one, when the place calls an initializer of a
+`SwiftUI` struct and X is that struct.
 
 **`slot`**, when the place has a consumption and all of them give the same M, j and `path`:
 `{function, tuple: {type, proof, metadata}, element, elementType, instance, path}`. `function` F;
@@ -765,6 +809,47 @@ public method of `View` in the SDK's interfaces on a generic view, in a library 
 `-Onone` and `-O` and never run, and lists the symbols whose calls all have the view in `x20` and the
 result's address in `x8`. A method that the script cannot call, or whose call is inlined, is not listed,
 and a value given to it is lost.
+
+### 8.11 What a call reads
+
+A callee can neither read nor write what it does not receive. This rule stands on its own, and another
+contract may cite it. It decides which of `x0` to `x8`, `x20` and the 8 cells at `sp` a callee receives,
+beside the lists of §8.10. An address reachable from what it does receive is received as §8.10 says.
+
+**The stack probe.** A call of `___chkstk_darwin` receives nothing, makes only `x9`, `x16`, `x17` and `x30`
+unknown, and changes no cell at or above `sp`.
+
+**Imports.** An imported constructor, static method or static getter of a struct or an enum (an extension
+of one too) has a thin metatype and no context register: it does not receive `x20`. They are the symbols
+listed as `thinSelf` in `swift_view_trees_moves.json`, by context, made from the exports of SwiftUI and
+SwiftUICore. Every other import receives `x20`: a class, a protocol or its extension, an instance member, a
+static setter or subscript, a function that throws or is async, a closure, a thunk, any symbol not listed.
+Listed runtime functions take their count of registers; `swift_retain` and its kin take `x0`.
+
+**Functions of the image.** A function receives a register of `x0` to `x8`, `x20` only when some path from
+its first word reads it, or reaches a call or jump that receives it, before a word writes it.
+- Paths go over `B`, conditional branches (the register tested is read) and `BL`; a callee is judged by this
+  same rule. Recursion, more than 8 levels or more than 4,096 words: everything is received.
+- `BL` writes nothing for this purpose: a register still holds the incoming value after it.
+- A `BR`, `BLR`, a load or store that is not modelled, a data word that is reached and a word with unknown
+  reads receive every register not yet written.
+- The base and index of a load or store, and every register a store writes out, are read.
+- **x20 saved.** An 8-byte `STR` or `STP` of the unwritten `x20` to the body's own frame is no read, and the
+  8-byte load of the same bytes into `x20` is no write. The save is kept path by path and counts as a read
+  when: another store, or a partial or other load, touches those bytes; a load or store in the frame has
+  no known offset; an address of the frame at or below them is formed, or one that is not known; the
+  paths that meet do not agree on it; an unmodelled access comes whose base is `sp` or holds a frame
+  address, or any unmodelled access, `BR` or `BLR` after some register other than `x29` was given an address
+  of the frame.
+
+**Stack cells.** A function of the image receives the cells at `sp` only when, on these paths, it loads or
+stores at or above its entry `sp` (or at an offset not known), forms an address at or above it or one that
+is not known, reaches a data word or an unmodelled access, calls or jumps with `sp` as at entry (or no
+longer known) to code that receives them or is not known, or joins paths with different `sp`.
+
+**What comes back.** An address in `x0` to `x7` that a function of the image does not receive, and is not
+read through, is a lost address in the same register after the call: the function may return it
+untouched.
 
 ## 9. Checks
 
