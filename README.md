@@ -52,7 +52,7 @@ It has two parts:
   ([references contract](docs/swift/SWIFT_REFERENCES_CONTRACT.md)).
 - **In the application and on the command line.** The application shows these readings on
   [four pages](docs/NATIVE_SWIFT_PAGES.md). [`airs-entitlements`](docs/ENTITLEMENT_CLI.md) writes
-  these Swift documents as files, except for the references, which have no command yet.
+  these Swift documents as files.
 - **Saved reports.** Results are saved as files that can be reopened, summarised and
   compared across builds ([examples](docs/SAVED_REPORT_COMMAND_EXAMPLES.md)).
 
@@ -120,6 +120,7 @@ published. [CONTRIBUTING.md](CONTRIBUTING.md) describes the workflow.
 ## Where to read more
 
 - [Roadmap](docs/ROADMAP.md): what is planned, what is not, and why.
+- [Swift readers](docs/swift/README.md): every contract, its command and a short page for each.
 - [Architecture](docs/ARCHITECTURE.md) and the
   [analysis contract](docs/ANALYSIS_CONTRACT.md).
 - [Model registry](docs/MODEL_ADMISSION_REGISTRY.md): every analysis model and what it
