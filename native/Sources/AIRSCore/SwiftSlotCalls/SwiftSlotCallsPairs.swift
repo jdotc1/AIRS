@@ -151,6 +151,25 @@ extension SCFlow {
         return source
     }
 
+    /// §8.2: what the row says of a reading. The address is written where its term has a source.
+    func signed(_ reading: SCSignature) -> SwiftSlotCalls.Signed {
+        var result = SwiftSlotCalls.Signed(key: reading.key == 0 ? "IA" : "IB",
+                                           constant: reading.constant.map(Int.init), address: reading.address)
+        switch reading.reason {
+        case .none: break
+        case .untracked: result.constantReason = "untracked"
+        case .differs: result.constantReason = "differs"
+        case .otherEntry: result.constantReason = "otherEntry"
+        }
+        var term = reading.term
+        var offset: Int64 = 0
+        if reading.address == true && term != 0 && !terms.isJoined(term) {
+            if case .plus(let of, let added) = terms[term] { term = of; offset = added }
+            if let base = source(of: term) { result.addressFrom = .init(offset: offset, base: base) }
+        }
+        return result
+    }
+
     /// §5.4: where the second word of a loaded pair comes from.
     func contextSource(_ x: Int32, _ call: inout SwiftSlotCalls.Call) {
         switch terms[x] {

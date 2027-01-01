@@ -85,7 +85,10 @@ class FixtureTests(unittest.TestCase):
                     # An `otherEntry` row states nothing under any assumption but that about its `BR`s.
                     self.assertEqual(call['reason'] == 'otherEntry', likely['assumption'] == 'brIsTailCall')
                     if likely['assumption'] == 'brIsTailCall':
-                        self.assertEqual(sorted(call), ['address', 'form', 'function', 'likely', 'reason', 'state'])
+                        # The word itself says how it checks its pointer, whatever the entries are (§8.2).
+                        self.assertEqual('signed' in call, call['form'] not in ('blr', 'br'))
+                        self.assertEqual(sorted(set(call) - {'signed'}),
+                                         ['address', 'form', 'function', 'likely', 'reason', 'state'])
                         self.assertTrue(likely['at'])
 
     def test_every_refusal_agrees_with_its_row(self):
@@ -104,7 +107,7 @@ class FixtureTests(unittest.TestCase):
                     by = said['by']
                     self.assertLessEqual(set(said) - {'by'}, keys.get(by, {'at'}))
                     self.assertEqual('condition' in said, by == 'notInternal')
-                    self.assertFalse('at' in said and said.get('condition') in (2, 4))
+                    self.assertFalse('at' in said and said.get('condition') in (2, 4, 6))
                     if unclosed and by != 'contextNotSet':
                         self.assertEqual(by, call['openReason'])
                         place = said.get('condition') if by == 'notInternal' else said.get('at')

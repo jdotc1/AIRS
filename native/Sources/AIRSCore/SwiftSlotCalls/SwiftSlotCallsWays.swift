@@ -49,6 +49,7 @@ extension SCBuilding {
         var other = self, again = flow
         again.program.asked = SDAsked()
         again.keepsStates = true
+        again.readsSigned = false
         other.resolver.work = SMWork()
         other.transparentSites = [:]
         other.refused = SCRefusalContext()
@@ -183,6 +184,7 @@ extension SCBuilding {
         call.isSelf = old.isSelf
         call.errorCleared = old.errorCleared
         call.errorTested = old.errorTested
+        call.signed = old.signed
         call.table = first.table
         call.offset = first.offset
         call.discriminator = first.discriminator

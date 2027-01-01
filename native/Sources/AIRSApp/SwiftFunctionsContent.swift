@@ -480,6 +480,11 @@ struct SwiftFunctionDetail: Equatable, Sendable {
         if !why.isEmpty { lines.append(SwiftCallLine(text: "Why: " + sentence(why))) }
         if call.errorTested { lines.append(SwiftCallLine(text: "The caller tests for a thrown error here.")) }
         if call.errorCleared { lines.append(SwiftCallLine(text: "The caller clears the error register here.")) }
+        if let signed = call.signed {
+            lines.append(SwiftCallLine(text: SwiftCallWords.signed(form: call.form, key: signed.key, constant: signed.constant,
+                                                                   address: signed.address,
+                                                                   reason: signed.constantReason)))
+        }
 
         var block = SwiftCallBlock(id: call.address, address: SwiftFunctionAddress.text(call.address),
                                    state: state(call.state, table: call.table, offset: call.offset), lines: lines)

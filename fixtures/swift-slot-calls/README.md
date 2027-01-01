@@ -299,11 +299,11 @@ the context of a box destroyer, with `cases_v12.py` to `cases_v14.py` also `synt
 for the words of the data that lead behind the start of a function, with `cases_v24.py` also
 `synthetic-accessors`, for the end of an access through an imported coroutine accessor and the metadata of an opaque
 type (that file also holds the cases of where the page of an `ADRP` goes), with `cases_loaded_pairs.py` also the cases
-of memory where a function keeps its own values (§5.4, *Kept memory*), and `cases.json`. Each of the <!--cases-->1234<!--/--> cases changes bytes of one of
+of memory where a function keeps its own values (§5.4, *Kept memory*), and `cases.json`. Each of the <!--cases-->1277<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->101<!--/--> images and each case, and for <!--copies-->2424<!--/--> copies of the images with a few bytes
+for each of the <!--images-->102<!--/--> images and each case, and for <!--copies-->2448<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph and the table of the refusals from the files. A second reader must give the same.
 
 ## Closures images

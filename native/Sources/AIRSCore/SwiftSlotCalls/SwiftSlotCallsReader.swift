@@ -151,6 +151,8 @@ struct SCBuilding {
     /// §5.4: what the functions give back in x0 and x1, the internal functions, and why others are not.
     var returnedValues: [SCResult: SCPassed] = [:]
     var internalStarts = Set<UInt64>()
+    /// §5.2: the functions that fail condition 6 alone: nothing leads into them.
+    var unledStarts = Set<UInt64>()
     var notInternal: [UInt64: Int] = [:]
     /// §5.4, kept memory: the functions that keep an async context (clause 1), and those that can be the rest of
     /// a coroutine (clause 3).
@@ -576,8 +578,11 @@ struct SCBuilding {
                     }
                 }
             }
-            // §5.2: a function is internal when no call of it is in a function with another entry.
-            internalStarts = Set(callers.filter { $0.value.isDisjoint(with: entered) }.keys)
+            // §5.2: a function is internal when no call of it is in a function with another entry, and something
+            // leads in.
+            let called = callers.filter { $0.value.isDisjoint(with: entered) }
+            internalStarts = try ledInto(called, program.starts)
+            unledStarts = Set(called.keys).subtracting(internalStarts)
             var calls: [(caller: UInt64, call: SCCall)] = []
             for index in reads.indices { calls += reads[index].calls.map { (program.starts[index], $0) } }
             let exits = reads.indices.map {
@@ -656,10 +661,13 @@ struct SCBuilding {
                 if entered.contains(index) {
                     var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
                     call.reason = "otherEntry"
+                    if flow.readsSigned { call.signed = SwiftSlotCalls.Signed(wordAlone: site.form) }
                     rows.append(call)
                 } else {
-                    rows.append(try call(site, start, sites, reads[index].tails, program.body(index),
-                                         reads[index].uses, entered, program, &flow, stubs: ground.stubSymbols))
+                    var row = try call(site, start, sites, reads[index].tails, program.body(index),
+                                       reads[index].uses, entered, program, &flow, stubs: ground.stubSymbols)
+                    row.signed = site.signed.map { flow.signed($0) }
+                    rows.append(row)
                 }
                 // Ends a document that is too large before its rows are all made.
                 items += 1 + rows[rows.count - 1].loads.reduce(0) { $0 + 1 + $1.also.count }
@@ -697,6 +705,7 @@ struct SCBuilding {
         var other = self, again = flow, readings = reads, strictly = strict
         again.program.assuming = true
         again.program.asked = SDAsked()
+        again.readsSigned = false
         again.keepsSpills = spills
         again.keepsStores = stores
         other.resolver.work = SMWork()
@@ -1354,6 +1363,25 @@ struct SCBuilding {
         }
     }
 
+    /// §5.2, condition 6: of the functions that meet the first five, each with the functions that hold its calls,
+    /// those with a call in a function that is none of these or in one that is found here: the least set.
+    private mutating func ledInto(_ called: [UInt64: Set<Int>], _ starts: [UInt64]) throws -> Set<UInt64> {
+        var found = Set<UInt64>()
+        var goes: [UInt64: [UInt64]] = [:]
+        for (function, holders) in called {
+            try resolver.work.add(values: 1 + holders.count)
+            for index in holders {
+                if called[starts[index]] == nil { found.insert(function) }
+                else { goes[starts[index], default: []].append(function) }
+            }
+        }
+        var waiting = Array(found)
+        while let caller = waiting.popLast() {
+            for function in goes[caller] ?? [] where found.insert(function).inserted { waiting.append(function) }
+        }
+        return found
+    }
+
     /// The values of the symbols of `LC_SYMTAB` that are in a section.
     private mutating func symbolValues() throws -> [UInt64] {
         var offset = 32
@@ -1511,6 +1539,7 @@ struct SCBuilding {
     /// Adds what the rows say to the counts, which have none of it yet.
     mutating func count() {
         for call in result.calls {
+            if let signed = call.signed { result.counts.signed[signed.key, default: [:]][call.form, default: 0] += 1 }
             result.counts.state[call.state, default: 0] += 1
             if let reason = call.reason { result.counts.reason[reason, default: 0] += 1 }
             if call.state == "proven", let table = call.table { result.counts.table[table, default: 0] += 1 }

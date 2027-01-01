@@ -13,5 +13,16 @@
   {"address": "0x1350", "async": false, "baseType": "Node", "branch": "blraa", "chain": [["load", 0], ["load", 120]], "closed": true, "declaration": "Node.visit", "demangled": "Receivers.walk(Swift.Int) -> Swift.Int", "error": false, "exactType": false, "function": "$s9Receivers4walkyS2iF", "line": ["Receivers.swift", 84, 16], "offsetInTables": true, "self": true, "slotOffset": 120, "start": "0x1318", "table": "classMetadata", "targets": [["0xa7c", "$s9Receivers4NodeC5visityS2iF"], ["0xb7c", "$s9Receivers4LeftC5visityS2iF"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
   {"address": "0x13b8", "async": false, "baseType": "Node", "branch": "blraa", "chain": [["load", 0], ["load", 136]], "closed": true, "declaration": "Node.tryVisit", "demangled": "Receivers.tryWalk(Swift.Int) throws -> Swift.Int", "error": true, "exactType": false, "function": "$s9Receivers7tryWalkyS2iKF", "line": ["Receivers.swift", 89, 20], "offsetInTables": true, "self": true, "slotOffset": 136, "start": "0x1370", "table": "classMetadata", "targets": [["0xb08", "$s9Receivers4NodeC8tryVisityS2iKF"], ["0xb88", "$s9Receivers4LeftC8tryVisityS2iKF"]], "throughSlot": true, "throws": true, "tiedBy": "call"},
   {"address": "0x1454", "async": false, "baseType": "Node", "branch": "blraa", "chain": [["load", 0], ["load", 152]], "closed": true, "declaration": "Node.total", "demangled": "Receivers.sum(Swift.Int) -> Swift.Int", "error": false, "exactType": false, "function": "$s9Receivers3sumyS2iF", "line": ["Receivers.swift", 94, 26], "offsetInTables": true, "self": true, "slotOffset": 152, "start": "0x13e4", "table": "classMetadata", "targets": [["0xb44", "$s9Receivers4NodeC5totalyS2iFZ"], ["0xb90", "$s9Receivers4LeftC5totalyS2iFZ"]], "throughSlot": true, "throws": false, "tiedBy": "call"}
- ]
+ ],
+ "signing": [
+  {"address": "0xaa0", "byAddress": true, "constant": 18511, "key": "IA"},
+  {"address": "0xb2c", "byAddress": true, "constant": 10038, "key": "IA"},
+  {"address": "0xb60", "byAddress": true, "constant": 11035, "key": "IA"},
+  {"address": "0xd9c", "byAddress": true, "constant": 40192, "key": "IA"},
+  {"address": "0x1180", "byAddress": true, "constant": 12340, "key": "IA"},
+  {"address": "0x1350", "byAddress": true, "constant": 49325, "key": "IA"},
+  {"address": "0x13b8", "byAddress": true, "constant": 17938, "key": "IA"},
+  {"address": "0x1454", "byAddress": true, "constant": 39411, "key": "IA"}
+ ],
+ "signingGaps": []
 }

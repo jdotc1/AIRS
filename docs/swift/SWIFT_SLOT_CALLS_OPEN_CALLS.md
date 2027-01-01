@@ -1,7 +1,7 @@
 # Swift slot calls: what the file alone does not say
 
 These are AIRS's own numbers, of AIRS's own app: an optimized arm64 build with its symbols stripped, of source that reports version 0.4.0
-(image SHA-256 `9029b19595717b1547cd79bbf188b51153d4f94249b9b53ac57a2682012713f3`), read with `swift-slot-calls-v25`. They are of one
+(image SHA-256 `9029b19595717b1547cd79bbf188b51153d4f94249b9b53ac57a2682012713f3`), read with `swift-slot-calls-v26`. They are of one
 image and say nothing of another. The row kinds, reasons and assumptions are those of the
 [slot call contract](SWIFT_SLOT_CALLS_CONTRACT.md). The tables are counted from the document by `scripts/swift_slot_calls_census.py`,
 which fails when they do not add up to its counts; the last column and the open cases come from separate studies.

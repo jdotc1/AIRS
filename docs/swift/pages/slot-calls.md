@@ -1,7 +1,7 @@
 # Swift calls through slots
 
 [Contract](../SWIFT_SLOT_CALLS_CONTRACT.md) · document `airs.swift-slot-calls` · model
-`swift-slot-calls-v25`, flow `swift-slot-flow-v14` · app page **Functions & Calls** (with **Read
+`swift-slot-calls-v26`, flow `swift-slot-flow-v14` · app page **Functions & Calls** (with **Read
 Function Calls**)
 
 ## What it answers
@@ -29,6 +29,9 @@ The first line counts 67 sites: 39 `proven`, 7 `function`, 2 `indicated`, 4 `not
 
 - Every site has one row. `proven`: the target was loaded from a table of that kind at that offset.
   It does not say that the site is reached.
+- `signed`, on each branch that authenticates: the key, and the modifier as a `constant` and whether an
+  `address` is part of it. Where the constant is `null`, `constantReason` says why: `untracked` (nothing
+  is said of it), `differs` (paths disagree) or `otherEntry` (the function has another entry).
 - `closed` true: `targets` holds every function the site can reach inside the image, as long as the
   program changes no table, isa or signed pointer at run time. Without it the list can be incomplete,
   unless the row says `complete` and also names functions of other images (`symbols`).
