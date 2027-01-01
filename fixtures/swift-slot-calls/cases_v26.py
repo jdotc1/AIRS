@@ -1,10 +1,10 @@
-"""Hand-made cases of version 25 of the slot calls: how every authenticated call is signed, the key `signed`.
+"""Hand-made cases of version 26 of the slot calls: how every authenticated call is signed, the key `signed`.
 Contract §8.2.
 
-cases.py is to load this file and pass its own names to `build`, with the reader of version 25, which also gives
+cases.py is to load this file and pass its own names to `build`, with the reader of version 26, which also gives
 `document` the count `signed`: by `key` and then by `form`, over the rows that have the key. The cases have an arm64e
 image of their own, `synthetic-signed`, whose functions only return until a case writes over one. Apart from `signed`
-every row here is the row of version 24.
+every row here is the row of version 25.
 
 The target of most branches is `x9`, which no function receives: the row is `unknown`, and `signed` is all that
 the words say."""
@@ -103,7 +103,7 @@ def build(G):
         return site(blraa(9, register), "blraa", nothing(signed, **keys))
 
     def made(name, why, words, rule="8.2"):
-        case(f"v25-{name}", rule, why, {"sg": words}, image=IMAGE)
+        case(f"v26-{name}", rule, why, {"sg": words}, image=IMAGE)
 
     def movk16(d, k):
         return 0xF2A00000 | k << 5 | d  # MOVK Xd, #k, LSL #16
@@ -198,7 +198,7 @@ def build(G):
     made("function-value-with-a-constant", "a pair from a context, called with the constant of its kind",
          [At("pair", ldp(8, 20, 0)), movz(17, K),
           site(blraa(8, 17), "blraa",
-               {"state": "function", "pair": "loaded", "call": "swift", "context": "x20",
+               {"state": "function", "pair": "loaded", "call": "swift", "context": "x20", "contextAlsoRead": True,
                 "contextSource": {"at": hex(load), "offset": 8, "root": "argument", "register": 0, "loads": []},
                 "loads": [("pair", "slot", 0)], "signed": constant})], rule="5.4, 8.2")
 
@@ -321,7 +321,7 @@ def build(G):
     def unread(signed):
         return {"state": "unknown", "reason": "pointersNotRead", "signed": signed}
 
-    case("v25-other-entry-without-pointers", "3, 8.2", "every row of the function states its word alone",
+    case("v26-other-entry-without-pointers", "3, 8.2", "every row of the function states its word alone",
          {"sg": [movz(17, K), site(blraa(9, 17), "blraa", unread(said(why="otherEntry"))),
                  movz(17, K), site(braa(9, 17), "braa", unread(said(why="otherEntry"))),
                  site(braaz(9), "braaz", unread(zero))]},

@@ -781,7 +781,7 @@ def document(rows, outside=1):
             forms[call["form"]] = forms.get(call["form"], 0) + 1
     if signed:
         counts["signed"] = signed
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v25",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v26",
             "flowModel": "swift-slot-flow-v14", "slotModel": "swift-dispatch-slots-v4",
             "metadataModel": "swift-runtime-metadata-v2", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
@@ -826,7 +826,7 @@ REFUSALS = load("swift_slot_calls_cases_refusals", HERE / "cases_refusals.py").R
 FACTS = load("swift_slot_calls_cases_facts", HERE / "cases_facts.py").FACTS
 
 
-# §8.2: the `signed` of the authenticating branches in the cases before v25: {case: {address: signed}}.
+# §8.2: the `signed` of the authenticating branches in the cases before v26: {case: {address: signed}}.
 def how(key, constant, address, why=None, source=None):
     found = {"key": key, "constant": constant, "address": address}
     if constant is None:
@@ -1770,7 +1770,8 @@ load("swift_slot_calls_cases_v21", HERE / "cases_v21.py").build(globals())
 load("swift_slot_calls_cases_v22", HERE / "cases_v22.py").build(globals())
 load("swift_slot_calls_cases_v23", HERE / "cases_v23.py").build(globals())
 load("swift_slot_calls_cases_v24", HERE / "cases_v24.py").build(globals())
-load("swift_slot_calls_cases_v25", HERE / "cases_v25.py").build(globals())
+load("swift_slot_calls_cases_loaded_pairs", HERE / "cases_loaded_pairs.py").build(globals())
+load("swift_slot_calls_cases_v26", HERE / "cases_v26.py").build(globals())
 
 
 def files():

@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v25"
+    public static let model = "swift-slot-calls-v26"
     public static let flowModel = "swift-slot-flow-v14"
 
     public struct Load: Equatable, Sendable {
@@ -149,6 +149,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var pair: String?
         public var call: String?
         public var context: String?
+        /// Of a loaded pair: the function also uses the word in x20 otherwise.
+        public var contextAlsoRead = false
         public var contextBy: String?
         public var contextFrom: String?
         /// Of a loaded pair (§5.4): where x20 was loaded from, or why that is not said.
@@ -205,7 +207,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             b.address("address", address); b.address("function", function); b.put("form", .string(form))
             b.put("state", .string(state)); b.flag("tailCall", tailCall); b.text("reason", reason)
             if let refusal { b.put("refusal", refusal.json) }
-            b.text("pair", pair); b.text("call", call); b.text("context", context); b.text("contextBy", contextBy); b.text("contextFrom", contextFrom)
+            b.text("pair", pair); b.text("call", call); b.text("context", context)
+            b.flag("contextAlsoRead", contextAlsoRead); b.text("contextBy", contextBy); b.text("contextFrom", contextFrom)
             if let contextSource { b.put("contextSource", contextSource.json) }
             b.text("contextSourceReason", contextSourceReason); b.text("role", role)
             if let metadataFrom { b.put("metadataFrom", metadataFrom.json(at: metadataAt)) }

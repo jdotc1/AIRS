@@ -57,7 +57,12 @@ extension SCBuilding {
         }
         let witness = isWitnessForm(v, flow)
         let sibling = siblings(v, site.x20, flow) != nil
-        if sibling && !witness && siblings(v, site.x20, flow) != .some("loaded") {
+        // A loaded pair asks for x20 only out of kept memory (§5.4); a site that has its pair has x20 or needs none.
+        var asksContext = sibling && !witness
+        if asksContext && siblings(v, site.x20, flow) == .some("loaded") {
+            asksContext = try !site.pair && isOutOfKeptMemory(site, body, start, uses, flow)
+        }
+        if asksContext {
             let unset = try unsetContext(site, body, start, uses, &flow, stubs: stubs)
             if unset.unset { return .init(by: "contextNotSet", at: unset.write) }
         }

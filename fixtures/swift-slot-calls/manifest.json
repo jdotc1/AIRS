@@ -2139,6 +2139,110 @@
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },
   {
+   "bytes": 56456,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Beside",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/passing-beside-o"
+   ],
+   "name": "passing-beside-o",
+   "sdk": "27.3",
+   "sha256": "a67432cdf256244ec7a19039f5987c6d2c29d84a124e450ff2e608dc0ee71e3c",
+   "sources": [
+    "sources/Beside.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 56472,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Beside",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/passing-beside-arm64e"
+   ],
+   "name": "passing-beside-arm64e",
+   "sdk": "27.3",
+   "sha256": "216f5556b3ceaa5a0c5fde589668939e471625f77eb4434f1d06d0bde71186eb",
+   "sources": [
+    "sources/Beside.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 76464,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos11.0",
+    "-parse-as-library",
+    "-module-name",
+    "Beside",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-Xfrontend",
+    "-disable-availability-checking",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/passing-beside-o-macos11"
+   ],
+   "name": "passing-beside-o-macos11",
+   "sdk": "27.3",
+   "sha256": "65aad5e7fcb34464950d188b0e37ef58d554f66b23c5fd3a795d3d05acf98103",
+   "sources": [
+    "sources/Beside.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
    "bytes": 50880,
    "flags": [
     "swiftc",
