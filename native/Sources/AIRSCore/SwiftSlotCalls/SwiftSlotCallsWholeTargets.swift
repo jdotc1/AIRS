@@ -15,7 +15,9 @@ extension SCBuilding {
         func whole(_ term: Int32) throws -> Bool {
             switch terms[term] {
             case .arg, .stackArg, .returned: true
-            case .load(_, _, let at): try isUnframed(at, body, graph)
+            // A joined load (§3) has to be so at each of its addresses.
+            case .load(_, let set, _, let at):
+                try terms.addresses(set, at).allSatisfy { try isUnframed($0, body, graph) }
             case .word(let at, _): try isUnframed(at, body, graph)
             default: false
             }

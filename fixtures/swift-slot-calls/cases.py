@@ -717,8 +717,10 @@ def row_of(a, name, index, form, stated, words):
         if key == "loads":
             if value:
                 # A load of another function is named by that function.
+                # A fourth part names the other addresses of a joined load (`also`, contract §3).
                 row[key] = [{"address": hex(loads[label] if label in loads else a.at[label]), "kind": kind,
-                             "offset": offset} for label, kind, offset in value]
+                             "offset": offset, **({"also": [hex(loads[x]) for x in also[0]]} if also else {})}
+                            for label, kind, offset, *also in value]
         elif key == "targets":
             found = sorted(known[v] for v in value if v in known)
             row[key] = [hex(v) for v in found] + sorted(v for v in value if v not in known)
@@ -772,8 +774,8 @@ def document(rows, outside=1):
     ways = sum("ways" in call for call in calls)
     if ways:
         counts["ways"] = ways
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v20",
-            "flowModel": "swift-slot-flow-v12", "slotModel": "swift-dispatch-slots-v4",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v21",
+            "flowModel": "swift-slot-flow-v13", "slotModel": "swift-dispatch-slots-v4",
             "metadataModel": "swift-runtime-metadata-v2", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
 
@@ -1675,6 +1677,7 @@ load("swift_slot_calls_cases_v17", HERE / "cases_v17.py").build(globals())
 load("swift_slot_calls_cases_v18", HERE / "cases_v18.py").build(globals())
 load("swift_slot_calls_cases_v19", HERE / "cases_v19.py").build(globals())
 load("swift_slot_calls_cases_v20", HERE / "cases_v20.py").build(globals())
+load("swift_slot_calls_cases_v21", HERE / "cases_v21.py").build(globals())
 
 
 def files():

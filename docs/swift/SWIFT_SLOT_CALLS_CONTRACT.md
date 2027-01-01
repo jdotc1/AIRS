@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v20`, flow `swift-slot-flow-v12`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v21`, flow `swift-slot-flow-v13`.
 - Model v14 follows the stack pointer of a callee to tell whether it writes its caller's frame (§3), and adds `likely`
   under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1). Model v16 keeps an address of the frame without its number where paths differ (D §4.2).
   In the images of this folder it gave rows to `passing` at arm64e (8 rows) and at arm64 `-O` (5), and two
@@ -22,6 +22,8 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
 - Model v20 finds an async return behind a conditional branch (§3), and takes the sum of an `ADRP` and an `ADD` for an address only where the page
   reaches the `ADD` (§3, *closed inside*).
   So fewer functions have another entry. The flow is that of v19.
+- Model v21 keeps a word of a value witness table where two paths loaded it at two places (§3, *Joined loads*), for calls that §5.5 does not prove.
+  **A change of form:** an element of `loads` can have `also`. A row that v20 states keeps its `ways`, its `convention` and its `role`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -81,7 +83,7 @@ Each `PAC`, `AUT` and `XPAC` word writes `Xd` only. A `BLR` form is a call, a `B
 in the flow, for the short functions and for the words of a callee (D §4.3), and for the ends of blocks (D §4.4). `AUTIA` and the other words without `Z` and the `BLRA` and
 `BRA` forms take the modifier from the register named; register 31 there is the stack pointer.
 
-## 3. Flow (`swift-slot-flow-v12`)
+## 3. Flow (`swift-slot-flow-v13`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
 two differences. One is stated under *Addresses that move*. The other: a block that nothing reaches starts with nothing known and then passes its state on like any
@@ -299,6 +301,26 @@ A `word` is no address and no argument: D's rules and §5.1 and §5.2 say nothin
 
 Before the load at `p` gives its term, every register and slot whose term is built on a `load(…, q)` or a `word(q, …)`
 becomes nothing known: what an earlier turn of a loop read at `q` is not the word beside what `p` reads now.
+
+**Joined loads.** Where paths meet, two terms that are not equal are *joined* when they are equal but for the addresses `p` and `q`, and both are
+
+- `load(metadata(T), −8, p)`, or
+- `load(load(metadata(T), −8, q), o, p)`.
+
+Here `metadata(T)` is the same term on both sides, with one `T`, with one symbol, or of no type (the callee table below), and a load stands for one that is itself joined, too. The joined term has at each of its loads the addresses of both sides, each once; when a load would have more than 8 it is nothing known.
+It says of every path what the term of that path says: that the word was loaded at `o` out of the value witness table of a `T`, or is that table. It does not say that the paths bring one value, for a generic `T`, and metadata of no type, can be another type on each.
+Joined terms are equal when they are equal with all their addresses, like every term. Marks are kept as at any meet, and a mark is the same only when its modifier is equal, addresses included.
+No other terms are joined, also none that is built on one of these, as `plus(t, a)`, and none whose innermost term is another than `metadata`, as imported metadata.
+
+A *joined* term is one with a load that has several addresses, at any depth. Each rule of this contract and of D takes it for nothing known, with these exceptions alone:
+
+- a register move, a store to the frame and a load from it carry it;
+- a 64-bit load at `o` with a joined `load(metadata(T), −8, q)` as its base gives `load(load(metadata(T), −8, q), o, p)`, and no other word gives a term that is computed from a joined one, also not as the modifier of a mark;
+- whether a term is built on the load at `p` asks whether `p` is one of its addresses;
+- a site whose `v` is joined is worked out by §4 to §8 as with one address, and of §5.3 (c) looks at `m` and the sources as for any row, where `m` is never joined, and (d) lists the reloads as for any row; but no slot that holds a joined term is a spilled table of §8.1;
+- a branch whose `v` is joined is a call or a jump through a table as with one address, under the same conditions, so where these hold it gives the function no other entry.
+
+So what a word gives for more addresses is never more than what it gives for fewer, and nothing that joining adds hangs on the order in which the blocks are walked.
 
 **Results of calls.** The `BL` at `p` is a word of the function whose flow is walked, never a word of a walk through a
 callee (D §4.3). Its target is the start of a function `h` of F that the flow does not walk through, or a stub of
@@ -1028,7 +1050,9 @@ must not infer a signature from one member.
 Compiled code often ends several paths in one call: each loads the table of its own type, and the last words are shared.
 Where the paths meet, §3 keeps a term only when all of them have it. This section looks at each path by itself.
 
-It applies to a row that is `unknown` with the reason `untracked`, when every row is worked out. It changes no flow, no fact of
+It applies to a row that is `unknown` with the reason `untracked`, when every row is worked out. In this section a row whose `v` is joined (§3), that of a site and that of a way, counts as such a row whatever else it says.
+A row with a joined `v` that this section does not prove stays as it was.
+It changes no flow, no fact of
 §5.1 to §5.4 and no other row, and nothing that it finds is evidence for another row. It is no part of a reading under an assumption (§8.1).
 
 **The place.** *Blocks* are the instruction blocks of the flow, and *edges* those of §3: a fall-through, a direct branch, a
@@ -1143,14 +1167,14 @@ metadataFrom  root! register slot symbol function address index at loads!
 contextSource  at! offset root register slot symbol function address index loads
 kept      value! slot! stores! load!
 refusal   by! condition at
-load      address! kind! offset!
+load      address! also kind! offset!
 counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete! ways likely
 ```
 
 | Key | Value |
 | --- | --- |
 | `calls` | one object for each site, ascending by `address` |
-| `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one, and left out of a row whose `ways` differ in them; the loads of `mask` and of `half` are not listed. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
+| `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one, and left out of a row whose `ways` differ in them; the loads of `mask` and of `half` are not listed. `address` is where the load stands, and for a load with several (§3, *Joined loads*) the lowest of its addresses, with the others in `also`, ascending; otherwise there is no `also`. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
 | `table`, `basis`, `offset`, `targets`, `closed` | of a `proven` row; the first three also of an `indicated` one, the last three also of a `function` row (§5.4). `targets` is written also when empty. The base keys of §5 are of a `proven` row, too |
 | `symbols` | of a `function` row where every caller states the pointer and one states an import (§5.4): the names, as `symbol` writes them |
 | `complete` | true, and no `closed`, in a row with `symbols`: every pointer that reaches the call is one of `targets` or `symbols`. A weak import can be missing at run time; the pointer is then zero |
@@ -1345,13 +1369,14 @@ compiler saved, whose address it gives to nobody, and it takes for granted that 
    A `function` row is right when the truth's call at its branch is one of a function value with the same `call` and `context`, and, with `closed` true, the truth's set is closed and `targets` holds all of it. A target more than that counts apart, as *wider*, and only a fixture that declares it may have one. With `complete`, `targets` holds all of the truth's set, which may be open only because of a function of another image; such rows are counted in their own column.
    A context row is scored as any other `function` row. Where the row and the truth both have `contextFrom`, the two are the same, else the row is wrong. The README counts context rows apart.
    A `convention` is right when the truth's value witness call at its branch has the same role, register and source of the metadata; any other is a wrong row.
+   A row proven by a joined load alone (§3) has `also` in an element of its `loads`, and §5.5 gives no proof of it. No compiled fixture has one yet: in `joined-o` and `joined-arm64e` §5.5 proves each call of that kind. Such rows are held by the hand-made cases and by 12 rows of the AIRS app that were read in its machine code.
+   A row can also rest on a joined load without `also`: a jump through a joined word gives its function no other entry (§3), so that the rows of the function are read. Nothing in the document marks them. In the AIRS app there are 21, in 11 functions, and in each of these §5.5 proves the jump itself on every way; three of these jumps were read in the machine code.
 4. **Two readers** give the same bytes for every fixture, every case and a table of changed copies.
 5. **Cases.** Hand-made changes of small images break each condition of §5, each reason of §6 and each kind of other entry of §3 once.
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
    finds outside data; every one has one row.
-7. **Likely** (§8.1). No compiled image of the fixtures has one under `calleeKeepsFrame`, so the toolchain truth says nothing
-   about those; the five under `calleeKeepsSpills` and the nine under `storesKeepSpills`, all right,
-   are held against it, and the nine under `brIsTailCall` (§8.1) stand at no call through a table that it describes. Each case that has one says whether it is right, and these are counted apart, by assumption: under
+7. **Likely** (§8.1). In the compiled images of the fixtures the 13 under `calleeKeepsFrame`, the five under `calleeKeepsSpills` and the nine under `storesKeepSpills`, all right,
+   are held against the toolchain truth, and the nine under `brIsTailCall` (§8.1) stand at no call through a table that it describes. Each case that has one says whether it is right, and these are counted apart, by assumption: under
    `calleeKeepsFrame` six wrong and one right, under `brIsTailCall` one wrong and 16 right, under `calleeKeepsSpills` three wrong
    and five right, under `storesKeepSpills` one wrong and six right. That shows what an assumption does when it is false, and not
    how often it is.

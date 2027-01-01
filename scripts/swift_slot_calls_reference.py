@@ -43,8 +43,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v20'
-FLOW_MODEL = 'swift-slot-flow-v12'
+MODEL = 'swift-slot-calls-v21'
+FLOW_MODEL = 'swift-slot-flow-v13'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
@@ -87,6 +87,7 @@ WITNESS_LOOKUPS = ('swift_getWitnessTable', 'swift_getAssociatedConformanceWitne
 ISA_DIVERSITY, VALUE_DIVERSITY = 0x6AE1, 0x2E3F
 ARGUMENTS = (0, 1, 2, 3, 4, 5, 6, 7, 20, 22)
 MAX_STEPS = 8
+MAX_ADDRESSES = 8  # §3, joined loads: of one load
 PASSED_REGISTERS = (0, 1, 2, 3, 4, 5, 6, 7, 20)
 PASSED_LIMIT = 64
 PASSED_BASES = ('passedObject', 'passedType', 'passedTable')
@@ -208,6 +209,50 @@ def calls_of(entries):
     return frozenset(x[:2] for x in entries if x[0] in ('result', 'address'))
 
 
+# §3, joined loads. The place of a load is an address, or the ascending tuple of several.
+
+def places(place):
+    return place if isinstance(place, tuple) else (place,)
+
+
+def is_joined(term):
+    """§3: whether the term is, or is built on, a load with several addresses. Marks are no part of a term."""
+    if term is None:
+        return False
+    if term[0] == 'load' and isinstance(term[3], tuple):
+        return True
+    return any(isinstance(part, tuple) and part and isinstance(part[0], str) and is_joined(part) for part in term)
+
+
+def joined_loads(one, two):
+    """§3, the meet of two loads that are equal but for their addresses. NotImplemented when they are none of
+    the two that are joined, None when a load would have too many addresses."""
+    if one[0] != 'load' or two[0] != 'load' or one[2] != two[2]:
+        return NotImplemented
+    a, b = one[1], two[1]
+    if one[2] == -8 and a[0] == 'metadata' and a == b:
+        base = common(a, b)
+    elif (a[0] == 'load' and b[0] == 'load' and a[2] == -8 == b[2] and a[1][0] == 'metadata' and a[1] == b[1]):
+        base = joined_loads(a, b)
+        if base is None:
+            return None
+    else:
+        return NotImplemented
+    found = tuple(sorted(set(places(one[3])) | set(places(two[3]))))
+    if len(found) > MAX_ADDRESSES:
+        return None
+    mark = mark_of(one) if mark_of(one) == mark_of(two) else None
+    return with_mark(('load', base, one[2], found[0] if len(found) == 1 else found), mark)
+
+
+def reaches(term, whole):
+    """§5.3 (d): whether a reload of `term` is one of `whole`: the same loads, at addresses that `whole` has."""
+    if term == whole:
+        return True
+    return (term[0] == 'load' == whole[0] and term[2] == whole[2] and reaches(term[1], whole[1])
+            and set(places(term[3])) <= set(places(whole[3])))
+
+
 def shape(term):
     """§5.3: a term as the value that its loads start from and their offsets."""
     offsets = []
@@ -288,7 +333,7 @@ def dependent(term, tags, p):
     """§3: whether the term, or the modifier of a mark on it, is built on a term of `tags` at `p`."""
     if term is None:
         return False
-    if term[0] in tags and term[NAMED_AT[term[0]]] == p:
+    if term[0] in tags and p in places(term[NAMED_AT[term[0]]]):
         return True
     mark = mark_of(term)
     if mark is not None and dependent(mark[1], tags, p):
@@ -325,7 +370,32 @@ class State(D.State):
         return State(self.regs.copy(), self.slots.copy(), self.low, self.via.copy())
 
     def meet(self, other) -> bool:
-        changed = super().meet(other)
+        # §3, joined loads: two loads that differ in their addresses alone become one term on both sides
+        # before D's meet, which drops what is not equal. `other` is passed on elsewhere and stays as it is.
+        joined = False
+        theirs_joined = {}
+        for name in ('regs', 'slots'):
+            mine, theirs = getattr(self, name), getattr(other, name)
+            given = None
+            for key, term in mine.items():
+                second = theirs.get(key)
+                if second is None or term == second:
+                    continue
+                found = joined_loads(term, second)
+                if found is NotImplemented or found is None:  # too many addresses: nothing known
+                    continue
+                if found != term or common(term, found) is not term:
+                    joined = True
+                mine[key] = found
+                if given is None:
+                    given = theirs.copy()
+                given[key] = found
+            if given is not None:
+                theirs_joined[name] = given
+        if theirs_joined:
+            other = State(theirs_joined.get('regs', other.regs), theirs_joined.get('slots', other.slots),
+                          other.low, other.via)
+        changed = super().meet(other) or joined
         far = {r for r, t in self.regs.items() if t == D.MAYBE}
         far |= {('slot', d) for d, t in self.slots.items() if t == D.MAYBE}
         for key in far:
@@ -347,8 +417,10 @@ class State(D.State):
 
 
 def spilled_table(term):
-    """§8.1: whether a slot with this term is a spilled table, `load(m, -8)` or `load(load(m, -8), o)`."""
-    return term[0] == 'load' and (term[2] == -8 or term[1][0] == 'load' and term[1][2] == -8)
+    """§8.1: whether a slot with this term is a spilled table, `load(m, -8)` or `load(load(m, -8), o)`.
+    A joined term is none (§3)."""
+    return (term[0] == 'load' and (term[2] == -8 or term[1][0] == 'load' and term[1][2] == -8)
+            and not is_joined(term))
 
 
 def handed_bytes(given, d):
@@ -443,6 +515,8 @@ class Flow(D.Flow):
 
     def sum(self, term, k, place, facts):
         """64-bit ADD/SUB of an immediate, and the change of a base register."""
+        if is_joined(term):  # §3: no word computes a term from a joined one
+            return None
         tag = term[0]
         if tag == 'block':
             return term
@@ -551,12 +625,14 @@ class Flow(D.Flow):
                     self.walked_use('sized', (second[1], came))
                 else:
                     self.stacked[self.home, place] = second[1], came
+            elif facts is not None and not self.walking:  # what an earlier turn over the word recorded is gone
+                self.stacked.pop((self.home, place), None)
             state.set(d, ('block',))
         elif what == ROUND:
             d, n = number
             term = take(n)
             forget()
-            if (term is not None and term[0] == 'plus' and term[2] == 15
+            if (term is not None and not is_joined(term) and term[0] == 'plus' and term[2] == 15
                     and term[1][0] == 'load' and term[1][2] == 64):
                 self.put(state, d, ('amount', term[1]))
         elif what == D.ADD:
@@ -593,7 +669,7 @@ class Flow(D.Flow):
             key, d, n = number
             term = take(d)
             forget()
-            if term is None:
+            if term is None or is_joined(term):
                 return
             if key is None:  # PAC and XPAC drop the mark
                 self.put(state, d, tuple(term))
@@ -602,6 +678,8 @@ class Flow(D.Flow):
                 modifier = ('zero',)
             else:
                 modifier = take(n) if n != d else term
+                if is_joined(modifier):  # §3: nor does a joined term go into the modifier of a mark
+                    return
                 modifier = None if modifier is None else tuple(modifier)
             self.put(state, d, with_mark(term, (key, modifier)))
         elif what == ZERO:
@@ -611,19 +689,19 @@ class Flow(D.Flow):
             d, k = number
             term = take(d)
             forget()
-            if term is not None:
+            if term is not None and not is_joined(term):
                 self.put(state, d, bounded(('blend', term, k)))
         elif what == SXTW:
             d, n = number
             term = take(n)
             forget()
-            if term is not None and term[0] == 'half':
+            if term is not None and term[0] == 'half' and not is_joined(term):
                 self.put(state, d, bounded(('offset', term[1])))
         elif what in (SUM, SUM_SIGNED):
             d, n, m = number
             first, second = take(n), take(m)
             forget()
-            if first is None or second is None:
+            if first is None or second is None or is_joined(first) or is_joined(second):
                 return
             if what == SUM_SIGNED:
                 if second == ('half', first):
@@ -637,7 +715,8 @@ class Flow(D.Flow):
             first, second = take(n), take(m)
             forget()
             for load, mask in ((first, second), (second, first)):
-                if mask == ('mask',) and load is not None and load[0] == 'load' and load[2] == 0:
+                if mask == ('mask',) and load is not None and load[0] == 'load' and load[2] == 0 \
+                        and not is_joined(load):
                     self.put(state, d, bounded(('isa', load[1], load[3])))
         elif W.is_csel_x(self.words[(place - self.base) // 4]):  # CSEL Xd, Xn, Xm, cond
             word = self.words[(place - self.base) // 4]
@@ -666,7 +745,7 @@ class Flow(D.Flow):
             return None
         arms = [('zero',) if r == 31 else take(r) for r in (n, m)]
         for arm in arms:
-            if arm is None or marked_within(arm) or arm[0] not in ('arg', 'a', 'zero', 'load', 's', 'returned', 'either'):
+            if arm is None or is_joined(arm) or marked_within(arm) or arm[0] not in ('arg', 'a', 'zero', 'load', 's', 'returned', 'either'):
                 return None
             if arm[0] == 'either' and any(inner[0] == 'either' for inner in arm[3:]):
                 return None
@@ -678,6 +757,9 @@ class Flow(D.Flow):
         """§3, the load of one 8-byte general register at `base` + `a`."""
         reader = self.reader
         tag = base[0]
+        # §3: of the loads with a joined base, only the one out of a joined value witness table gives a term.
+        if is_joined(base) and not (tag == 'load' and base[2] == -8 and base[1][0] == 'metadata'):
+            return None
         # §3, loads out of a result: what a function returned is an object like any other, so a load out of it
         # gives a word; the block's load at 16 out of `_Block_copy` is the one that is followed.
         if unsettled(base) and not (tag == 'returned' and base[2] == 0 and a == 16
@@ -798,7 +880,8 @@ class Flow(D.Flow):
                             results.append((r, state.slots.get(base[1] + offset + 8 * i)))
                         else:
                             results.append((r, self.loaded(base, offset + 8 * i, place)))
-                elif effect.width == 4 and offset == 0 and base[0] != 'amount' and not unsettled(base):
+                elif effect.width == 4 and offset == 0 and base[0] != 'amount' and not unsettled(base) \
+                        and not is_joined(base):
                     # LDRSW and LDURSW give offset(t). The other loads that extend a sign
                     # (LDPSW, LDTRSW, LDAPURSW) give nothing.
                     named, signed = W.sign_extending_load(word)
@@ -2543,10 +2626,11 @@ class Reader:
 
     def unframed(self, flow, number, address):
         """§3: whether the load at an address is one of the function's own whose base holds no frame address.
-        A load that the flow takes from a callee is none: nothing is said of its base."""
-        index = (address - flow.base) // 4
-        return (flow.starts[number] <= index < flow.ends[number]
-                and index not in self.frame_based(flow, number))
+        A load that the flow takes from a callee is none: nothing is said of its base. A load with several
+        addresses is one when it is so at each."""
+        return all(flow.starts[number] <= index < flow.ends[number]
+                   and index not in self.frame_based(flow, number)
+                   for index in ((a - flow.base) // 4 for a in places(address)))
 
     def frame_based(self, flow, number):
         """§3: the loads of the function whose base can hold a frame address. A register can when a
@@ -3537,7 +3621,7 @@ class Reader:
     def function_set(self, flow, term, function):
         """§5.4, `Set(t)`, as inputs of a node."""
         nothing = [(NOTHING, None)]
-        if term is None or marked_within(term) or any(True for _ in words_of(term)):
+        if term is None or marked_within(term) or is_joined(term) or any(True for _ in words_of(term)):
             return nothing
         tag = term[0]
         if tag == 'a' and self.is_function(flow, term[1]):
@@ -3588,7 +3672,7 @@ class Reader:
     def passed_term(self, flow, term, function):
         """§5.2: what one call gives for a register that holds `term`, as inputs of a node."""
         nothing = [(NOTHING, None)]
-        if term is None or marked_within(term) or any(True for _ in words_of(term)):
+        if term is None or marked_within(term) or is_joined(term) or any(True for _ in words_of(term)):
             return nothing
 
         def value(found):
@@ -3670,7 +3754,7 @@ class Reader:
             return None
         t, offset = v[1], v[2]
         m = t[1]
-        if t[2] != -8 or m[0] not in ('arg', 'load', 'word') or offset not in VALUE_ROLES:
+        if t[2] != -8 or is_joined(m) or m[0] not in ('arg', 'load', 'word') or offset not in VALUE_ROLES:
             return None
         mark = mark_of(t)
         if mark is not None and mark != ('DA', ('blend', ('plus', m, -8), VALUE_DIVERSITY)):
@@ -3733,7 +3817,7 @@ class Reader:
         return None
 
     def rule_value_metadata(self, t, function):
-        if t[0] == 'load' and t[2] == -8:
+        if t[0] == 'load' and t[2] == -8 and not is_joined(t[1]):
             m = t[1]
             if m[0] == 'metadata':
                 return 'metadata', m[1]
@@ -3804,7 +3888,8 @@ class Reader:
             return 'genericArgument', None
 
     def rule_value_pointer_auth(self, t, function):
-        if t[0] == 'load' and t[2] == -8 and mark_of(t) == ('DA', ('blend', ('plus', t[1], -8), VALUE_DIVERSITY)):
+        if t[0] == 'load' and t[2] == -8 and not is_joined(t[1]) \
+                and mark_of(t) == ('DA', ('blend', ('plus', t[1], -8), VALUE_DIVERSITY)):
             return 'pointerAuth', None
 
     def rule_witness_address(self, t, function):
@@ -3873,7 +3958,7 @@ class Reader:
         self.uses: dict = {}  # (function, shape): [(term, calls, kind, index, counts towards the ends)]
         for function, several in uses.items():
             for (term, came), kind, index, ends in several:
-                if mark_of(term) is None:
+                if mark_of(term) is None and not is_joined(term):
                     self.uses.setdefault((function, self.shape_in(term, function)), []).append((term, came, kind, index, ends))
 
     def stable(self, term, came, function, place):
@@ -4112,7 +4197,7 @@ class Reader:
             return None, 'slotNotAFunction'
         if signed and m[0] == 'plus' and t[1][0] == 'import':  # the address of the slot is that of the symbol
             expected = ('DA', ('blend', t[1], VALUE_DIVERSITY))
-        if mark != expected:
+        if mark != expected or is_joined(m):
             return None, 'typeNotProven'
         came_type = came.get(register, frozenset())
         self.answers = {}  # of one call: what is passed in counts differs between the phases
@@ -4120,7 +4205,7 @@ class Reader:
         if origin is None:
             return None, 'typeNotProven'
         held = regs.get(register)
-        if held is None or mark_of(held) is not None or (held != m and not (
+        if held is None or is_joined(held) or mark_of(held) is not None or (held != m and not (
                 m[0] == 'load' and self.shape_in(held, function) == self.shape_in(m, function)
                 and (self.captured(m, function) or self.self_argument(m, function) or all(self.once(p, function) for p in words_of(m)))
                 and self.stable(m, calls_of(came_type), function, place)
@@ -4141,7 +4226,8 @@ class Reader:
         for entry in came_target | came_type:
             if entry[0] == 'reload':
                 _, d, load, stores, term = entry
-                value = 'target' if term == v else 'table' if term == t else 'type' if term == m else None
+                value = ('target' if reaches(term, v) else 'table' if reaches(term, t)
+                         else 'type' if term == m else None)
                 if value:
                     kept.append({'value': value, 'slot': d, 'load': hexadecimal(load),
                                  'stores': [hexadecimal(a) for a in sorted(stores)]})
@@ -4273,7 +4359,7 @@ class Reader:
             return None
         # What the flow knows of the value stands against the form: a witness table or an object is no metadata.
         value = regs.get(role)
-        if value is not None and value[0] != 'returned':
+        if value is not None and not is_joined(value) and value[0] != 'returned':
             return None
         came, held = back(front[1], table[0]), back(role, index)
         if came is None or came[1] != 'call' or held != came:
@@ -4541,7 +4627,7 @@ class Reader:
 
     @staticmethod
     def rule_self(table, basis, t, x20):
-        if table != 'class' or x20 is None:
+        if table != 'class' or x20 is None or is_joined(t):  # §3: a joined source of the isa is none
             return False
         u = isa_load(t)
         if u is not None:
@@ -4623,7 +4709,7 @@ class Reader:
             found = mark_of(one)
             return (found is None or found[0] == 'IA') and mark_of(two) is None
 
-        if v is None or x is None or not marks(v, x):
+        if v is None or x is None or is_joined(v) or is_joined(x) or not marks(v, x):
             return None
         if v[0] != 'either':
             found = self.sibling_line(flow, v, x)
@@ -4894,7 +4980,7 @@ class Reader:
     @staticmethod
     def context_from(flow, x):
         """§5.4: where the function had the word in x20 from, or None."""
-        if x is None:
+        if x is None or is_joined(x):
             return None
         if x[0] == 'word':  # a word that is reloaded from the frame is no loaded one
             base = flow.ops[(x[1] - flow.base) // 4][1].rn
@@ -4964,7 +5050,7 @@ class Reader:
                 while terms:
                     self.m.work(1)
                     term = terms.pop()
-                    if term is None or marked_within(term) or any(True for _ in words_of(term)):
+                    if term is None or marked_within(term) or is_joined(term) or any(True for _ in words_of(term)):
                         return None
                     if term[0] == 'either':
                         terms += term[3:]
@@ -5044,7 +5130,7 @@ class Reader:
             return compact(found, ('by',))
         if v[0] in ('load', 'word', 'stackArg') and not siblings:
             at = {'load': 3, 'word': 1}.get(v[0])  # a stack argument does not say which word loaded it
-            return compact({'by': 'noSibling', 'at': at and hexadecimal(v[at])}, ('by',))
+            return compact({'by': 'noSibling', 'at': at and hexadecimal(min(places(v[at])))}, ('by',))
         return {'by': 'noRule'}
 
     def way_in(self, flow, function):
@@ -5217,10 +5303,12 @@ class Reader:
             if proven in ('class', 'valueWitness') and t[0] in ('load', 'isa'):
                 of_table = len(self.loads(t)) - 1
             listed = []
-            for i, (at, offset) in enumerate(chain):
+            for i, (place_of, offset) in enumerate(chain):
+                at, *also = places(place_of)
                 kind = ('slot' if i == last else
                         ('isa' if proven == 'class' else 'valueWitnessTable') if i == of_table else 'load')
-                listed.append({'address': hexadecimal(at), 'kind': kind, 'offset': offset})
+                listed.append({'address': hexadecimal(at), 'kind': kind, 'offset': offset,
+                               **({'also': [hexadecimal(a) for a in also]} if also else {})})
             row['loads'] = listed
 
         row['record'] = 'async' if index in self.direct else self.rule_record(v, form)
@@ -5356,6 +5444,12 @@ class Reader:
             return None
         return chain, ways
 
+    @staticmethod
+    def joined_target(flow, index, regs):
+        """§5.5: whether the `v` of the site at `index` is joined, in the registers `regs`."""
+        register = branch_form(flow.words[index])[1]
+        return register != 31 and is_joined(regs.get(register))
+
     def rows_of_ways(self, flow, number, index, place, limits, before, reached):
         """§5.5: [(at, then, row of the way)] for the ways into `place`, a way that is `untracked` replaced by
         those behind it; None when a place is refused or a way is not proven."""
@@ -5365,11 +5459,13 @@ class Reader:
             for way in ways:
                 at = flow.base + 4 * (limits[way] - 1)
                 found = self.way_row(flow, number, index, chain, way, self.other)
-                if found['state'] == 'proven':
-                    given.append((at, then, found))
-                    continue
-                if found['state'] != 'unknown' or found['reason'] != 'untracked':
-                    return None
+                # A way whose `v` is joined counts as `untracked`, whatever else its row says.
+                if not self.way_joined:
+                    if found['state'] == 'proven':
+                        given.append((at, then, found))
+                        continue
+                    if found['state'] != 'unknown' or found['reason'] != 'untracked':
+                        return None
                 behind = self.place_of_ways(flow, number, [way, *chain], before, reached)
                 if behind is None:
                     return None
@@ -5403,6 +5499,7 @@ class Reader:
         held = flow.sites.get(place), flow.reached.get(place)
         flow.sites[place] = {r: t for r, t in state.regs.items() if t != D.MAYBE}
         flow.reached[place] = dict(state.via)
+        self.way_joined = self.joined_target(flow, index, flow.sites[place])
         try:
             return self.row(flow, index, number, other)
         finally:
@@ -5453,11 +5550,13 @@ class Reader:
         return new
 
     def shared_calls(self, flow, sites, calls):
-        """§5.5: [(row that is `untracked`, the row that its ways prove)]. Only the functions with such a row behind
+        """§5.5: [(row that is `untracked` or has a joined `v`, the row that its ways prove)]. Only the functions with such a row behind
         a meeting place are read again, by copies of this reader and its flow: neither is changed."""
         rows: dict = {}
         for (index, number), row in zip(sites, calls):
-            if row['state'] == 'unknown' and row['reason'] == 'untracked' and number not in self.other:
+            if number not in self.other and (
+                    row['state'] == 'unknown' and row['reason'] == 'untracked'
+                    or self.joined_target(flow, index, flow.sites.get(flow.base + 4 * index, {}))):
                 rows.setdefault(number, []).append((index, row))
         if not rows or self.unread:
             return []
@@ -5840,7 +5939,8 @@ class Reader:
             # No pointer was read: the call was not looked at with the tables of the image.
             if unread and row['state'] not in ('proven', 'indicated', 'jumpTable', 'convention', 'function'):
                 row['reason'] = 'pointersNotRead'
-            items += 1 + sum(len(row.get(key, ())) for key in ('loads', 'targets', 'symbols', 'bases'))
+            items += 1 + sum(len(row.get(key, ())) for key in ('loads', 'targets', 'symbols', 'bases')) \
+                + sum(len(load.get('also', ())) for load in row.get('loads', ()))
             if items > M.ITEM_LIMIT:
                 raise Refusal('documentLimit')
             calls.append(row)

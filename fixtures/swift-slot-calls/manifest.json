@@ -2427,6 +2427,74 @@
     "sources/Pairs.swift"
    ],
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 56240,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Joined",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/joined-o"
+   ],
+   "name": "joined-o",
+   "sdk": "27.3",
+   "sha256": "a8079d92e382b95de15bacbc0cb8ebef737614133ffd3a7b67008dde97a83e2a",
+   "sources": [
+    "sources/Joined.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 72752,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Joined",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/joined-arm64e"
+   ],
+   "name": "joined-arm64e",
+   "sdk": "27.3",
+   "sha256": "0a4f42051b004df15dfc6075aedade33dc686b43ccca294d788d45b9b9519890",
+   "sources": [
+    "sources/Joined.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   }
  ]
 }

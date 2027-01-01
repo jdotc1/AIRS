@@ -30,7 +30,7 @@ extension SCBuilding {
     /// as a witness jump is asked (§3), what callers pass proves nothing.
     mutating func convention(_ call: inout SwiftSlotCalls.Call, _ site: SCSite, _ start: UInt64,
                              _ uses: SCUses, jump: Bool = false, _ flow: inout SCFlow) throws {
-        guard case .load(let table, let offset, _) = flow.terms[site.target.term],
+        guard case .load(let table, _, let offset, _) = flow.terms[site.target.term],
               let metadata = metadataBehind(table, &flow) else { return }
         try resolver.work.add(values: 1 + uses.used.count + uses.sized.count)
         let arm64e = self.metadata.image.architecture == "arm64e"
@@ -50,7 +50,8 @@ extension SCBuilding {
             return
         }
 
-        // What a call gave as a witness table is no type metadata.
+        // What a call gave as a witness table is no type metadata, and a joined term is nothing known.
+        if flow.terms.isJoined(metadata) { call.conventionReason = "typeNotProven"; return }
         if case .witness = flow.terms[metadata] { call.conventionReason = "typeNotProven"; return }
 
         let own = valueWitnesses[start]
@@ -60,7 +61,7 @@ extension SCBuilding {
         /// each load.
         func placed(_ term: Int32, _ value: SCValue, _ lane: Int) -> SCPlaced {
             var root = term, lane = lane, marked = false
-            while case .load(let base, _, _) = flow.terms[root] {
+            while case .load(let base, _, _, _) = flow.terms[root] {
                 if isSelfArgument(root, start, flow), !hasPlainMarks(value, lane, flow) { marked = true }
                 root = base
                 lane += 1
@@ -93,6 +94,8 @@ extension SCBuilding {
         /// gave, and for loads with the same offsets from the same value out of metadata or a witness table. nil
         /// when it is none of these.
         func value(_ of: SCPlaced) throws -> String? {
+            // §3: a joined term is nothing known, so it is the same value as nothing.
+            if flow.terms.isJoined(of.term) { return nil }
             if let known = values[of] { return known }
             // No term is out of what it is built on, so a chain that comes back to itself proves nothing.
             values[of] = .some(nil)
@@ -107,13 +110,13 @@ extension SCBuilding {
             case .imported, .plus:
                 if isImportedMetadata(of.term, flow) { result = "i\(of.term)" }
             // The words of a full record are those of the metadata 8 bytes behind it.
-            case .load(let base, let offset, _) where isFullRecord(base, flow):
+            case .load(let base, _, let offset, _) where isFullRecord(base, flow):
                 result = "r\(base) \(offset - 8)"
-            case .load(_, let offset, _) where isBoxWord(of.term, start, flow):
+            case .load(_, _, let offset, _) where isBoxWord(of.term, start, flow):
                 result = "b\(offset)"
-            case .load(_, let offset, _) where !of.marked && isSelfArgument(of.term, start, flow):
+            case .load(_, _, let offset, _) where !of.marked && isSelfArgument(of.term, start, flow):
                 result = "g\(offset)"
-            case .load(let base, let offset, let at):
+            case .load(let base, _, let offset, let at):
                 // A type is one value only when every load below it is once.
                 if flow.terms.contains(of.term, {
                     if case .word(let word, _) = $0 { !uses.graph.isOnce(word) } else { false }
@@ -211,7 +214,7 @@ extension SCBuilding {
         var offsets: [Int64] = []
         // An `isa` is a load at 0.
         while true {
-            if case .load(let base, let offset, _) = flow.terms[root] {
+            if case .load(let base, _, let offset, _) = flow.terms[root] {
                 offsets.append(offset)
                 root = base
             } else if case .isa(let base, _) = flow.terms[root] {
@@ -329,7 +332,7 @@ extension SCBuilding {
 
     /// Whether the term is a metadata word of the context, in the box destroyer at `start`.
     func isBoxWord(_ term: Int32, _ start: UInt64, _ flow: SCFlow) -> Bool {
-        guard let words = destroyers[start], case .load(let base, let offset, _) = flow.terms[term],
+        guard let words = destroyers[start], case .load(let base, _, let offset, _) = flow.terms[term],
               case .arg(20) = flow.terms[base] else { return false }
         return words.contains(offset)
     }
@@ -337,13 +340,13 @@ extension SCBuilding {
     /// Whether the term is the table in front of metadata, as §5.3 reads it: `load(m, -8)`, or the first word of
     /// an imported full record.
     func isTypeTable(_ term: Int32, _ flow: SCFlow) -> Bool {
-        guard case .load(let base, let offset, _) = flow.terms[term] else { return false }
+        guard case .load(let base, _, let offset, _) = flow.terms[term] else { return false }
         return offset == -8 || offset == 0 && isFullRecord(base, flow)
     }
 
     /// The `m` of such a table.
     private func metadataBehind(_ table: Int32, _ flow: inout SCFlow) -> Int32? {
-        guard case .load(let base, let offset, _) = flow.terms[table], isTypeTable(table, flow) else { return nil }
+        guard case .load(let base, _, let offset, _) = flow.terms[table], isTypeTable(table, flow) else { return nil }
         return offset == -8 ? base : flow.number(.plus(base, 8))
     }
 }

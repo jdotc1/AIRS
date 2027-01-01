@@ -1,4 +1,4 @@
-/// Slot flow `swift-slot-flow-v12` (contract §3): the blocks, order, meet, stack slots and calls of the
+/// Slot flow `swift-slot-flow-v13` (contract §3): the blocks, order, meet, stack slots and calls of the
 /// static data flow with other values.
 
 struct SCFlow {
@@ -62,7 +62,7 @@ struct SCFlow {
 
         /// Keeps what both states say, and an address of the frame that they do not both hold without its
         /// number (D §4.2). True when this state changed.
-        mutating func meet(_ other: State, _ reloads: inout SCReloads, _ terms: SCTerms) -> Bool {
+        mutating func meet(_ other: State, _ reloads: inout SCReloads, _ terms: inout SCTerms) -> Bool {
             var changed = false
             var lowest = other.low
             let unnumbered = SCValue(term: SCTerms.frame)
@@ -80,11 +80,14 @@ struct SCFlow {
                 if framed(registers[register].term, other.registers[register].term) {
                     if registers[register] != unnumbered { registers[register] = unnumbered; changed = true }
                 } else if registers[register].term != 0, registers[register] != other.registers[register] {
-                    if registers[register].term != other.registers[register].term {
+                    let mine = registers[register].term, theirs = other.registers[register].term
+                    let term = mine == theirs ? mine : terms.join(mine, theirs)
+                    if term == 0 {
                         registers[register] = SCValue()
                         changed = true
-                    } else if registers[register].meet(other.registers[register], &reloads) {
-                        changed = true
+                    } else {
+                        if term != mine { registers[register].term = term; changed = true }
+                        if registers[register].meet(other.registers[register], &reloads) { changed = true }
                     }
                 }
             }
@@ -121,7 +124,12 @@ struct SCFlow {
                     } else if other.arguments & Self.argument(slot.offset) != 0 {
                         match = Self.entry(slot.offset)
                     }
-                    guard let match, match.value.term == slot.value.term else { changed = true; continue }
+                    guard let match else { changed = true; continue }
+                    if match.value.term != slot.value.term {
+                        let term = terms.join(slot.value.term, match.value.term)
+                        if term == 0 { changed = true; continue }
+                        if term != slot.value.term { slot.value.term = term; changed = true }
+                    }
                     if slot.value.meet(match.value, &reloads) { changed = true }
                     if slot.stores != match.stores {
                         let joined = Set(slot.stores).union(match.stores).sorted()
@@ -158,8 +166,9 @@ struct SCFlow {
             guard low != .max else { return [] }
             var found = Set<Int64>()
             for slot in slots where slot.offset > low &- 8 {
-                guard case .load(let base, let offset, _) = terms[slot.value.term] else { continue }
-                if offset != -8 { guard case .load(_, -8, _) = terms[base] else { continue } }
+                guard case .load(let base, _, let offset, _) = terms[slot.value.term],
+                      !terms.isJoined(slot.value.term) else { continue }
+                if offset != -8 { guard case .load(_, _, -8, _) = terms[base] else { continue } }
                 found.insert(slot.offset)
             }
             return found
@@ -367,7 +376,7 @@ struct SCFlow {
 
     /// Whether `target` is `load(load(m, -8), o)` with the offset of a function witness.
     private func isWitness(_ target: Int32) -> Bool {
-        guard case .load(let table, let offset, _) = terms[target], case .load(_, -8, _) = terms[table] else {
+        guard case .load(let table, _, let offset, _) = terms[target], case .load(_, _, -8, _) = terms[table] else {
             return false
         }
         return SCTerms.witnesses.contains(offset)
@@ -557,7 +566,7 @@ struct SCFlow {
                         mark(to)
                     } else {
                         let before = states[to]!.low
-                        if states[to]!.meet(state, &reloads, terms) {
+                        if states[to]!.meet(state, &reloads, &terms) {
                             // An edge leads back; `low` that falls there a third time goes below every slot.
                             if to <= at, before != .max, states[to]!.low < before, states[to]!.low != State.below {
                                 falls[to, default: 0] += 1
@@ -771,7 +780,8 @@ struct SCFlow {
                 let register = Int(instruction.word >> 5 & 31)
                 if register != 31 { site.target = asked(state.registers[register]) }
                 if form == "blraa" || form == "blrab" || form == "braa" || form == "brab" {
-                    site.modifier = asked(state.registers[Int(instruction.word & 31)]).term
+                    let modifier = asked(state.registers[Int(instruction.word & 31)]).term
+                    site.modifier = terms.isJoined(modifier) ? 0 : modifier
                 }
                 site.last = [asked(state.registers[1]), asked(state.registers[2]), asked(state.registers[3])]
                 site.x0 = asked(state.registers[0]).term
@@ -904,6 +914,8 @@ struct SCFlow {
 
     /// The term `number` plus `change`, as a 64-bit ADD of an immediate gives it.
     mutating func sum(_ source: SCValue, _ change: UInt64) -> SCValue {
+        // §3: ADD and SUB, by zero too, give nothing of a joined term.
+        if terms.isJoined(source.term) { return SCValue() }
         let signed = Int64(bitPattern: change)
         switch terms[source.term] {
         case .unknown, .aligned: return SCValue()
@@ -942,10 +954,11 @@ struct SCFlow {
                                       _ resolver: inout SMResolver) throws {
         if !inCallee && graph.isOnce(address) { return }
         if !pair && !terms.has(.word(at: address, index: 0)) && !terms.has(.word(at: address, index: 1)) { return }
+        let sets = terms.addressSets
         try forget(&state, &resolver) {
             switch $0 {
             case .word(address, _): true
-            case .load(_, _, let at): pair && at == address
+            case .load(_, let set, _, let at): pair && SCTerms.stands(address, set, at, sets)
             default: false
             }
         }
@@ -980,7 +993,7 @@ struct SCFlow {
         func isEither(_ term: Int32) -> Bool { if case .either = terms[term] { true } else { false } }
         // An arm with a mark, its own or below, gives nothing, as no term holds the mark.
         for value in [first, second] {
-            guard value.marks == SIMD8<Int32>() else { return SCValue() }
+            guard value.marks == SIMD8<Int32>(), !terms.isJoined(value.term) else { return SCValue() }
             switch terms[value.term] {
             case .arg, .address, .zero, .load, .stack, .returned: break
             case .either(_, _, let a, let b): if isEither(a) || isEither(b) { return SCValue() }
@@ -1004,9 +1017,11 @@ struct SCFlow {
         if loadsWords { try forgetWords(address, pair: effect.registerCount == 2, &state, &resolver) }
         // §3, pairs of loads: what an earlier run of the second load read belongs to another turn.
         if loadsWords, effect.registerCount == 1, let other = paired[address]?.second {
+            let sets = terms.addressSets
             try forget(&state, &resolver) {
                 switch $0 {
-                case .load(_, _, other), .isa(_, other), .word(other, _): true
+                case .load(_, let set, _, let at): SCTerms.stands(other, set, at, sets)
+                case .isa(_, other), .word(other, _): true
                 default: false
                 }
             }
@@ -1116,7 +1131,7 @@ struct SCFlow {
         if rd != 31 {
             // AND Xd, Xn, #~15 of the size word of a table with 15 added.
             if word & 0xffff_fc00 == 0x927c_ec00, case .plus(let inner, 15) = terms[general(rn)],
-               case .load(let table, 64, _) = terms[inner] {
+               !terms.isJoined(inner), case .load(let table, _, 64, _) = terms[inner] {
                 // Keeps the sources of the table and of what is below it: each one lane further up.
                 var size = SCValue(term: terms.number(.aligned(table)))
                 for lane in 1..<7 { size.from[lane] = state.registers[rn].from[lane + 1] }
@@ -1142,7 +1157,7 @@ struct SCFlow {
             if word & 0xffe0_fc00 == 0x8a00_0000 {
                 let first = general(rn), second = general(rm)
                 for (register, loaded, other) in [(rn, first, second), (rm, second, first)] {
-                    if case .load(let base, 0, let at) = terms[loaded], terms[other] == .mask {
+                    if case .load(let base, _, 0, let at) = terms[loaded], !terms.isJoined(loaded), terms[other] == .mask {
                         add(rd, state.registers[register].replaced(terms.number(.isa(base, at: at))))
                         break
                     }
@@ -1158,12 +1173,14 @@ struct SCFlow {
             }
             // PAC, AUT and XPAC words.
             let operation = word >> 10 & 63
-            if word >> 16 == 0xdac1, operation <= 17, operation < 8 || rn == 31, general(rd) != 0,
-               !terms[general(rd)].isLeafOnly {
+            if word >> 16 == 0xdac1, operation <= 17, operation < 8 || rn == 31,
+               terms.canBeSigned(general(rd)) {
                 var value = state.registers[rd]
                 value.marks[0] = 0
                 if operation & 7 >= 4 && operation < 16 {
-                    let modifier = operation < 8 ? asked(state.registers[rn]).term : terms.number(.zero)
+                    // A joined term as the modifier is nothing known.
+                    var modifier = operation < 8 ? asked(state.registers[rn]).term : terms.number(.zero)
+                    if terms.isJoined(modifier) { modifier = 0 }
                     value.marks[0] = markNumber(SCMark(key: UInt8(operation & 3), modifier: modifier))
                 }
                 results.add(rd, value)
@@ -1239,15 +1256,15 @@ struct SCFlow {
             if let start = witnessStart(value) {
                 let table = terms.number(.address(start))
                 let from = Int64(bitPattern: value &- start) &+ offset
-                return SCValue(term: terms.number(.load(base: table, offset: from, at: at)))
+                return SCValue(term: terms.number(.load(base: table, set: 0, offset: from, at: at)))
             }
             return SCValue()
         case .imported(SMBytes("swift_isaMask")) where offset == 0:
             return SCValue(term: terms.number(.mask))
         case .plus(let inner, let constant):
-            return source.replaced(terms.number(.load(base: inner, offset: constant &+ offset, at: at)))
+            return source.replaced(terms.number(.load(base: inner, set: 0, offset: constant &+ offset, at: at)))
         default:
-            return source.under(terms.number(.load(base: term, offset: offset, at: at)))
+            return source.under(terms.number(.load(base: term, set: 0, offset: offset, at: at)))
         }
     }
 
@@ -1497,10 +1514,12 @@ struct SCFlow {
     /// Whether a term of the value is built on a load word of these functions, or on a select by a word of them.
     private func isFromWalk(_ value: SCValue, _ words: ArraySlice<Range<UInt64>>) -> Bool {
         func within(_ address: UInt64) -> Bool { words.contains { $0.contains(address) } }
+        let sets = terms.addressSets
         func built(_ term: Int32) -> Bool {
             terms.contains(term) {
                 switch $0 {
-                case .load(_, _, let at), .word(let at, _), .isa(_, let at): within(at)
+                case .load(_, let set, _, let at): set == 0 ? within(at) : sets[Int(set)].contains(where: within)
+                case .word(let at, _), .isa(_, let at): within(at)
                 case .either(let flags, _, _, _): within(flags)
                 default: false
                 }

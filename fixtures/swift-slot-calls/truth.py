@@ -259,6 +259,10 @@ class IR:
         if argument and argument[1] is not None and argument[1] >= 16 and enclosing(argument[0]):
             return ("argument", argument[1])
         text = values.get(pointer, "")
+        if text.startswith("phi ptr "):
+            # Each path asks for the type itself: one accessor that takes the request alone gives one type.
+            one = self.one_accessor(pointer, values)
+            return ("accessor", one) if one else ("other", text[:80])
         if match := re.match(r"extractvalue %swift\.metadata_response (%[\w.-]+), 0", text):
             text = values.get(match[1], "")
         if match := re.match(r"(?:tail )?call [^@]*@(?:\x22([^\x22]+)\x22|([\w.$]+))\((.*)", text):
@@ -268,6 +272,24 @@ class IR:
             if mangled := re.search(r"@\x22?(\$s[^\x22 ,)]+M[dD])", match[3]):
                 return ("symbol", mangled[1])
         return ("other", text[:80] or pointer)
+
+    def one_accessor(self, pointer: str, values: dict) -> str | None:
+        """The metadata accessor, one and the same without generic arguments, that gave the pointer on every path."""
+        found, seen, pending = set(), set(), [pointer]
+        while pending:
+            pointer = self.strip(pending.pop(), values)
+            if pointer in seen:
+                continue
+            seen.add(pointer)
+            text = values.get(pointer, "")
+            if text.startswith("phi ptr "):
+                pending += re.findall(r"\[ ([^,]+), ", text)
+                continue
+            if match := re.match(r"extractvalue %swift\.metadata_response (%[\w.-]+), 0", text):
+                text = values.get(match[1], "")
+            call = re.match(r"(?:tail )?call [^@]*@(?:\x22([^\x22]+Ma)\x22|([\w.$]+Ma))\(i64 (?:noundef )?\d+\)", text)
+            found.add(call and (call[1] or call[2]))
+        return found.pop() if len(found) == 1 else None
 
     def strip(self, value: str, values: dict) -> str:
         """The value before casts and pointer authentication."""

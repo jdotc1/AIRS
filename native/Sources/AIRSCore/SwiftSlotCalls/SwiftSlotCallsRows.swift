@@ -31,7 +31,7 @@ extension SCBuilding {
         var isa: Int32?
         var masked = false
         switch flow.terms[t] {
-        case .load(let base, 0, _): isa = base
+        case .load(let base, _, 0, _): isa = base
         case .isa(let base, _): isa = base; masked = true
         default: break
         }
@@ -65,7 +65,7 @@ extension SCBuilding {
     /// §5.1: whether `term` is a generic argument, and then whether it is that of a parameter (metadata)
     /// and not that of a requirement (a witness table).
     func genericArgument(_ term: Int32, _ own: SCWitness?, _ flow: SCFlow) -> Bool? {
-        guard case .load(let metadata, let offset, _) = flow.terms[term], offset >= 16, offset % 8 == 0 else {
+        guard case .load(let metadata, _, let offset, _) = flow.terms[term], offset >= 16, offset % 8 == 0 else {
             return nil
         }
         var type: UInt64?
@@ -88,7 +88,8 @@ extension SCBuilding {
                        _ flow: inout SCFlow) -> Proof? {
         let receiver = receivers[start], own = valueWitnesses[start]
         if let found = classProof(t, mark, baseMark, receiver, start, flow) { return found }
-        if case .load(let base, -8, _) = flow.terms[t] {
+        // A term in front of which the table stands that is joined is nothing known (§3).
+        if case .load(let base, _, -8, _) = flow.terms[t], !flow.terms.isJoined(base) {
             if case .metadata(let type) = flow.terms[base] {
                 return Proof(table: "valueWitness", basis: "metadata", type: type == .unnamed ? nil : type)
             }
@@ -194,7 +195,8 @@ extension SCBuilding {
     /// §4, the last row: the call of a value witness by its form alone. `mark` is that of the table.
     private func indicated(_ t: Int32, _ mark: Int32, _ offset: Int64, _ site: SCSite,
                            _ flow: inout SCFlow) -> Bool {
-        guard case .load(let metadata, -8, _) = flow.terms[t], Self.operations.contains(offset) else { return false }
+        guard case .load(let metadata, _, -8, _) = flow.terms[t], Self.operations.contains(offset),
+              !flow.terms.isJoined(metadata) else { return false }
         switch flow.terms[metadata] {
         case .arg, .load, .word: break
         default: return false
@@ -220,14 +222,18 @@ extension SCBuilding {
         while current != 0 {
             let term = flow.terms[current]
             var at: UInt64?, o: Int64 = 0
-            if case .load(_, let displacement, let address) = term { at = address; o = displacement }
+            var also: [UInt64] = []
+            if case .load(_, let set, let displacement, let address) = term {
+                at = address; o = displacement
+                also = Array(flow.terms.addresses(set, address).dropFirst())
+            }
             if case .isa(_, let address) = term { at = address }
             if let at {
                 var kind = "load"
                 if current == gave || (current == v && gave == 0) { kind = "slot" }
                 else if current == t, proven == "class" { kind = "isa" }
                 else if current == t, proven == "valueWitness" { kind = "valueWitnessTable" }
-                loads.append(.init(address: at, kind: kind, offset: o))
+                loads.append(.init(address: at, also: also, kind: kind, offset: o))
             }
             current = term.child ?? 0
         }
@@ -295,7 +301,7 @@ extension SCBuilding {
         // A table of which only the load, the call or the select is known says nothing: as when nothing is
         // known.
         var opaque = false
-        if gave != 0, case .load(let base, _, _) = flow.terms[gave] {
+        if gave != 0, case .load(let base, _, _, _) = flow.terms[gave] {
             switch flow.terms[base] {
             case .word, .returned, .either:
                 call.reason = "untracked"
@@ -304,7 +310,7 @@ extension SCBuilding {
             default: break
             }
         }
-        if !opaque, gave != 0, case .load(let base, let o, _) = flow.terms[gave] {
+        if !opaque, gave != 0, case .load(let base, _, let o, _) = flow.terms[gave] {
             t = base
             offset = o
             let mark = site.target.marks[steps]
@@ -313,7 +319,7 @@ extension SCBuilding {
                 formOnly = true
             } else if proven == nil {
                 var own = flow.terms[t] == .arg(20)
-                if case .load(let inner, 0, _) = flow.terms[t], flow.terms[inner] == .arg(20) { own = true }
+                if case .load(let inner, _, 0, _) = flow.terms[t], flow.terms[inner] == .arg(20) { own = true }
                 call.reason = own ? "receiverNotProven" : "untypedTable"
             }
         }
@@ -361,7 +367,7 @@ extension SCBuilding {
         if proven == nil && !failed && !open && functionRow(&call, site, start, flow) {
             if call.pair == "loaded" { flow.contextSource(site.x20, &call) }
             // A table that is a `word` is nothing known, also for a function row: no load is listed.
-            if gave != 0, case .load(let base, _, _) = flow.terms[gave], case .word = flow.terms[base] { call.loads = [] }
+            if gave != 0, case .load(let base, _, _, _) = flow.terms[gave], case .word = flow.terms[base] { call.loads = [] }
             return call
         }
         // Such a site with nothing else to say is one with nothing known.
@@ -373,7 +379,7 @@ extension SCBuilding {
             call.basis = "metadataPassed"
             call.offset = offset
             call.role = SCBuilding.roles[offset]?.role
-            if case .load(let metadata, _, _) = flow.terms[t] { call.metadataFrom = flow.source(of: metadata) }
+            if case .load(let metadata, _, _, _) = flow.terms[t] { call.metadataFrom = flow.source(of: metadata) }
             if call.metadataFrom == nil { call.metadataFromReason = "baseUnknown" }
             return call
         }
@@ -407,10 +413,10 @@ extension SCBuilding {
         if proof.table == "class", proof.basis != "address" {
             var from = t
             if proof.basis != "receiverType" && proof.basis != "passedType" {
-                if case .load(let inner, 0, _) = flow.terms[t] { from = inner }
+                if case .load(let inner, _, 0, _) = flow.terms[t] { from = inner }
                 if case .isa(let inner, _) = flow.terms[t] { from = inner }
             }
-            call.isSelf = from != 0 && site.x20 == from
+            call.isSelf = from != 0 && !flow.terms.isJoined(from) && site.x20 == from
         }
 
         try close(&call, proof, base, proof.passed == nil ? statedTables(proof, t, flow)[0] : nil)

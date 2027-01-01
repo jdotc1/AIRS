@@ -79,7 +79,7 @@ extension SCFlow {
         var current = number
         var offsets: [Int64] = []
         while true {
-            if case .load(let base, let offset, _) = terms[current] {
+            if case .load(let base, _, let offset, _) = terms[current] {
                 offsets.append(offset)
                 current = base
             } else if case .isa(let base, _) = terms[current] {
@@ -106,7 +106,7 @@ extension SCFlow {
     /// §5.4: where the second word of a loaded pair comes from.
     func contextSource(_ x: Int32, _ call: inout SwiftSlotCalls.Call) {
         switch terms[x] {
-        case .load(let base, let offset, let at):
+        case .load(let base, _, let offset, let at):
             call.contextSource = .init(at: at, offset: offset, base: source(of: base))
         case .word(let at, let index):
             let offset = program.instruction(at: at)?.effect?.offset.map { Int64($0) + Int64(8 * index) }
@@ -167,7 +167,7 @@ extension SCFlow {
         else { return nil }
         // What the flow knows of the value stands against the form: a witness table or an object is no metadata.
         let held = site.last[role.register - 1].term
-        if held != 0 { guard case .returned = terms[held] else { return nil } }
+        if held != 0 && !terms.isJoined(held) { guard case .returned = terms[held] else { return nil } }
         guard let came = back(front.rn, table.at), came.isCall, let passed = back(role.register, index),
               passed.isCall, passed.at == came.at else { return nil }
         return (load.offset, came.at)

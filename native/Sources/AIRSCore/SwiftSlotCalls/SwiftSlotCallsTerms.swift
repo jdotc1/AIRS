@@ -1,4 +1,4 @@
-/// The terms of `swift-slot-flow-v12` (contract §3), each known by its number so that a state holds numbers.
+/// The terms of `swift-slot-flow-v13` (contract §3), each known by its number so that a state holds numbers.
 /// Number 0 is nothing known.
 
 /// The type of a `metadata` or `object` term.
@@ -20,7 +20,9 @@ enum SCTerm: Hashable {
     case stackArg(Int64)
     /// What the load at `at` gave its register number `index`, when nothing else is known of it.
     case word(at: UInt64, index: Int)
-    case load(base: Int32, offset: Int64, at: UInt64)
+    /// A load at `at`. `set` is 0, or for a joined load (§3) the number of all its addresses, of which `at` is
+    /// the lowest.
+    case load(base: Int32, set: Int32, offset: Int64, at: UInt64)
     case plus(Int32, Int64)
     case blend(Int32, UInt64)
     /// What the `BL` at `at` left in x`index`.
@@ -56,7 +58,7 @@ enum SCTerm: Hashable {
 
     var child: Int32? {
         switch self {
-        case .load(let base, _, _): base
+        case .load(let base, _, _, _): base
         case .plus(let term, _), .blend(let term, _), .isa(let term, _): term
         case .half(let term), .offset(let term), .code(let term), .aligned(let term): term
         default: nil
@@ -67,6 +69,11 @@ enum SCTerm: Hashable {
 struct SCTerms {
     private(set) var values: [SCTerm] = [.unknown]
     private var depths: [Int] = [0]
+    /// Whether the term is joined (§3): it has a load with several addresses, at any depth.
+    private var joins: [Bool] = [false]
+    /// The addresses of the joined loads, ascending, each set known by its number from 1.
+    private(set) var addressSets: [[UInt64]] = [[]]
+    private var setNumbers: [[UInt64]: Int32] = [:]
     private var positions: [SCTerm: Int32] = [:]
 
     /// The arguments on the stack, d = 0, 8, … 504; their numbers follow each other from 1.
@@ -108,10 +115,15 @@ struct SCTerms {
         contains(term) { if case .word = $0 { true } else { false } }
     }
 
-    /// A term of more than 8 steps is nothing known, and so is one that holds nothing known.
+    /// A term of more than 8 steps is nothing known, and so is one that holds nothing known, and one that would
+    /// be computed from a joined term (§3), but for the word of a joined table.
     mutating func number(_ term: SCTerm) -> Int32 {
         if term == .unknown || term.child == 0 { return 0 }
         if case .blend = term {} else if let child = term.child, values[Int(child)].isLeafOnly { return 0 }
+        if let child = term.child, joins[Int(child)] {
+            guard case .load = term, isTableOfMetadata(child) else { return 0 }
+        }
+        if case .either(_, _, let first, let second) = term, joins[Int(first)] || joins[Int(second)] { return 0 }
         if let known = positions[term] { return known }
         var depth = 1 + (term.child.map { depths[Int($0)] } ?? 0)
         if case .either(_, _, let first, let second) = term {
@@ -120,9 +132,68 @@ struct SCTerms {
         }
         if depth > 8 { return 0 }
         let number = Int32(values.count)
+        var joined = term.child.map { joins[Int($0)] } ?? false
+        if case .load(_, let set, _, _) = term, set != 0 { joined = true }
         values.append(term)
         depths.append(depth)
+        joins.append(joined)
         positions[term] = number
         return number
+    }
+
+    /// Whether the term is joined (§3): every rule but those that the contract names takes it for nothing known.
+    func isJoined(_ term: Int32) -> Bool { joins[Int(term)] }
+
+    /// Whether `address` is one of the addresses of a load with this `set` and this lowest address.
+    static func stands(_ address: UInt64, _ set: Int32, _ at: UInt64, _ sets: [[UInt64]]) -> Bool {
+        set == 0 ? at == address : sets[Int(set)].contains(address)
+    }
+
+    /// The addresses of a load with this `set` and this lowest address, ascending.
+    func addresses(_ set: Int32, _ at: UInt64) -> [UInt64] { set == 0 ? [at] : addressSets[Int(set)] }
+
+    /// Whether a `PAC`, `AUT` or `XPAC` word leaves this term: not one that nothing is built on, and not a
+    /// joined one (§3).
+    func canBeSigned(_ term: Int32) -> Bool { term != 0 && !self[term].isLeafOnly && !isJoined(term) }
+
+    /// More addresses than this make a load nothing known.
+    static let joinedAddresses = 8
+
+    /// §3, joined loads: the term of two that are equal but for the addresses of their loads, each load with the
+    /// addresses of both; 0 when they are not joined.
+    mutating func join(_ first: Int32, _ second: Int32) -> Int32 {
+        if first == second { return first }
+        guard case .load(let base, let set, let offset, let at) = values[Int(first)],
+              case .load(let otherBase, let otherSet, let otherOffset, let otherAt) = values[Int(second)],
+              offset == otherOffset else { return 0 }
+        var under = base
+        if case .metadata = values[Int(base)] {
+            // `load(metadata(T), -8, p)`.
+            guard offset == -8, base == otherBase else { return 0 }
+        } else {
+            // `load(load(metadata(T), -8, q), o, p)`.
+            guard isTableOfMetadata(base), isTableOfMetadata(otherBase) else { return 0 }
+            under = join(base, otherBase)
+            if under == 0 { return 0 }
+        }
+        let all = Set(addresses(set, at)).union(addresses(otherSet, otherAt)).sorted()
+        if all.count > Self.joinedAddresses { return 0 }
+        var number: Int32 = 0
+        if all.count > 1 {
+            if let known = setNumbers[all] {
+                number = known
+            } else {
+                number = Int32(addressSets.count)
+                addressSets.append(all)
+                setNumbers[all] = number
+            }
+        }
+        return self.number(.load(base: under, set: number, offset: offset, at: all[0]))
+    }
+
+    private func isTableOfMetadata(_ term: Int32) -> Bool {
+        guard case .load(let metadata, _, -8, _) = values[Int(term)] else { return false }
+        if case .metadata = values[Int(metadata)] { return true }
+        return false
     }
 }
