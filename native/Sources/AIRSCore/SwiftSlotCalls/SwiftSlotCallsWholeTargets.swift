@@ -255,7 +255,7 @@ extension SCBuilding {
         } else {
             var found = Set<UInt64>()
             let first = program.starts.first ?? last
-            try signedWords(data, but: sortedSlots) { _, target in
+            try signedWords(data, but: sortedSlots, behind: true) { _, target in
                 if target > first && target < last { found.insert(target) }
             }
             try resolver.work.add(values: found.count)

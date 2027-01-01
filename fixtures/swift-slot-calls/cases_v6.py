@@ -221,15 +221,15 @@ def build(G):
     made("check-before-an-async-return", "the four words are passed over", "3 the return address", image=SIGNED,
          probe=signed_jump(over, load))
     made("check-with-another-word", "BRK #1 is not the word of the check", "3 the return address", image=SIGNED,
-         probe=signed_jump(kept_jump, load, check=[*checked[:3], BRK]))
+         probe=signed_jump(over, load, check=[*checked[:3], BRK]))  # v23: the stretch goes back over the TBZ
     made("check-with-a-second-way-in", "another branch leads to the word behind the four", "3 the return address",
          image=SIGNED, probe=[FRAME_MARK, load, cbz(5, "behind"), *checked, At("behind", resume[0]), resume[1],
-                              site(braa(1, 16), "braa", kept_jump)])
+                              site(braa(1, 16), "braa", over)])  # v23: both ways have the load
     made("check-and-a-target-in-x16", "EOR writes X16: a search for its write ends at the check",
          "3 the return address", image=SIGNED,
          probe=[FRAME_MARK, ldr(16, 22, 8), *checked, site(braa(16, 17), "braa", other_entry())])
     made("check-in-an-arm64-image", "nothing is passed over", "3 the return address",
-         probe=jump(plain_jump, load, *checked))
+         probe=jump({**returned, "loads": of_x22}, load, *checked))  # v23: the stretch goes back over the TBZ
     loose = unknown("untracked", tailCall=True)
     made("check-before-a-pointer-jump", "the load is in the block behind the four words", "3 the return address",
          image=SIGNED, probe=[ldr(1, 9), *checked, site(br(1), "br", loose)])

@@ -187,6 +187,80 @@ final class SwiftSlotCallsTests: XCTestCase {
             .filter { $0.hasSuffix(suffix) }.map { String($0.dropLast(suffix.count)) }.sorted()
     }
 
+    /// §3, *Names*: a name ends behind its zero, a symbolic reference takes 4 bytes more, and what holds another
+    /// byte or has no zero is none.
+    func testNamesOfATypeReferenceSectionAndTheWordsInThem() {
+        func names(_ bytes: [UInt8]) -> [Range<Int>] { SCNames.read(bytes.count) { bytes[$0] } }
+        XCTAssertEqual(names([0, 0, 0x53, 0x69, 0, 0, 0xff, 0]), [2..<5, 6..<8])
+        XCTAssertEqual(names([0x01, 0, 0, 0, 0, 0x47, 0]), [0..<7])
+        // 0x80 stands in no name: the next is looked for behind the next zero, also one of a reference.
+        XCTAssertEqual(names([0x01, 0x41, 0, 0x42, 0x43, 0x80, 0, 0x41, 0]), [7..<9])
+        XCTAssertEqual(names([0x41, 0x18, 0x41, 0, 0x42, 0]), [4..<6])
+        XCTAssertEqual(names([0x41, 0, 0x42, 0x42]), [0..<2])
+        XCTAssertEqual(names([0x17, 1, 2]), [])
+        let found = names([0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0, 0x41, 0x41, 0])
+        var next = 0
+        XCTAssertEqual([0, 4, 8].map { SCNames.holds(found, $0, &next) }, [true, false, false])
+    }
+
+    /// §3, *stretches*: a way back goes on until it has its words.
+    func testAStretchAsksForMoreWordsUntilItHasThem() {
+        let load: UInt32 = 0xf940_06c1, branchIf: UInt32 = 0x5400_0041, jump: UInt32 = 0xd61f_0020
+        let frame: UInt32 = 0xa8c1_7bfd, nop: UInt32 = 0xd503_201f, other: UInt32 = 0xf940_0521
+        func found(_ words: [UInt32], from first: Int, stores: Bool = false, arm64e: Bool = false)
+            -> SCStretch.Found {
+            let body = SDBody(start: 0x1000, count: words.count, word: { words[$0] }, isData: { _ in false })
+            let site = words.count - 1
+            return SCStretch(blocks: [first], words: (first..<site).reversed())
+                .asyncReturn(body, site, stores, [], arm64e: arm64e)
+        }
+        let words = [load, branchIf, jump]
+        XCTAssertEqual(found(words, from: 2), .wantsMore)
+        XCTAssertEqual(found(words, from: 0), .met)
+        // The frame is given back behind the conditional branch, or not at all.
+        XCTAssertEqual(found(words, from: 0, stores: true), .fails)
+        XCTAssertEqual(found([load, branchIf, frame, jump], from: 0, stores: true), .met)
+        XCTAssertEqual(found([frame, load, jump], from: 1, stores: true), .wantsMore)
+        // A load from another base waits for the move from x22 in front of it.
+        XCTAssertEqual(found([other, jump], from: 0), .wantsMore)
+        XCTAssertEqual(found([0xaa16_03e9, other, jump], from: 0), .met)
+        XCTAssertEqual(found([nop, 0xaa00_03e9, other, jump], from: 0), .fails)
+        // Another writer of the target ends it, and arm64e takes no plain `BR`.
+        XCTAssertEqual(found([0xaa02_03e1, jump], from: 0), .wantsMore)
+        XCTAssertEqual(found([0xd280_0001, jump], from: 0), .fails)
+        XCTAssertEqual(found(words, from: 0, arm64e: true), .fails)
+    }
+
+    /// §5.5: a row whose `v` is joined keeps its convention where the ways do not give one convention.
+    func testAJoinedRowKeepsItsConventionWhereTheWaysDiffer() throws {
+        func convention(_ role: String) -> SwiftSlotCalls.Convention {
+            .init(role: role, origin: "metadata", register: 2, metadataFrom: .init(root: "result"), kept: [])
+        }
+        func row(_ convention: SwiftSlotCalls.Convention?, _ reason: String? = nil) -> SwiftSlotCalls.Call {
+            var row = SwiftSlotCalls.Call(address: 0x100, function: 0x80, form: "blr")
+            row.state = "proven"; row.table = "valueWitness"; row.offset = 8
+            row.convention = convention; row.conventionReason = reason
+            return row
+        }
+        let one = convention("destroy"), two = convention("initializeWithCopy")
+        var old = row(two)
+        old.loads = [.init(address: 0x90, also: [0x94], kind: "slot", offset: 8)]
+        func joined(_ old: SwiftSlotCalls.Call, _ rows: [SwiftSlotCalls.Call]) throws -> SwiftSlotCalls.Call {
+            try XCTUnwrap(SCBuilding.joined(old, rows.enumerated().map { (UInt64($0.offset), [], $0.element) }))
+        }
+        let same = try joined(old, [row(one), row(one)])
+        XCTAssertEqual(same.convention, one)
+        let kept = try joined(old, [row(one), row(nil, "typeNotProven")])
+        XCTAssertEqual(kept.convention, two)
+        XCTAssertNil(kept.conventionReason)
+        XCTAssertEqual(kept.ways.map(\.conventionReason), [nil, "typeNotProven"])
+        let none = try joined(row(nil), [row(nil, "typeNotProven"), row(nil, "typeNotProven")])
+        XCTAssertEqual(none.conventionReason, "typeNotProven")
+        let differ = try joined(row(nil), [row(one), row(nil, "typeNotProven")])
+        XCTAssertEqual(differ.conventionReason, "waysDiffer")
+        XCTAssertNil(differ.convention)
+    }
+
     func testImagesGiveTheCommittedDocuments() throws {
         try XCTSkipUnless(Self.exists("expected"), "There are no expected documents.")
         let names = try Self.files("expected", ".json")

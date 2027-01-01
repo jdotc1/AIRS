@@ -171,6 +171,8 @@ def build(G):
     BOX = {"of": "box"}
     one = [*box(), *leads("pc1"), RET]  # pe1: the table is kept, and pc1 is next
 
+    G["PARTS_CASE"] = case, one  # cases_v23.py writes one more case with them
+
     # ------------------------------------------------------------------ what is kept
 
     case("v22-a-table-in-a-continuation", "the entry part keeps the table of Box, the next part calls through it",

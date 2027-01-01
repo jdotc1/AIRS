@@ -74,9 +74,10 @@ def build(G):
               [load, CMP, bne("fail"), cbnz(3, "fail")], RETURNED, was=True, edits=leads(9))
 
     # Runs: as the first, but when x3 is 0 the jump is reached at once; both ways jump through the loaded address.
-    returning("v20-no-async-return-with-a-second-branch-to-the-jump",
-              "the block of the jump is also the target of another branch: the stretch ends at it",
-              [load, cbz(3, "later"), CMP, bne("fail"), At("later", CMP)], JUMP)
+    # Version 23 follows both.
+    returning("v20-async-return-with-a-second-branch-to-the-jump",
+              "the block of the jump is also the target of another branch: there are two stretches",
+              [load, cbz(3, "later"), CMP, bne("fail"), At("later", CMP)], RETURNED, was=JUMP)
 
     # Runs: as the first; a slot of data holds the address of the word behind the B.NE, where a jump can then land.
     returning("v20-no-async-return-with-a-slot-of-the-later-block",

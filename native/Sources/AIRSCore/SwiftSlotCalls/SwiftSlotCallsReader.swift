@@ -1392,9 +1392,10 @@ struct SCBuilding {
     }
 
     /// Every signed 32-bit word outside the code words, but those that hold a byte of one of `slots`, with what
-    /// it leads to from its own address and from `imageBase`.
+    /// it leads to from its own address and from `imageBase`. With `behind`, the words and sums are those that §3
+    /// has for *leading behind a start*.
     mutating func signedWords(_ data: [(start: UInt64, end: UInt64)], but slots: [UInt64], named: [UInt64] = [],
-                              fromBase: Bool = true,
+                              fromBase: Bool = true, behind: Bool = false,
                               _ found: (_ at: UInt64, _ target: UInt64) -> Void) throws {
         /// Whether the four bytes hold a byte of a pointer slot.
         func isPointer(_ address: UInt64) -> Bool {
@@ -1409,20 +1410,27 @@ struct SCBuilding {
         // What the unwinder is told about the functions leads to none of them.
         let text = Array("__TEXT".utf8), unwinder = [Array("__unwind_info".utf8), Array("__eh_frame".utf8)]
         for section in image.sections where !(section.segmentName == text && unwinder.contains(section.name)) {
-            let everywhere = section.name == typeref
+            let mangled = section.name == typeref
             // Stubs hold code, too. `__swift5_typeref` is read whatever its flags say.
-            if !everywhere && section.flags & 0x8000_0400 != 0 { continue }
+            if !mangled && section.flags & 0x8000_0400 != 0 { continue }
+            let everywhere = mangled && !behind
             guard section.size >= 4, let region = image.region(section.address) else { continue }
             let length = Int(min(section.size, UInt64(region.available)))
             if length < 4 { continue }
             try resolver.work.add(named.isEmpty ? length : 2 * length)
             let first = everywhere ? 0 : Int((4 - section.address % 4) % 4)
+            var names: [Range<Int>] = [], name = 0
+            if mangled && behind {
+                try resolver.work.add(length)
+                names = SCNames.read(length) { image.bytes[region.offset + $0] }
+            }
             for position in stride(from: first, through: length - 4, by: everywhere ? 1 : 4) {
+                if SCNames.holds(names, position, &name) { continue }
                 let value = UInt64(bitPattern: Int64(Int32(bitPattern: image.u32(file: region.offset + position))))
                 let at = section.address &+ UInt64(position)
                 let own = ownWords.contains(at)
                 for target in own || !fromBase ? [at &+ value] : [at &+ value, image.imageBase &+ value]
-                where !isPointer(at) {
+                where (!behind || target % 4 == 0) && !isPointer(at) {
                     found(at, target)
                 }
                 var low = 0, high = named.count
