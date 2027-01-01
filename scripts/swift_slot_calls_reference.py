@@ -5183,12 +5183,23 @@ class Reader:
         return (all(i in states and states[i][0] == 0 and states[i][2] == 1 and states[i][3] == 1 for i in exits)
                 and all(flow.taken_whole(i, number, before) for i in exits))
 
+    def slots_inside(self, flow):
+        """§8.1: the functions that a pointer slot leads into behind their start."""
+        starts = [flow.base + 4 * start for start in flow.starts]
+        found = set()
+        for _, (kind, target, *_) in self.entry_pointers():
+            self.m.work(1)
+            number = bisect_right(starts, target) - 1 if kind == 'local' else -1
+            if number >= 0 and starts[number] < target < flow.base + 4 * flow.ends[number]:
+                found.add(number)
+        return found
+
     def likely_tail(self, flow, sites, calls):
         """§8.1: [(row that is `unknown` for `otherEntry`, its `likely`)], under `brIsTailCall`. Each function
         is read by itself, with nothing that another gave under the assumption, and all is put back."""
         candidates = {number: {cause[1] for cause in causes} for number, causes in self.other.items()
                       if all(cause[0] == 'br' for cause in causes)}
-        if not candidates:
+        if not candidates or self.unread:  # a pointer that is not read can lead to any word
             return []
         rows: dict = {}
         for (index, number), row in zip(sites, calls):
@@ -5203,7 +5214,10 @@ class Reader:
         self.m.worked = 0
         found = []
         try:
+            inside = self.slots_inside(flow)
             for number, places in sorted(rows.items()):
+                if number in inside:
+                    continue
                 self.other = {n: c for n, c in kept['other'].items() if n != number}
                 self.tails = kept['tails'] | candidates[number]
                 self.transparent_memo, self.users_memo = {}, {}
