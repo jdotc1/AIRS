@@ -1,0 +1,35 @@
+[
+ {
+  "address": "0x4000",
+  "symbol": "_$s6Client1WVyxG4Base2Q0AaeFRzlWp",
+  "words": 2,
+  "held": [
+   [
+    1,
+    "0x8a8",
+    [
+     "_$s6Client1WVyxG4Base2Q0AaeFRzlAeFP1aSiyFTW"
+    ]
+   ]
+  ]
+ },
+ {
+  "address": "0x4010",
+  "symbol": "_$s6Client1WVyxG4Base2Q1AaeFRzlWp",
+  "words": 3,
+  "held": [
+   [
+    1,
+    null,
+    []
+   ],
+   [
+    2,
+    "0x8c8",
+    [
+     "_$s6Client1WVyxG4Base2Q1AaeFRzlAeFP1bSiyFTW"
+    ]
+   ]
+  ]
+ }
+]

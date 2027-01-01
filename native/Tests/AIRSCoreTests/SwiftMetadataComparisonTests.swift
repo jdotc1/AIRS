@@ -224,7 +224,7 @@ final class SwiftMetadataComparisonTests: XCTestCase {
         XCTAssertEqual(code(good.dropLast()), "invalidDocument")
         XCTAssertEqual(code(Data("[]\n".utf8)), "modelMismatch")
         XCTAssertEqual(code(Data("[ ]\n".utf8)), "invalidDocument")
-        XCTAssertEqual(code(Data(text.replacingOccurrences(of: "runtime-metadata-v1", with: "runtime-metadata-v2").utf8)),
+        XCTAssertEqual(code(Data(text.replacingOccurrences(of: "runtime-metadata-v2", with: "runtime-metadata-v3").utf8)),
                        "modelMismatch")
         let unordered = try document { $0.types = [type("M.B", at: 8), type("M.A")] }
         XCTAssertThrowsError(try SwiftMetadataDocument.decode(unordered.canonicalData()))

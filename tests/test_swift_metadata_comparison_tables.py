@@ -76,7 +76,7 @@ class TableTests(unittest.TestCase):
                     self.exact(value_at(found, pointer), wanted)
 
     def test_every_pair_of_documents(self):
-        self.assertEqual(len(DOCUMENTS), 22)
+        self.assertEqual(len(DOCUMENTS), 24)
         found = {(before, after): E.outcome(C, DOCUMENTS[before], DOCUMENTS[after])
                  for before in DOCUMENTS for after in DOCUMENTS}
         self.assertEqual({' '.join(pair): result for pair, (result, _) in found.items()}, DIGESTS['pairs'])
@@ -99,6 +99,18 @@ class TableTests(unittest.TestCase):
             with self.subTest(other):
                 self.assertLessEqual({row['disposition'] for row in compared('before', other)['rows']},
                                      {'notCompared', 'ambiguous', 'unobserved'})
+
+    def test_saved_v1_documents_compare_as_v2_do(self):
+        newer = compared('before', 'after')
+        older = compared('before-v1', 'after-v1')
+        mixed = compared('before-v1', 'after')
+        for found in (older, mixed):
+            self.assertEqual((found['rows'], found['totals']), (newer['rows'], newer['totals']))
+        self.assertEqual(older['metadataModel'], 'swift-runtime-metadata-v1')
+        self.assertNotIn('metadataModel', older['before'])
+        self.assertEqual(mixed['metadataModel'], 'swift-runtime-metadata-v2')
+        self.assertEqual([mixed[side]['metadataModel'] for side in ('before', 'after')],
+                         ['swift-runtime-metadata-v1', 'swift-runtime-metadata-v2'])
 
     def test_the_committed_example_is_the_comparison(self):
         self.assertEqual((FIXTURES / 'expected/before-after.json').read_bytes(),

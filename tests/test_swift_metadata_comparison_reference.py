@@ -64,7 +64,7 @@ def made(field_metadata=True, declined=(), **lists):
             row.update(records=count + 1, declined={'nullReference': 1})
         document['sections'].append(row)
     found = []
-    C.has_shape(dict(document, typeReferences={'total': 0, 'read': 0}), 'document', found)
+    C.has_shape(dict(document, typeReferences={'total': 0, 'read': 0}), 'document', found, C.V2_OBJECTS)
     read = sum('text' in each for each in found)
     counts = {}
     for each in found:
@@ -105,7 +105,7 @@ class InputTests(unittest.TestCase):
 
     def test_nesting_and_models(self):
         for data in (b'[' * 12 + b']' * 12 + b'\n', b'[18446744073709551615]\n', b'{}\n',
-                     good_with(schemaVersion=True), good_with(model='swift-runtime-metadata-v2')):
+                     good_with(schemaVersion=True), good_with(model='swift-runtime-metadata-v3')):
             with self.subTest(data[:30]):
                 self.refused(data, 'modelMismatch')
 

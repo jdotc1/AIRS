@@ -51,3 +51,12 @@ do not relicense that third-party material.
 - Local changes: existing AIRS positive/aligned/range constraints, FDE-only saved-rule stack, explicit operation/row/depth budgets and full-stream validation. No Rust code is built or dynamically loaded by AIRS.
 - License, pinned source excerpts and detailed provenance: `third_party/gimli/`.
 
+
+## Swift
+
+- Source: <https://github.com/swiftlang/swift>
+- Revision: `92e53ed5986fdf5c873876b5fb2ea6e0e4143eda`
+- License: Apache-2.0 with Runtime Library Exception; copyright Apple Inc. and the Swift project authors.
+- Adapted area: the demangling test vectors, `test/Demangle/Inputs/manglings.txt`, as independent truth for AIRS's name decoder.
+- Local changes: a header comment; the vectors are unchanged. Test input only: none of it is in the packaged app.
+- License and detailed provenance: `third_party/swift/`.

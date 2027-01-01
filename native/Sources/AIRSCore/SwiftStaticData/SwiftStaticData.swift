@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftStaticData: Equatable, Sendable {
     public static let kind = "airs.swift-static-data"
     public static let schemaVersion = 1
-    public static let model = "swift-static-data-v11"
-    public static let flowModel = "swift-address-flow-v9"
+    public static let model = "swift-static-data-v13"
+    public static let flowModel = "swift-address-flow-v10"
     public static let pointerModel = "swift-metadata-pointer-v2"
 
     /// What was read of the code; only `declined` when it was not read.
@@ -58,6 +58,8 @@ public struct SwiftStaticData: Equatable, Sendable {
         public var references = 0
         public var unclaimed = 0
         public var unclaimedBytes: UInt64 = 0
+        /// §7.1: the rows and records with a `likely`; in the counts above they are what they are without it.
+        public var likely = 0
 
         var json: SMJSON {
             func table(_ values: [String: Int]) -> SMJSON { .object(values.mapValues { .integer(UInt64($0)) }) }
@@ -65,6 +67,7 @@ public struct SwiftStaticData: Equatable, Sendable {
             b.put("proven", table(proven)); b.put("unknown", table(unknown))
             b.number("references", references); b.number("unclaimed", unclaimed)
             b.put("unclaimedBytes", .integer(unclaimedBytes))
+            if likely > 0 { b.number("likely", likely) }
             return b.json
         }
     }
@@ -132,6 +135,8 @@ public struct SwiftStaticData: Equatable, Sendable {
         public var name: SwiftMetadataTypeRef?
         public var text: String?
         public var selector: String?
+        /// §7.1: of an unknown record, what it states under the assumption.
+        public var likely: SwiftLikely?
 
         var json: SMJSON {
             var b = SMBuilder()
@@ -158,6 +163,7 @@ public struct SwiftStaticData: Equatable, Sendable {
             if let name { b.put("name", name.json) }
             b.text("text", text)
             b.text("selector", selector)
+            if let likely { b.put("likely", likely.json) }
             return b.json
         }
     }
@@ -194,10 +200,15 @@ public struct SwiftStaticData: Equatable, Sendable {
     public struct Instantiation: Equatable, Sendable {
         public var words: Int
         public var privateWords: Int
+        /// The words that the instantiation function stores, or why every word is unknown.
+        var filled: [[SDFact.Field]] = []
+        public var filledReason: String?
 
         var json: SMJSON {
             var b = SMBuilder()
             b.number("words", words); b.number("privateWords", privateWords)
+            b.list("filled", filled) { SDFact.fields($0).json }
+            b.text("filledReason", filledReason)
             return b.json
         }
     }
@@ -284,10 +295,12 @@ public struct SwiftStaticData: Equatable, Sendable {
     public var references: [Reference] = []
     public var unclaimed: [Range] = []
     public var importedLayouts: [ImportedLayout] = []
+    /// §7.1: the records that are there only under the assumption, ascending by address.
+    public var likely: [SwiftLikely] = []
 
     init(image: SwiftMetadataImageInfo) { self.image = image }
 
-    /// Every key of the document but the four lists.
+    /// Every key of the document but the five lists.
     private var head: [(key: String, value: SMJSON)] {
         let functionMap = functionMapDeclined.map { [("functionMap", SMJSON.fields([("declined", .string($0))]))] } ?? []
         return [("kind", .string(Self.kind)), ("schemaVersion", .integer(UInt64(Self.schemaVersion))),
@@ -302,6 +315,7 @@ public struct SwiftStaticData: Equatable, Sendable {
             ("records", .list(records) { $0.json }), ("references", .list(references) { $0.json }),
             ("unclaimed", .list(unclaimed) { $0.json })]
         if !importedLayouts.isEmpty { lists.append(("importedLayouts", .list(importedLayouts) { $0.json })) }
+        if !likely.isEmpty { lists.append(("likely", .list(likely) { $0.json })) }
         return .fields(head + lists)
     }
 
@@ -312,7 +326,7 @@ public struct SwiftStaticData: Equatable, Sendable {
         return Data(output)
     }
 
-    /// The document as JSON lines: one for the image, then one for each record, reference, range and imported layout.
+    /// The document as JSON lines: one for the image, then one for each record, reference, range, imported layout and likely record.
     public func lines() -> Data {
         var output: [UInt8] = []
         func line(_ fields: [(key: String, value: SMJSON)]) {
@@ -330,6 +344,7 @@ public struct SwiftStaticData: Equatable, Sendable {
         for reference in references { row("reference", reference.json) }
         for range in unclaimed { row("range", range.json) }
         for layout in importedLayouts { row("importedLayout", layout.json) }
+        for record in likely { row("likely", record.json) }
         return Data(output)
     }
 

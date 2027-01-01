@@ -22,7 +22,10 @@ enum SCStack {
             guard !instruction.isData, let effect = instruction.effect else { return false }
             switch effect.kind {
             case .call, .callRegister, .branchRegister: return false
-            case .return, .trap: continue
+            case .return:
+                // RET X8 goes to the address in it.
+                if effect.rn == 8 { return false }
+            case .trap: continue
             case .branch, .branchIf:
                 if effect.kind == .branchIf && instruction.word & 0x7c00_0000 == 0x3400_0000
                     && instruction.word & 31 == 8 { return false }
@@ -83,7 +86,7 @@ enum SCStack {
                     if reads(instruction, register) {
                         switch effect.kind {
                         case .load, .store, .update:
-                            guard effect.rn.map(Int.init) == register, !writesBase(word),
+                            guard effect.kind != .update, effect.rn.map(Int.init) == register, !writesBase(word),
                                   effect.offset != nil || Int(word >> 16 & 31) != register,
                                   effect.kind == .load || effect.vector || !effect.registers.contains(register)
                             else { break scan }
@@ -311,38 +314,18 @@ enum SCStack {
         return effect.writes & (1 << UInt32(register)) != 0
     }
 
-    /// Whether the word may read the register. A word that is not understood reads it.
+    /// Whether the word may read the register. A word that is not understood reads it, and a call or a jump
+    /// reads the registers of the arguments.
     static func reads(_ instruction: SDBody.Instruction, _ register: Int) -> Bool {
         guard !instruction.isData, let effect = instruction.effect else { return true }
         let word = instruction.word
-        let first = Int(word >> 5 & 31), second = Int(word >> 16 & 31), third = Int(word >> 10 & 31)
-        let own = Int(word & 31)
         let argument = register <= 8 || register == 15 || register == 20
-        // MOVN, MOVZ and MOVK, whose other fields are the number. Only MOVK reads its register.
-        if word & 0x1f80_0000 == 0x1280_0000 { return word & 0x7f80_0000 == 0x7280_0000 && own == register }
-        // ADR and ADRP read none.
-        if word & 0x1f00_0000 == 0x1000_0000 { return false }
         switch effect.kind {
-        case .call, .branch: return effect.kind == .call && argument
+        case .trap, .branch: return false
+        case .call: return argument
         case .callRegister, .branchRegister, .return:
-            return argument || first == register || (word >> 24 & 1 != 0 && own == register)
-        case .branchIf: return word & 0x7c00_0000 == 0x3400_0000 && own == register
-        case .constant: return false
-        case .move: return effect.rm.map(Int.init) == register
-        case .add: return effect.rn.map(Int.init) == register
-        case .load, .store, .update:
-            if effect.rn.map(Int.init) == register { return true }
-            if effect.offset == nil && effect.rn != nil && second == register { return true }
-            return effect.kind != .load && !effect.vector && effect.registers.contains(register)
-        default:
-            // BFM and the pointer words read the register that they write.
-            if (word & 0x7f80_0000 == 0x3300_0000 || word >> 16 == 0xdac1) && own == register { return true }
-            if effect.rn != nil || effect.rm != nil {
-                return effect.rn.map(Int.init) == register || effect.rm.map(Int.init) == register
-                    // The third source of a multiply.
-                    || word & 0x1f00_0000 == 0x1b00_0000 && third == register
-            }
-            return first == register || second == register
+            return argument || Int(word >> 5 & 31) == register || (word >> 24 & 1 != 0 && Int(word & 31) == register)
+        default: return SCOperands.reads(word, register)
         }
     }
 
@@ -352,6 +335,9 @@ enum SCStack {
             guard let effect = instruction.effect else { return false }
             let word = instruction.word
             if word == 0x9100_03e0 | UInt32(register) { written = true; continue }
+            // A BLR reads its target and, when it authenticates it with a register, that modifier.
+            if effect.kind == .callRegister && (Int(word >> 5 & 31) == register
+                || word >> 24 & 1 != 0 && Int(word & 31) == register) { return false }
             if effect.kind == .call || effect.kind == .callRegister { continue }
             let framed = effect.rn == 29 || effect.rn == 31
             if effect.writes & (1 << UInt32(register)) != 0 {
@@ -364,7 +350,7 @@ enum SCStack {
             if !written && effect.kind == .store && framed { continue }
             switch effect.kind {
             case .load, .store, .update:
-                if effect.rn.map(Int.init) != register || effect.offset == nil
+                if effect.kind == .update || effect.rn.map(Int.init) != register || effect.offset == nil
                     || effect.kind != .load && effect.registers.contains(register) { return false }
             case .add: continue
             default: return false

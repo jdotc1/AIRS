@@ -53,13 +53,16 @@ public struct SwiftMetadataComparison: Equatable, Sendable {
     }
 
     public struct Side: Sendable {
+        /// The model of this side's document; written only when the two differ.
+        public let metadataModel: String
         public let image: SwiftMetadataImageInfo
         public let sections: [SwiftMetadataSection]
         public let complete: [Item]
         public let unattachedFields: Int
 
-        var json: SMJSON {
+        func json(_ mixed: Bool) -> SMJSON {
             var b = SMBuilder()
+            if mixed { b.put("metadataModel", .string(metadataModel)) }
             b.put("image", image.json)
             b.put("sections", .list(sections) { $0.json })
             b.put("complete", .list(complete) { .string($0.rawValue) })
@@ -217,7 +220,7 @@ public struct SwiftMetadataComparison: Equatable, Sendable {
         let value = try parser.value()
         if let o = try? SMObject(value), o.holds("kind", SwiftMetadataDocument.kind),
            case .integer(UInt64(SwiftMetadataDocument.schemaVersion))? = o["schemaVersion"],
-           o.holds("model", SwiftMetadataDocument.model),
+           SwiftMetadataDocument.readableModels.contains(where: { o.holds("model", $0) }),
            o.holds("pointerModel", SwiftMetadataDocument.pointerModel) { return false }
         var written: [UInt8] = []
         value.write(into: &written)
@@ -227,11 +230,13 @@ public struct SwiftMetadataComparison: Equatable, Sendable {
 
     public func canonicalData() -> Data {
         var output: [UInt8] = []
+        let mixed = before.metadataModel != after.metadataModel
         SMJSON.object([
             "kind": .string(Self.kind), "schemaVersion": .integer(UInt64(Self.schemaVersion)),
-            "model": .string(Self.model), "metadataModel": .string(SwiftMetadataDocument.model),
+            "model": .string(Self.model),
+            "metadataModel": .string(mixed ? SwiftMetadataDocument.model : before.metadataModel),
             "pointerModel": .string(SwiftMetadataDocument.pointerModel),
-            "before": before.json, "after": after.json, "totals": totals.json,
+            "before": before.json(mixed), "after": after.json(mixed), "totals": totals.json,
             "rows": .list(rows) { $0.json }
         ]).write(into: &output)
         output.append(10)

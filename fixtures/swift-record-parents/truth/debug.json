@@ -1,0 +1,112 @@
+[
+ {
+  "address": "0x2554",
+  "symbol": "$s7ParentsMXM",
+  "text": "module descriptor Parents"
+ },
+ {
+  "address": "0x2560",
+  "symbol": "$s7Parents5OuterVMn",
+  "text": "nominal type descriptor for Parents.Outer"
+ },
+ {
+  "address": "0x257c",
+  "symbol": "$s7Parents5OuterV5InnerVMn",
+  "text": "nominal type descriptor for Parents.Outer.Inner"
+ },
+ {
+  "address": "0x2598",
+  "symbol": "$s7Parents5OuterV5InnerV4DeepVMn",
+  "text": "nominal type descriptor for Parents.Outer.Inner.Deep"
+ },
+ {
+  "address": "0x25b4",
+  "symbol": "$s7Parents3BoxVMn",
+  "text": "nominal type descriptor for Parents.Box"
+ },
+ {
+  "address": "0x25e4",
+  "symbol": "$s7Parents3BoxV3LidVMn",
+  "text": "nominal type descriptor for Parents.Box.Lid"
+ },
+ {
+  "address": "0x2614",
+  "symbol": "$s7Parents3BoxV5PlainOMn",
+  "text": "nominal type descriptor for Parents.Box.Plain"
+ },
+ {
+  "address": "0x2644",
+  "symbol": "$sSi7ParentsEMXE",
+  "text": "extension descriptor (extension in Parents):Swift.Int"
+ },
+ {
+  "address": "0x2650",
+  "symbol": "$sSi7ParentsE5AddedVMn",
+  "text": "nominal type descriptor for (extension in Parents):Swift.Int.Added"
+ },
+ {
+  "address": "0x266c",
+  "symbol": "$sSa7ParentsSQRzlEMXE",
+  "text": "extension descriptor (extension in Parents):Swift.Array<A where A: Swift.Equatable>"
+ },
+ {
+  "address": "0x2690",
+  "symbol": "$sSa7ParentsSQRzlE4TailVMn",
+  "text": "nominal type descriptor for (extension in Parents):Swift.Array<A where A: Swift.Equatable>.Tail"
+ },
+ {
+  "address": "0x26cc",
+  "symbol": "$s7Parents1X33_A64CE789A246CE864862CEB04CD7C90FLLVMXX",
+  "text": "anonymous descriptor Parents.(X in _A64CE789A246CE864862CEB04CD7C90F)"
+ },
+ {
+  "address": "0x26d8",
+  "symbol": "$s7Parents1X33_A64CE789A246CE864862CEB04CD7C90FLLVMn",
+  "text": "nominal type descriptor for Parents.(X in _A64CE789A246CE864862CEB04CD7C90F)"
+ },
+ {
+  "address": "0x26f4",
+  "symbol": "$s7Parents1Y33_A64CE789A246CE864862CEB04CD7C90FLLCMXX",
+  "text": "anonymous descriptor Parents.(Y in _A64CE789A246CE864862CEB04CD7C90F)"
+ },
+ {
+  "address": "0x2700",
+  "symbol": "$s7Parents1Y33_A64CE789A246CE864862CEB04CD7C90FLLCMn",
+  "text": "nominal type descriptor for Parents.(Y in _A64CE789A246CE864862CEB04CD7C90F)"
+ },
+ {
+  "address": "0x273c",
+  "symbol": "$s7Parents5localySayypGSiFMXX",
+  "text": "anonymous descriptor Parents.local(Swift.Int) -> [Any]"
+ },
+ {
+  "address": "0x2748",
+  "symbol": "$s7Parents5localySayypGSiF10InFunctionL_VMXX",
+  "text": "anonymous descriptor InFunction #1 in Parents.local(Swift.Int) -> [Any]"
+ },
+ {
+  "address": "0x2754",
+  "symbol": "$s7Parents5localySayypGSiF10InFunctionL_VMn",
+  "text": "nominal type descriptor for InFunction #1 in Parents.local(Swift.Int) -> [Any]"
+ },
+ {
+  "address": "0x2770",
+  "symbol": "$s7Parents5localySayypGSiF14AlsoInFunctionL_VMXX",
+  "text": "anonymous descriptor AlsoInFunction #1 in Parents.local(Swift.Int) -> [Any]"
+ },
+ {
+  "address": "0x277c",
+  "symbol": "$s7Parents5localySayypGSiF14AlsoInFunctionL_VMn",
+  "text": "nominal type descriptor for AlsoInFunction #1 in Parents.local(Swift.Int) -> [Any]"
+ },
+ {
+  "address": "0x2798",
+  "symbol": "$s7Parents1X33_D17FCD44372EC22C06CDF8A633001021LLVMXX",
+  "text": "anonymous descriptor Parents.(X in _D17FCD44372EC22C06CDF8A633001021)"
+ },
+ {
+  "address": "0x27a4",
+  "symbol": "$s7Parents1X33_D17FCD44372EC22C06CDF8A633001021LLVMn",
+  "text": "nominal type descriptor for Parents.(X in _D17FCD44372EC22C06CDF8A633001021)"
+ }
+]

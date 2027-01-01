@@ -10,6 +10,7 @@ bytes are data: nothing is loaded or executed.
 from __future__ import annotations
 
 import argparse
+import bisect
 import importlib.util
 from pathlib import Path
 import struct
@@ -31,7 +32,7 @@ Refusal, Declined = M.Refusal, M.Declined
 compact, hexadecimal = M.compact, M.hexadecimal
 
 KIND = 'airs.swift-dispatch-slots'
-MODEL = 'swift-dispatch-slots-v3'
+MODEL = 'swift-dispatch-slots-v4'
 
 # §7
 SECTIONS = ('__swift5_types', '__swift5_types2', '__swift5_protos', '__swift5_proto')
@@ -66,6 +67,189 @@ def held(function: dict):
     return 'null', {'empty': True}, None
 
 
+# §3.5
+STANDARD = frozenset('abdfiPpqQRrSuVv')
+DEPTH_LIMIT = 64
+NAME_TEXT_LIMIT = 4_194_304
+# §4: words of imported patterns. Neither these nor the keys of §3.5 count against the limits of §7.
+WORD_LIMIT = 65_536
+WORD_TEXT_LIMIT = 4_194_304
+OWN_BOUND = frozenset(('words', 'runtimeName', 'runtimeNameReason', 'runtimeNameDetailReason', 'privateDiscriminator',
+                       'enclosingPrivateDiscriminator', 'enclosing'))
+
+
+class NameParser:
+    """The old-style runtime name of a class. Declined('nameGrammar') for anything that is not read."""
+
+    def __init__(self, text: str):
+        self.text, self.at, self.depth = text, 0, 0
+        self.path: list = []
+        self.discriminator = self.enclosing = None
+        self.own = False  # the last `declared` of the path is private
+
+    def parse(self):
+        if not self.text.isascii() or not self.text.startswith('_Tt'):
+            self.fail()
+        self.at = 3
+        bound = self.take('G')
+        if not self.take('C'):
+            self.fail()
+        self.nominal(True)
+        if bound:
+            self.type()
+            while not self.take('_'):
+                self.type()
+        if self.at != len(self.text):
+            self.fail()
+
+    def fail(self):
+        raise Declined('nameGrammar')
+
+    def peek(self) -> str:
+        return self.text[self.at:self.at + 1]
+
+    def take(self, character: str) -> bool:
+        if self.peek() != character:
+            return False
+        self.at += 1
+        return True
+
+    def digits(self) -> str:
+        start = self.at
+        while '0' <= self.peek() <= '9':
+            self.at += 1
+        return self.text[start:self.at]
+
+    def index(self):
+        self.digits()
+        if not self.take('_'):
+            self.fail()
+
+    def identifier(self) -> str:
+        length = self.digits()
+        if not length or length[0] == '0' or len(length) > 6 or int(length) > len(self.text) - self.at:
+            self.fail()
+        start = self.at
+        self.at += int(length)
+        return self.text[start:self.at]
+
+    def declared(self, on_path: bool) -> str:
+        if on_path:
+            self.own = self.peek() == 'P'
+        if self.take('P'):
+            discriminator = self.identifier()
+            if on_path:
+                if len(discriminator) != 33 or discriminator[0] != '_' \
+                        or any(c not in '0123456789ABCDEF' for c in discriminator[1:]):
+                    self.fail()
+                self.discriminator = discriminator
+        elif self.take('L'):
+            self.index()
+        return self.identifier()
+
+    def nominal(self, on_path: bool):
+        """context declared"""
+        self.context(on_path)
+        name = self.declared(on_path)
+        if on_path:
+            self.path.append(name)
+
+    def enter(self):
+        self.depth += 1
+        if self.depth > DEPTH_LIMIT:
+            self.fail()
+
+    def context(self, on_path: bool):
+        self.enter()
+        start = self.at
+        if self.take('s'):
+            if on_path:
+                self.path.append('Swift')
+        elif '0' <= self.peek() <= '9':
+            name = self.identifier()
+            if on_path:
+                self.path.append(name)
+        elif self.take('C') or self.take('V') or self.take('O'):
+            self.nominal(on_path)
+        else:
+            self.take('Z')
+            if not self.take('F'):
+                self.fail()
+            self.function(on_path)
+            if on_path:
+                self.enclosing = self.text[start:self.at]
+        self.depth -= 1
+
+    def function(self, on_path: bool):
+        self.context(on_path)
+        if self.take('U'):
+            self.index()
+            self.type()
+        elif self.take('c') or self.take('C'):
+            self.type()
+        elif not (self.take('d') or self.take('D')):
+            if not self.take('g'):
+                self.take('s')
+            self.declared(on_path)
+            self.type()
+
+    def type(self):
+        self.enter()
+        if self.take('S'):
+            if self.peek() in STANDARD:
+                self.at += 1
+            else:
+                self.index()
+        elif self.take('C') or self.take('V') or self.take('O'):
+            self.nominal(False)
+        elif self.take('G'):
+            self.type()
+            self.type()
+            while not self.take('_'):
+                self.type()
+        elif self.take('T') or self.take('t'):
+            while not self.take('_'):
+                if '0' <= self.peek() <= '9':
+                    self.identifier()
+                self.type()
+        elif self.take('F'):
+            self.take('z')
+            self.take('Z')
+            self.type()
+            self.type()
+        elif self.take('R') or self.take('M'):
+            self.type()
+        elif self.take('P'):
+            while not self.take('_'):
+                self.protocol()
+        else:
+            self.fail()
+        self.depth -= 1
+
+    def protocol(self):
+        if self.take('S'):
+            self.index()
+            if self.peek() in ('P', 'L') or '0' <= self.peek() <= '9':
+                self.declared(False)
+        else:
+            self.nominal(False)
+
+
+def name_detail(name: str, stated) -> dict:
+    """§3.5: what a runtime name says, for a type that M names `stated`."""
+    if not name.startswith('_Tt'):
+        return {}
+    parser = NameParser(name)
+    try:
+        parser.parse()
+        if '.'.join(parser.path) != stated:
+            raise Declined('nameDisagrees')
+    except Declined as error:
+        return {'runtimeNameDetailReason': error.reason}
+    return {'privateDiscriminator' if parser.own else 'enclosingPrivateDiscriminator': parser.discriminator,
+            'enclosing': parser.enclosing}
+
+
 class Reader:
     def __init__(self, data: bytes):
         # F reads M first: an image that either refuses is refused here with the same code.
@@ -82,7 +266,9 @@ class Reader:
         self.witness_tables: dict = {}  # address of a value witness table: (reason, flags)
         self.users: dict = {}  # address of a value witness table: descriptors
         self.provisional: set = set()  # address, kind of each provisional table
+        self.imported_patterns: list = []  # (table entry, conformance) that may list its words
         self.items = 0
+        self.name_text = self.word_count = self.word_text = 0
 
     def add_items(self, count: int) -> None:
         self.items += count
@@ -239,6 +425,50 @@ class Reader:
             self.reasons[address] = reason
 
     # §3 Classes -----------------------------------------------------------------
+
+    def section_holds(self, address: int, size: int, data: bool) -> bool:
+        """Whether one section holds the mapped range, outside __TEXT for data."""
+        segment = self.image.segment_of(address, size)
+        if segment is None or data and segment.name == b'__TEXT':
+            return False
+        self.m.work(len(segment.sections))
+        return any(start <= address and address + size <= start + length for _, start, length in segment.sections)
+
+    def name_at(self, a: int) -> str:
+        """§3.5, the checks at one address point."""
+        ro = self.fixups.resolve(a + 32)[1] & ~7
+        if ro % 8:
+            raise Declined('misalignedAddress')
+        if not self.section_holds(ro, 72, True):
+            raise Declined('classDataNotInSection')
+        if self.image.u32(ro) & 1:
+            raise Declined('metaclassData')
+        kind, target = self.fixups.resolve(ro + 24)
+        if kind != 'local':
+            raise Declined('nameNotLocal')
+        name = self.m.c_string(target)
+        if not name:
+            raise Declined('emptyName')
+        if not self.section_holds(target, len(name.encode('utf-8')) + 1, False):
+            raise Declined('nameNotInSection')
+        return name
+
+    def runtime_name(self, address: int) -> dict:
+        if not self.metadata_of[address]:
+            return {'runtimeNameReason': self.reasons[address]}
+        try:
+            names = {self.name_at(a) for a in self.metadata_of[address]}
+            if len(names) != 1:
+                raise Declined('severalNames')
+        except Declined as error:
+            return {'runtimeNameReason': error.reason}
+        name = names.pop()
+        length = len(name.encode('utf-8'))
+        if self.name_text + length > NAME_TEXT_LIMIT:
+            return {'runtimeNameReason': 'nameLimit'}
+        self.name_text += length
+        self.m.work(length)
+        return {'runtimeName': name, **name_detail(name, self.types[address].get('name'))}
 
     def superclass(self, address: int):
         """(next class or None, outside or None); Declined when M declined the superclass."""
@@ -497,20 +727,26 @@ class Reader:
         resilient = 'resilientWitnesses' in traits
         if 'genericWitnessTable' not in traits:
             return None if resilient else (1 + r, None)
+        stated = self.stated_words(known)
+        if stated is None or not stated[0] or stated[0] > 1 + r:
+            return None
+        return stated
+
+    def stated_words(self, known: dict):
+        """(words, privateWords) as the descriptor of a generic pattern states them, or None."""
+        image = self.image
+        address, flags, traits = int(known['address'], 16), known['flags'], known.get('traits', ())
         if any(item.startswith(('trailing:', 'conditions:', 'witnesses:')) for item in known.get('declined', ())):
             return None
         q = address + 16 + (4 if 'retroactive' in traits else 0)
         q += 12 * (flags >> 8 & 0xFF) + 8 * (flags >> 24)
-        if resilient:
+        if 'resilientWitnesses' in traits:
             if not image.mapped(q, 4):
                 return None
             q += 4 + 8 * image.u32(q)
         if not image.mapped(q, 4):
             return None
-        words = image.u16(q)
-        if not words or words > 1 + r:
-            return None
-        return words, image.u16(q + 2) >> 1
+        return image.u16(q), image.u16(q + 2) >> 1
 
     def witness_table(self, known: dict) -> None:
         address, t = int(known['address'], 16), int(known['witnessTable'], 16)
@@ -527,6 +763,8 @@ class Reader:
             reason = 'extent'
         if reason:
             self.table(t, 'protocolWitness', reason, address, **identity)
+            if reason == 'importedProtocol' and 'genericWitnessTable' in known.get('traits', ()):
+                self.imported_patterns.append((self.tables[-1][1], known))
             return
         words, private = size
         traits = known.get('traits', ())
@@ -553,19 +791,89 @@ class Reader:
             content, held_keys, reason = self.data_requirement(at, requirement['kind'])
         self.slot(table, 'protocolWitness', at, content, held_keys, 8 * (index + 1), reason, **keys)
 
+    # §4 Patterns of imported protocols
+
+    def in_data_section(self, address: int, size: int) -> bool:
+        """Whether one section of a segment other than __TEXT holds the range."""
+        segment = self.image.segment_of(address, size)
+        return segment is not None and segment.name != b'__TEXT' and any(
+            start <= address and address + size <= start + length for _, start, length in segment.sections)
+
+    def imported_words(self) -> None:
+        """The words of each generic pattern whose protocol is in another image. Runs after every
+        table is listed: another table shows where a stated size is wrong."""
+        if not self.imported_patterns:
+            return
+        starts, spans = [], []
+        for (address, _, _), entry in self.tables:
+            starts.append(address)
+            if entry['state'] == 'proven' and 'end' in entry:
+                spans.append((int(entry.get('start', entry['address']), 16), int(entry['end'], 16)))
+        starts.sort()
+        spans.sort()
+        firsts, reach = [first for first, _ in spans], []
+        for _, end in spans:
+            reach.append(max(end, reach[-1] if reach else end))
+        for entry, known in self.imported_patterns:
+            stated = self.stated_words(known)
+            if stated is None or not stated[0]:
+                entry['wordsReason'] = 'extent'
+                continue
+            words, private = stated
+            entry['privateWords'] = private
+            t = int(entry['address'], 16)
+            end = t + 8 * words
+            after, before = bisect.bisect_right(starts, t), bisect.bisect_left(firsts, end)
+            if t % 8:
+                entry['wordsReason'] = 'misalignedAddress'
+            elif not self.image.mapped(t, 8 * words):
+                entry['wordsReason'] = 'unmappedAddress'
+            elif not self.in_data_section(t, 8 * words):
+                entry['wordsReason'] = 'outsideSection'
+            elif after < len(starts) and starts[after] < end or before and reach[before - 1] > t:
+                entry['wordsReason'] = 'tableOverlap'
+            elif self.word_count + words - 1 > WORD_LIMIT:
+                entry['wordsReason'] = 'wordLimit'
+            elif words > 1:
+                made, text = [], 0
+                for index in range(1, words):
+                    made.append(self.imported_word(index, t + 8 * index))
+                    text += len(made[-1].get('symbol', '').encode('utf-8'))
+                    if self.word_text + text > WORD_TEXT_LIMIT:
+                        entry['wordsReason'] = 'wordLimit'
+                        break
+                else:
+                    entry['words'] = made
+                    self.word_count += words - 1
+                    self.word_text += text
+
+    def imported_word(self, index: int, at: int) -> dict:
+        self.m.work(8)
+        content, keys, reason = self.word(at)
+        return compact({'index': index, 'address': hexadecimal(at), 'content': content, 'reason': reason, **keys},
+                       ('index', 'address', 'content'))
+
     def data_requirement(self, at: int, kind: str):
         image = self.image
         if self.empty(at):
             return 'null', {'empty': True}, None
         try:
             what, target = self.fixups.resolve(at)
-            if kind == 'baseProtocol':
+        except Declined as error:
+            return 'unknown', {}, error.reason
+        return self.data_witness(what, target, kind)
+
+    def data_witness(self, what: str, target, kind: str, resilient=False):
+        """What a witness that is data holds, from where its word leads."""
+        image = self.image
+        try:
+            if kind == 'baseProtocol' and not (resilient and what == 'local' and target & 1):
                 if what == 'import':
                     return 'import', {'symbol': target}, None
                 if target % 8:
                     raise Declined('misalignedAddress')
                 return 'local', {'target': hexadecimal(target), 'witnessTable': hexadecimal(target)}, None
-            form = kind + 'Form'
+            form = 'associatedTypeForm' if kind == 'associatedType' else 'associatedConformanceForm'
             if what != 'local' or not target & 1:
                 raise Declined(form)
             name = target - 1
@@ -600,15 +908,18 @@ class Reader:
         prefix = 'resilientWitnesses:'
         reason = next((item[len(prefix):] for item in entry.get('declined', ()) if item.startswith(prefix)), None)
         elements = entry.get('resilientWitnesses', ())
+        protocol = self.f.located_protocol(known['protocol'])
+        data = [] if reason else self.data_pairs(known, protocol, elements)
         filled = [(key, e['requirement'][key]) for e in elements for key in ('index', 'symbol')
                   if key in e.get('requirement', {})]
+        filled += [(key, more[key]) for _, _, more in data for key in ('index', 'declarationSymbol') if key in more]
+        filled = [('symbol' if key == 'declarationSymbol' else key, value) for key, value in filled]
         if reason is None and len(filled) != len(set(filled)):
             reason = 'repeatedRequirement'
         if reason:
             self.table(address, 'runtimeWitness', reason, address, **identity)
             return
         traits = known.get('traits', ())
-        protocol = self.f.located_protocol(known['protocol'])
         stated = {index for key, index in filled if key == 'index'}
         complete = protocol is not None and len(stated) == len(protocol.requirements)
         self.table(address, 'runtimeWitness', None, address, unread=None if complete else ['requirementDefaults'],
@@ -622,9 +933,57 @@ class Reader:
                 index = requirement['index']
                 offset = 8 * (index + 1)
                 more = self.declared(protocol, index, protocol.requirements[index])
+                if 'declined' in protocol.requirements[index]:
+                    content, keys, why = 'unknown', {}, protocol.requirements[index]['declined']
             elif 'symbol' in requirement:
                 why, more = 'importedProtocol', {'declarationSymbol': requirement['symbol']}
             self.slot(address, 'runtimeWitness', int(element['address'], 16), content, keys, offset, why, **more)
+        for element, role, more in data:
+            offset = 8 * (more['index'] + 1) if 'index' in more else None
+            requirement = protocol.requirements[more['index']] if 'index' in more else {}
+            if 'declined' in requirement:
+                content, keys, why = 'unknown', {}, requirement['declined']
+            else:
+                content, keys, why = self.resilient_data(element + 4, role)
+                more = {'role': role, **more}
+            self.slot(address, 'runtimeWitness', element, content, keys, offset,
+                      why or (None if offset else 'importedProtocol'), **more)
+
+    def data_pairs(self, known: dict, protocol, elements) -> list:
+        """(address, role, keys of the requirement) for each stored pair that F does not list, because its
+        requirement is a base protocol, an associated type or an associated conformance."""
+        address, flags = int(known['address'], 16), known['flags']
+        at = address + 16 + (4 if flags & 0x40 else 0) + 12 * (flags >> 8 & 0xFF) + 8 * (flags >> 24)
+        listed = {int(element['address'], 16) for element in elements}
+        found = []
+        for number in range(self.image.u32(at)):
+            element = at + 4 + 8 * number
+            if element in listed:
+                continue
+            self.m.work(8)
+            value = self.image.i32(element)
+            if value & 1:
+                kind, target = self.fixups.resolve(element + (value & ~1))
+            else:
+                kind, target = 'local', element + value
+            if kind == 'import':
+                role = {'Tl': 'associatedType', 'Tn': 'associatedConformance', 'Tb': 'baseProtocol'}[target[-2:]]
+                found.append((element, role, {'declarationSymbol': target}))
+            else:
+                index = (target - protocol.first) // 8
+                more = self.declared(protocol, index, protocol.requirements[index])
+                found.append((element, protocol.requirements[index]['kind'], more))
+        return found
+
+    def resilient_data(self, at: int, role: str):
+        """The witness of such a pair: a relative pointer, with the bit of a mangled name as a table has it."""
+        value = self.image.i32(at)
+        if not value:
+            return 'unknown', {}, 'nullReference'
+        target = at + value
+        if not self.image.mapped(target & ~1, 1):
+            return 'unknown', {}, 'unmappedAddress'
+        return self.data_witness('local', target, role, resilient=True)
 
     # §5 Value witness tables ----------------------------------------------------
 
@@ -736,6 +1095,8 @@ class Reader:
                      'reason': self.reasons[address]}
             if known['kind'] != 'class':
                 entry.update(self.value_type(address))
+            else:
+                entry.update(self.runtime_name(address))
             label = self.reasons[address] or 'metadata'
             type_counts[label] = type_counts.get(label, 0) + 1
             types.append(compact(entry))
@@ -749,6 +1110,7 @@ class Reader:
             if 'resilientWitnesses' in known.get('traits', ()):
                 self.runtime_witness(known)
         self.value_witness_tables()
+        self.imported_words()
 
         self.tables.sort(key=lambda item: item[0])
         self.slots.sort(key=lambda item: item[0])
@@ -760,10 +1122,13 @@ class Reader:
                 counts[name].setdefault(entry['kind'], {'proven': 0, 'unknown': 0})
             for entry in entries:
                 counts[name][entry[key]][entry['state']] += 1
+        # The keys of a section row that this document's contract lists, by name.
+        listed = ('name', 'address', 'bytes', 'records', 'read', 'declined')
         document = {'kind': KIND, 'schemaVersion': 1, 'model': MODEL,
                     'metadataModel': self.metadata['model'], 'functionModel': self.map['model'],
                     'pointerModel': self.metadata['pointerModel'], 'image': self.metadata['image'],
-                    'sections': [s for s in self.metadata['sections'] if s['name'] in SECTIONS],
+                    'sections': [{key: s[key] for key in listed if key in s}
+                                 for s in self.metadata['sections'] if s['name'] in SECTIONS],
                     'counts': counts, 'types': types, 'tables': tables, 'slots': slots}
         limits(document)
         return document
@@ -782,7 +1147,7 @@ def limits(document) -> None:
                 length = lengths[value] = M.utf8_length(value)
             strings += length
         elif isinstance(value, dict):
-            stack.extend(value.values())
+            stack.extend(v for k, v in value.items() if k not in OWN_BOUND)
         elif isinstance(value, list):
             items += len(value)
             stack.extend(value)

@@ -79,7 +79,7 @@ struct SwiftViewTreeCode {
         var program = reader.program()
         var symbols: [UInt64: String] = [:]
         for (stub, symbol) in reader.stubSymbols {
-            if initializers[symbol] != nil || isButtonInitializer(symbol) {
+            if initializers[SMBytes.ascii(symbol)] != nil || isButtonInitializer(symbol) {
                 symbols[stub] = symbol
                 program.watched.insert(stub)
             }

@@ -45,8 +45,10 @@ _SURROGATE = re.compile(r'[\ud800-\udfff]')
 _ADDRESS = re.compile(r'0x(0|[1-9a-f][0-9a-f]{0,15})')
 
 # Step 3: what the document says it is.
-MODELS = {'kind': 'airs.swift-metadata', 'schemaVersion': 1, 'model': 'swift-runtime-metadata-v1',
+MODELS = {'kind': 'airs.swift-metadata', 'schemaVersion': 1,
           'pointerModel': 'swift-metadata-pointer-v1'}
+# v2 is v1 with new keys, and every v1 key has the same value in it. Only what v1 states is compared.
+METADATA_MODELS = ('swift-runtime-metadata-v1', 'swift-runtime-metadata-v2')
 
 # Step 4: the objects of M §12.2. `key!code` is always there, `key:code` only when it applies.
 # `term` is a word or a fixed form of M and is ASCII; `str` is a name or text from the image.
@@ -60,6 +62,9 @@ _OBJECTS = {
              'minimumOS:term sdk:term swiftABI:int swiftLanguage:term pointers!pointers',
     'pointers': 'encoding!term formats:[int] importsFormat:int importCount:int',
     'section': 'name!term address!address bytes!int records!int read!int declined:counts',
+    'context': 'address!address kind!term flags!word name:str parent:address parentSymbol:str parameters:int '
+               'parametersReason:term scopeParameters:int extends:str protocolExtension:bool requirements:int constraints:[str] '
+               'mangledName:str discriminator:str discriminatorReason:term',
     'type': 'address!address kind!term name!str module:str private:bool section!term flags!word '
             'unrecognizedFlags:word traits:[term] accessor:address generic:generic superclass:typeRef '
             'fieldMetadata!term fields:[field] payloadCases:int emptyCases:int fieldOffsetVector:int '
@@ -86,9 +91,19 @@ _OBJECTS = {
     'unattached': 'address!address kind!term type!typeRef superclass:typeRef fields:[field]',
     'typeReferences': 'total!int read!int declined:counts',
 }
-OBJECTS = {name: {key: (code, mark == '!')
-                  for key, mark, code in (re.split('([!:])', part) for part in keys.split())}
-           for name, keys in _OBJECTS.items()}
+def _shapes(table):
+    return {name: {key: (code, mark == '!')
+                   for key, mark, code in (re.split('([!:])', part) for part in keys.split())}
+            for name, keys in table.items()}
+
+
+OBJECTS = _shapes(_OBJECTS)
+# The keys that only v2 has.
+V2_OBJECTS = _shapes({**_OBJECTS,
+                      'document': _OBJECTS['document'] + ' contexts![context] contextsDeclined:term '
+                                                         'declinedAtDeclined:term',
+                      'section': _OBJECTS['section'] + ' declinedAt:addresses',
+                      'type': _OBJECTS['type'] + ' payloadSizeOffset:int'})
 
 
 def read_input(data: bytes) -> dict:
@@ -96,8 +111,9 @@ def read_input(data: bytes) -> dict:
     if len(data) > DOCUMENT_BYTES:
         raise Refusal('documentLimit')
     value = parse(data)
-    if not isinstance(value, dict) or any(type(value.get(key)) is not type(wanted) or value[key] != wanted
-                                          for key, wanted in MODELS.items()):
+    if not isinstance(value, dict) or value.get('model') not in METADATA_MODELS \
+            or any(type(value.get(key)) is not type(wanted) or value[key] != wanted
+                   for key, wanted in MODELS.items()):
         raise Refusal('modelMismatch')
     check_document(value)
     return value
@@ -157,10 +173,10 @@ def parse(data: bytes):
     return value
 
 
-def has_shape(value, code: str, type_refs: list) -> bool:
+def has_shape(value, code: str, type_refs: list, objects: dict | None = None) -> bool:
     """The keys and value types of M §12.2; every typeRef met is added to `type_refs`."""
     if code.startswith('['):
-        return type(value) is list and all(has_shape(item, code[1:-1], type_refs) for item in value)
+        return type(value) is list and all(has_shape(item, code[1:-1], type_refs, objects) for item in value)
     if code == 'str':
         return type(value) is str
     if code == 'term':
@@ -174,8 +190,13 @@ def has_shape(value, code: str, type_refs: list) -> bool:
     if type(value) is not dict:
         return False
     if code == 'counts':
-        return all(reason.isascii() and has_shape(count, 'int', type_refs) for reason, count in value.items())
-    keys = OBJECTS[code]
+        return all(reason.isascii() and has_shape(count, 'int', type_refs, objects) for reason, count in value.items())
+    if code == 'addresses':  # reason to a list of addresses, ascending and each once
+        return all(reason.isascii() and type(found) is list and found
+                   and all(has_shape(item, 'address', type_refs, objects) for item in found)
+                   and all(int(a, 16) < int(b, 16) for a, b in zip(found, found[1:]))
+                   for reason, found in value.items())
+    keys = (objects or OBJECTS)[code]
     if any(required and key not in value for key, (_, required) in keys.items()):
         return False
     for key, item in value.items():
@@ -185,7 +206,7 @@ def has_shape(value, code: str, type_refs: list) -> bool:
         # M leaves out false, empty lists, empty objects and empty strings; zero stays.
         if not required and (item is False or (type(item) in (str, list, dict) and not item)):
             return False
-        if not has_shape(item, inner, type_refs):
+        if not has_shape(item, inner, type_refs, objects):
             return False
     if code == 'typeRef':
         type_refs.append(value)
@@ -196,7 +217,11 @@ def check_document(document: dict) -> None:
     """Step 4: a document that M's reader could have written."""
     invalid = Refusal('invalidDocument')
     type_refs: list[dict] = []
-    if not has_shape(document, 'document', type_refs):
+    older = document['model'] == METADATA_MODELS[0]
+    if not has_shape(document, 'document', type_refs, OBJECTS if older else V2_OBJECTS):
+        raise invalid
+    rows = [int(row['address'], 16) for row in document.get('contexts', ())]
+    if any(left >= right for left, right in zip(rows, rows[1:])):
         raise invalid
     if any(entry['kind'] not in ('struct', 'enum', 'class') for entry in document['types']):
         raise invalid
@@ -685,10 +710,18 @@ def comparison(before: Side, after: Side) -> dict:
             if items > ITEM_LIMIT or strings > STRING_LIMIT:
                 raise Refusal('documentLimit')
             rows.append(row)
+    models = [side.document['model'] for side in (before, after)]
+    sides = [side_entry(before), side_entry(after)]
+    if models[0] != models[1]:
+        for entry, model in zip(sides, models):
+            entry['metadataModel'] = model
+    # A section is shown with the keys of v1.
+    for entry in sides:
+        entry['sections'] = [{k: v for k, v in section.items() if k != 'declinedAt'} for section in entry['sections']]
     return {'kind': 'airs.swift-metadata-comparison', 'schemaVersion': 1,
-            'model': 'swift-metadata-comparison-v1', 'metadataModel': before.document['model'],
-            'pointerModel': before.document['pointerModel'], 'before': side_entry(before),
-            'after': side_entry(after), 'totals': totals, 'rows': rows}
+            'model': 'swift-metadata-comparison-v1', 'metadataModel': max(models),
+            'pointerModel': before.document['pointerModel'], 'before': sides[0],
+            'after': sides[1], 'totals': totals, 'rows': rows}
 
 
 def compare(before: bytes, after: bytes) -> dict:

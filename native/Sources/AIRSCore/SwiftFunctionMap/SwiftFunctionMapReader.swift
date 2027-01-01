@@ -96,7 +96,7 @@ private struct SMMapping {
 
     mutating func document() throws -> SwiftFunctionMap {
         let shared = ["__swift5_types", "__swift5_types2", "__swift5_protos", "__swift5_proto"]
-        result.sections = metadata.sections.filter { shared.contains($0.name) }
+        result.sections = metadata.sections.filter { shared.contains($0.name) }.map(\.listedKeys)
         for section in result.sections { try count(section.records) }
         for type in metadata.types {
             try Task.checkCancellation()

@@ -203,7 +203,9 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
 
     func testAnAddressInAWordThatIsNotModelled() throws {
         // and x9, x21, x9; mov w9, w21; fmov d0, x21; then str w21, [sp, #0x60], a store, and cmp x21, x9, which writes flags.
+        // msr tpidr_el0, x21 and ucvtf d0, x21, #1 as well.
         for (word, expected) in [(UInt32(0x8a09_02a9), "usedByCall"), (0x2a15_03e9, "usedByCall"),
+                                 (0xd51b_d055, "usedByCall"), (0x9e43_fea0, "usedByCall"),
                                  (0x9e67_02a0, "usedByCall"), (0xb900_63f5, "slot 0"), (0xeb09_02bf, "slot 0"), (0x6940_26a8, "slot 0"), (0x7828_6aa9, "usedByCall"), (0x7868_6aa9, "slot 0")] {
             var f = Function.tuple()
             f.element(); f.emit(word); f.consume(); f.emit(Self.ret)
@@ -754,6 +756,22 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         XCTAssertEqual(try received([[down, 0xf940_03e8, up, Self.ret]]).reach, 0)
     }
 
+    func testARegisterThatGoesIntoASystemOrAVectorRegisterIsRead() throws {
+        // msr tpidr_el0, x0; scvtf and ucvtf with one fraction bit, from x0 and w0, to d0, s0 and h0.
+        for word: UInt32 in [0xd51b_d040, 0x9e42_fc00, 0x9e43_fc00, 0x1e42_fc00, 0x1e43_fc00, 0x9e02_fc00, 0x1e03_fc00,
+                             0x9ec2_fc00, 0x1ec3_fc00] {
+            let form = String(word, radix: 16)
+            XCTAssertEqual(try received([[word, Self.ret]]), .init(registers: 1, reach: 0), form)
+            XCTAssertEqual(try received([[Self.mov(0, 1), word, Self.ret]]), .init(registers: 2, reach: 0), form)
+            // An address of the frame is given away with the cells.
+            XCTAssertGreaterThan(try received([[0x9100_03e0, word, Self.ret]]).reach, 0, form)
+        }
+        // mrs x0, tpidr_el0; fcvtzs x0, d0, #1; msr tpidr_el0, xzr; cbz x0 read none.
+        for word: UInt32 in [0xd53b_d040, 0x9e58_fc00, 0xd51b_d05f, 0xb400_0020] {
+            XCTAssertEqual(try received([[word, Self.ret]]), .init(registers: 0, reach: 0), String(word, radix: 16))
+        }
+    }
+
     func testAnAddressThatIsNotReceivedCanComeBack() throws {
         // `pass(p) -> p`, which is no straight run, and then a callee that is not known.
         var f = Function.tuple()
@@ -808,7 +826,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         for (name, whole) in [("(A, B)", true), ("SwiftUI.TupleView<(A, B)>", true),
                               ("SwiftUI.TupleContent<Pack{A, B}>", true), ("SwiftUI.TupleContent<Pack{B, A}>", false),
                               ("SwiftUI.TupleContent<Pack{A}>", false)] {
-            XCTAssertEqual(flow.wholeTuple(tuple, .name(name)), whole, name)
+            XCTAssertEqual(flow.wholeTuple(tuple, .name(SMBytes(name))), whole, name)
         }
         // A move as another type loses every element; a take of element 0 does not.
         let base = SwiftViewTreeSlots.Address(region: .frame, constant: -64)
@@ -816,7 +834,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
             var state = SwiftViewTreeSlots.State()
             state.setBase(base, tuple)
             state.live[base] = .init(place: 1, moved: 0)
-            flow.innerTuple(base, .metadata(.name(name)), &state)
+            flow.innerTuple(base, .metadata(.name(SMBytes(name))), &state)
             XCTAssertEqual(state.live[base] != nil, kept, name)
         }
     }
@@ -831,7 +849,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
             state.live[result] = .init(place: 1, path: ["modifier:$s7SwiftUI4ViewPAAE5modelyQrF"], moved: 0)
             let type = "SwiftUI.ModifiedContent<\(content), SwiftUI._PaddingLayout>"
             let opaque = "SwiftUI.ModifiedContent<<<opaque return type of $s7SwiftUI4ViewPAAE5modelyQr>>.0, X>"
-            let beside = result.adding(.init(metadata: .name(dirty ? type : opaque), at: 0x24))
+            let beside = result.adding(.init(metadata: .name(SMBytes(dirty ? type : opaque)), at: 0x24))
             try flow.write(beside, 8, &state, &resolver)
             XCTAssertEqual(state.dirty, dirty, content)
         }
@@ -965,7 +983,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         let no = ["SwiftUI._ConditionalContent<A, B>", "Module.Enum<SwiftUI._ConditionalContent<A, B>.Storage>",
                   "SwiftUI._ConditionalContent<A, B>.Other<C>.Storage", "SwiftUI._ConditionalContent<A, B>?"]
         let state = SwiftViewTreeSlots.State()
-        XCTAssertEqual((yes + no).map { flow.onlyPayloadCases(.metadata(.name($0)), state) },
+        XCTAssertEqual((yes + no).map { flow.onlyPayloadCases(.metadata(.name(SMBytes($0))), state) },
                        [true, true, false, false, false, false])
         XCTAssertFalse(flow.onlyPayloadCases(nil, state))
     }
@@ -1071,11 +1089,11 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         var flow = flow()
         flow.proofs[0x10] = ("mangledName", [Self.firstType, Self.secondType], 2)
         let names = "(\(Self.firstType), \(Self.secondType))"
-        let tuple = SwiftViewTreeSlots.Base(metadata: .name(names), call: 0x10)
-        XCTAssertTrue(flow.wholeTuple(tuple, .name(Self.content + "?")))
+        let tuple = SwiftViewTreeSlots.Base(metadata: .name(SMBytes(names)), call: 0x10)
+        XCTAssertTrue(flow.wholeTuple(tuple, .name(SMBytes(Self.content + "?"))))
         for other in [Self.content + "??", "SwiftUI.TupleView<\(names)>?", names + "?",
                       "SwiftUI.Group<\(Self.content)>?"] {
-            XCTAssertFalse(flow.wholeTuple(tuple, .name(other)), other)
+            XCTAssertFalse(flow.wholeTuple(tuple, .name(SMBytes(other))), other)
         }
     }
 

@@ -526,7 +526,7 @@ def step_three():
     mm('model-top-is-list', 'not an object', raw('[]\n'))
     mm('model-empty-object', 'none of the four keys', raw('{}\n'))
     for name, key, value in (('kind', 'kind', 'airs.swift-metadata-comparison'), ('schema-2', 'schemaVersion', 2),
-                             ('model', 'model', 'swift-runtime-metadata-v2'),
+                             ('model', 'model', 'swift-runtime-metadata-v3'),
                              ('pointer-model', 'pointerModel', 'swift-metadata-pointer-v2')):
         mm('model-other-' + name, 'another %s' % key,
            patched(GOOD, lambda d: d.__setitem__(key, value)))
@@ -534,7 +534,7 @@ def step_three():
         mm('model-missing-' + key, 'without ' + key, patched(GOOD, lambda d: d.pop(key)))
     mm('model-schema-is-string', 'the string "1" is not 1', edited(GOOD, '"schemaVersion":1', '"schemaVersion":"1"'))
     mm('model-schema-is-true', 'true is not 1', edited(GOOD, '"schemaVersion":1', '"schemaVersion":true'))
-    other = patched(GOOD, lambda d: d.__setitem__('model', 'swift-runtime-metadata-v2'))
+    other = patched(GOOD, lambda d: d.__setitem__('model', 'swift-runtime-metadata-v3'))
     mm('model-checked-before-content', 'step 3 comes before the keys of step 4',
        patched(other, lambda d: d.__setitem__('extra', 1)))
     mm('model-checked-before-counts', 'step 3 comes before the counts of step 4',

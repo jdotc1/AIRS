@@ -1,0 +1,62 @@
+[
+ {
+  "address": "0x571c",
+  "symbol": "$s7ParentsMXM",
+  "text": "module descriptor Parents"
+ },
+ {
+  "address": "0x5748",
+  "symbol": "$s7Parents6Direct33_8F927E253D010952DFEDCB2820CFCA8DLLCMXX",
+  "text": "anonymous descriptor Parents.(Direct in _8F927E253D010952DFEDCB2820CFCA8D)"
+ },
+ {
+  "address": "0x5750",
+  "symbol": "$s7Parents6Direct33_8F927E253D010952DFEDCB2820CFCA8DLLCMn",
+  "text": "nominal type descriptor for Parents.(Direct in _8F927E253D010952DFEDCB2820CFCA8D)"
+ },
+ {
+  "address": "0x57b4",
+  "symbol": "$s7Parents5Shell33_8F927E253D010952DFEDCB2820CFCA8DLLV6NestedCMn",
+  "text": "nominal type descriptor for Parents.(Shell in _8F927E253D010952DFEDCB2820CFCA8D).Nested"
+ },
+ {
+  "address": "0x5810",
+  "symbol": "$s7Parents4PairVMn",
+  "text": "nominal type descriptor for Parents.Pair"
+ },
+ {
+  "address": "0x5840",
+  "symbol": "$s7Parents5MixedVMn",
+  "text": "nominal type descriptor for Parents.Mixed"
+ },
+ {
+  "address": "0x585c",
+  "symbol": "$s7Parents5SizedOMn",
+  "text": "nominal type descriptor for Parents.Sized"
+ },
+ {
+  "address": "0x5884",
+  "symbol": "$s7Parents12SizedGenericOMn",
+  "text": "nominal type descriptor for Parents.SizedGeneric"
+ },
+ {
+  "address": "0x58b4",
+  "symbol": "$s7Parents5Shell33_8F927E253D010952DFEDCB2820CFCA8DLLVMXX",
+  "text": "anonymous descriptor Parents.(Shell in _8F927E253D010952DFEDCB2820CFCA8D)"
+ },
+ {
+  "address": "0x58bc",
+  "symbol": "$s7Parents5Shell33_8F927E253D010952DFEDCB2820CFCA8DLLVMn",
+  "text": "nominal type descriptor for Parents.(Shell in _8F927E253D010952DFEDCB2820CFCA8D)"
+ },
+ {
+  "address": "0x58d8",
+  "symbol": "$s7Parents6Hidden33_8F927E253D010952DFEDCB2820CFCA8DLLVMXX",
+  "text": "anonymous descriptor Parents.(Hidden in _8F927E253D010952DFEDCB2820CFCA8D)"
+ },
+ {
+  "address": "0x58e0",
+  "symbol": "$s7Parents6Hidden33_8F927E253D010952DFEDCB2820CFCA8DLLVMn",
+  "text": "nominal type descriptor for Parents.(Hidden in _8F927E253D010952DFEDCB2820CFCA8D)"
+ }
+]

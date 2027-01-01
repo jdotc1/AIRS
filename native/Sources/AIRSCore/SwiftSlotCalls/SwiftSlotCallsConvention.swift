@@ -236,8 +236,8 @@ extension SCBuilding {
         case .imported, .plus:
             // `loads` is empty for imported metadata, so a word loaded out of it has no source to state.
             var symbol: String?
-            if case .imported(let name) = flow.terms[root] { symbol = name }
-            if case .plus(let of, _) = flow.terms[root], case .imported(let name) = flow.terms[of] { symbol = name }
+            if case .imported(let name) = flow.terms[root] { symbol = name.string }
+            if case .plus(let of, _) = flow.terms[root], case .imported(let name) = flow.terms[of] { symbol = name.string }
             guard offsets.isEmpty, isImportedMetadata(root, flow), let symbol else {
                 call.conventionReason = "typeNotProven"
                 return
@@ -254,7 +254,7 @@ extension SCBuilding {
             guard number != 0 else { call.conventionReason = "typeNotProven"; return }
             switch flow.sources[Int(number) - 1] {
             case .address(let address): source.root = "address"; source.address = address
-            case .symbol(let symbol, _): source.root = "result"; source.symbol = symbol
+            case .symbol(let symbol, _): source.root = "result"; source.symbol = symbol.string
             case .function(let function, _): source.root = "result"; source.function = function
             }
         default:

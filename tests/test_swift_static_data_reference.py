@@ -216,8 +216,10 @@ class FlowTests(unittest.TestCase):
                 (keeps, [store(19, 31)] + long, [move(19, 0), RET], False),
                 (stores, long, [store(0, 31, 16), RET], False),
                 (stores, long, [0xD10083FF, store(0, 31, 16), 0x910083FF, RET], True),
-                # Behind a function with another branch only a refused word counts.
-                (keeps, [skip, 0xD503201F], [move(19, 0), RET], True), (keeps, [skip, 0xD503201F], [refused, RET], False)):
+                # Behind a function with another branch a word counts that is no load from the frame.
+                (keeps, [skip, 0xD503201F], [move(19, 0), RET], False), (keeps, [skip, 0xD503201F], [load(19, 31), RET], True),
+                (keeps, [skip, 0xD503201F], [store(19, 31), move(19, 0), RET], True),
+                (keeps, [skip, 0xD503201F], [refused, RET], False)):
             second = len(main) + len(first) + 1
             words = main + first + [0] + long + last
             words[2], words[second - 1] = branch(2, BASE + 4 * len(main)), branch(second - 1, BASE + 4 * second, False)
@@ -250,6 +252,21 @@ class FlowTests(unittest.TestCase):
                 self.assertEqual((DATA, 'accessed', BASE + 4 * (len(main) - 2), base) in found, expected,
                                  (first, last, hex(link)))
 
+    def test_a_conditional_branch_out_loses_what_the_functions_behind_it_replace(self):
+        long, over = [0xD503201F] * 16, 0xB4000000  # cbz x0
+        for first, last, lost in (
+                ([], [move(19, 0), RET], (19,)), ([], [load(19, 31), RET], ()), ([], [store(19, 31), move(19, 0), RET], ()),
+                ([], [RET], ()), ([store(19, 31)], [load(19, 31), RET], ()), ([store(19, 31)], [move(19, 0), RET], (19,)),
+                # Another function behind it, called or gone on to; the one that calls stores the register.
+                ([], [branch(0, BASE + 32), RET], (19,)), ([], [branch(0, BASE + 32, False)], (19,)),
+                ([], [store(19, 31), branch(0, BASE + 32), RET], ())):
+            second = len(long) + len(first) + 2
+            third = second + len(last)
+            words = long + first + [over | 2 << 5, RET] + last + [move(19, 0), RET]
+            words = [branch(n, BASE + 4 * third, word >> 31 == 1) if word & 0x7C000000 == 0x14000000 else word
+                     for n, word in enumerate(words)]
+            self.assertEqual(flow(words, (0, second, third)).lost_by_call(BASE)[0], lost, (first, last))
+
     def test_functions_that_call_each_other(self):
         # The second one writes x19 and calls the first again.
         long = [0xD503201F] * 16
@@ -258,6 +275,95 @@ class FlowTests(unittest.TestCase):
         flowing = flow(words, (0, 5, 23))
         self.assertNotIn((DATA, 'accessed', BASE + 12, 19), flowing.facts()[0])
         self.assertEqual([flowing.lost_by_call(BASE + 4 * at)[0] for at in (5, 23)], [(19,), (19,)])
+
+    def test_how_far_a_function_writes_above_the_stack_pointer_that_it_is_given(self):
+        push, pop, pair = 0xF81F0FFE, 0xF84107FE, 0xA9BF7BFD  # str x30, [sp, #-16]!; ldr x30, [sp], #16; stp x29, x30
+        down, up, by = 0xD10083FF, 0x910083FF, 0xCB2963FF  # sub sp, sp, #32; add sp, sp, #32; sub sp, sp, x9
+        x9, writes, over = add(9, 31, 0), store(0, 9), 0xB4000041  # mov x9, sp; str x0, [x9]; cbz x1 over a word
+        long, far, arg = [0xD503201F] * 16, R.FAR, store(0, 31, 16)
+        loop = store(0, 31, 8), 0xB5FFFFE1, RET
+        for functions, above in (
+                ([[arg, RET]], 24), ([[down, arg, up, RET]], 0), ([[down, store(0, 31, 32), up, RET]], 8),
+                # Above its own push, and in it.
+                ([[push, store(0, 31, 32), pop, RET]], 24), ([[push, store(0, 31, 8), pop, RET]], 0),
+                ([[pair, add(29, 31, 0), store(0, 29, 16), RET]], 8), ([[pair, add(29, 31, 0), store(0, 29, 8), RET]], 0),
+                # An address that only one way makes, the higher one of two, and one behind a write-back.
+                ([[down, over, x9, writes, up, RET]], 0), ([[over, x9, writes, RET]], 8),
+                ([[down, x9, over, add(9, 31, 32), writes, up, RET]], 8), ([[down, x9, 0xF842052A, writes, up, RET]], 8),
+                # One that moves by a register: up, then down by a size.
+                ([[down, x9, 0x4CC27120, writes, up, RET]], far), ([[down, 0x8B2A63E9, writes, up, RET]], far),
+                ([[down, 0xF8296BE0, up, RET]], far), ([[down, x9, 0xF8296800, up, RET]], far),
+                ([[by, arg, RET]], 24), ([[by, RET]], 0), ([[down, by, arg, RET]], 0),
+                ([[down, x9, 0xCB0A1129, writes, up, RET]], 0), ([[down, 0xCB2AC3E9, writes, up, RET]], far),  # sxtw
+                ([[down, x9, 0xCB090149, writes, up, RET]], far),  # sub x9, x10, x9
+                # AND of ~15 and of 15, CSEL and CSINC.
+                ([[down, x9, 0x927CED29, writes, up, RET]], 0), ([[down, x9, 0x92400D29, writes, up, RET]], far),
+                ([[down, x9, 0x9A810129, writes, up, RET]], 0), ([[down, x9, 0x9A810529, writes, up, RET]], far),
+                # A loop that moves an address up, and one that moves it down.
+                ([[down, x9, 0xF8008520, 0xB5FFFFE1, up, RET]], far), ([[down, x9, 0xF81F8D20, 0xB5FFFFE1, up, RET]], 0),
+                # An address that a callee is given, or that can be read back.
+                ([[add(0, 31, 16), ('bl', 1), RET], [RET]], far), ([[down, add(0, 31, 16), ('bl', 1), up, RET], [RET]], 0),
+                ([[add(8, 31, 16), store(8, 1), RET]], far), ([[down, add(8, 31, 16), store(8, 1), up, RET]], 0),
+                ([[add(19, 31, 16), ('bl', 1), RET], [store(0, 19), RET]], far),
+                ([[add(19, 31, 16), ('bl', 1), RET], [RET]], 0),
+                # In x9 to x18 as well at a BL or B to a function, not at a BLR; and stored by SWP, CAS, STLXR and CASP.
+                ([[add(9, 31, 16), ('bl', 1), RET], [RET]], far), ([[add(18, 31, 16), ('bl', 1), RET], [RET]], far),
+                ([[add(9, 31, 16), 0xD63F0100, RET]], 0), ([[add(8, 31, 16), 0xD63F0100, RET]], far),
+                ([[down, add(9, 31, 32), ('b', 1)], [RET]], far), ([[down, x9, ('bl', 1), up, RET], [RET]], 0),
+                ([[x9, 0xF829816A, RET]], far), ([[x9, 0xC8AA7D69, RET]], far), ([[x9, 0xC808FD69, RET]], far),
+                ([[x9, 0x482A7D68, RET]], far), ([[down, x9, 0xF829816A, up, RET]], 0), ([[x9, 0xF82A8169, RET]], 0),
+                # A load into no register moves the stack pointer all the same: LDR xzr and LDP xzr, x19.
+                ([[push, 0xF84107FF, store(0, 31, 8), RET]], 16), ([[push, 0xA8C14FFF, store(0, 31, 8), RET]], 16),
+                # A BR to an address that the function computed leads to the head of a loop, too: BR x10 after ADD, CSEL,
+                # MOV from a sum, and behind a load that changes its base; and every BR when an ADR forms an address inside.
+                ([[add(10, 1, 4), 0xD61F0140, RET, *loop]], 16), ([[down, add(10, 1, 4), 0xD61F0140, RET, *loop]], 0),
+                ([[0x9A82002A, 0xD61F0140, RET, *loop]], 16), ([[0xD61F0140, RET, *loop]], 16),
+                ([[add(9, 1, 4), move(10, 9), 0xD61F0140, RET, *loop]], 16),
+                ([[load(10, 0), over, add(10, 10, 4), 0xD61F0140, RET, *loop]], 16),
+                ([[0xF840054A, 0xD61F0140, RET, *loop]], 16), ([[0x10000048, load(10, 0), 0xD61F0140, RET, *loop]], 16),
+                # A known limit: one that was loaded whole, or is an argument, leads to what nothing else leads to.
+                ([[load(10, 0), 0xD61F0140, RET, *loop]], 0), ([[0xD61F0020, RET, *loop]], 0),
+                ([[load(9, 0), move(10, 9), 0xDAC1192A, 0xD61F0140, RET, *loop]], 0),
+                # A refused word in a callee.
+                ([[('bl', 1), RET], [0xD50B7429, RET]], far), ([[RET], [0xD50B7429, RET]], 0),
+                # A callee writes above the frame of its caller, too.
+                ([[('bl', 1), RET], [arg, RET]], 24), ([[down, ('bl', 1), up, RET], [arg, RET]], 0),
+                ([[down, ('bl', 1), up, RET], [store(0, 31, 40), RET]], 16), ([[down, up, ('b', 1)], [arg, RET]], 24),
+                ([[down, ('b', 1)], [up, arg, RET]], 24), ([[0xD14083FF, ('bl', 1), RET], [0x8B2A63E9, writes, RET]], far),
+                ([[by, ('bl', 1), RET], [arg, RET]], 24), ([[by, ('bl', 1), RET], [down, arg, up, RET]], 0),
+                # Functions that call each other, without and with an end to it.
+                ([[push, ('bl', 1), pop, RET], [push, ('bl', 0), pop, RET]], 0),
+                ([[arg, up, ('bl', 1), RET], [('bl', 0), RET]], far),
+                # On into the next function; into a function behind its start; nothing behind the last one.
+                ([[move(9, 10)], [arg, RET]], 24), ([[move(9, 10), RET], [arg, RET]], 0), ([[move(9, 10)]], far),
+                ([[('b', 1, 1)], [down, arg, up, RET]], far), ([[0xFFFFFFFF, RET]], far)):
+            functions = [long + one for one in functions]
+            functions[0] += [RET] if functions[0][-1] in (pop, up) else []
+            starts = [sum(map(len, functions[:n])) for n in range(len(functions))]
+            words = []
+            for word in (word for one in functions for word in one):
+                if isinstance(word, tuple):
+                    to = starts[word[1]] + (16 + word[2] if len(word) > 2 else 0)
+                    word = branch(len(words), BASE + 4 * to, word[0] == 'bl')
+                words.append(word)
+            self.assertEqual(flow(words, starts).written_above(0), above, [hex(w) for w in words if w != long[0]])
+            other = flow(words, starts)  # what was asked before does not count
+            self.assertEqual([other.written_above(n) for n in reversed(range(len(starts)))][-1], above)
+
+    def test_a_call_forgets_the_slots_when_the_callee_writes_above_its_stack_pointer(self):
+        long = [0xD503201F] * 16
+        main = [ADRP_X0, store(0, 31, 16), branch(2, BASE + 24), load(2, 31, 16), load(1, 2), RET]
+        for first, last, kept in (
+                # Functions that keep x30 in a register, and code that stores above its own push.
+                ([move(9, 30), None, move(30, 9), RET], [store(0, 31, 16), RET], False),
+                ([move(9, 30), None, move(30, 9), RET], [0xD10083FF, store(0, 31, 16), 0x910083FF, RET], True),
+                ([0xF81F0FFE, store(0, 31, 32), 0xF84107FE, RET], [RET], False),
+                ([0xF81F0FFE, store(0, 31, 8), 0xF84107FE, RET], [RET], True)):
+            words = main + long + first
+            second = len(words)
+            words = [branch(n, BASE + 4 * second) if word is None else word for n, word in enumerate(words)] + long + last
+            found = used(words, starts=(0, 6, second))
+            self.assertEqual((DATA, 'accessed', BASE + 16, 2) in found, kept, (first, last))
 
     def test_the_flow_goes_through_a_short_function(self):
         words = [ADRP_X0, 0, load(1, 0), RET, add(0, 0, 8), RET]

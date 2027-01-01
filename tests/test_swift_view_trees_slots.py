@@ -558,6 +558,13 @@ class CalleesThatAreNotReadThrough(unittest.TestCase):
         self.assertEqual(flow_with(body, [cbz(0, 2), to(1), RET], self.WRITES), [0, 'usedByCall'])
         self.assertEqual(flow_with(body, [cbz(0, 2), to(1), RET], self.SAVES), [0, 1])
 
+    def test_a_register_that_a_function_behind_another_branch_replaces_is_lost(self):
+        # Before this rule the second button was stated as element 1 in the first two.
+        body, lost = PAIR + SECOND + built(19) + [mov(0, 31), to(0)] + built(21), [0, 'usedByCall']
+        self.assertEqual(flow_with(body, [cbz(0, 2), RET, to(1, 0x14000000)], [mov(21, 0), RET]), lost)
+        self.assertEqual(flow_with(body, [to(1, 0xB4000000), RET], [mov(21, 0), RET]), lost)
+        self.assertEqual(flow_with(body, [to(1, 0xB4000000), RET], self.SAVES), [0, 1])
+
     def test_a_store_through_x29_writes_the_callers_frame(self):
         # Element 1's address is at sp+32, where the call receives it; the callee puts element 0's there.
         body = PAIR + SECOND + [add_imm(29, 31, 0)] + built(19) + [0xF90013F5, mov(0, 31), mov(1, 31), to(0),
@@ -575,6 +582,12 @@ class CalleesThatAreNotReadThrough(unittest.TestCase):
         self.assertEqual(flow_with(body, self.STORES), ['usedByCall', 1])
         self.assertEqual(flow_with(body, [to(1, 0x14000000)], self.STORES), ['usedByCall', 1])
         self.assertEqual(flow_with(body, self.MOVES), [0, 1])
+        # Two functions that keep x30 in a register, and code that stores above its own push.
+        self.assertEqual(flow_with(body, [cbz(0, 2), to(1), RET], self.STORES), ['usedByCall', 1])
+        self.assertEqual(flow_with(body, [cbz(0, 2), to(1), RET], self.MOVES), [0, 1])
+        push, pop, skip = 0xF81F0FFE, 0xF84107FE, cbz(0, 2)  # str x30, [sp, #-16]!; ldr x30, [sp], #16
+        self.assertEqual(flow_with(body, [push, skip, 0xF90013E0, pop, RET]), ['usedByCall', 1])  # str x0, [sp, #32]
+        self.assertEqual(flow_with(body, [push, skip, 0xF90007E0, pop, RET]), [0, 1])             # str x0, [sp, #8]
 
 
 class TheErrorRegister(unittest.TestCase):
@@ -874,6 +887,27 @@ class NothingIsForgottenAboutACall(unittest.TestCase):
         self.assertNotIn(0, found[0])
         self.assertIn(1, found[0])
         self.assertTrue(found[1])
+
+    # msr tpidr_el0, x0 ; scvtf and ucvtf with one fraction bit, from x0 and w0, to d0, s0 and h0
+    INTO_ELSEWHERE = (0xD51BD040, 0x9E42FC00, 0x9E43FC00, 0x1E42FC00, 0x1E43FC00, 0x9E02FC00, 0x1E03FC00, 0x9EC2FC00,
+                      0x1EC3FC00)
+
+    def test_a_register_that_goes_into_a_system_or_a_vector_register_is_read(self):
+        for word in self.INTO_ELSEWHERE:
+            self.assertEqual(self.received([word, RET]), (frozenset({0}), 0), hex(word))
+            self.assertEqual(self.received([mov(0, 1), word, RET]), (frozenset({1}), 0), hex(word))
+            self.assertEqual(self.received([mov(0, 31), word, RET])[0], frozenset(), hex(word))
+            # add x0, sp, #0: an address of the frame is given away with the cells.
+            self.assertTrue(self.received([0x910003E0, word, RET])[1], hex(word))
+        # mrs x0, tpidr_el0 ; fcvtzs x0, d0, #1 ; msr tpidr_el0, xzr ; cbz x0 read none.
+        for word in (0xD53BD040, 0x9E58FC00, 0xD51BD05F, cbz(0, 1)):
+            self.assertEqual(self.received([word, RET]), (frozenset(), 0))
+
+    def test_an_address_that_goes_into_a_system_or_a_vector_register_makes_its_region_unsafe(self):
+        for word in self.INTO_ELSEWHERE:
+            word |= 21 if word >> 20 == 0xD51 else 21 << 5
+            body = PAIR + SECOND + built(19) + built(21) + [word]
+            self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'], hex(word))
 
     def test_a_64_bit_store_release_is_a_store(self):
         # stlr x0, [x19] reads both and the walk goes on; the 32-bit form ends the path.

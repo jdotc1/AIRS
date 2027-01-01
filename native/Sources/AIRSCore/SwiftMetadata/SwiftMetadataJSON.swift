@@ -13,6 +13,7 @@ indirect enum SMJSON: Sendable {
     /// Below zero, by its magnitude. Documents that hold one have no decoder.
     case negative(UInt64)
     case bool(Bool)
+    case null
 
     static func invalid() -> SwiftMetadataRefusal { .init(code: "invalidDocument") }
     static func list<Element: Sendable>(_ elements: [Element], _ make: @escaping @Sendable (Element) -> SMJSON) -> SMJSON {
@@ -43,6 +44,7 @@ indirect enum SMJSON: Sendable {
         case .integer(let value): output += Array(String(value).utf8)
         case .negative(let value): output += Array(("-" + String(value)).utf8)
         case .bool(let value): output += Array((value ? "true" : "false").utf8)
+        case .null: output += Array("null".utf8)
         }
     }
 
@@ -76,7 +78,7 @@ indirect enum SMJSON: Sendable {
             items += count
             for position in 0..<count { element(position).measure(items: &items, strings: &strings) }
         case .string(let value): strings += value.utf8.count
-        case .integer, .negative, .bool: break
+        case .integer, .negative, .bool, .null: break
         }
     }
 
@@ -87,7 +89,7 @@ indirect enum SMJSON: Sendable {
         case .fields(let values): values.allSatisfy { !keys.contains($0.key) && $0.value.isFree(of: keys) }
         case .array(let values): values.allSatisfy { $0.isFree(of: keys) }
         case .list(let count, let element): (0..<count).allSatisfy { element($0).isFree(of: keys) }
-        case .string, .integer, .negative, .bool: true
+        case .string, .integer, .negative, .bool, .null: true
         }
     }
 
@@ -304,6 +306,23 @@ struct SMObject {
     }
     func strings(_ key: String) throws -> [String] {
         try list(key) { guard case .string(let text) = $0 else { throw SMJSON.invalid() }; return text }
+    }
+    /// Lists of addresses by reason, each list not empty and strictly ascending.
+    func addresses(_ key: String) throws -> [String: [UInt64]] {
+        guard let value = self[key] else { return [:] }
+        guard case .fields(let entries) = value else { throw SMJSON.invalid() }
+        var result = [String: [UInt64]](minimumCapacity: entries.count)
+        for entry in entries {
+            guard case .array(let items) = entry.value, !items.isEmpty else { throw SMJSON.invalid() }
+            let found = try items.map { item -> UInt64 in
+                guard case .string(let text) = item, text.hasPrefix("0x"), text.utf8.count <= 18,
+                      let address = UInt64(text.dropFirst(2), radix: 16) else { throw SMJSON.invalid() }
+                return address
+            }
+            guard zip(found, found.dropFirst()).allSatisfy(<) else { throw SMJSON.invalid() }
+            result[try Self.term(entry.key)] = found
+        }
+        return result
     }
     func counts(_ key: String) throws -> [String: Int] {
         guard let value = self[key] else { return [:] }

@@ -265,7 +265,7 @@ extension SCBuilding {
         var isCode = false
         switch flow.terms[v] {
         case .imported(let symbol):
-            call.state = "notSlot"; call.reason = "importPointer"; call.symbol = symbol
+            call.state = "notSlot"; call.reason = "importPointer"; call.symbol = symbol.string
         case .address(let address):
             call.state = "notSlot"; call.reason = "constantTarget"; call.target = address
         case .load: gave = v
@@ -358,7 +358,11 @@ extension SCBuilding {
         }
 
         // §5.4, after the lines that prove a table kind.
-        if proven == nil && !failed && !open && functionRow(&call, site, start, flow) { return call }
+        if proven == nil && !failed && !open && functionRow(&call, site, start, flow) {
+            // A table that is a `word` is nothing known, also for a function row: no load is listed.
+            if gave != 0, case .load(let base, _, _) = flow.terms[gave], case .word = flow.terms[base] { call.loads = [] }
+            return call
+        }
         // Such a site with nothing else to say is one with nothing known.
         if opaque { call.loads = [] }
 
@@ -390,7 +394,7 @@ extension SCBuilding {
         } else {
             switch proof.type {
             case .local(let type)?: base = type; call.base = type; call.exact = proof.exact
-            case .symbol(let symbol)?: call.baseSymbol = symbol; call.exact = proof.exact
+            case .symbol(let symbol)?: call.baseSymbol = symbol.string; call.exact = proof.exact
             default: call.baseReason = "notStated"
             }
         }

@@ -67,7 +67,9 @@ struct SwiftMetadataComparer {
 
     func side(isBefore: Bool) -> Comparison.Side {
         let document = isBefore ? before : after, unkeyed = isBefore ? unkeyedBefore : unkeyedAfter
-        return Comparison.Side(image: document.image, sections: document.sections,
+        var sections = document.sections  // shown with the keys of v1
+        for index in sections.indices { sections[index].declinedAt = [:] }
+        return Comparison.Side(metadataModel: document.model, image: document.image, sections: sections,
                                complete: Item.allCases.filter {
                                    isComplete(document, whole: isBefore ? whole.before : whole.after, $0,
                                               unkeyed: unkeyed[$0] ?? 0)

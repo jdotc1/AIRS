@@ -639,7 +639,10 @@ class Reader:
                     'image': metadata['image']}
         self.account(document)
         self.add_items(len(metadata['image']['pointers'].get('formats', ())))
-        sections = [s for s in metadata['sections'] if s['name'] in TYPE_SECTIONS]
+        # The keys of a section row that this document's contract lists, by name.
+        listed = ('name', 'address', 'bytes', 'records', 'read', 'declined')
+        sections = [{key: s[key] for key in listed if key in s}
+                    for s in metadata['sections'] if s['name'] in TYPE_SECTIONS]
         self.add_items(sum(s['records'] for s in sections))
         self.account(sections)
 

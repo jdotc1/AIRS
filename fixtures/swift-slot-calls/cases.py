@@ -724,6 +724,8 @@ def row_of(a, name, index, form, stated, words):
             row[key] = [hex(v) for v in found] + sorted(v for v in value if v not in known)
         elif key in ("base", "target", "jumpTable"):
             row[key] = target(value)
+        elif key == "likely":  # §8.1: of its keys only `target` names a place
+            row[key] = {k: target(v) if k == "target" else v for k, v in value.items()}
         elif key == "refusal":
             row[key] = {k: hex(known[v] if v in known else a.va(v)) if k == "at" else v for k, v in value.items()}
         elif value is not False or key in ("exact", "closed"):
@@ -764,9 +766,12 @@ def document(rows, outside=1):
                 counts["functionComplete"] += 1
         elif "closed" in call and call["state"] == "proven":
             counts["closed" if call["closed"] else "open"] += 1
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v13",
-            "flowModel": "swift-slot-flow-v9", "slotModel": "swift-dispatch-slots-v3",
-            "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
+    likely = sum("likely" in call for call in calls)
+    if likely:
+        counts["likely"] = likely
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v15",
+            "flowModel": "swift-slot-flow-v10", "slotModel": "swift-dispatch-slots-v4",
+            "metadataModel": "swift-runtime-metadata-v2", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
 
 
@@ -973,6 +978,25 @@ def build_cases():
               addi(20, SP, 0))
     kept_slot("frame-base-stored-behind-the-copy", "only the save before the copy of SP may store the register",
               addi(19, SP, 0), str_(19, SP, 16))
+    kept_slot("frame-base-beside-a-store-with-an-immediate",
+              "in STR x0, [x1, #152] bits 10 to 14 hold 19 and name no register: x19 stays a base register",
+              addi(19, SP, 0), str_(0, 1, 152), kept=True)
+    kept_slot("frame-base-as-the-index-of-a-store", "STR x0, [x1, x19] reads x19 as its index: it is no base register",
+              addi(19, SP, 0), 0xF8206800 | 19 << 16 | 1 << 5)
+    kept_slot("frame-base-added-by-a-multiply-before", "MADD X0, X1, X2, X19 reads x19: it is no base register",
+              0x9B024C20, addi(19, SP, 0))
+    kept_slot("frame-base-branched-through-before", "BLR X19 reads x19: it is no base register",
+              site(blr(19), "blr", unknown("untracked")), addi(19, SP, 0))
+    kept_slot("frame-base-as-a-modifier-before", "BLRAA X3, X19 reads x19 as its modifier: it is no base register",
+              site(blraa(3, 19), "blraa", unknown("noTable")), addi(19, SP, 0))
+    kept_slot("frame-base-as-a-step-before", "LD1 {v3}, [x5], x19 reads x19: it is no base register",
+              0x4CD370A3, addi(19, SP, 0))
+    for name, last, kept in (("x8", 0xD65F0100, False), ("x30", RET, True)):
+        case(f"frame-address-in-x8-at-a-callee-that-returns-through-{name}", "3 frame",
+             f"on one way the callee's only word is RET {name.upper()}", {
+                 "probe": [subi(SP, SP, 64), At("t", ldr(8, 0)), str_(8, SP, 8), addi(8, SP, 0), bl("jumper"),
+                           ldr(23, SP, 8), site(blr(23), "blr", untyped("t") if kept else unknown("untracked")), RET],
+                 "jumper": [cbz(0, "on"), movz(8, 0), RET, At("on", last)]})
     kept_slot("stack-block", "a SUB that is written to SP makes a block below the frame: the slot stays",
               addi(9, SP, 0), sub_register(9, 9, 10), addi(SP, 9, 0), kept=True, reload=29,
               stated=(addi(29, SP, 0),))
@@ -985,6 +1009,10 @@ def build_cases():
                     site(blr(23), "blr", unknown("untypedTable", [("t", "load", 0), ("u", "slot", 32)])),
                     site(blr(24), "blr", untyped("w", 8)),
                     site(blr(25), "blr", unknown("noTable", [("t", "load", 0)])), RET]})
+    case("function-value-of-a-loaded-word", "3 5.4",
+         "a pointer and its context loaded side by side from a word: a function row, and a word lists no load",
+         {"probe": [ldr(9, 8), ldp(10, 20, 9, 16), site(blr(10), "blr", {"state": "function", "call": "swift",
+                                                                        "context": "x20", "pair": "loaded"}), ldr(20, SP, 0), RET]})
     case("load-of-two-registers", "3", "a load per register",
          {"probe": [At("p", ldp(19, 23, 0, 16)), site(blr(19), "blr", untyped("p", 16)),
                     site(blr(23), "blr", untyped("p", 24)), RET]})
@@ -1581,6 +1609,8 @@ load("swift_slot_calls_cases_v10", HERE / "cases_v10.py").build(globals())
 load("swift_slot_calls_cases_v11", HERE / "cases_v11.py").build(globals())
 load("swift_slot_calls_cases_v12", HERE / "cases_v12.py").build(globals())
 load("swift_slot_calls_cases_v13", HERE / "cases_v13.py").build(globals())
+load("swift_slot_calls_cases_v14", HERE / "cases_v14.py").build(globals())
+load("swift_slot_calls_cases_v15", HERE / "cases_v15.py").build(globals())
 
 
 def files():

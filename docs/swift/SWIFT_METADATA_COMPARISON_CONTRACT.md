@@ -45,8 +45,10 @@ before document come first:
    twice, there are at most 24,000,000 values (every object, list, string, number, `true` and `false`,
    without the keys), and none lies inside more than 11 others. Else `invalidDocument`.
 3. It is an object with `kind` `airs.swift-metadata`, `schemaVersion` 1, `model`
-   `swift-runtime-metadata-v1` and `pointerModel` `swift-metadata-pointer-v1`; else `modelMismatch`.
-4. It is a document that M's reader could have written; else `invalidDocument`:
+   `swift-runtime-metadata-v1` or `swift-runtime-metadata-v2` and `pointerModel`
+   `swift-metadata-pointer-v1`; else `modelMismatch`. The two inputs may differ in `model`.
+4. It is a document that M's reader of that model could have written; else `invalidDocument`. Only a
+   v2 document has `contexts`, `contextsDeclined`, `declinedAt` and `declinedAtDeclined`:
    - it has the keys of M §12.2, those marked `!` always, and their values have the types given there;
      addresses fit 64 bits, `flags` and `unrecognizedFlags` 32 bits, other integers 63 bits;
    - `kind` of a type is one of M's three;
@@ -62,6 +64,9 @@ before document come first:
      together; `read` of each section in the table of §3 is the number of entries that came from it, for
      types those whose `section` it is; the `section` of a type is one of the two that list types; and a
      list with entries, `unattachedFields` with `__swift5_fieldmd` among them, has its section.
+
+v2 is v1 with new keys, and every key of v1 has the same value in v2 for the same image. So the two
+compare as they are: only what v1 states is compared, and the new keys are not.
 
 The same image on both sides is allowed, and so are two architectures: nothing that is compared depends
 on one.
@@ -235,12 +240,11 @@ then still shows a change of the types, their order or number, `var` and `let`, 
 
 The form is M's (§12.1): one canonical JSON object, the same escapes, one final line feed. Its rule for
 leaving out keys applies, with one exception: `before` and `after` of a change are written whenever
-the value is not none, also when it is `false`. `schemaVersion` is 1, `metadataModel` is the `model` of the
-inputs and `pointerModel` theirs.
+the value is not none, also when it is `false`. `schemaVersion` is 1, and `pointerModel` is that of the inputs.
 
 ```
 document      kind! schemaVersion! model! metadataModel! pointerModel! before! after! totals! rows!
-side          image! sections! complete! unattachedFields!
+side          image! sections! complete! unattachedFields! metadataModel
 totals        type! protocol! conformance! associatedType! layout!
 total         before! after! unchanged! changed! notCompared! added! removed! unobservedBefore! unobservedAfter!
               ambiguousBefore! ambiguousAfter! unkeyedBefore! unkeyedAfter!
@@ -250,7 +254,9 @@ gap           facet! before after
 field         name! disposition! before after gapBefore gapAfter
 ```
 
-- `image` and `sections` of a side are M's, unchanged. `complete` lists the items for which the side is
+- `metadataModel` of the document is the model of the inputs, the later one when they differ. Only then
+  has each side its own `metadataModel`.
+- `image` and `sections` of a side are M's, `sections` without `declinedAt`. `complete` lists the items for which the side is
   complete, in the order of §3; `type` is among them when the side is complete for types whose key does
   not begin `__C.`. `unattachedFields` is their number.
 - `key` is the list of the parts of the key. `before` and `after` of a row are the numbers of items

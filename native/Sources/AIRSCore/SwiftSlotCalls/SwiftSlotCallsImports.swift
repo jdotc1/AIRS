@@ -4,10 +4,10 @@
 /// The fixed symbols of the image whose names state metadata.
 struct SCMetadataImports {
     /// Every symbol that no slot binds which can be written after the image is loaded.
-    var fixed = Set<String>()
-    var addressPoints = Set<String>()
+    var fixed = Set<SMBytes>()
+    var addressPoints = Set<SMBytes>()
     /// Those that name the start of a full record: the type stands 8 bytes behind it.
-    var fullRecords = Set<String>()
+    var fullRecords = Set<SMBytes>()
 
     private static let named: Set<String> = ["$sSJN", "$sSSN", "$sSWN", "$sSbN", "$sSdN", "$sSfN", "$sSiN",
                                              "$sSsN", "$sSuN", "$sSvN", "$sSwN"]
@@ -20,19 +20,20 @@ struct SCMetadataImports {
         let writable = SDPlaces.writableSegments(image)
         let got = [Array("__got".utf8), Array("__auth_got".utf8)]
         let constant = image.sections.filter { got.contains($0.name) }
-        var open = Set<String>()
+        var open = Set<SMBytes>()
         for (slot, name) in bound {
             try work.add(values: 1 + constant.count)
             if constant.contains(where: { slot >= $0.address && slot - $0.address < $0.size }) { continue }
-            if image.segmentIndex(slot).map({ writable[$0] }) != false { open.insert(name) }
+            if image.segmentIndex(slot).map({ writable[$0] }) != false { open.insert(SMBytes(name)) }
         }
-        for name in Set(bound.values) where !open.contains(name) {
+        for key in Set(bound.values.map { SMBytes($0) }) where !open.contains(key) {
+            let name = key.string
             try work.add(values: 1 + name.utf8.count)
-            fixed.insert(name)
+            fixed.insert(SMBytes(name))
             if Self.isFullRecord(name) {
-                fullRecords.insert(name)
+                fullRecords.insert(SMBytes(name))
             } else if Self.isAddressPoint(name) {
-                addressPoints.insert(name)
+                addressPoints.insert(SMBytes(name))
             }
         }
     }
@@ -45,13 +46,13 @@ struct SCMetadataImports {
     }
 
     private static func isFullRecord(_ name: String) -> Bool {
-        fullNamed.contains(name) || name.hasPrefix("$sB") && name.hasSuffix("N") && isPlain(name)
+        fullNamed.contains(name) || SMBytes.begins(name, "$sB") && SMBytes.ends(name, "N") && isPlain(name)
     }
 
     private static func isAddressPoint(_ name: String) -> Bool {
         if named.contains(name) { return true }
-        guard name.hasPrefix("$s"), !name.hasPrefix("$sB"), name.utf8.count >= 4, isPlain(name) else { return false }
-        return name.hasSuffix("VN") || name.hasSuffix("ON") || name.hasSuffix("CN")
+        guard SMBytes.begins(name, "$s"), !SMBytes.begins(name, "$sB"), name.utf8.count >= 4, isPlain(name) else { return false }
+        return SMBytes.ends(name, "VN") || SMBytes.ends(name, "ON") || SMBytes.ends(name, "CN")
     }
 }
 

@@ -8,7 +8,7 @@ modifier was given, or that nothing else is there. Whatever the type does not sa
 `unknown`. Nothing is run, nothing is taken from a symbol of the image's own functions, and nothing is
 inferred from names of values or from counting.
 
-- Document kind `airs.swift-view-trees`, schema 1, model `swift-view-trees-v5`.
+- Document kind `airs.swift-view-trees`, schema 1, model `swift-view-trees-v6`.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
   here, and on [SWIFT_FUNCTION_MAP_CONTRACT.md](SWIFT_FUNCTION_MAP_CONTRACT.md), called F. An image
   that M or F refuses is refused here with the same code.
@@ -184,9 +184,10 @@ of a scene's content is not stated.
 
 The values are those of M's address flow (the static data contract's) at the call, the same on every
 path to the call: a register that one path leaves unknown or gives another value has none. This holds
-for actions, closures, captures, titles and ids. Version 3 reads the flow of `swift-static-data-v11`: the
+for actions, closures, captures, titles and ids. Versions 3 and 5 read the flow of `swift-static-data-v11`: the
 address of a box or a word of the frame is not kept over a call of a function with a refused word, unless
-the function stores the register that holds the address (its 4.3).
+the function stores the register that holds the address (its 4.3). Version 6 loses after a call what version 12
+of the static data loses; what that contract gives as `likely` (its 7.1) is not used here and has no key.
 
 - `function`: the address given to the initializer, when it is one function start of the image. It is
   stated without saying what it is.
@@ -363,9 +364,12 @@ followed across it (§8.6, §8.8), where it also counts as writing memory.
 
 **What a call loses.** Any other call keeps `x19` to `x28` and the frame, except this. A function of
 the image loses what the static data contract says (its 4.3, rule 2): a register that it writes and
-does not store, and every frame word when it stores at `sp` and never moves `sp`. Beside its own
+does not store, and every frame word when it writes its caller's frame, which it, or a function that it
+reaches, does by a store at or above the `sp` that it was given. Beside its own
 losses it has those of the function that it ends into by a final `B`, and so on, as long as each has
-no other branch, return or trap. With a refused word in it, or in any function along its final `B`s,
+no other branch, return or trap. Behind another branch, or a conditional branch out, it loses a register that
+a function there writes by another word than a load from `sp` or `x29` and does not store; that such a load there can bring
+back another value than the register had is a known limit. With a refused word in it, or in any function along its final `B`s,
 straight or not, it loses `x19` to `x28` and the frame. A register that a function before it on this way
 stores is not lost by a function that writes it only by loading it back, 8 bytes from `sp` or `x29`. It also
 loses a register that a function loses that it calls, when none on the way stores it. And it **receives** each
@@ -438,7 +442,8 @@ one root are three counts.
 and `closure` rows and nothing else. No key of `swift-view-trees-v1` has another meaning, so the
 schema stays 1. `swift-view-trees-v3` adds no row and no key (§8.3). Version 4 was not published. Version 5
 adds no row and one key, `slot.conditional` (§8.12): §8.10 to §8.12 let more rows state `slot` or `result`,
-more modifiers are listed, and the tag store of `_ConditionalContent` keeps its value (§8.10).
+more modifiers are listed, and the tag store of `_ConditionalContent` keeps its value (§8.10). Version 6
+loses more after a call, as `swift-static-data-v12` does; no new row or key.
 
 ### 8.8 Places
 
@@ -639,7 +644,7 @@ Only these calls give metadata in `x0`:
   writes `sp` back.
 - A word that reads a register holding an address and whose result is none of those above (`ADD` of an
   address that is not lost and a register that is no loaded offset, a shifted `ADD` of one, a 32-bit or logical operation, a
-  select, a bit field, a move into a vector register; a word that is not modelled counts as reading every
+  select, a bit field, a move or a conversion into a vector register, `MSR`; a word that is not modelled counts as reading every
   register, `sp` included) makes that address's region **unsafe**: its live
   values are lost (`usedByCall`), and a value that arrives in it later is lost at once, until the region
   is made again (the frame and result region: for the rest of F). Its cells read as wiped ones from
@@ -887,6 +892,8 @@ answer depends on which function is asked for first.
   cells, behind a `BL` or a conditional branch too: nothing here proves that a call does not return.
 - `BL` writes nothing for this purpose: a register still holds the incoming value after it.
 - A `BR`, a `BLR` and a data word that is reached receive every register not yet written.
+- A register that `MSR` writes to a system register is read, and so is one that a move or a conversion, `SCVTF` and
+  `UCVTF` with fraction bits included, takes into a vector register.
 - The base and index of a load or store, and every register a store writes out, are read. A 64-bit `STLR` with
   no offset and no write-back, whose base is not `sp` and holds no frame address, is such a store of 8 bytes;
   every other ordered or exclusive form is a word that is not modelled.
@@ -910,7 +917,7 @@ callee takes. A callee may return with any register that it may change moved: af
 the entry `sp`. Each holds an address of the frame that is not known when a frame address stood in `x0`
 to `x8` or `x20` at the call, or one was stored before; otherwise none. The stack probe changes `x9`,
 `x16`, `x17` and `x30` only, and a retain leaves `x0`. The same happens at once when a frame address, known or not, is stored as data, when a word
-takes one and writes no general register (a move into a vector register), and when a data word other than a
+takes one and writes no general register (a move or a conversion into a vector register, `MSR`), and when a data word other than a
 move or an `ADD` or `SUB` of an immediate reads one.
 
 **Stack cells.** For the cells at `sp`, the answer for a function of the image is its **reach**: the

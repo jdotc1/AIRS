@@ -272,7 +272,7 @@ public struct SwiftInterfaceUnplaced: Sendable, Hashable {
         case .list(let count, let element):
             for position in 0..<count { collect(element(position), into: &codes, isReason: isReason) }
         case .string(let code): if isReason { codes.insert(SMBytes(code)) }
-        case .integer, .negative, .bool: break
+        case .integer, .negative, .bool, .null: break
         }
     }
 }

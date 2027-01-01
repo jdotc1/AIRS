@@ -38,7 +38,9 @@ It has two parts:
   async functions
   ([function map contract](docs/swift/SWIFT_FUNCTION_MAP_CONTRACT.md)), finds the small
   records that code reaches by address, such as cached type names and capture layouts
-  ([static data contract](docs/swift/SWIFT_STATIC_DATA_CONTRACT.md)), and lists the types,
+  ([static data contract](docs/swift/SWIFT_STATIC_DATA_CONTRACT.md)). For the records it states,
+  it says which bytes refer to something else, so that a record can be written again
+  ([references contract](docs/swift/SWIFT_REFERENCES_CONTRACT.md)). It also lists the types,
   fields and conformances that differ between two builds
   ([comparison contract](docs/swift/SWIFT_METADATA_COMPARISON_CONTRACT.md)). For a SwiftUI
   app it also reads which types stand where in the static type of each `body`, and the

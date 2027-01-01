@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from bisect import bisect_left, bisect_right, insort
+import copy
 import heapq
 import importlib.util
 from pathlib import Path
@@ -37,8 +38,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v11'
-FLOW_MODEL = 'swift-address-flow-v9'
+MODEL = 'swift-static-data-v13'
+FLOW_MODEL = 'swift-address-flow-v10'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
 CSTRING_LITERALS, SYMBOL_STUBS = 2, 8
@@ -125,8 +126,13 @@ BRANCHES = frozenset((B, COND, BR, RET, TRAP, BL, BLR))
 # A value is (tag, number): 'p' page, 'a' address, 's' stack, 'e' entry, 'w' word,
 # 'n' name, 'l' length, 't' type, 'c' constant; bound(s, a) is ('b', s, a) and
 # result(f, a) is ('r', f, a); size(v) is ('z', v); signed(v) is ('g', v); large(v) is
-# ('o', v); either(V) is ('u', V). None, or no entry, is nothing known.
+# ('o', v); either(V) is ('u', V). None, or no entry, is nothing known. Only the walk of §5.9 holds
+# ('P', address, key, discriminator), an address that an instruction signed.
 ENTRY = tuple(('e', r) for r in range(8))
+# §5.9: the registers in which a function that a helper calls can receive the table.
+GIVEN = (*range(9), 20)
+KEYS = ('IA', 'IB', 'DA', 'DB')
+HELPER_STEPS = 256  # §5.9: instructions of all ways through a helper
 
 
 def classify(word: int, address: int):
@@ -333,8 +339,31 @@ def source_registers(word, effect):
     return (n, *given)
 
 
+def stored_registers(word, effect):
+    """§4.3, rule 2: the general registers, 31 for none, that a word puts into memory."""
+    d, a, m = word & 31, word >> 10 & 31, word >> 16 & 31
+    if effect.vector or effect.kind not in ('store', 'update'):
+        return ()
+    if effect.kind == 'store':
+        given = effect.registers
+    elif word >> 27 & 7 == 7:  # an atomic memory operation
+        given = (m,)
+    elif word >> 23 & 1:  # CAS
+        given = (d,)
+    elif word >> 21 & 1:  # CASP, or STXP
+        given = (d, d + 1) if word >> 31 == 0 else (d, a)
+    else:  # STXR
+        given = (d,)
+    return [r for r in given if r != 31]
+
+
 KEPT = 0x3FF80000  # x19 to x29
 LOST = 0x1FF80000 << 32  # x19 to x28 in the upper half of what `Flow.reaches` gives
+REPLACED = LOST << 32  # and above it
+FAR = 1 << 16  # §4.3, rule 2: a frame written this far above SP, or at a distance that is not known
+HANDED = (*range(9), 20)  # the registers in which a callee can be given an address
+BETWEEN = range(9, 19)  # and those in which only a function of the image itself can
+AUTHENTICATIONS = frozenset((4, 5, 6, 7, 12, 13, 14, 15))  # of `AUTIA` to `AUTDZB`, the bits 10 to 15
 NOTHING = (), False, False, (), False  # what the call of no function of the image loses and receives
 
 
@@ -356,6 +385,16 @@ def kept_reads(word, what, effect):
     if 29 in found and not (effect is not None and effect.kind == 'load' and effect.rn == 29 and read.count(29) == 1):
         found.append(30)
     return found
+
+
+def moved_by(word, op):
+    """The constant by which a word moves an address: of ADD and SUB, or the step of a load or store."""
+    what, effect = op[:2]
+    if effect is None:
+        return None
+    if effect.kind == 'add' and effect.value is not None and word >> 31:
+        return A._signed(effect.value & MASK, 64)
+    return effect.step if what == MEMORY else None
 
 
 CHECK_WORD = 0xCA1E07D0  # EOR X16, X30, X30, LSL #1 of a check of the return address
@@ -437,6 +476,11 @@ class Facts:
         self.tables, self.literals, self.stubbed = [], [], []
 
 
+def plain(results):
+    """The facts of the blocks of a function as something to compare."""
+    return [[getattr(facts, name) for name in Facts.__slots__] for facts in results]
+
+
 class Flow:
     """The flow over the words of the code. `symbol_of` names what a stub leads to,
     `bound_of` the symbol that a pointer slot resolves to."""
@@ -468,7 +512,13 @@ class Flow:
         self.shorts: dict = {}
         self.summaries: dict = {}
         self.losses: dict = {}  # by target
+        # §7.1: whether calls lose what version 11 says; the targets whose calls lose more without the
+        # assumption; the functions whose flow asked for such a call; the one whose flow runs.
+        self.keeps, self.unlike, self.differing, self.running = False, set(), set(), None
+        self.kept_memo: dict = {}  # as `reach_memo`, with the assumption
         self.reach_memo: dict = {}  # number: what the function reads and writes, with all that it reaches
+        self.frame_words: dict = {}  # number: what the words write above SP, and the calls with SP's distance
+        self.above_memo: dict = {}  # number: how far the function writes above SP, with all that it reaches
         self.endings: dict = {}  # number: (target of its final `B`, whether it has no other branch)
         self.givers = None  # §4.4: the functions that hand out their return address
         self.entries = None  # §4.4: {number of a function: the words that are entered another way}
@@ -681,17 +731,18 @@ class Flow:
         """Called before so many words are read for a call; a reader with a limit counts them."""
 
     def summary(self, number):
-        """(registers of x19-x28 that are lost, whether every slot is, whether a word is refused, the
-        registers that are stored, those of the lost ones that are only loaded back from the frame, the
-        registers that are read, as `kept_reads` has them, the functions that the words lead to, those of
-        them that are called)."""
+        """(registers of x19-x28 that are lost, whether a word is refused, the registers that are stored,
+        those of the lost ones that are only loaded back from the frame, the registers that are read, as
+        `kept_reads` has them, the functions that `B` and conditional branches lead to, those that `BL` calls, whether it
+        stores with the stack pointer and never writes it)."""
         found = self.summaries.get(number)
         if found is None:
             start, end = self.starts[number], self.ends[number]
             self.charge(end - start)
-            written, saved, stores, moves, refused = set(), set(), False, False, False
+            written, saved, refused = set(), set(), False
             other = set()  # written by another word than such a load
             read, leads, calls = set(), set(), set()
+            stores = moves = False
             for index in range(start, end):
                 what, effect, writes, target = self.ops[index]
                 read.update(kept_reads(self.words[index], what, effect))
@@ -706,49 +757,194 @@ class Flow:
                         and effect.rn in (29, 31)):
                     other.update(writes)
                 moves = moves or bool(effect and effect.writes_sp)
-                if effect and effect.kind in ('store', 'update'):
-                    stores = stores or effect.rn == 31
-                    if (effect.kind == 'store' and not effect.vector and effect.width == 8
-                            and effect.rn in (29, 31)):
-                        saved.update(effect.registers)
+                stores = stores or bool(effect and effect.kind in ('store', 'update') and effect.rn == 31)
+                if (effect and effect.kind == 'store' and not effect.vector and effect.width == 8
+                        and effect.rn in (29, 31)):
+                    saved.update(effect.registers)
             found = self.summaries[number] = (
                 tuple(r for r in range(19, 29) if r in written and r not in saved),
-                refused or stores and not moves, refused, saved, written - other, read, leads | calls, calls)
+                refused, saved, written - other, read, leads, calls, stores and not moves)
         return found
 
-    def reaches(self, number):
+    def reaches(self, number, keeps=False):
         """§4.3, rule 2, a bit each: what the function and all that it calls or goes on to read of x19 to
-        x29; bit 30, whether that is x29 and not as the base of a load; and 32 bits higher what the function
-        and those that it calls lose of x19 to x28. What a function before on the way, or the one itself, has
-        stored is left out. The least solution over the functions that are reached."""
-        if number in self.reach_memo:
-            return self.reach_memo[number]
-        open_, pending = {}, [number]  # number: (its own part, what it lets through, its ways and their bits)
+        x29; bit 30, whether that is x29 and not as the base of a load; 32 bits higher what the function
+        and those that it calls lose of x19 to x28; and 32 bits higher what of it is lost by another word than
+        a load from the frame, on any way. What a function before on the way, or the one itself, has stored is
+        left out, but not what one behind a `B` or a conditional branch replaces. The least solution over the
+        functions that are reached. With `keeps`, the assumption of §7.1 leaves the last part out."""
+        memo = self.kept_memo if keeps else self.reach_memo
+        if number in memo:
+            return memo[number]
+        open_, pending = {}, [number]  # number: (its own part, its ways: what they let through, whether by a branch)
         while pending:
             one = pending.pop()
-            if one in open_ or one in self.reach_memo:
+            if one in open_ or one in memo:
                 continue
-            _, _, _, saved, _, read, leads, calls = self.summary(one)
+            registers, _, saved, loaded, read, leads, calls, _ = self.summary(one)
             stored = sum(1 << r for r in saved if 19 <= r <= 29)
-            through = ~(stored | (stored & 1 << 29) << 1 | stored << 32)
+            through = ~(stored | (stored & 1 << 29) << 1 | stored << 32 | stored << 64)
             lost = self.lost_to_the_end(self.base + 4 * self.starts[one])[0]
             own = (sum(1 << r for r in read) | sum(1 << r + 32 for r in lost)) & (through | LOST)
+            if not keeps:
+                own |= sum(1 << r + 64 for r in registers if r not in loaded)
             final, alone = self.endings[one]
             goes_on = {self.function.get(final)} if alone else set()
-            ways = [(other, -1 if other in calls or other in goes_on else ~LOST) for other in leads]
-            open_[one] = own, through, ways if stored != KEPT else ()
-            pending += [other for other, _ in open_[one][2]]
-        found, changed = {one: own for one, (own, _, _) in open_.items()}, True
+            ways = [(other, through & (-1 if other in goes_on else ~LOST), True) for other in leads]
+            if stored != KEPT:
+                ways += [(other, through, False) for other in calls]
+            open_[one] = own, ways
+            pending += [other for other, _, _ in open_[one][1]]
+        found, changed = {one: own for one, (own, _) in open_.items()}, True
         while changed:
             self.charge(len(open_))
             changed = False
-            for one, (_, through, ways) in reversed(open_.items()):
+            for one, (_, ways) in reversed(open_.items()):
                 value = found[one]
-                for other, bits in ways:
-                    value |= (found[other] if other in found else self.reach_memo[other]) & bits & through
+                for other, bits, branches in ways:
+                    behind = found[other] if other in found else memo[other]
+                    value |= behind & bits
+                    if branches:
+                        value |= behind & REPLACED | (behind & REPLACED) >> 32
                 if value != found[one]:
                     found[one], changed = value, True
-        self.reach_memo.update(found)
+        memo.update(found)
+        return found[number]
+
+    def frame_written(self, number):
+        """§4.3, rule 2: (how far above SP at the start the words of a function write, 0 when they do not,
+        FAR when that is not known, the calls and ways out to functions, each with the distance of SP, None
+        when it is not known, and the registers of x19 to x28 that hold such an address). Each address made
+        from SP is followed path by path: it lies at most so far above SP at the start."""
+        found = self.frame_words.get(number)
+        if found is not None:
+            return found
+        first, end = self.starts[number], self.ends[number]
+        self.charge(end - first)
+        ways, above, calls = self.jump_ways(number), 0, set()
+        # What no path reaches without a loop that moves an address up.
+        limit = min(FAR, sum(max(0, moved_by(self.words[i], self.ops[i]) or 0) for i in range(first, end)))
+        states, pending = {first: {31: 0}}, [first]  # word: {register: distance at most, None when not known}
+        while pending:
+            index = pending.pop()
+            self.charge(1 + len(ways[index]))
+            # The place behind the last word, to which `BR`s lead, passes on what they hold.
+            what, effect, writes, target = self.ops[index] if index < end else (OTHER, None, (), 0)
+            word, held = self.words[index] if index < end else 0, dict(states[index])
+            far = {r for r, at in held.items() if at is None or at >= 0}  # at the caller's frame, or may be
+            leaves = what in (BL, BLR, BR)
+            if what == DATA:  # a path into words that are no code
+                above = FAR
+            elif what in (B, COND):
+                leaves = not first <= (target - self.base) // 4 < end
+            if leaves:
+                if far.intersection(HANDED):
+                    above = FAR
+                if what not in (BLR, BR):
+                    other = self.function.get(target)
+                    if other is not None:
+                        if far.intersection(BETWEEN):
+                            above = FAR
+                        calls.add((other, held[31], tuple(r for r in range(19, 29) if r in far)))
+                    elif what != BL and self.number_of(target) is not None:  # behind the start of a function
+                        above = FAR
+                if what in (BL, BLR):
+                    held = {r: at for r, at in held.items() if 18 < r != 30}
+            elif what == REFUSED:  # it can write anywhere
+                above, held = FAR, {31: None}
+            elif what == MEMORY and effect.rn is not None:
+                base = held.get(effect.rn, 'none')
+                if effect.kind != 'load':
+                    other = word >> 16 & 31
+                    if base != 'none':
+                        placed = base is not None and effect.offset is not None
+                        above = max(above, min(base + effect.offset + effect.size, FAR) if placed else FAR)
+                    elif effect.offset is None and word & 0x3B200C00 == 0x38200800 and other in held and other != 31:
+                        above = FAR
+                    if far.intersection(stored_registers(word, effect)):
+                        above = FAR  # the address can be read back
+                for r in writes:
+                    held.pop(r, None)
+                if target and base != 'none' and not (effect.kind == 'load' and not effect.vector and effect.rn != 31
+                                                      and effect.rn in effect.registers):  # the base is changed
+                    held[effect.rn] = None if base is None or effect.step is None else base + effect.step
+            elif effect is not None and writes:
+                value = self.formed(word, effect, held)
+                for r in writes:
+                    held.pop(r, None)
+                    if value != 'none':
+                        held[r] = value
+                held.setdefault(31, None)
+            held = {r: None if at is None or at > limit else at for r, at in held.items()}
+            if index + 1 == end and what not in NO_PASS:  # on into the next function
+                if number + 1 == len(self.starts) or any(at is None or at >= 0 for r, at in held.items() if r != 31):
+                    above = FAR
+                else:
+                    calls.add((number + 1, held[31], ()))
+            for after in ways[index]:
+                before = states.get(after)
+                if before is None:
+                    states[after] = held
+                    pending.append(after)
+                    continue
+                joined = dict(before)
+                for r, at in held.items():
+                    joined[r] = at if r not in before else None if at is None or before[r] is None else max(at, before[r])
+                if joined != before:
+                    states[after] = joined
+                    pending.append(after)
+        found = self.frame_words[number] = max(above, 0), calls
+        return found
+
+    def formed(self, word, effect, held):
+        """What a word that computes makes of the addresses in `held`: at most how far above SP at the start the
+        result lies, None when that is not known, 'none' when it has no such address as a source."""
+        if effect.kind == 'move':
+            return held.get(effect.rm, 'none') if word >> 31 and effect.rm != 31 else 'none'
+        if effect.kind == 'add' and effect.value is not None and word >> 31 and effect.rn in held:
+            at = held[effect.rn]
+            return None if at is None else at + moved_by(word, (OTHER, effect, (), 0))
+        sources = {r for r in computes(word) if r in held}
+        if not sources:
+            return 'none'
+        ats = [held[r] for r in sources]
+        first, second = word >> 5 & 31, word >> 16 & 31
+        shifted = word & 0xDF200000 == 0xCB000000 and word >> 22 & 3 < 2  # SUB, SUBS with LSL or LSR
+        extended = word & 0xDFE00000 == 0xCB200000 and not word >> 15 & 1  # with an extension by zeros
+        down = (shifted or extended) and sources == {first} and first != second
+        if effect.kind == 'logical' and effect.operation == 'and' and word >> 23 & 63 == 0x24:
+            over = ~effect.value & MASK
+            down = not over & over + 1  # the mask clears low bits only
+        if None in ats or not (down or word & 0xFFE00C00 == 0x9A800000):  # CSEL gives one of the two
+            return None
+        return max(ats)
+
+    def written_above(self, number):
+        """§4.3, rule 2: how far above its own SP at the start a function writes, with the functions that it calls
+        or goes on to: the least solution over the functions that are reached."""
+        if number in self.above_memo:
+            return self.above_memo[number]
+        open_, pending = {}, [number]
+        while pending:
+            one = pending.pop()
+            if one not in open_ and one not in self.above_memo:
+                open_[one] = self.frame_written(one)
+                pending += [other for other, _, _ in open_[one][1]]
+        found, changed = {one: above for one, (above, _) in open_.items()}, True
+        while changed:
+            self.charge(len(open_))
+            changed = False
+            for one, (_, calls) in reversed(open_.items()):
+                value = found[one]
+                for other, at, held in calls:
+                    beyond = found[other] if other in found else self.above_memo[other]
+                    if beyond:
+                        value = max(value, FAR if at is None or beyond == FAR else min(at + beyond, FAR))
+                    if held and value < FAR and any(self.reaches(other) >> r & 1 for r in held):
+                        value = FAR
+                if value != found[one]:
+                    found[one], changed = value, True
+        self.above_memo.update(found)
         return found[number]
 
     def ended_into(self, target, straight=False):
@@ -767,18 +963,18 @@ class Flow:
                 break
 
     def lost_to_the_end(self, target):
-        """(registers, whether every slot, whether a word is refused) as `lost_by_call` has them, of the
-        function at `target` and its final `B`s alone."""
-        lost, every, refused, stored = set(), False, False, set()
+        """(registers, whether a word is refused) as `lost_by_call` has them, of the function at `target`
+        and its final `B`s alone, and whether one of them stores with the stack pointer and never writes it."""
+        lost, refused, stored, spills = set(), False, set(), False
         straight = set(self.ended_into(target, straight=True))
         for number in self.ended_into(target):
-            registers, slots, unknown, saved, loaded = self.summary(number)[:5]
+            registers, unknown, saved, loaded, *_, spilled = self.summary(number)
             refused = refused or unknown
             if number not in straight and not unknown:
                 continue
             lost.update(r for r in registers if not (r in stored and r in loaded))
-            every, stored = every or slots, stored | saved
-        return lost, every, refused
+            stored, spills = stored | saved, spills or spilled
+        return lost, refused, spills
 
     def lost_by_call(self, target):
         """§4.3, rule 2: (registers of x19 to x28 that a call of the function at `target` loses, whether
@@ -787,10 +983,21 @@ class Flow:
         found = self.losses.get(target)
         if found is None:
             number = self.function.get(target)
-            reached = 0 if number is None else self.reaches(number)
-            _, every, refused = self.lost_to_the_end(target)
-            found = self.losses[target] = (tuple(r for r in range(19, 29) if reached >> r + 32 & 1), every, refused,
-                                           tuple(r for r in range(19, 30) if reached >> r & 1), bool(reached >> 30 & 1))
+            _, refused, spills = self.lost_to_the_end(target)
+
+            def losses(reached, every):
+                return (tuple(r for r in range(19, 29) if reached >> r + 32 & 1), refused or every, refused,
+                        tuple(r for r in range(19, 30) if reached >> r & 1), bool(reached >> 30 & 1))
+
+            strict = kept = losses(0, False)
+            if number is not None:
+                above = self.written_above(number) > 0
+                strict, kept = losses(self.reaches(number), above), losses(self.reaches(number, True), above and spills)
+            if strict != kept:
+                self.unlike.add(target)
+            found = self.losses[target] = kept if self.keeps else strict
+        if target in self.unlike:
+            self.differing.add(self.running)
         return found
 
     def is_zero(self, value) -> bool:
@@ -1049,6 +1256,7 @@ class Flow:
     def run(self, number: int) -> list[Facts]:
         """The facts of each block of one function. With a `BR`, a table that is read leads to
         its entries, and a function into which a `BR` can go by another way carries nothing."""
+        self.running = number
         first, end = self.starts[number], self.ends[number]
         if not any(self.ops[index][0] == BR for index in range(first, end)):
             return self.follow(number)
@@ -1142,6 +1350,69 @@ class Flow:
             if self.ops[i][0] == BR:
                 ways[i] = free
         return ways
+
+    def jump_ways(self, number):
+        """§4.3, rule 2: `link_ways`, but a `BR` whose address the function computed leads to every word that is no
+        data. The `BR`s of each kind lead there through one place behind the last word, which is no word: the ways are
+        as many as the words, not as the words times the `BR`s."""
+        first, end = self.starts[number], self.ends[number]
+        ways = self.link_ways(number, False)
+        whole = [i for i in range(first, end) if self.ops[i][0] == BR]
+        if not whole:
+            return ways
+        ways[end], ways[end + 1] = ways[whole[0]], [i for i in range(first, end) if self.ops[i][0] != DATA]
+        ways.update((i, [end]) for i in whole)
+        low, high = self.base + 4 * first, self.base + 4 * end
+        inside = any(self.ops[i][0] == ADDRESS and low < self.ops[i][1].value < high for i in range(first, end))
+        before: dict = {}
+        for i, several in ways.items():
+            for j in several:
+                before.setdefault(j, []).append(i)
+        self.charge(2 * (end - first))
+        while True:  # a `BR` that leads to more words is a way to the others
+            computed = {i for i in whole if inside or not self.taken_whole(i, number, before)}
+            if not computed:
+                return ways
+            ways.update((i, [end + 1]) for i in computed)
+            before.setdefault(end + 1, []).extend(sorted(computed))
+            whole = [i for i in whole if i not in computed]
+            before[end] = whole
+
+    def taken_whole(self, index, number, before):
+        """§4.3, rule 2: whether the function did not compute the address of the `BR` at `index`: on every way to it the
+        register was last written by an 8-byte load, by a `MOV` from such a register or by an authentication, or it is
+        an argument or context register as at the start."""
+        first, end = self.starts[number], self.ends[number]
+        pending, seen = [(index, self.words[index] >> 5 & 31)], set()
+        while pending:
+            at, register = pending.pop()
+            if register == 31 or at == first and not (register <= 8 or register in (20, 22)):
+                return False
+            for i in before.get(at, ()):
+                if (i, register) in seen:
+                    continue
+                seen.add((i, register))
+                self.charge(1)
+                if i >= end:  # the place behind the last word
+                    pending.append((i, register))
+                    continue
+                what, effect, writes, target = self.ops[i]
+                word = self.words[i]
+                if what in (BL, BLR):
+                    if register <= 18 or register == 30:
+                        return False
+                    pending.append((i, register))
+                elif what == REFUSED:
+                    return False
+                elif register not in writes or (word >> 16 == 0xDAC1 and word >> 10 & 63 in AUTHENTICATIONS
+                                                and word & 31 == register):
+                    pending.append((i, register))
+                elif word & 0xFFE0FFE0 == 0xAA0003E0:
+                    pending.append((i, word >> 16 & 31))
+                elif not (what == MEMORY and effect.kind == 'load' and not effect.vector and effect.width == 8
+                          and register in effect.registers and not (target and register == effect.rn)):
+                    return False
+        return True
 
     def frame_places(self, number):
         """{word: (what SP holds before it, what x29 holds)}, each as its distance from SP at the start, None when it
@@ -1436,9 +1707,26 @@ class Flow:
     def facts(self):
         """(uses as a set, {function: roles}, {(cell, reference): calls}, {metadata: calls that
         allocate with it}) of the whole code."""
+        self.results = [self.run(number) for number in range(len(self.starts))]
+        return self.gathered()
+
+    def assuming(self):
+        """§7.1: (this flow with the assumption, its facts), where only the functions are read again that ask for
+        a call to which it matters; None when that changes no fact. This flow stays as it is."""
+        other = copy.copy(self)
+        other.keeps, other.losses, other.differing = True, {}, set()
+        other.known_tables, other.bounded_by, other.lost = set(self.known_tables), dict(self.bounded_by), set(self.lost)
+        other.initializations, other.layouts, other.imported, other.tables = {}, {}, set(), {}
+        other.literals, other.stubbed, other.results = set(), set(), list(self.results)
+        for number in sorted(self.differing):
+            other.results[number] = other.run(number)
+        if all(plain(self.results[number]) == plain(other.results[number]) for number in self.differing):
+            return None
+        return other, other.gathered()
+
+    def gathered(self):
         uses, roles, sites, paths = set(), {}, {}, {}
-        initializations = []
-        results = [self.run(number) for number in range(len(self.starts))]
+        initializations, results = [], self.results
         # A table that a later function reads can end one of an earlier one: read those again.
         while True:
             stale = [number for number, bounds in self.bounded_by.items()
@@ -1525,6 +1813,404 @@ def spelled(name: bytes) -> str:
     return ''.join(chr(b) if 0x21 <= b <= 0x7E and b not in b',%' else '%%%02x' % b for b in name)
 
 
+WITNESS_TABLE_GETTER = 'swift_getWitnessTable'
+
+
+def signed_value(state, word: int) -> bool:
+    """§5.9: `PACIA` to `PACDB` with a register, and their forms with zero, keep the address that is signed.
+    The value becomes ('P', address, key, discriminator or None)."""
+    if not (word & 0xFFFFF000 == 0xDAC10000 or word & 0xFFFFF3E0 == 0xDAC123E0):
+        return False
+    register = word & 31
+    held = state.regs.get(register)
+    if held is None or held[0] not in ('a', 'g'):
+        return False
+    modifier = word >> 5 & 31
+    if word & 0x2000:
+        discriminator = 0
+    else:
+        known = state.regs.get(modifier)
+        discriminator = known[1] if modifier != 31 and known and known[0] == 'c' else None
+    state.regs[register] = ('P', held[1], KEYS[word >> 10 & 3], discriminator)
+    return True
+
+
+def address_of(value):
+    """The address that a value of the walk of §5.9 is, signed or not; None for every other value, such as the
+    word that was read at an address."""
+    return value[1] if value is not None and value[0] in ('a', 'g', 'P') else None
+
+
+def helper_summary(flow, start, caller, getter_conformances, bound_of, conditions_of, cache_zero, work):
+    """§5.9: what the local helper at `start` returns, when every way to a return gives either the content of
+    one word C that is not zero, or the result of `swift_getWitnessTable` which it stored to C. `caller` holds
+    the values of x0 to x8 and x20 at the call. (reason or None, keys of the row)."""
+    number = flow.function[start]
+    first, end = flow.starts[number], flow.ends[number]
+    entry = State({**dict(enumerate(ENTRY)), 8: ('e', 8), 20: ('e', 20), 31: ('s', 0)})
+    # (word index, state, whether C was found zero, what the getter was given, whether its result is in C,
+    # the calls made before the getter, each described)
+    pending, steps = [(first, entry, None, None, False, ())], 0
+    caches, getters = set(), []
+
+    def passed(value):
+        """A value of the helper in terms of the instantiator's."""
+        if value is not None and value[0] == 'e':
+            return caller.get(value[1])
+        return value
+
+    def as_given(value):
+        """A value that the getter is given. What an earlier helper returned says nothing here."""
+        return None if value is not None and value[0] == 'k' else value
+
+    def stated(value):
+        """A value as a description states it, or None when it is not proven."""
+        value = passed(value)
+        if value is None:
+            return None
+        if value[0] == 'c':
+            return value[1]
+        if address_of(value) is not None:
+            return hexadecimal(address_of(value))
+        if value[0] == 'R':
+            return ('resultOf', dict(value[1])['call'])
+        if value[0] == 'e' and value[1] < 3:
+            return 'entry(x%d)' % value[1]
+        return None
+
+    def loaded_from(base, offset):
+        value = passed(base)
+        # A signed address is not one that a load can go through.
+        at = value[1] if value is not None and value[0] == 'p' else address_of(value)
+        return None if at is None or value[0] == 'P' else (at + offset) & MASK
+
+    while pending:
+        index, state, tested, given, stored, calls = pending.pop()
+        while True:
+            steps += 1
+            if steps > HELPER_STEPS:
+                return 'helperTooLong', None
+            if not first <= index < end:
+                return 'helperLeaves', None
+            work(8)
+            op = flow.ops[index]
+            what, effect, place = op[0], op[1], flow.base + 4 * index
+            word, regs = flow.words[index], state.regs
+            rt, rn = word & 31, word >> 5 & 31
+            index += 1
+            if what == RET:
+                value = regs.get(0)
+                if not (value == ('H', 'cached') and tested is False or value == ('W',) and stored):
+                    return 'helperResult', None
+                break
+            if what == TRAP:
+                break
+            if what in (DATA, REFUSED):
+                return 'helperUnreadWord', None
+            if what == BR:
+                return 'helperIndirectBranch', None
+            if what == B:
+                index = (op[3] - flow.base) // 4
+                if not first < index < end:
+                    return 'helperLeaves', None
+            elif what == COND:
+                target = (op[3] - flow.base) // 4
+                # Only `CBZ` and `CBNZ` of the word that was loaded from C.
+                if word & 0xFE000000 != 0xB4000000 or regs.get(rt) != ('H', 'cached') or tested is not None:
+                    return 'helperBranch', None
+                if not first < target < end:
+                    return 'helperLeaves', None
+                nonzero = target if word >> 24 & 1 else index
+                zero = index if word >> 24 & 1 else target
+                empty = state.copy()
+                del empty.regs[rt]
+                pending.append((zero, empty, True, given, stored, calls))
+                index, tested = nonzero, False
+            elif what in (BL, BLR):
+                # A function that gets the table is a reason: no call of the helper may receive it.
+                handed = any(passed(regs.get(r)) == ('T',) for r in GIVEN)
+                if what == BL and flow.symbol_of(op[3]) == WITNESS_TABLE_GETTER:
+                    if tested is not True or given is not None:
+                        return 'helperNoTest' if tested is None else 'helperGetterPlace', None
+                    if calls and (regs.get(1) or ('',))[0] != 'R':
+                        return 'helperMetadata', None
+                    array, stack = as_given(regs.get(2)), []
+                    if handed or (array is not None and array[0] == 's' and any(
+                            d >= array[1] and passed(value) == ('T',) for d, value in state.slots.items())):
+                        return 'helperTablePassed', None
+                    if array is not None and array[0] == 's':
+                        # As many words as the descriptor states conditions, as far as the frame holds them.
+                        known = address_of(passed(regs.get(0)))
+                        if known in getter_conformances:
+                            for i in range(conditions_of(known)):
+                                stack.append(stated(state.slots.get(array[1] + 8 * i)))
+                    given = (as_given(passed(regs.get(0))), as_given(regs.get(1)), array, place, calls, tuple(stack))
+                    result = ('W',)
+                else:
+                    if what == BL:
+                        target = ('a', op[3])
+                    else:
+                        target = passed(regs.get(effect.rn))
+                    at = address_of(target)
+                    symbol = flow.symbol_of(at) if at is not None else None
+                    if at is None or not (symbol or at in flow.function):
+                        return 'helperIndirectCall' if what == BLR else 'helperOtherCall', None
+                    if tested is not True or given is not None:
+                        return 'helperNoTest' if tested is None else 'helperOtherCall', None
+                    if handed:
+                        return 'helperTablePassed', None
+                    # No call gets an address of the frame: nothing may write the array before it is filled,
+                    # and no call is known to fill it.
+                    if any((regs.get(r) or ('',))[0] == 's' for r in range(8)):
+                        return 'helperFrameGiven', None
+                    call = [('call', hexadecimal(place)),
+                            ('symbol', symbol) if symbol else ('address', hexadecimal(at))]
+                    proven = tuple((name, value) for name, value in
+                                   (('x%d' % r, stated(regs.get(r))) for r in range(4)) if value is not None)
+                    call.append(('arguments', proven))
+                    calls += (tuple(call),)
+                    result = ('R', tuple(call))
+                for register in [r for r in regs if r <= 18 or r == 30]:
+                    del regs[register]
+                state.forget_above()
+                regs[0] = result
+            elif word & 0xFFFFFC00 in (0xC8DFFC00, 0xC89FFC00) or (
+                    word & 0xFFC00000 in (0xF9400000, 0xF9000000) and (regs.get(rn) or ('',))[0] != 's'):
+                load = word & 0x00400000 != 0
+                offset = (word >> 10 & 0xFFF) * 8 if word & 0x01000000 else 0
+                address = loaded_from(regs.get(rn), offset)
+                if address is None:
+                    return 'helperCacheAddress', None
+                caches.add(address)
+                if len(caches) > 1:
+                    return 'helperCacheDiffers', None
+                if load:
+                    if tested is not None:
+                        return 'helperLoad', None
+                    regs[rt] = ('H', 'cached')
+                else:
+                    if regs.get(rt) != ('W',):
+                        return 'helperStore', None
+                    stored = True
+            elif what == MEMORY and (effect.rn is None or (regs.get(effect.rn) or ('',))[0] != 's'):
+                return 'helperStore' if effect.kind != 'load' else 'helperLoad', None
+            elif word & 0xFFFFFFE0 == 0xAA1F03E0:
+                regs[rt] = ('c', 0)
+            elif not signed_value(state, word):
+                flow.step(state, op, place, Facts())
+        if given is not None:
+            getters.append(given)
+    if not getters or not caches:
+        return 'helperNoGetter', None
+    # Compared and not hashed: a value can be what an earlier helper returned, which holds lists.
+    if any(other != getters[0] for other in getters):
+        return 'helperGetterDiffers', None
+    conformance, metadata, arguments, getter, calls, stack = getters[0]
+    cache = caches.pop()
+    keys = [('form', 'cachedWitnessTable'), ('helper', hexadecimal(start)), ('cache', hexadecimal(cache))]
+    zero = cache_zero(cache)
+    if zero is None:
+        return 'helperCacheAddress', None
+    keys += [('cacheZero', zero), ('getter', hexadecimal(getter))]
+    if address_of(conformance) in getter_conformances:
+        at = address_of(conformance)
+        keys += [('conformance', hexadecimal(at)), ('conditions', conditions_of(at))]
+    elif conformance is not None and conformance[0] == 'b' and not conformance[2]:
+        symbol = bound_of(conformance[1])
+        if symbol and symbol.endswith('Mc'):
+            keys.append(('conformanceSymbol', symbol))
+    def spelled_out(value):
+        if isinstance(value, tuple) and value[0] == 'resultOf':
+            return {'resultOf': value[1]}
+        return value
+
+    def described(call):
+        found = dict(call)
+        found['arguments'] = {name: spelled_out(value) for name, value in found['arguments']}
+        return found
+
+    if len(calls) > 1:
+        keys.append(('calls', [described(call) for call in calls]))
+    if metadata is not None and metadata[0] == 'R':
+        found = {'from': 'accessor', **described(metadata[1])}
+        request = found['arguments'].get('x0')
+        if isinstance(request, int):
+            found['request'] = request
+        keys.append(('metadata', found))
+    elif passed(metadata) == ENTRY[1]:
+        keys.append(('metadata', {'from': 'entry(x1)'}))
+    else:
+        return 'helperMetadata', None
+    after_call = metadata[0] == 'R'
+    given_arguments = passed(arguments)
+    if given_arguments == ('c', 0):
+        keys.append(('arguments', 'none'))
+    elif given_arguments == ENTRY[2]:
+        keys.append(('arguments', 'entry(x2)'))
+    elif stack:
+        keys.append(('arguments', 'stackArray'))
+        keys.append(('argumentWords', [spelled_out(value) for value in stack]))
+    else:
+        keys.append(('argumentsReason', 'leftByCall' if arguments is None and after_call else 'notStated'))
+    return None, tuple(keys)
+
+
+def filled_words(flow, start, words: int, conformances, bound_of, work=lambda amount: None,
+                 conditions_of=lambda address: 0, cache_zero=lambda address: None):
+    """§5.9: (reason or None, rows) of what the instantiator at `start` stores in the words 1 to `words` - 1
+    of the table that it receives in x0. Every store goes to the frame or to such a word, and the only call is
+    `swift_getWitnessTable`; else the reason, and no rows. A row says nothing that one way to a return does
+    not say like every other."""
+    number = flow.function.get(start)
+    if number is None:
+        return 'notAFunction', []
+    first, end = flow.starts[number], flow.ends[number]
+    table, metadata = ENTRY[0], ENTRY[1]
+    # States are kept where a block starts only; inside a block one state runs on.
+    leaders, looped = {first}, False
+    for i in range(first, end):
+        what = flow.ops[i][0]
+        if what in (B, COND):
+            target = (flow.ops[i][3] - flow.base) // 4
+            leaders.add(target)
+            looped = looped or target <= i
+            if what == COND:
+                leaders.add(i + 1)
+    incoming = {first: (State({**dict(enumerate(ENTRY)), 31: ('s', 0)}), {})}
+    pending, queued, returned = [first], {first}, None
+    facts = Facts()
+
+    def joined(one, other):
+        """The words that two ways store: a row stands when both have it."""
+        return {key: one[key] if one.get(key) == other.get(key) else {'index': key, 'reason': 'notOnEveryWay'}
+                for key in one.keys() | other.keys()}
+
+    while pending:
+        index = heapq.heappop(pending)
+        queued.discard(index)
+        if index >= end:
+            return 'leaves', []
+        if looped:
+            state, stored = incoming[index]
+            work(len(state.slots) + len(stored))
+            state = state.copy()
+        else:  # every block that leads here was read
+            state, stored = incoming.pop(index)
+        owned = False  # `stored` is copied before its first change
+        while True:
+            if index >= end:
+                return 'leaves', []
+            work(8)
+            op = flow.ops[index]
+            what, effect, place = op[0], op[1], flow.base + 4 * index
+            regs = state.regs
+            successors = None
+            if what == RET:
+                if returned is not None:
+                    work(len(returned) + len(stored))
+                returned = stored if returned is None else joined(returned, stored)
+                successors = []
+                break
+            if what == TRAP:
+                successors = []
+                break
+            if what in (DATA, REFUSED):
+                return 'unreadWord', []
+            if what in (BR, BLR):
+                return 'indirectBranch', []
+            if what in (B, COND):
+                target = (op[3] - flow.base) // 4
+                if not first < target < end:
+                    return 'leaves', []
+                successors = [target] if what == B else [index + 1, target]
+            elif what == BL and flow.symbol_of(op[3]) != WITNESS_TABLE_GETTER:
+                if op[3] not in flow.function:
+                    return 'otherCall', []
+                given = [regs.get(r) for r in range(8)]
+                if any(v is not None and v[0] == 's' and any(
+                        d >= v[1] and value == table for d, value in state.slots.items()) for v in given):
+                    return 'otherCall', []  # the callee gets the table
+                # A register may still hold the table. The summary refuses a helper that hands it on.
+                caller = {r: ('T',) if regs[r] == table else regs[r] for r in GIVEN if r in regs}
+                why, keys = helper_summary(flow, op[3], caller, conformances, bound_of, conditions_of, cache_zero, work)
+                if why:
+                    return why, []
+                for register in [r for r in regs if r <= 18 or r == 30]:
+                    del regs[register]
+                state.forget_above()
+                regs[0] = ('k', keys + (('call', hexadecimal(place)),))
+            elif what == BL:
+                array = regs.get(2)
+                if table in (regs.get(0), regs.get(1), array) or (array is not None and array[0] == 's' and any(
+                        d >= array[1] and value == table for d, value in state.slots.items())):
+                    return 'tableLeaves', []
+                conformance, found = regs.get(0), []
+                if address_of(conformance) in conformances:
+                    found.append(('conformance', hexadecimal(address_of(conformance))))
+                elif conformance is not None and conformance[0] == 'b' and not conformance[2]:
+                    symbol = bound_of(conformance[1])
+                    if symbol and symbol.endswith('Mc'):
+                        found.append(('conformanceSymbol', symbol))
+                if found:
+                    found += [('form', 'witnessTable'), ('call', hexadecimal(place))]
+                    if regs.get(1) == metadata:
+                        found.append(('metadata', 'entry(x1)'))
+                for register in [r for r in regs if r <= 18 or r == 30]:
+                    del regs[register]
+                state.forget_above()
+                if found:
+                    regs[0] = ('k', tuple(found))
+            elif what == MEMORY and effect.kind != 'load' and (regs.get(effect.rn) or ('',))[0] != 's':
+                # A sum with an entry value is not kept, so the table is reached from `entry(x0)` alone.
+                if (regs.get(effect.rn) != table or effect.kind != 'store' or effect.vector or effect.width != 8
+                        or len(effect.registers) != 1 or effect.step != 0 or effect.offset is None):
+                    return 'unknownStore', []
+                offset = effect.offset
+                if offset % 8 or not 8 <= offset < 8 * words:
+                    return 'outsidePattern', []
+                value = regs.get(effect.registers[0])
+                if value == table:
+                    return 'tableLeaves', []
+                row = {'index': offset // 8, 'from': hexadecimal(place)}
+                if value is not None and value[0] == 'k':
+                    row.update(value[1])
+                else:
+                    row['reason'] = 'storedValue'
+                if not owned:
+                    work(len(stored))
+                    stored, owned = dict(stored), True
+                stored[offset // 8] = row
+            elif not signed_value(state, flow.words[index]):
+                flow.step(state, op, place, facts)
+            if successors is not None:
+                break
+            index += 1
+            if index in leaders:
+                successors = [index]
+                break
+        for n, successor in enumerate(successors):
+            passing = state
+            if n + 1 < len(successors):
+                work(len(state.slots) + len(stored))
+                passing = state.copy()
+            held = incoming.get(successor)
+            if held is None:
+                incoming[successor] = (passing, stored)
+            else:
+                work(len(held[0].slots) + len(held[1]))
+                merged = held[1] if held[1] is stored else joined(held[1], stored)
+                changed = held[0].meet(passing)
+                if not changed and merged == held[1]:
+                    continue
+                incoming[successor] = (held[0], merged)
+            if successor not in queued:
+                heapq.heappush(pending, successor)
+                queued.add(successor)
+    if returned is None:
+        return 'noReturn', []
+    return None, [returned[key] for key in sorted(returned)]
+
+
 class Place:
     def __init__(self, segment, name, address, size, writable):
         self.segment, self.name, self.address, self.end = segment, name, address, address + size
@@ -1542,6 +2228,7 @@ class Reader:
         self.commands()
         self.uses: dict[int, set] = {}
         self.queue: list[int] = []
+        self.walked: dict = {}  # (instantiator, words): what its walk found (§5.9)
         self.candidates: dict = {}  # (address, kind): entry
         self.tried_environments: set[int] = set()  # tried as one
         self.tries: list = []  # (control byte, target, name) of the symbolic references to try
@@ -2898,6 +3585,8 @@ class Reader:
             row = direct()
             if image.u32(at) and (row is None or row['targetKind'] != 'code' or not add('instantiator', row)):
                 return None
+            if image.u32(at):
+                self.filled(more['instantiation'], int(row['address'], 16))
             at += 4
             if image.u32(at) and not add('privateData', direct()):
                 return None
@@ -2913,6 +3602,27 @@ class Reader:
         if packs:
             more['packs'] = packs
         return size, more, rows, names
+
+    def filled(self, instantiation: dict, start: int):
+        """`filled` or `filledReason` of an instantiation with an instantiator."""
+        # Descriptors can share an instantiator: one walk for each instantiator and number of words.
+        key = (start, instantiation['words'])
+        if key not in self.walked:
+            known = {int(found['address'], 16) for found in self.metadata['conformances']}
+            self.walked[key] = filled_words(
+                self.flow, start, instantiation['words'], known, self.bound_symbol, self.m.work,
+                lambda address: self.image.u32(address + 12) >> 8 & 0xFF, self.zero_word)
+        reason, rows = self.walked[key]
+        if reason:
+            instantiation['filledReason'] = reason
+        elif rows:
+            instantiation['filled'] = rows
+
+    def zero_word(self, address: int):
+        """Whether the file holds zero in the writable 8 bytes at `address`; None when they are none."""
+        if not self.writable_record(address, 8):
+            return None
+        return not int.from_bytes(self.image.read(address, 8), 'little')
 
     # §5.10 Static arrays and objects
     def array_count(self, address: int):
@@ -3300,13 +4010,17 @@ class Reader:
         return self.image.read(address, width) if self.image.mapped(address, width) else None
 
     # §6, §7 Document
-    def document(self) -> dict:
+    def document(self, flow=None, facts=None) -> dict:
+        """The document without §7.1; with a flow and its facts, what these give."""
         declined, words, starts, data = self.functions()
-        flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol, self.bound_symbol)
-        flow.strings = self.strings
-        flow.pointed, flow.read = self.code_pointers(), self.read_mapped
-        flow.selector_stub = self.selector_stub
-        used, roles, lookups, self.allocated = flow.facts()
+        if flow is None:
+            flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol, self.bound_symbol)
+            flow.strings = self.strings
+            flow.pointed, flow.read = self.code_pointers(), self.read_mapped
+            flow.selector_stub = self.selector_stub
+            facts = flow.facts()
+        self.flow = flow
+        used, roles, lookups, self.allocated = facts
         self.initializations, self.layouts = flow.initializations, flow.layouts
         self.tables, self.data_words, self.ops, self.words = flow.tables, data, flow.ops, flow.words
         self.lost_tables = flow.lost
@@ -3492,7 +4206,62 @@ def limits(document) -> None:
 
 def read_static_data(data: bytes) -> dict:
     """The document of one thin image, or Refusal."""
-    return Reader(bytes(data)).document()
+    data = bytes(data)
+    reader = Reader(data)
+    document = reader.document()
+    add_likely(data, document, reader.flow)
+    return document
+
+
+# §7.1 Likely
+ASSUMPTION = 'calleeKeepsFrame'
+
+
+def add_likely(data, document, flow) -> None:
+    """§7.1: beside what the document does not state, what it would state with the assumption."""
+    if not flow.differing:
+        return
+    try:
+        found = flow.assuming()
+        if found is None:
+            return
+        given = Reader(data).document(*found)
+    except Refusal:
+        return
+    rows = {row['address']: row for row in document['records']}
+    beside, alone = [], []  # [(row, its `likely`)], [a row that the document does not have]
+    for row in given['records']:
+        if row['state'] != 'proven':
+            continue
+        here = rows.get(row['address'])
+        if here is None:
+            alone.append({'assumption': ASSUMPTION, **row})
+        elif here['state'] == 'unknown':
+            more = likely(here, {**row, 'uses': [use for use in row['uses'] if use not in here['uses']] or None})
+            if more:
+                beside.append((here, more))
+    if not beside and not alone:
+        return
+    for row, more in beside:
+        row['likely'] = more
+    if alone:
+        document['likely'] = alone
+    document['counts']['likely'] = len(beside) + len(alone)
+    try:
+        limits(document)
+    except Refusal:
+        for row, _ in beside:
+            del row['likely']
+        document.pop('likely', None)
+        del document['counts']['likely']
+
+
+def likely(row, given, apart=('state', 'reason', 'uses')):
+    """§7.1: the keys of `given` that `row`, which is unknown, does not state; None when both state one differently."""
+    if any(key in row and row[key] != value for key, value in given.items() if key not in apart):
+        return None
+    return {'assumption': ASSUMPTION, **{key: value for key, value in given.items()
+                                         if value is not None and (key not in row or key in apart)}}
 
 
 def canonical(document: dict) -> bytes:
@@ -3503,7 +4272,7 @@ def canonical(document: dict) -> bytes:
 def lines(document: dict) -> bytes:
     """§7: the document as JSON lines."""
     tables = (('records', 'record'), ('references', 'reference'), ('unclaimed', 'range'),
-              ('importedLayouts', 'importedLayout'))
+              ('importedLayouts', 'importedLayout'), ('likely', 'likely'))
     listed = {key for key, _ in tables}
     head = {key: value for key, value in document.items() if key not in listed}
     uuid = document['image'].get('uuid')

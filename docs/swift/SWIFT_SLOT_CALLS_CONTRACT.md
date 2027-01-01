@@ -4,7 +4,9 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v13`, flow `swift-slot-flow-v9`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v15`, flow `swift-slot-flow-v10`.
+- Model v14 follows the stack pointer of a callee to tell whether it writes its caller's frame (§3), and adds `likely`
+  under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1).
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -38,7 +40,8 @@ and `RETAB` are no sites. A *term* is what the flow of §3 knows about a registe
    targets, and counts apart from `proven` everywhere.
 6. `function` says that the call goes through a function value and no table (§5.4): how the call is made, which functions it can reach, or both. It counts apart from `proven`.
    A closed set of such a row never lacks a function that the site can reach, but it may hold one that no path really passes. Nobody may infer a signature from one member.
-7. A wrong answer is worse than none. What is not certain is `unknown`, or open, with a reason.
+7. A wrong answer is worse than none. What is not certain is `unknown`, or open, with a reason. A `likely` beside it (§8.1)
+   is no answer: it says what one assumption would give.
 
 ## 2. Instructions
 
@@ -63,7 +66,7 @@ Each `PAC`, `AUT` and `XPAC` word writes `Xd` only. A `BLR` form is a call, a `B
 in the flow, for the short functions and for the words of a callee (D §4.3), and for the ends of blocks (D §4.4). `AUTIA` and the other words without `Z` and the `BLRA` and
 `BRA` forms take the modifier from the register named; register 31 there is the stack pointer.
 
-## 3. Flow (`swift-slot-flow-v9`)
+## 3. Flow (`swift-slot-flow-v10`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
 two differences. One is stated under *Addresses that move*. The other: a block that nothing reaches starts with nothing known and then passes its state on like any
@@ -357,9 +360,16 @@ register `r`; a vector register of the same number is another one. `h` **restore
 **Frame addresses that only serve as a base.** An `ADD` or `SUB` with a constant that writes a `frame(d)` to `Xa` does not lower `low` when `Xa` is written again in the same instruction block and every word between that reads `Xa` is a load or store with `Xa` as its base, without
 writeback and without `Xa` among the stored registers, or a block word (below) with `Xa` as its first source. Such a store writes its slot as if it named the slot through `SP`. A call and a `BR` form read `x0` to `x8`, `x15` and `x20` and write `x9` to `x14`, `x16` and `x17`, which no
 callee takes an argument in; the stack probe reads `x9`. Two kinds of call do not read `x8` but write it. The first is a `BL` to the start of a function of F that **leaves `x8` alone**: on every way from its first word, following the edges that the flow follows, a word that writes all of `x8`
-without reading it comes before any word that reads `x8` or a part of it, any call, any branch out of the function, any indirect branch and any word that the table of effects refuses. A way that comes back to a word it has passed, or that returns, ends there. The second is a `BLR` that is a **witness call**, whose target is `load(load(m, -8), o)` with the `o` of a function witness (S §5). No value witness takes or returns anything through `x8`. The form of a witness call alone proves no
+without reading it comes before any word that reads `x8` or a part of it, any call, any branch out of the function, any indirect branch and any word that the table of effects refuses. A way that comes back to a word it has passed, or that returns, ends there; `RET X8` is a word that reads `x8`. The second is a `BLR` that is a **witness call**, whose target is `load(load(m, -8), o)` with the `o` of a function witness (S §5). No value witness takes or returns anything through `x8`. The form of a witness call alone proves no
 such call. So, when the flow of a function has ended, each witness call by which an address did not lower `low` must have a row with a `convention`; if some have none, the flow of the functions with such calls is done once more, in which every call of theirs reads `x8`, and with it all that follows from it, what callers pass (§5.2) included. This is repeated until every such call has one. This is no circle: at the first call in a run
 of the function that would not be a value witness, all that the flow holds there comes from calls that were.
+
+**Base registers.** The word `MOV Xa, SP`, with `Xa` one of `x19` and `x23` to `x28`, does not lower `low` when `Xa` is a base register of the function. It is one when every word of the function that is not data is one of these:
+`MOV Xa, SP` itself; a load that writes `Xa` as one of the registers that it loads, with `SP` or `x29` as base; a load or store with `Xa` as its base, with a constant offset, without writeback and without `Xa` among the registers that it transfers; an `ADD` or `SUB`
+with a constant that reads `Xa` and writes another register; a store with `SP` or `x29` as base before the first `MOV Xa, SP`, which saves what the caller had; a call other than a `BLR` through `Xa`; or a word that neither writes `Xa` nor reads it.
+A refused word is none of these. An atomic, a compare-and-swap or a store-exclusive is no load or store here. A store reads its base, its index register or the register that it steps by, and the general registers that it stores: the fields of its word that hold an immediate,
+an extension or a vector register name none. Of the SIMD and floating-point words, apart from loads and stores, only `FMOV`, `SCVTF` and `UCVTF` from a general register and `DUP` and `INS` from one read a general register, each from its bits 5 to 9;
+a condition or an opcode in bits 10 to 14, as in `FCSEL`, names none. An atomic, a compare-and-swap or a store-exclusive reads the base and each general register whose value it takes.
 
 **Arguments on the stack.** At the entry of the function the slot at each such `d` holds `stackArg(d)`. It is a slot as any other: a store there replaces the term, a store that cannot be placed, a word that the table of effects refuses and a call after an address at or below it was made
 forget it. An 8-byte load of a general register gives the term; a load of another size, or at another offset, gives nothing known. The area belongs to the function that is called, so its caller does not change it while the function runs. §5.1 and §5.2 say nothing about a `stackArg`: it
@@ -998,13 +1008,14 @@ Neither error key says that the callee throws.
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
 call      address! function! form! state! tailCall reason refusal pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
-          jumpTable targets symbols closed complete openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target
+          jumpTable targets symbols closed complete openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target likely
+likely    assumption! and keys of a call and at (§8.1)
 convention  role! origin! stackSize register! metadataFrom! kept!
 metadataFrom  root! register slot symbol function address loads!
 kept      value! slot! stores! load!
 refusal   by! condition at
 load      address! kind! offset!
-counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete!
+counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete! likely
 ```
 
 | Key | Value |
@@ -1038,6 +1049,100 @@ A row has the error keys in every state but `jumpTable`, and a row with `otherEn
 `state` and `reason`. Lines are as in S §7, with `row` `image` and `call`.
 Limits are those of M §3.1, an item being an element of any list.
 
+### 8.1 Likely
+
+Some rows are `unknown` only because one thing is not proven that compiled code nearly always keeps. What they would say is
+given apart, in the key `likely`, under a named assumption: `calleeKeepsFrame` or `brIsTailCall`. A `likely` is no proof. No statement outside a `likely` rests on
+one: the document without the keys of the name `likely` is the document of a reader that does not know them, byte for byte. It
+is never evidence for another row, in this document or in another, and a consumer that learns that an assumption does not hold
+withdraws every `likely` of that assumption at once.
+
+**The two never meet.** A row has at most one `likely`: `calleeKeepsFrame` gives none to a row with the reason `otherEntry`,
+and `brIsTailCall` gives one to such rows only.
+
+`counts.likely` is the number of rows with a `likely`, of both assumptions, left out when it is 0; in every other count they
+are what their row states.
+
+**Limits.** Each assumption is by itself. When its own reading meets a limit, which counts from 0 for it, none of its rows has a
+`likely`, and those of the other are not touched. The keys are then put on the rows one assumption at a time, `calleeKeepsFrame`
+first: when the document with them is over a limit, that assumption's keys are taken off again. So the only way in which one
+bears on the other is that `brIsTailCall` is left out when the document holds its keys alone but not those of both.
+
+**`calleeKeepsFrame`.** A call can lose more than version 11 of the static data saw: a function on its way writes its caller's frame, or replaces a
+register of `x19` to `x28`, without the signs that version 11 looked for. That can be only because the distance of a store, or the way of a `BR`,
+is not known, where the store stays in the function's own frame. What is lost so is given apart, under the assumption:
+
+> no function on the way of a call writes its caller's frame or replaces `x19` to `x28`, except where
+> the rule of version 11 already sees it.
+
+The assumption is not checked, and it can be false: code written by hand, a nested function that leaves `sp` where it was, and an
+outlined function break it.
+
+**The second flow.** With the assumption a call loses every slot when a word is refused, as before, or when it loses every slot
+without the assumption and one of the functions that rule 2 of D §4.3 has for the registers (the target and those that it goes on
+to) stores with the stack pointer as the base and none of its words writes the stack pointer; and a register is not lost
+because of what is replaced behind another branch or a conditional one. All else is as before. Only the functions are read a second
+time whose flow asks for a call that loses other registers or slots then, those asked for in a callee that it walks included. They
+start without the second runs of §3, whose condition is asked again with the new rows; what the flow of every other
+function gave stays. Then the other entries of §3, and §5.2 to §5.4, are worked out again with both, and with them each row that is `unknown`
+in the document. A row with the reason `pointersNotRead` or `otherEntry` has no `likely` of this assumption.
+
+A row that is then in another state than `unknown` is given beside the unknown one: that row stays as it is and has one more key,
+`likely`, an object of `assumption`, of `state`, `reason`, `refusal` and `conventionReason` as the new row has them, and of each other
+key of the new row that the unknown one does not have, with its value. When both have another key than these with different
+values, there is no `likely`. A row in any other state has none: not an `indicated` one that would be `proven`, and not
+a `proven` one that would state more.
+
+**`brIsTailCall`.** A `BR` that no rule of §3 takes makes every row of its function `otherEntry`, since it could go back
+into the function.
+
+> A `BR` that stands after the function gave its frame back leaves the function.
+
+The assumption is not checked, and it can be false: a jump through an address that is loaded from memory or passed by the
+caller can lead back into the function, as code written by hand may do. It is asked of a function of F whose other entries are all such
+`BR`s: none by a branch or a constant target behind its start, and none by an exception handler. Every one of those `BR`s must
+meet all of the following, or no row of the function has a `likely`:
+
+1. On every way from the first word to the `BR`, `x29` and `x30` were each stored while they held what they held at the start,
+   and were then loaded by 8-byte loads from the place where they were stored. A function that stores them nowhere has no
+   frame, and does not qualify.
+2. On every way, `SP` at the `BR` holds what it held at the start.
+3. Every word of the function has a way from its first word, but padding (`NOP`), traps and data words: what nothing else
+   reaches, a `BR` may go to.
+4. The function did not compute the address in the register of the `BR`. On every way, the last word that wrote the register
+   is an 8-byte load that does not change it as its base, a `MOV` from a register for which the same holds, or an authentication of the register itself; or no word
+   wrote it and it is an argument or context register (`x0` to `x8`, `x20`, `x22`). A call replaces `x0` to `x18` and `x30`. A
+   sum, a difference, an `ADR`, `ADRP`, `CSEL` or anything else as the origin disqualifies: the target of a switch is such a
+   sum, and a case that is reached both by the `BR` and by a branch meets condition 3.
+5. No pointer slot of the image resolves to an address inside the function other than its start, and the pointers of the image
+   were all read, as *closed inside* (§3) asks: a table of labels in the data says that a `BR` can land there.
+
+The ways are those of fall-through, direct branches and the cases of table jumps and open switches. `SP` and `x29` are
+followed by `ADD` and `SUB` with a constant and by the write-back of loads and stores; any other write makes them unknown.
+`PACIBSP` and its like, the two words that set and take out the mark of an async frame in `x29`, and `MOV X29, X29` leave the
+value what it was. A word that the table of effects refuses makes all unknown.
+
+A store that overlaps the place of a saved word forgets that word. The store can go through `SP`, `x29` or a **copy**:
+another register that a 64-bit `ADD` or `SUB` with a constant, or a 64-bit `MOV`, wrote from `SP`, `x29` or a copy, and that
+write-back by a constant moves along. Any other write of the register ends the copy, and so does a call for `x0` to `x18` and
+`x30`. Where two ways give a copy different places, or only one of them gives one, its place is unknown. A store through `SP`,
+`x29` or a copy whose place is unknown, or with an offset that is not a constant, forgets every saved word. A store through
+any other address is taken to lie outside the frame (§10). Only `SP` and `x29` count for where the words are stored and
+loaded again.
+
+**Compiled truth.** `sources/TailCalls.swift` of the fixtures gives seven rows with this `likely`, at `-O` for arm64 and
+arm64e, which the tables test holds against the unstripped twins: three name a target or a value witness's role, one more a
+slot of an open class set, none is wrong, and three name nothing (a C function pointer, and an arm64 receiver that is not
+proven). Compiled code rarely needs the assumption in an image as small as a fixture: the jump is refused there only when a
+word could be an address inside its function, which that source brings about on purpose, without linker hints.
+
+**The row.** Each function is read by itself: its `BR`s are taken as tail calls and its number is no other entry, and what the
+rest of the image says, of callers and targets too, is what it was. A row that is `unknown` with the reason `otherEntry`
+stays as it is and has one more key, `likely`, an object of `assumption`, of `state`, `reason`, `refusal` and
+`conventionReason` as the row so read has them, of each other key of that row that the unknown one does not have, and of `at`,
+the addresses of the `BR`s taken so, ascending. A row that stays `unknown` has a `likely` only where it then states a key of
+the call besides `state`, `reason`, `refusal` and `conventionReason`, as `tailCall` of the `BR` itself.
+
 ## 9. Checks
 
 1. **Owned fixtures.** Sources of this contract's own are compiled at `-Onone`, `-O` and `-Osize`, and once for
@@ -1064,6 +1169,11 @@ Limits are those of M §3.1, an item being an element of any list.
 5. **Cases.** Hand-made changes of small images break each condition of §5, each reason of §6 and each kind of other entry of §3 once.
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
    finds outside data; every one has one row.
+7. **Likely** (§8.1). No compiled image of the fixtures has one under `calleeKeepsFrame`, so the toolchain truth says nothing
+   about those; the seven under `brIsTailCall` are held against it (§8.1). Each case that has one
+   says whether it is right, and these are counted apart, by assumption: under `calleeKeepsFrame` six wrong and one right,
+   under `brIsTailCall` one wrong and ten right. That shows what an assumption does when it is false, and not how often
+   it is.
 
 ## 10. What the reader does not claim
 
@@ -1112,7 +1222,8 @@ Limits are those of M §3.1, an item being an element of any list.
 - That the class of a receiver object is the receiver's class or a subclass of it that the compiler or the Swift runtime
   made rests on the same; an object of a class that the Objective-C runtime made has no Swift part behind its isa.
 - That a store through an address other than `SP` and `x29` does not reach below the `SP` that a function has at its
-  entry, so that the registers it saved there are the ones that it reloads (§3).
+  entry, so that the registers it saved there are the ones that it reloads (§3). §8.1 rests on the same for its saved `x29`
+  and `x30`, except for the copies of such an address that it follows.
 - That a function which a walked function reaches by `BL`, `BLR` or `B` returns with `SP` as it was at the call and
   does not write the bytes where that function saved a register, beyond what "leaves its caller's frame alone" (§3)
   looks at: a function behind a stub or a `BLR`, and what a function of F does after its first call or conditional

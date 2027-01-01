@@ -72,6 +72,22 @@ class FixtureTests(unittest.TestCase):
                     self.assertEqual('jumpTable' in call, call['state'] == 'jumpTable')
                     self.assertEqual('openReason' in call, call.get('closed') is False)
 
+    def test_likely_stands_beside_its_row(self):
+        """§8.1: which rows can have `likely` under which assumption, and how it is counted."""
+        for name in IMAGES:
+            with self.subTest(name):
+                document = read(name)
+                given = [call for call in document['calls'] if 'likely' in call]
+                self.assertEqual(document['counts'].get('likely', 0), len(given))
+                for call in given:
+                    likely = call['likely']
+                    self.assertEqual(call['state'], 'unknown')
+                    # An `otherEntry` row states nothing under any assumption but that about its `BR`s.
+                    self.assertEqual(call['reason'] == 'otherEntry', likely['assumption'] == 'brIsTailCall')
+                    if likely['assumption'] == 'brIsTailCall':
+                        self.assertEqual(sorted(call), ['address', 'form', 'function', 'likely', 'reason', 'state'])
+                        self.assertTrue(likely['at'])
+
     def test_every_refusal_agrees_with_its_row(self):
         """§5.4: which rows have `refusal`, and that it says nothing else than `openReason`."""
         keys = {'targetUnknown': set(), 'noRule': set(), 'noSibling': {'at'}, 'contextNotSet': {'at'},

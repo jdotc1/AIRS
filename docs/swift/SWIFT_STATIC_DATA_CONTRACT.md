@@ -6,8 +6,8 @@ capture, the metadata of the boxes that hold it, the shapes of existential types
 conformances, the objects that the compiler lays out itself, the layouts of types, the tables of jumps and the pointers to async functions. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v11`, flow model
-  `swift-address-flow-v9`.
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v13`, flow model
+  `swift-address-flow-v10`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
   refer to, and to the flow the calls that allocate (§4.5). Version 3 adds the shapes of existential
@@ -28,6 +28,10 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   function does not store, and no slot (§4.3). Version 10 took such a word to write nothing. A zero in `x21`, the error register, is
   not known after a call either. And a call loses what the functions lose that its target ends into or calls, and after a call that
   can store through the `x29` of its caller no slot is kept.
+  Version 12 recognizes no further kind: after a call no slot is kept when a function that it reaches can write at or above the
+  stack pointer that the call gives it, however it moves its own; version 11 looked at whether one function moves it at all. And a
+  register is lost that a function replaces which the target goes on to behind another branch, or by a conditional one (§4.3).
+  What is lost only so is given beside the document as `likely` (§7.1).
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -51,7 +55,7 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
 1. A `proven` record says: the bytes from `address` to `end` have the layout of this kind, and the
    image refers to them in a way that §5 asks for. Its end is stated by the record or fixed by its
    kind. An end is never estimated. One kind has an end that what follows it confirms, and says when that can be wrong (§5.12).
-2. `unknown` is an answer, with a reason. The address stays in the records and in the counts, has no
+2. `unknown` is an answer, with a reason; a `likely` beside it (§7.1) does not change it. The address stays in the records and in the counts, has no
    kind and no end, and nothing about it is inferred from its neighbours.
 3. An unclaimed range says only that no proven record of this document covers it. `metadata` lists the
    descriptors and witness tables that M's document places in it, by their starts. Other readers may
@@ -226,13 +230,16 @@ conditional branch that leaves the function. Its target decides, the first that 
 2. Otherwise `x0`–`x18` and `x30` become unknown, and every slot that ends above `low` is forgotten.
    When the target is the start of a function, its words, data words left out, say more: a register of
    `x19`–`x28` becomes unknown, too, when one of them writes it and none stores it, as an 8-byte general
-   register, with `x29` or the stack pointer as the base; and every slot is forgotten when one of them
-   stores with the stack pointer as the base and none writes the stack pointer. An update stores but
+   register, with `x29` or the stack pointer as the base; and every slot is forgotten when the target
+   **writes its caller's frame**, as said below. An update stores but
    keeps no register. A refused word counts as one that writes each of `x19`–`x28`, and it makes every
    slot forgotten, also when a word writes the stack pointer. A function of at most 16 words with a
    refused word is such a target, since 1 wants every word accepted. Beside its own losses the target has
    those of the function that it ends into by a final `B`, and so on, as long as each has no other branch,
-   return or trap; behind one that has another, a function counts only when it holds a refused word.
+   return or trap; behind one that has another, the losses of a function count only when it holds a refused word.
+   But on any way out, behind another branch or by a conditional one, a register is lost that a function there, or one
+   that it calls or goes on to, writes by another word than such a load from the frame and does not store. That a load
+   there can bring back another value than the register had is not noticed: a known limit.
    A register that a function before it on this way stores is not lost
    by a function that writes it only by loading it, as an 8-byte general register, with `x29` or the stack
    pointer as the base: functions share an epilogue that loads back what each of them stored.
@@ -255,6 +262,49 @@ conditional branch that leaves the function. Its target decides, the first that 
    This is a known limit. `x0` then holds
    `result(f, a)`, `f` the target of the call and `a` each `address(v)` of `x0`–`x7` before it; after a
    call without a target it is unknown.
+
+**What writes the caller's frame.** The frame of the caller, with the arguments that it passes on the stack, lies at
+and above the stack pointer that a function starts with, its *entry*. Each address that the function makes from the stack
+pointer, in the stack pointer itself, in `x29` or in another register, is followed through its words path by path as a bound:
+it lies at most so many bytes above the entry. All counts are of 64-bit words.
+
+- `ADD` and `SUB` of an immediate, and a pre- or post-index by a constant, move the bound, the stack pointer's in a load into no
+  register (`LDR xzr, [sp], #16`), too; `MOV` copies it.
+- `SUB` or `SUBS` of a register that holds no such address, shifted by `LSL` or `LSR` or extended by zeros, keeps it, and so
+  does `AND` with a mask that clears low bits only. A register that is subtracted from an address of the stack is a size, and
+  the subtraction does not wrap: this is an assumption, on which the regions of the view trees contract (its 8.10) rest, too.
+- `CSEL`, and paths that meet, take the higher bound; a register that holds no such address on one side keeps that of the other.
+- After any other word with such an address as a source, one that adds a register too, the bound of its result is not
+  known. Neither is one above 2^16, or above the sum of all constants by which words of the function move an address up: only a
+  loop leads there. The stack pointer after a word that writes it in any other way, and after a refused word, has none that is known.
+- Signing, authenticating and stripping leave an address as it is. After a call `x0`–`x18` and `x30` hold none, and the stack
+  pointer is where it was.
+
+A function writes its caller's frame up to `b + n` when a store or an update of `n` bytes goes through an address with the bound
+`b` and `b + n` is above 0, its constant offset counted in `b`. Up to an end that is not known it writes when
+
+- the bound is not known, or the store has no constant offset;
+- an address whose bound is not below 0, or not known, stands in `x0`–`x8` or `x20` at a call or where it goes to another function or by
+  `BR`, or in `x9`–`x18` at a `BL`, `B` or conditional branch to a function of the image (elsewhere the calling convention holds, by
+  which none of these is an argument), or in a register of `x19`–`x28` that the function at whose start it goes on receives, or is
+  stored from a general register, by a store, an exclusive store, or an atomic word (the register that `CAS`, `CASP`, `SWP`, `LDADD` and their like put into memory);
+- a path leads to a refused word, which can write anywhere, to a data word, or by a branch into a function behind its start.
+
+When it calls a function, or goes on to one, that writes its caller's frame up to `w`, it writes its own caller's up to the bound of
+the stack pointer there plus `w`, when that is above 0; up to an unknown end when either is not known. A path that runs over the last
+word of a function goes on to the next function with the stack pointer that it has; when there is none, or when another register
+holds an address with a bound that is not below 0 or not known, the end is not known. Ends above 2^16 are not known either.
+Functions that call each other have the least solution. An address below the entry that is stored and loaded again is not followed, and neither is one that a
+callee gives back.
+
+A `BR` inside goes to every word of the function that is no data when the function computed its address, as it does for the cases
+of a switch; what a table says is not asked. Any other `BR` goes to every word that no other leads to. The address is computed
+unless on every way to the `BR` its register was last written by an 8-byte load that does not change it as its base, by a `MOV` from a register
+for which the same holds, or by an authentication of the register itself, or holds an argument or context register (`x0` to `x8`,
+`x20`, `x22`) as at the start; a call replaces `x0` to `x18` and `x30`. When an `ADR` of the function forms an address inside it, behind its
+start, each `BR` of the function counts as computed. So a jump through memory or through an argument back into the function itself, to a word to which
+another leads too, is not seen: code written by hand can do that, and a compiler does not emit it. For the
+return address (§4.4) each `BR`, a computed one too, goes only to the words that no other leads to.
 
 A call that the flow goes through is still a call of that function, and so is each call inside it, at
 its own address (§4.5).
@@ -775,6 +825,74 @@ for it. `words` is how many words of the pattern it copies, `privateWords` how m
 table that it builds. The size of that table follows from the protocol and is not stated here. Without `instantiation` the table at offset 8 is the
 one that code uses.
 
+**What the instantiator stores.** With an `instantiator`, `instantiation` can have `filled` or `filledReason`.
+The runtime calls the instantiator with the new table in `x0`, the metadata of the conforming type in `x1` and
+the instantiation arguments in `x2`, after it has copied the pattern. The words of the function are gone through
+with the values and the step of §4 from `x0` to `x2` of the entry. `filled` lists, by `index`, the words 1 to
+`words` − 1 that the instantiator stores: `from`, the address of the store, and for the result of
+`swift_getWitnessTable` the `form` `witnessTable`, the address of the `call`, `conformance`, the address of a
+conformance descriptor, or `conformanceSymbol`, the symbol ending in `Mc` that `x0` of the call is bound to,
+and `metadata` `entry(x1)` when `x1` of the call is that of the entry. The instantiation arguments of the call
+are not stated. A row without these has a `reason`: `storedValue`, another value is stored; `notOnEveryWay`,
+the ways to the returns do not store the same there. Without `filled` and `filledReason` no word is stored.
+
+`filledReason` leaves every word unknown. The first that the pass meets, lowest word first, stands:
+
+| `filledReason` | When |
+| --- | --- |
+| `notAFunction` | the instantiator is no function start (§3.1) |
+| `unreadWord` | a data word, or a word that the table of §2 refuses |
+| `indirectBranch` | `BR` or `BLR` in the instantiator |
+| `leaves` | a branch or a fall that leaves the function or leads back to its start |
+| `otherCall` | a `BL` that is neither a stub of `swift_getWitnessTable` nor to a function start, or one to a function that gets the table |
+| `helper…` | a `BL` to a function of the image that is not the helper below |
+| `tableLeaves` | the table is an argument of the call, stands in the frame at or above `x2` of the call, or is stored in the table |
+| `unknownStore` | a store or update whose base is neither in the frame nor the table, or a store to the table that is not one 8-byte general register at a constant offset with an unchanged base |
+| `outsidePattern` | a store to the table at an offset that is no word from 1 to `words` − 1: word 0, a private word, a requirement behind the pattern |
+| `noReturn` | no way leads to a `RET` |
+
+**A local helper.** A `BL` of the instantiator to a function of the image is accepted when, by the flow over
+that function and one level deep, every way to a `RET` returns either the content of one 8-byte writable word C
+where it is not zero, or the result of `swift_getWitnessTable` that the way has stored to C (`STLR` or `STR`).
+C is tested by `CBZ` or `CBNZ`, loaded and stored at the same address, and there is no other store outside the
+frame and no other branch out. No call of the helper receives the table: where the instantiator holds it in one of
+`x0` to `x8` or `x20` at its call, the helper does not leave it in one of these at a call of its own, and no word
+of the frame at or above `x2` of `swift_getWitnessTable` holds it. What an earlier helper returned says nothing
+where the getter is given it. Before `swift_getWitnessTable` there can be other calls, each by `BL` to a
+function or stub, or by `BLR` through an argument that the instantiator passed as the address of one; none gets
+an address of the frame, and when there are calls `x1` of `swift_getWitnessTable` is the result of one. Which
+call gives the metadata follows from that and from nothing else, and no called function is read. Arguments of the helper are replaced by what the instantiator
+passes at this call. A `PAC` signing instruction keeps the address it signs; the word that was read at an address is
+not that address. The word's row has `form`
+`cachedWitnessTable` and states, and only states:
+
+| Key | What |
+| --- | --- |
+| `helper`, `call`, `getter` | the helper, the call of it, and the `BL` of `swift_getWitnessTable` in it |
+| `cache`, `cacheZero` | C, and whether the file holds zero there |
+| `conformance`, `conditions` | the descriptor in `x0`, and how many conditional requirements its flags state; or `conformanceSymbol`; neither when not proven |
+| `metadata` | what is in `x1`: `from` `entry(x1)`, or `accessor` with the description of that call and, when `x0` of it is a constant, `request` (the same number as `arguments.x0`) |
+| `calls` | with two calls or more, the description of each, in order |
+| `arguments`, `argumentsReason` | what is in `x2`: `none` (zero), `entry(x2)` or `stackArray`; else the reason `leftByCall` (what a call left there) or `notStated` |
+| `argumentWords` | of a `stackArray`, as many words as the descriptor states conditions: each a proven value or null |
+
+A call is described by `call` (its address), `address` or `symbol` of its target, and `arguments`: what is proven
+in `x0` to `x3`, by register. How many of these the target takes is not known. A value is a number, an address,
+`entry(xN)`, or `{resultOf: call}`, the result of the call at that address.
+
+The word is the content of C or the result of that call. The document does not say that the content of C is
+this table: that depends on who else writes C.
+
+The reasons are `helperResult` (a way returns something else), `helperNoTest`, `helperNoGetter`,
+`helperGetterPlace`, `helperGetterDiffers`, `helperCacheAddress`, `helperCacheDiffers`, `helperLoad`,
+`helperStore`, `helperBranch`, `helperLeaves`, `helperIndirectBranch`, `helperIndirectCall`, `helperOtherCall`,
+`helperMetadata`, `helperTablePassed`, `helperFrameGiven`, `helperUnreadWord` and `helperTooLong`.
+
+Where the runtime reads the instantiation arguments (`stdlib/public/runtime/Metadata.cpp` at
+`swift-6.4.4-RELEASE`): `swift_getWitnessTable` returns the pattern without reading them when there is no
+generic table or it needs no instantiation; `instantiateWitnessTable` copies one for each conditional
+requirement that has a key argument and passes the array on to the instantiator.
+
 ### 5.10 Static arrays and objects
 
 Heap objects that the compiler lays out in the image. Their address is that of the metadata word, and the
@@ -1113,15 +1231,16 @@ that binds the table (`slot`), its `symbol` and the `offset`, 64. Without any th
 
 ```
 document   kind! schemaVersion! model! flowModel! metadataModel! pointerModel! image! functionMap code! captures! elsewhere! counts! records!
-           references! unclaimed! importedLayouts
+           references! unclaimed! importedLayouts likely
 code       functions words refused data lookupFunctions declined
 captures   records! proven! stopped
 elsewhere  code! other!
-counts     proven! unknown! references! unclaimed! unclaimedBytes!
+counts     proven! unknown! references! unclaimed! unclaimedBytes! likely
 record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings
            addressPoint firstCapture components flags signatures parameters requirements traits packs witnesses
            instantiation count stride element size extraInhabitants anchor shift signed clamped bounded contextSize
-           ascii name text selector
+           ascii name text selector likely
+likely     assumption! and keys of a record
 use        by! from! register offset
 component  offset! kind! header!
 signature  parameters! requirements! keyArguments!
@@ -1170,10 +1289,43 @@ start      address! kind!
 Limits are those of M §3.1, where an item is an element of any list in the document.
 
 **Lines.** The command can also write the document as JSON lines. Each line is one object in the form
-of M §12.1: first one with `table` `image` that holds every key of the document but the four lists,
+of M §12.1: first one with `table` `image` that holds every key of the document but the five lists,
 then one for each element of `records`, `references`, `unclaimed` and `importedLayouts`, in this order, with
 `table` `record`, `reference`, `range` or `importedLayout` and with `image`, the UUID, when there is one. The lines hold nothing
-that the document does not.
+that the document does not. Rows of the list `likely` (§7.1) come last, with `table` `likely`.
+
+### 7.1 Likely
+
+A call can lose more than version 11 of the static data saw: a function on its way writes its caller's frame, or replaces a
+register of `x19` to `x28`, without the signs that version 11 looked for. That can be only because the distance of a store, or the way of a `BR`,
+is not known, where the store stays in the function's own frame. What is lost so is given apart, under one assumption:
+
+> **`calleeKeepsFrame`**: no function on the way of a call writes its caller's frame or replaces `x19` to `x28`, except where
+> the rule of version 11 already sees it.
+
+The assumption is not checked, and it can be false: code written by hand, a nested function that leaves `sp` where it was, and an
+outlined function break it. So a `likely` is no proof. No statement outside a `likely` rests on one: the document without the keys
+of the name `likely` is the document of a reader that does not know them, byte for byte. It is never evidence for another row,
+in this document or in another, and a consumer that learns that the assumption does not hold withdraws every `likely` at once.
+
+**The second flow.** With the assumption a call loses every slot when a word is refused, as before, or when it loses every slot
+without the assumption and one of the functions that rule 2 of §4.3 has for the registers (the target and those that it goes on
+to) stores with the stack pointer as the base and none of its words writes the stack pointer; and a register is not lost
+because of what is replaced behind another branch or a conditional one. All else is as before. Only the functions are read a second
+time whose flow asks for a call that loses other registers or slots then; of every other one the facts stay. The tables that
+bound one another (§4.4) are those that either flow reads. The document that these facts give, by all of this contract, is
+compared with the one without the assumption, by the address of the records. Only its `proven` records count.
+
+- Where the document has an `unknown` record at the address, that record stays as it is and has one more key, `likely`: an object of
+  `assumption`, `state`, `uses` when there are any that the unknown record does not have, these alone, and each other key of the proven
+  record that the unknown one does not have, with its value. When both have another key than `state`, `reason` and `uses` with
+  different values, there is no `likely`.
+- Where the document has no record at the address, the list `likely` of the document has one: `assumption`, and the whole proven
+  record. Ascending by `address`; the key is left out when there are none. Such an entry is no row and is not counted among the rows.
+- A `proven` record has none, also where the other one says more. References and unclaimed ranges are those without the assumption.
+
+`counts.likely` is the number of both together, left out when it is 0. In every other count such a record is the unknown one, or none.
+When the second flow or its document meets a limit, or the document with the keys would be over one, there is no `likely` at all.
 
 ## 8. Checks
 
@@ -1190,3 +1342,6 @@ that the document does not.
 4. **Symbols are not evidence**, as in M.
 5. **Accounting.** `counts` agrees with the lists, proven records and unclaimed ranges together cover
    every data place exactly once, a table in the code apart, and every reached address is in a record or in `elsewhere`.
+6. **Likely** (§7.1). No compiled image of the fixtures has one, so the toolchain truth says nothing about them. Each case that has one
+   says whether it is right, and these are counted apart: nine wrong and one right. That shows what the assumption does
+   when it is false, and not how often it is.

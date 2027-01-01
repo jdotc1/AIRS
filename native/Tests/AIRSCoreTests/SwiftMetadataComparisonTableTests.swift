@@ -129,17 +129,36 @@ final class SwiftMetadataComparisonTableTests: XCTestCase {
 
     func testEveryPairOfDocuments() throws {
         let outcomes = try digests().pairs
-        XCTAssertEqual(outcomes.count, 484)
+        XCTAssertEqual(outcomes.count, 576)
         var documents: [String: SwiftMetadataDocument] = [:]
         for name in Set(outcomes.keys.flatMap { $0.split(separator: " ").map(String.init) }) {
             documents[name] = try SwiftMetadataDocument.decode(document(name))
         }
-        XCTAssertEqual(documents.count, 22)
+        XCTAssertEqual(documents.count, 24)
         for (pair, expected) in outcomes {
             let names = pair.split(separator: " ").map(String.init)
             let before = try XCTUnwrap(documents[names[0]]), after = try XCTUnwrap(documents[names[1]])
             XCTAssertEqual(try outcome { try .init(before: before, after: after) }, expected, pair)
         }
+    }
+
+    func testSavedVersionOneDocumentsCompareAsVersionTwoDo() throws {
+        func found(_ before: String, _ after: String) throws -> [String: Any] {
+            let data = try SwiftMetadataComparison(
+                before: SwiftMetadataComparison.document(document(before)),
+                after: SwiftMetadataComparison.document(document(after))).canonicalData()
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        let newer = try found("before", "after"), older = try found("before-v1", "after-v1")
+        let mixed = try found("before-v1", "after")
+        for other in [older, mixed] {
+            XCTAssertEqual(try canonical(XCTUnwrap(other["rows"])), try canonical(XCTUnwrap(newer["rows"])))
+        }
+        XCTAssertEqual(older["metadataModel"] as? String, "swift-runtime-metadata-v1")
+        XCTAssertNil((older["before"] as? [String: Any])?["metadataModel"])
+        XCTAssertEqual(mixed["metadataModel"] as? String, "swift-runtime-metadata-v2")
+        XCTAssertEqual((mixed["before"] as? [String: Any])?["metadataModel"] as? String, "swift-runtime-metadata-v1")
+        XCTAssertEqual((mixed["after"] as? [String: Any])?["metadataModel"] as? String, "swift-runtime-metadata-v2")
     }
 
     /// The images of this folder give its documents, so the comparison starts from what the reader writes.

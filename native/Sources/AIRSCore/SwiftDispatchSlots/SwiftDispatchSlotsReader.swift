@@ -3,12 +3,20 @@ import Foundation
 /// Reads the dispatch tables of a Swift image. It runs the metadata and function map readers first and
 /// walks on from the records that they found.
 public struct SwiftDispatchSlotsReader: Sendable {
+    /// §3.5 and §4: the bounds of what version 4 adds.
+    var nameTextLimit = 4_194_304
+    var wordLimit = 65_536
+    var wordTextLimit = 4_194_304
+
     public init() {}
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
     public func read(_ image: [UInt8]) throws -> SwiftDispatchSlots {
         let parts = try SwiftFunctionMapReader().readResolving(image)
         var building = SSBuilding(resolver: parts.resolver, metadata: parts.metadata, functions: parts.functions)
+        building.nameTextLimit = nameTextLimit
+        building.wordLimit = wordLimit
+        building.wordTextLimit = wordTextLimit
         return try building.document()
     }
 }
@@ -44,6 +52,10 @@ struct SSBuilding {
     /// Elements of lists and bytes of the strings of the image, so that an image is refused early.
     private var items = 0
     private var strings = 0
+    var nameTextLimit = 0, wordLimit = 0, wordTextLimit = 0
+    var nameText = 0
+    private var wordCount = 0, wordText = 0
+    var sectionsOfSegment: [Int: [SMSection]] = [:]
     private var typeIndex: [UInt64: Int] = [:]
     private var protocolIndex: [UInt64: Int] = [:]
     private var supers: [Int: SSSuper] = [:]
@@ -52,6 +64,8 @@ struct SSBuilding {
     private var witnesses: [UInt64: String?] = [:]
     /// The descriptors that lead to each value witness table.
     private var values: [UInt64: Set<UInt64>] = [:]
+    /// The tables that may list the words of a pattern, as positions in the tables and the conformances.
+    private var importedPatterns: [(table: Int, conformance: Int)] = []
 
     var image: SMImage { resolver.image }
 
@@ -61,10 +75,11 @@ struct SSBuilding {
         self.functions = functions
         result = SwiftDispatchSlots(image: metadata.image)
         let shared: Set = ["__swift5_types", "__swift5_types2", "__swift5_protos", "__swift5_proto"]
-        result.sections = metadata.sections.filter { shared.contains($0.name) }
+        result.sections = metadata.sections.filter { shared.contains($0.name) }.map(\.listedKeys)
         for (index, type) in metadata.types.enumerated() { typeIndex[type.address] = index }
         for (index, item) in metadata.protocols.enumerated() { protocolIndex[item.address] = index }
         points = .init(repeating: [], count: metadata.types.count)
+        sectionsOfSegment = Dictionary(grouping: resolver.image.sections, by: \.segment)
     }
 
     mutating func document() throws -> SwiftDispatchSlots {
@@ -76,13 +91,33 @@ struct SSBuilding {
         }
         for (position, item) in metadata.conformances.enumerated() {
             try Task.checkCancellation()
-            if let table = item.witnessTable { try witnessTable(item, functions.conformances[position], at: table) }
+            if let table = item.witnessTable {
+                try witnessTable(item, functions.conformances[position], at: table)
+                if item.flags & (1 << 17) != 0, result.tables.last?.reason == "importedProtocol" {
+                    importedPatterns.append((result.tables.count - 1, position))
+                }
+            }
             if item.flags & (1 << 16) != 0 { try runtimeWitness(item, functions.conformances[position]) }
         }
         for (address, found) in values { try valueTable(address, types: found.sorted()) }
+        try importedWords()
         finish()
         var total = 0, bytes = 0
         result.json.measure(items: &total, strings: &bytes)
+        // The words and the names have bounds of their own (§7).
+        for table in result.tables {
+            for row in table.words {
+                var inside = 0, text = 0
+                row.json.measure(items: &inside, strings: &text)
+                total -= inside + 1
+                bytes -= text
+            }
+        }
+        for row in result.types {
+            let added = [row.runtimeName, row.runtimeNameReason, row.runtimeNameDetailReason, row.privateDiscriminator,
+                         row.enclosingPrivateDiscriminator, row.enclosing]
+            for value in added { bytes -= value?.utf8.count ?? 0 }
+        }
         try SMBudget.require(total <= SMBudget.items && bytes <= SMBudget.strings)
         return result
     }
@@ -187,6 +222,7 @@ struct SSBuilding {
                     : metadata.image.pointers.declined != nil ? "pointersNotRead" : "notFound"
             }
             if type.kind != "class" { try valueKeys(&row, index, generic: generic) }
+            else { try runtimeKeys(&row, index) }
             try count(1 + row.metadata.count, row.valueWitnessSymbol)
             result.counts.types[row.reason ?? "metadata", default: 0] += 1
             result.types.append(row)
@@ -527,7 +563,7 @@ struct SSBuilding {
         } else {
             switch found {
             case .symbol?: break
-            case .local? where chain.outside?.hasPrefix("So") == true: break
+            case .local? where chain.outside.map({ SMBytes.begins($0, "So") }) == true: break
             default: return "superclassDisagrees"
             }
         }
@@ -555,7 +591,7 @@ struct SSBuilding {
             try add(table)
             return
         }
-        if let outside = chain.outside, !outside.isEmpty, !outside.hasPrefix("So") { table.unread = ["outsideMethods"] }
+        if let outside = chain.outside, !outside.isEmpty, !SMBytes.begins(outside, "So") { table.unread = ["outsideMethods"] }
         var dynamic: [String] = []
         if chain.classes.contains(where: { trait($0, "generic") }) { dynamic.append("genericClass") }
         if chain.classes.contains(where: { trait($0, "singletonInitialization") }) {
@@ -666,6 +702,12 @@ struct SSBuilding {
     /// M §10: the number of words that the descriptor of a generic table states.
     private func pattern(_ item: SwiftMetadataConformance, requirements: Int) throws
         -> (words: Int, privateWords: Int)? {
+        guard let stated = try statedWords(item), stated.words != 0, stated.words <= 1 + requirements else { return nil }
+        return stated
+    }
+
+    /// The number of words and of private words that the descriptor of a generic pattern states.
+    private func statedWords(_ item: SwiftMetadataConformance) throws -> (words: Int, privateWords: Int)? {
         let parts = ["trailing:", "conditions:", "witnesses:"]
         guard !item.declined.contains(where: { text in parts.contains { text.hasPrefix($0) } }) else { return nil }
         var q = smStep(item.address, 16)
@@ -678,9 +720,7 @@ struct SSBuilding {
             q = smStep(q, 4 + 8 * amount)
         }
         guard q != .max, image.isMapped(q, 4) else { return nil }
-        let words = Int(try image.half(q))
-        guard words != 0, words <= 1 + requirements else { return nil }
-        return (words, Int(try image.half(q + 2) >> 1))
+        return (Int(try image.half(q)), Int(try image.half(q + 2) >> 1))
     }
 
     private mutating func witnessTable(_ item: SwiftMetadataConformance, _ found: SwiftFunctionMap.Conformance,
@@ -760,35 +800,41 @@ struct SSBuilding {
             slot.content = "null"; slot.empty = true
             return
         }
-        let form = role == "associatedType" ? "associatedTypeForm" : "associatedConformanceForm"
         do {
-            switch try resolver.resolve(at) {
-            case .symbol(let symbol):
-                guard role == "baseProtocol" else { throw SMDeclined(form) }
-                slot.content = "import"; slot.symbol = symbol
-            case .local(let address):
-                if role == "baseProtocol" {
-                    guard address % 8 == 0 else { throw SMDeclined("misalignedAddress") }
-                    slot.witnessTable = address
-                } else {
-                    guard address & 1 != 0 else { throw SMDeclined(form) }
-                    let name = address - 1
-                    if role == "associatedType" {
-                        let scanned: SMResolver.SMScan
-                        do { scanned = try resolver.scan(name) } catch is SMDeclined { throw SMDeclined(form) }
-                        guard !scanned.tokens.isEmpty else { throw SMDeclined(form) }
-                    } else {
-                        slot.accessor = try accessor(name)
-                        guard slot.accessor != nil else { throw SMDeclined(form) }
-                    }
-                    slot.typeName = name
-                }
-                slot.content = "local"
-                slot.target = address
-            }
+            try witness(try resolver.resolve(at), role, into: &slot)
         } catch let failure as SMDeclined {
             slot.content = "unknown"
             slot.reason = failure.reason
+        }
+    }
+
+    /// What a witness that is data holds, from where its word leads.
+    private mutating func witness(_ target: SMSlotTarget, _ role: String,
+                                  into slot: inout SwiftDispatchSlots.Slot) throws {
+        let form = role == "associatedType" ? "associatedTypeForm" : "associatedConformanceForm"
+        switch target {
+        case .symbol(let symbol):
+            guard role == "baseProtocol" else { throw SMDeclined(form) }
+            slot.content = "import"; slot.symbol = symbol
+        case .local(let address):
+            if role == "baseProtocol" && (slot.tableKind != "runtimeWitness" || address & 1 == 0) {
+                guard address % 8 == 0 else { throw SMDeclined("misalignedAddress") }
+                slot.witnessTable = address
+            } else {
+                guard address & 1 != 0 else { throw SMDeclined(form) }
+                let name = address - 1
+                if role == "associatedType" {
+                    let scanned: SMResolver.SMScan
+                    do { scanned = try resolver.scan(name) } catch is SMDeclined { throw SMDeclined(form) }
+                    guard !scanned.tokens.isEmpty else { throw SMDeclined(form) }
+                } else {
+                    slot.accessor = try accessor(name)
+                    guard slot.accessor != nil else { throw SMDeclined(form) }
+                }
+                slot.typeName = name
+            }
+            slot.content = "local"
+            slot.target = address
         }
     }
 
@@ -815,6 +861,13 @@ struct SSBuilding {
         var table = SwiftDispatchSlots.Table(address: item.address, kind: "runtimeWitness")
         identify(&table, item)
         var indices = Set<Int>(), symbols = Set<[UInt8]>(), named = 0
+        let position = item.protocol.address.flatMap { protocolIndex[$0] }
+        let declined = found.declined.contains { $0.hasPrefix("resilientWitnesses:") }
+        let pairs = declined ? [] : try dataPairs(item, found, position)
+        for pair in pairs {
+            if let index = pair.index { indices.insert(index); named += 1 }
+            if let symbol = pair.symbol { symbols.insert(Array(symbol.utf8)); named += 1 }
+        }
         try resolver.work.add(values: found.resilientWitnesses.count)
         for entry in found.resilientWitnesses {
             if let index = entry.requirement?.index { indices.insert(index); named += 1 }
@@ -831,7 +884,6 @@ struct SSBuilding {
             return
         }
         table.dynamic = dynamic(item)
-        let position = item.protocol.address.flatMap { protocolIndex[$0] }
         // The runtime takes a requirement without an element from the defaults of the protocol.
         let complete = position.map {
             !functions.protocols[$0].declined.contains("defaults:notLocated")
@@ -859,8 +911,110 @@ struct SSBuilding {
             } else {
                 slot.reason = entry.function.declined ?? "requirementDescriptor"
             }
-            hold(entry.function, in: &slot)
+            if let index = entry.requirement?.index, let position,
+               index < metadata.protocols[position].requirements.count,
+               let reason = metadata.protocols[position].requirements[index].declined {
+                slot.reason = reason
+                slot.content = "unknown"
+            } else {
+                hold(entry.function, in: &slot)
+            }
             try add(slot, table)
+        }
+        for pair in pairs {
+            var slot = SwiftDispatchSlots.Slot(table: item.address, tableKind: "runtimeWitness", from: pair.from)
+            slot.role = pair.role
+            var declinedReason: String?
+            if let index = pair.index, let position, let address = item.protocol.address {
+                slot.offset = 8 * Int64(index + 1)
+                slot.declaring = address
+                slot.declaration = smStep(try requirementStart(address), index * 8)
+                slot.index = index
+                let requirement = metadata.protocols[position].requirements[index]
+                if requirement.declined == nil {
+                    slot.instance = requirement.instance
+                    slot.async = requirement.async
+                    slot.calleeAllocated = requirement.calleeAllocated
+                } else {
+                    slot.role = nil
+                    declinedReason = requirement.declined
+                }
+            } else {
+                slot.declarationSymbol = pair.symbol
+            }
+            if let declinedReason {
+                slot.reason = declinedReason
+                slot.content = "unknown"
+            } else {
+                try resilientData(pair.from + 4, pair.role, into: &slot)
+            }
+            if slot.offset == nil, slot.reason == nil { slot.reason = "importedProtocol" }
+            try add(slot, table)
+        }
+    }
+
+    // MARK: Resilient witnesses that are data
+
+    /// A stored pair that the function map does not list, because its requirement is a base protocol, an
+    /// associated type or an associated conformance.
+    private struct DataPair {
+        var from: UInt64
+        var role: String
+        var symbol: String?
+        var index: Int?
+    }
+
+    /// Where the requirements of a protocol of the image begin.
+    private func requirementStart(_ address: UInt64) throws -> UInt64 {
+        smStep(address, 24 + Int(try image.word(address + 12)) * 12)
+    }
+
+    private mutating func dataPairs(_ item: SwiftMetadataConformance, _ found: SwiftFunctionMap.Conformance,
+                                    _ position: Int?) throws -> [DataPair] {
+        var at = smStep(item.address, 16)
+        if item.flags & 0x40 != 0 { at = smStep(at, 4) }
+        at = smStep(at, Int(item.flags >> 8 & 0xff) * 12)
+        at = smStep(at, Int(item.flags >> 24) * 8)
+        let listed = Set(found.resilientWitnesses.map(\.address))
+        var pairs: [DataPair] = []
+        // F read the count and found all its pairs mapped.
+        for number in 0..<Int(try image.word(at)) {
+            if number & 63 == 0 { try Task.checkCancellation() }
+            let element = at + 4 + UInt64(number) * 8
+            if listed.contains(element) { continue }
+            try resolver.work.add(values: 1)
+            let value = Int(Int32(bitPattern: try image.word(element)))
+            let target: SMSlotTarget
+            if value & 1 != 0 { target = try resolver.resolve(try SMImage.add(element, value & ~1)) }
+            else { target = .local(try SMImage.add(element, value)) }
+            switch target {
+            case .symbol(let symbol):
+                let ending = symbol.utf8.suffix(2)
+                let role = ending.elementsEqual("Tl".utf8) ? "associatedType"
+                    : ending.elementsEqual("Tn".utf8) ? "associatedConformance" : "baseProtocol"
+                pairs.append(DataPair(from: element, role: role, symbol: symbol))
+            case .local(let address):
+                guard let position, let protocolAddress = item.protocol.address else { continue }
+                let index = Int((address - (try requirementStart(protocolAddress))) / 8)
+                let kind = metadata.protocols[position].requirements[index].kind ?? ""
+                pairs.append(DataPair(from: element, role: kind, index: index))
+            }
+        }
+        return pairs
+    }
+
+    /// The witness of such a pair: a relative pointer, with the bit of a mangled name as a table has it.
+    private mutating func resilientData(_ at: UInt64, _ role: String,
+                                        into slot: inout SwiftDispatchSlots.Slot) throws {
+        let value = Int(Int32(bitPattern: try image.word(at)))
+        guard value != 0 else { slot.reason = "nullReference"; return }
+        do {
+            let target = try SMImage.add(at, value)
+            guard image.isMapped(target & ~1, 1) else { throw SMDeclined("unmappedAddress") }
+            try witness(.local(target), role, into: &slot)
+        } catch let failure as SMDeclined {
+            slot.content = "unknown"
+            slot.reason = failure.reason
         }
     }
 
@@ -889,5 +1043,95 @@ struct SSBuilding {
             if slot.state == "proven" { result.counts.slots[slot.tableKind, default: .init()].proven += 1 }
             else { result.counts.slots[slot.tableKind, default: .init()].unknown += 1 }
         }
+    }
+}
+
+// MARK: Patterns of imported protocols
+
+extension SSBuilding {
+    /// Whether one section of a segment other than __TEXT holds the range.
+    private func isInDataSection(_ address: UInt64, _ count: Int) -> Bool {
+        guard isData(address, count), let segment = image.segmentIndex(address) else { return false }
+        return image.sections.contains { section in
+            section.segment == segment && address >= section.address && address - section.address <= section.size
+                && UInt64(count) <= section.size - (address - section.address)
+        }
+    }
+
+    /// The words of each generic pattern whose protocol is in another image. Runs after every table is
+    /// listed: another table shows where a stated size is wrong.
+    private mutating func importedWords() throws {
+        guard !importedPatterns.isEmpty else { return }
+        let starts = result.tables.map(\.address).sorted()
+        var spans: [(first: UInt64, end: UInt64)] = []
+        for table in result.tables where table.state == "proven" {
+            if let end = table.end { spans.append((table.start ?? table.address, end)) }
+        }
+        spans.sort { $0.first < $1.first }
+        var reach: [UInt64] = []
+        for span in spans { reach.append(max(span.end, reach.last ?? 0)) }
+        /// The first position whose element does not satisfy `before`.
+        func boundary(_ count: Int, _ before: (Int) -> Bool) -> Int {
+            var low = 0, high = count
+            while low < high {
+                let middle = (low + high) / 2
+                if before(middle) { low = middle + 1 } else { high = middle }
+            }
+            return low
+        }
+        for (position, conformance) in importedPatterns {
+            try Task.checkCancellation()
+            guard let stated = try statedWords(metadata.conformances[conformance]), stated.words != 0 else {
+                result.tables[position].wordsReason = "extent"
+                continue
+            }
+            result.tables[position].privateWords = stated.privateWords
+            let first = result.tables[position].address
+            let (sum, overflow) = first.addingReportingOverflow(UInt64(stated.words) * 8)
+            let end = overflow ? .max : sum
+            let after = boundary(starts.count) { starts[$0] <= first }
+            let before = boundary(spans.count) { spans[$0].first < end }
+            var reason: String?
+            if first % 8 != 0 { reason = "misalignedAddress" }
+            else if !image.isMapped(first, stated.words * 8) { reason = "unmappedAddress" }
+            else if !isInDataSection(first, stated.words * 8) { reason = "outsideSection" }
+            else if (after < starts.count && starts[after] < end) || (before > 0 && reach[before - 1] > first) {
+                reason = "tableOverlap"
+            }
+            if let reason {
+                result.tables[position].wordsReason = reason
+                continue
+            }
+            let listed = max(stated.words, 1) - 1
+            if wordCount + listed > wordLimit {
+                result.tables[position].wordsReason = "wordLimit"
+                continue
+            }
+            var rows: [SwiftDispatchSlots.PatternWord] = []
+            var text = 0
+            for index in 1..<max(stated.words, 1) {
+                if index & 63 == 0 { try Task.checkCancellation() }
+                let row = try patternWord(index, at: first + UInt64(index) * 8)
+                rows.append(row)
+                text += row.symbol?.utf8.count ?? 0
+                if wordText + text > wordTextLimit { break }
+            }
+            if wordText + text > wordTextLimit {
+                result.tables[position].wordsReason = "wordLimit"
+                continue
+            }
+            wordCount += rows.count
+            wordText += text
+            result.tables[position].words = rows
+        }
+    }
+
+    private mutating func patternWord(_ index: Int, at address: UInt64) throws -> SwiftDispatchSlots.PatternWord {
+        var held = SwiftDispatchSlots.Slot(table: address, tableKind: "protocolWitness", from: address)
+        try word(address, into: &held)
+        try resolver.work.add(values: 1)
+        return .init(index: index, address: address, content: held.content, reason: held.reason,
+                     function: held.function, symbol: held.symbol, target: held.target, value: held.value,
+                     empty: held.empty)
     }
 }

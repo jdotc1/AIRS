@@ -76,6 +76,8 @@ public struct SwiftMetadataSection: Equatable, Sendable, Identifiable {
     public var records: Int
     public var read: Int
     public var declined: [String: Int]
+    /// The address of each declined record, ascending, by reason (§12.1).
+    public var declinedAt: [String: [UInt64]] = [:]
     public var id: UInt64 { address }
 
     init(name: String, address: UInt64, bytes: UInt64) {
@@ -86,11 +88,26 @@ public struct SwiftMetadataSection: Equatable, Sendable, Identifiable {
         name = try o.requiredTerm("name"); address = try o.requiredAddress("address")
         bytes = UInt64(try o.requiredNumber("bytes")); records = try o.requiredNumber("records")
         read = try o.requiredNumber("read"); declined = try o.counts("declined")
+        declinedAt = try o.addresses("declinedAt")
+    }
+    /// The row as the function map and the dispatch slots copy it: the keys their contracts list, by name.
+    var listedKeys: SwiftMetadataSection {
+        var row = SwiftMetadataSection(name: name, address: address, bytes: bytes)
+        row.records = records; row.read = read; row.declined = declined
+        return row
+    }
+    mutating func decline(_ reason: String, at address: UInt64) {
+        declined[reason, default: 0] += 1
+        declinedAt[reason, default: []].append(address)
+    }
+    static func json(_ places: [String: [UInt64]]) -> SMJSON {
+        .object(places.mapValues { .list($0) { .string("0x" + String($0, radix: 16)) } })
     }
     var json: SMJSON {
         var b = SMBuilder()
         b.put("name", .string(name)); b.address("address", address); b.put("bytes", .integer(bytes))
         b.number("records", records); b.number("read", read); b.counts("declined", declined)
+        if !declinedAt.isEmpty { b.put("declinedAt", Self.json(declinedAt)) }
         return b.json
     }
 }
@@ -112,6 +129,7 @@ public struct SwiftMetadataType: Equatable, Sendable, Identifiable {
     public var fields: [SwiftMetadataField] = []
     public var payloadCases: Int?
     public var emptyCases: Int?
+    public var payloadSizeOffset: Int?
     public var fieldOffsetVector: Int?
     public var declined: [String] = []
     public var id: UInt64 { address }
@@ -129,6 +147,7 @@ public struct SwiftMetadataType: Equatable, Sendable, Identifiable {
         fieldMetadata = try o.requiredTerm("fieldMetadata")
         fields = try o.list("fields") { try .init(SMObject($0)) }
         payloadCases = try o.number("payloadCases"); emptyCases = try o.number("emptyCases")
+        payloadSizeOffset = try o.number("payloadSizeOffset")
         fieldOffsetVector = try o.number("fieldOffsetVector"); declined = try o.terms("declined")
     }
     var json: SMJSON {
@@ -141,6 +160,7 @@ public struct SwiftMetadataType: Equatable, Sendable, Identifiable {
         if let superclass { b.put("superclass", superclass.json) }
         b.put("fieldMetadata", .string(fieldMetadata)); b.list("fields", fields) { $0.json }
         b.number("payloadCases", payloadCases); b.number("emptyCases", emptyCases)
+        b.number("payloadSizeOffset", payloadSizeOffset)
         b.number("fieldOffsetVector", fieldOffsetVector); b.strings("declined", declined)
         return b.json
     }

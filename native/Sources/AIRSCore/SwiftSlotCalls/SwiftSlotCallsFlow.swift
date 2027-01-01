@@ -1,4 +1,4 @@
-/// Slot flow `swift-slot-flow-v9` (contract §3): the blocks, order, meet, stack slots and calls of the
+/// Slot flow `swift-slot-flow-v10` (contract §3): the blocks, order, meet, stack slots and calls of the
 /// static data flow with other values.
 
 struct SCFlow {
@@ -149,7 +149,8 @@ struct SCFlow {
         let restores: UInt32
     }
 
-    let program: SDProgram
+    /// `var` for the switch of §8.1.
+    var program: SDProgram
     /// The metadata accessors of the descriptors, the symbols of the stubs and the metadata addresses.
     private let accessors: [UInt64: SCType?]
     private let stubs: [UInt64: String]
@@ -251,7 +252,7 @@ struct SCFlow {
     func isClass(_ type: SCType) -> Bool {
         switch type {
         case .local(let descriptor): classes.contains(descriptor)
-        case .symbol(let symbol): symbol.utf8.suffix(3).elementsEqual("CMa".utf8)
+        case .symbol(let symbol): symbol.string.utf8.suffix(3).elementsEqual("CMa".utf8)
         case .unnamed: false
         }
     }
@@ -260,6 +261,7 @@ struct SCFlow {
 
     /// The sites of one function. With `strict` every call reads x8.
     mutating func function(_ index: Int, strict: Bool, _ resolver: inout SMResolver) throws -> [SCSite] {
+        program.asked.running = index
         everyCallReadsX8 = strict
         reading = []
         while true {
@@ -272,7 +274,7 @@ struct SCFlow {
                 let target = found.first { $0.address == call }?.target.term ?? 0
                 if register == 8 {
                     if isWitness(target) { witnessSpared.append(call); continue }
-                } else if terms[target] != .imported("__chkstk_darwin") {
+                } else if terms[target] != .imported(SMBytes("__chkstk_darwin")) {
                     continue
                 }
                 more = reading.insert(call).inserted || more
@@ -675,7 +677,7 @@ struct SCFlow {
         if let target = effect.target { return stubs[target] }
         let register = Int(instruction.word >> 5 & 31)
         if effect.kind == .callRegister, register != 31,
-           case .imported(let symbol) = terms[state.registers[register].term] { return symbol }
+           case .imported(let symbol) = terms[state.registers[register].term] { return symbol.string }
         return nil
     }
 
@@ -1022,7 +1024,7 @@ struct SCFlow {
             return SCValue()
         case .address(let value):
             if let symbol = try bound(value &+ UInt64(bitPattern: offset), &resolver) {
-                return SCValue(term: terms.number(.imported(symbol)))
+                return SCValue(term: terms.number(.imported(SMBytes(symbol))))
             }
             if let start = witnessStart(value) {
                 let table = terms.number(.address(start))
@@ -1030,7 +1032,7 @@ struct SCFlow {
                 return SCValue(term: terms.number(.load(base: table, offset: from, at: at)))
             }
             return SCValue()
-        case .imported("swift_isaMask") where offset == 0:
+        case .imported(SMBytes("swift_isaMask")) where offset == 0:
             return SCValue(term: terms.number(.mask))
         case .plus(let inner, let constant):
             return source.replaced(terms.number(.load(base: inner, offset: constant &+ offset, at: at)))
@@ -1217,12 +1219,12 @@ struct SCFlow {
                  "swift_getDynamicType", "swift_getForeignTypeMetadata", "swift_getTypeByMangledNameInContext",
                  "swift_getTypeByMangledNameInContext2",
                  "swift_getTypeByMangledNameInContextInMetadataState2":
-                return given(.metadata(.unnamed), .symbol(symbol, at: place))
+                return given(.metadata(.unnamed), .symbol(SMBytes(symbol), at: place))
             case "swift_getWitnessTable", "swift_getAssociatedConformanceWitness":
-                return given(.witness, .symbol(symbol, at: place))
+                return given(.witness, .symbol(SMBytes(symbol), at: place))
             default:
                 if symbol.utf8.starts(with: "$s".utf8), symbol.utf8.suffix(2).elementsEqual("Ma".utf8) {
-                    return given(.metadata(.symbol(symbol)), .symbol(symbol, at: place))
+                    return given(.metadata(.symbol(SMBytes(symbol))), .symbol(SMBytes(symbol), at: place))
                 }
                 return (false, SCValue())
             }

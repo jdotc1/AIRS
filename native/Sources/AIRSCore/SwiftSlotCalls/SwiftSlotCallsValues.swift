@@ -1,4 +1,4 @@
-/// What the flow of `swift-slot-flow-v9` holds and what it says about each indirect branch.
+/// What the flow of `swift-slot-flow-v10` holds and what it says about each indirect branch.
 
 /// A register or stack slot: a term and what is carried beside it. Lane n of each of the three belongs to the
 /// term n steps into it; a term has at most 8 steps. None of them is part of a term.
@@ -140,7 +140,7 @@ struct SCReloads {
 /// lead to it, with the highest bit set.
 enum SCSource: Hashable {
     case address(UInt64)
-    case symbol(String, at: UInt64)
+    case symbol(SMBytes, at: UInt64)
     case function(UInt64, at: UInt64)
 }
 

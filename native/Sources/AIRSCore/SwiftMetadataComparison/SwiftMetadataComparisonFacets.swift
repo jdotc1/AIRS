@@ -5,6 +5,18 @@ struct SMBytes: Hashable, Comparable, Sendable {
     let string: String
     init(_ string: String) { self.string = string }
 
+    /// `hasPrefix`, `hasSuffix` and `==` of `String` read a name by its characters, not by its bytes.
+    static func same(_ name: String, _ other: String) -> Bool { name.utf8.elementsEqual(other.utf8) }
+    static func begins(_ name: String, _ prefix: String) -> Bool { name.utf8.starts(with: prefix.utf8) }
+    static func ends(_ name: String, _ suffix: String) -> Bool {
+        name.utf8.reversed().starts(with: suffix.utf8.reversed())
+    }
+    /// A name to look up in a table of ASCII names: one that is not ASCII is in no such table, although a few
+    /// characters are equal to an ASCII one (the Kelvin sign to K).
+    static func ascii(_ name: String) -> String { name.utf8.allSatisfy { $0 < 0x80 } ? name : "" }
+    /// Without the underscores in front.
+    static func bare(_ name: String) -> String { String(decoding: name.utf8.drop { $0 == 0x5f }, as: UTF8.self) }
+
     static func == (lhs: SMBytes, rhs: SMBytes) -> Bool { lhs.string.utf8.elementsEqual(rhs.string.utf8) }
     static func < (lhs: SMBytes, rhs: SMBytes) -> Bool { lhs.string.utf8.lexicographicallyPrecedes(rhs.string.utf8) }
     func hash(into hasher: inout Hasher) {

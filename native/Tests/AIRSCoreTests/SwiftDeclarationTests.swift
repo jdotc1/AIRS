@@ -601,21 +601,23 @@ final class SwiftDeclarationTests: XCTestCase {
         let contract = try String(contentsOf: folder.appendingPathComponent("docs/swift/SWIFT_RUNTIME_METADATA_CONTRACT.md"),
                                   encoding: .utf8)
         let other = Set("""
-        absent accessor actor address anonymous architecture arm64 arm64e artificial associatedConformance associatedType
-        associatedTypes async baseProtocol bitwiseTakable bundle bytes calleeAllocated chained class classConstrained
-        classProtocol conditionalProtocols conditions conformance conformanceOfProtocol conforming declined default
-        defaultActor defaultOverrideTable defaultType direct dylib emptyCases encoding enum error execute extension
-        fieldMetadata fieldOffsetVector fields fileType fileprivate flags foreignInitialization form formats generic
-        genericWitnessTable getter globalActor globalActorIsolation imageBase importCount importInfo importsFormat
-        index indirect init inout instance isolated key kind layout layoutString mangled method minimumOS model
-        modifyCoroutine module multiPayloadEnum mutable name negativeImmediateMembers next nominal noncopyable none
-        nonescapable objcClass objcProtocol opaqueType overrideTable pack parameters payloadCases platform pointerModel
-        private protocol protocols read readCoroutine records references requirementSignature requirements resilient
-        resilientSuperclass resilientWitnesses retroactive retroactiveContext sameShape sameType schemaVersion sdk sha256
-        section sections sending setter singletonInitialization singletonMetadataPointer special strip struct subject
-        superclass swiftABI swiftLanguage symbol synthesizedNonunique text throws total trailing traits type
-        typeReferences types unattachedFields uninterpretedSections unowned uuid value vtable weak witnessTable
-        witnesses xSg part:reason
+        absent accessor actor address anonymous architecture arm64 arm64e artificial associatedConformance
+        associatedType associatedTypes async baseProtocol bitwiseTakable bundle bytes calleeAllocated chained class
+        classConstrained classProtocol conditionalProtocols conditions conformance conformanceOfProtocol conforming
+        constraints contexts contextsDeclined declined declinedAt declinedAtDeclined default defaultActor
+        defaultOverrideTable defaultType direct discriminator discriminatorReason dylib emptyCases encoding enum error
+        execute extends extension fieldMetadata fieldOffsetVector fields fileprivate fileType flags
+        foreignInitialization form formats generic genericWitnessTable getter globalActor globalActorIsolation
+        imageBase importCount importInfo importsFormat index indirect init inout instance isolated key kind layout
+        layoutString mangled mangledName method minimumOS model modifyCoroutine module multiPayloadEnum mutable name
+        negativeImmediateMembers next nominal noncopyable none nonescapable objcClass objcProtocol opaqueType
+        overrideTable pack parameters parametersReason parent parentSymbol payloadCases payloadSizeOffset platform
+        pointerModel private protocol protocolExtension protocols read readCoroutine records references requirements
+        requirementSignature resilient resilientSuperclass resilientWitnesses retroactive retroactiveContext sameShape
+        sameType schemaVersion scopeParameters sdk section sections sending setter sha256 singletonInitialization
+        singletonMetadataPointer special strip struct subject superclass swiftABI swiftLanguage symbol
+        synthesizedNonunique text throws total trailing traits type typeReferences types unattachedFields
+        uninterpretedSections unowned uuid value vtable weak where witnesses witnessTable xSg part:reason
         """.split(whereSeparator: \.isWhitespace).map(String.init))
         let pattern = try NSRegularExpression(
             pattern: "`(?:\"declined\":\")?([a-z][A-Za-z0-9]{2,}(?::(?:<[a-z]+>|[a-z][A-Za-z]*))?)\"?`")

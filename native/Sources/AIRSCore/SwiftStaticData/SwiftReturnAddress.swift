@@ -118,7 +118,7 @@ extension SDProgram {
 
     /// The words of a function that run behind each of its words. A `BR` leads to every word that nothing else
     /// leads to; with `intoCalls` a `BL` into the function leads there, too.
-    private static func ways(_ body: SDBody, intoCalls: Bool) -> [[Int]] {
+    static func ways(_ body: SDBody, intoCalls: Bool) -> [[Int]] {
         let count = body.instructions.count
         var ways = [[Int]](repeating: [], count: count)
         var led = [Bool](repeating: false, count: count)

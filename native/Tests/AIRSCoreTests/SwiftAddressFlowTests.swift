@@ -130,8 +130,10 @@ final class SwiftAddressFlowTests: XCTestCase {
             (keeps, [str(19, 31)] + long, [mov(19, 0), ret], false),
             (stores, long, [str(0, 31, 16), ret], false),
             (stores, long, [sub(31, 31, 32), str(0, 31, 16), add(31, 31, 32), ret], true),
-            // Behind a function with another branch only a refused word counts.
-            (keeps, [cbz(0, 8), nop], [mov(19, 0), ret], true), (keeps, [cbz(0, 8), nop], [refused, ret], false),
+            // Behind a function with another branch a word counts that is no load from the frame.
+            (keeps, [cbz(0, 8), nop], [mov(19, 0), ret], false), (keeps, [cbz(0, 8), nop], [ldr(19, 31), ret], true),
+            (keeps, [cbz(0, 8), nop], [str(19, 31), mov(19, 0), ret], true),
+            (keeps, [cbz(0, 8), nop], [refused, ret], false),
         ]
         for (number, one) in cases.enumerated() {
             let first = one.first + [b(0x2000 + UInt64(one.first.count * 4), 0x3000)]
@@ -169,6 +171,136 @@ final class SwiftAddressFlowTests: XCTestCase {
         let code = try read([(0x1000, x19), (0x2000, long + [bl(0x2040, 0x3000), ret]),
                              (0x3000, long + [writes, bl(0x3044, 0x2000), ret])])
         XCTAssertEqual(used(code, 2), [])
+    }
+
+    func testAConditionalBranchOutLosesWhatTheFunctionsBehindItReplace() throws {
+        let long = [UInt32](repeating: nop, count: 16), keeps = [adr(19, 0x100), bl(0x1004, 0x2000), probe(19), ret]
+        let cases: [(first: [UInt32], last: [UInt32], kept: Bool)] = [
+            ([], [mov(19, 0), ret], false), ([], [ldr(19, 31), ret], true), ([], [str(19, 31), mov(19, 0), ret], true),
+            ([], [ret], true), ([str(19, 31)], [ldr(19, 31), ret], true), ([str(19, 31)], [mov(19, 0), ret], false),
+            // Another function behind it, called or gone on to; the one that calls stores the register.
+            ([], [bl(0x3000, 0x4000), ret], false), ([], [b(0x3000, 0x4000)], false),
+            ([], [str(19, 31), bl(0x3004, 0x4000), ret], true),
+        ]
+        for (number, one) in cases.enumerated() {
+            let out = cbz(0, 0x1000 - 4 * (long.count + one.first.count))
+            let code = try read([(0x1000, keeps), (0x2000, long + one.first + [out, ret]), (0x3000, one.last),
+                                 (0x4000, [mov(19, 0), ret])])
+            XCTAssertEqual(used(code, 2), one.kept ? [0x1100] : [], "\(number)")
+        }
+    }
+
+    func testHowFarAFunctionWritesAboveTheStackPointerThatItIsGiven() throws {
+        enum Word { case word(UInt32), bl(Int), b(Int, Int) }
+        func w(_ words: UInt32...) -> [Word] { words.map { .word($0) } }
+        let push: UInt32 = 0xf81f_0ffe, pop: UInt32 = 0xf841_07fe, pair: UInt32 = 0xa9bf_7bfd
+        let down = sub(31, 31, 32), up = add(31, 31, 32), by: UInt32 = 0xcb29_63ff  // sub sp, sp, x9
+        let x9 = add(9, 31, 0), writes = str(0, 9), over = cbz(1, 8), arg = str(0, 31, 16), x29 = add(29, 31, 0)
+        let long = [UInt32](repeating: nop, count: 16), far = SDFrameWrites.far
+        let loop = w(ret, str(0, 31, 8), 0xb5ff_ffe1, ret), x10 = add(10, 1, 4), br10: UInt32 = 0xd61f_0140
+        let cases: [(functions: [[Word]], above: Int64)] = [
+            ([w(arg, ret)], 24), ([w(down, arg, up, ret)], 0), ([w(down, str(0, 31, 32), up, ret)], 8),
+            // Above its own push, and in it.
+            ([w(push, str(0, 31, 32), pop, ret)], 24), ([w(push, str(0, 31, 8), pop, ret)], 0),
+            ([w(pair, x29, str(0, 29, 16), ret)], 8), ([w(pair, x29, str(0, 29, 8), ret)], 0),
+            // An address that only one way makes, the higher one of two, and one behind a write-back.
+            ([w(down, over, x9, writes, up, ret)], 0), ([w(over, x9, writes, ret)], 8),
+            ([w(down, x9, over, add(9, 31, 32), writes, up, ret)], 8),
+            ([w(down, x9, 0xf842_052a, writes, up, ret)], 8),
+            // One that moves by a register: up, then down by a size.
+            ([w(down, x9, 0x4cc2_7120, writes, up, ret)], far), ([w(down, 0x8b2a_63e9, writes, up, ret)], far),
+            ([w(down, 0xf829_6be0, up, ret)], far), ([w(down, x9, 0xf829_6800, up, ret)], far),
+            ([w(by, arg, ret)], 24), ([w(by, ret)], 0), ([w(down, by, arg, ret)], 0),
+            ([w(down, x9, 0xcb0a_1129, writes, up, ret)], 0),
+            ([w(down, 0xcb2a_c3e9, writes, up, ret)], far),  // sxtw
+            ([w(down, x9, 0xcb09_0149, writes, up, ret)], far),  // sub x9, x10, x9
+            // AND of ~15 and of 15, CSEL and CSINC.
+            ([w(down, x9, 0x927c_ed29, writes, up, ret)], 0), ([w(down, x9, 0x9240_0d29, writes, up, ret)], far),
+            ([w(down, x9, 0x9a81_0129, writes, up, ret)], 0), ([w(down, x9, 0x9a81_0529, writes, up, ret)], far),
+            // A loop that moves an address up, and one that moves it down.
+            ([w(down, x9, 0xf800_8520, 0xb5ff_ffe1, up, ret)], far),
+            ([w(down, x9, 0xf81f_8d20, 0xb5ff_ffe1, up, ret)], 0),
+            // An address that a callee is given, or that can be read back.
+            ([w(add(0, 31, 16)) + [.bl(1)] + w(ret), w(ret)], far),
+            ([w(down, add(0, 31, 16)) + [.bl(1)] + w(up, ret), w(ret)], 0),
+            ([w(add(8, 31, 16), str(8, 1), ret)], far), ([w(down, add(8, 31, 16), str(8, 1), up, ret)], 0),
+            ([w(add(19, 31, 16)) + [.bl(1)] + w(ret), w(str(0, 19), ret)], far),
+            ([w(add(19, 31, 16)) + [.bl(1)] + w(ret), w(ret)], 0),
+            // In x9 to x18 as well at a BL or B to a function, not at a BLR; and stored by SWP, CAS, STLXR and CASP.
+            ([w(add(9, 31, 16)) + [.bl(1)] + w(ret), w(ret)], far),
+            ([w(add(18, 31, 16)) + [.bl(1)] + w(ret), w(ret)], far),
+            ([w(add(9, 31, 16), 0xd63f_0100, ret)], 0), ([w(add(8, 31, 16), 0xd63f_0100, ret)], far),
+            ([w(down, add(9, 31, 32)) + [.b(1, 0)], w(ret)], far), ([w(down, x9) + [.bl(1)] + w(up, ret), w(ret)], 0),
+            ([w(x9, 0xf829_816a, ret)], far), ([w(x9, 0xc8aa_7d69, ret)], far), ([w(x9, 0xc808_fd69, ret)], far),
+            ([w(x9, 0x482a_7d68, ret)], far), ([w(down, x9, 0xf829_816a, up, ret)], 0), ([w(x9, 0xf82a_8169, ret)], 0),
+            // A load into no register moves the stack pointer all the same: LDR xzr and LDP xzr, x19.
+            ([w(push, 0xf841_07ff, str(0, 31, 8), ret)], 16), ([w(push, 0xa8c1_4fff, str(0, 31, 8), ret)], 16),
+            // A BR to an address that the function computed leads to the head of a loop, too: BR x10 after ADD, CSEL,
+            // MOV from a sum, and behind a load that changes its base; and every BR when an ADR forms an address inside.
+            ([w(x10, br10) + loop], 16), ([w(down, x10, br10) + loop], 0),
+            ([w(0x9a82_002a, br10) + loop], 16), ([w(br10) + loop], 16),
+            ([w(add(9, 1, 4), mov(10, 9), br10) + loop], 16), ([w(ldr(10, 0), over, add(10, 10, 4), br10) + loop], 16),
+            ([w(0xf840_054a, br10) + loop], 16), ([w(0x1000_0048, ldr(10, 0), br10) + loop], 16),
+            // A known limit: one that was loaded whole, or is an argument, leads to what nothing else leads to.
+            ([w(ldr(10, 0), br10) + loop], 0), ([w(0xd61f_0020) + loop], 0),
+            ([w(ldr(9, 0), mov(10, 9), 0xdac1_192a, br10) + loop], 0),
+            // A refused word in a callee.
+            ([[.bl(1)] + w(ret), w(0xd50b_7429, ret)], far), ([w(ret), w(0xd50b_7429, ret)], 0),
+            // A callee writes above the frame of its caller, too.
+            ([[.bl(1)] + w(ret), w(arg, ret)], 24), ([w(down) + [.bl(1)] + w(up, ret), w(arg, ret)], 0),
+            ([w(down) + [.bl(1)] + w(up, ret), w(str(0, 31, 40), ret)], 16),
+            ([w(down, up) + [.b(1, 0)], w(arg, ret)], 24), ([w(down) + [.b(1, 0)], w(up, arg, ret)], 24),
+            ([w(0xd140_83ff) + [.bl(1)] + w(ret), w(0x8b2a_63e9, writes, ret)], far),
+            ([w(by) + [.bl(1)] + w(ret), w(arg, ret)], 24),
+            ([w(by) + [.bl(1)] + w(ret), w(down, arg, up, ret)], 0),
+            // Functions that call each other, without and with an end to it.
+            ([w(push) + [.bl(1)] + w(pop, ret), w(push) + [.bl(0)] + w(pop, ret)], 0),
+            ([w(arg, up) + [.bl(1)] + w(ret), [.bl(0)] + w(ret)], far),
+            // On into the next function; into a function behind its start; nothing behind the last one.
+            ([w(mov(9, 10)), w(arg, ret)], 24), ([w(mov(9, 10), ret), w(arg, ret)], 0), ([w(mov(9, 10))], far),
+            ([[.b(1, 1)], w(down, arg, up, ret)], far), ([w(refused, ret)], far),
+        ]
+        for (number, one) in cases.enumerated() {
+            var starts: [UInt64] = [], next: UInt64 = 0x1000
+            for function in one.functions {
+                starts.append(next)
+                next += UInt64(4 * (long.count + function.count))
+            }
+            let functions = one.functions.enumerated().map { index, words in
+                long + words.enumerated().map { position, word in
+                    let at = starts[index] + UInt64(4 * (long.count + position))
+                    switch word {
+                    case .word(let value): return value
+                    case .bl(let other): return bl(at, starts[other])
+                    case .b(let other, let behind):
+                        return b(at, starts[other] + UInt64(behind == 0 ? 0 : 4 * (long.count + behind)))
+                    }
+                }
+            }
+            let program = SDProgram(starts: starts, body: { index in
+                SDBody(start: starts[index], count: functions[index].count, word: { functions[index][$0] },
+                       isData: { _ in false })
+            }, stubs: [:], initializers: [], layouts: [:], symbols: [:])
+            var work = SMWork()
+            XCTAssertEqual(try SDCallLosses().writtenAbove(0, program, &work), one.above, "\(number)")
+        }
+    }
+
+    func testACallForgetsTheSlotsWhenTheCalleeWritesAboveItsStackPointer() throws {
+        let long = [UInt32](repeating: nop, count: 16)
+        let main = [adr(8, 0x100), str(8, 31, 16), bl(0x1008, 0x2000), ldr(19, 31, 16), probe(19), ret]
+        let keepsLink = [mov(9, 30), bl(0x2044, 0x3000), mov(30, 9), ret]
+        let cases: [(first: [UInt32], last: [UInt32], kept: Bool)] = [
+            // Functions that keep x30 in a register, and code that stores above its own push.
+            (keepsLink, [str(0, 31, 16), ret], false),
+            (keepsLink, [sub(31, 31, 32), str(0, 31, 16), add(31, 31, 32), ret], true),
+            ([0xf81f_0ffe, str(0, 31, 32), 0xf841_07fe, ret], [ret], false),
+            ([0xf81f_0ffe, str(0, 31, 8), 0xf841_07fe, ret], [ret], true),
+        ]
+        for (number, one) in cases.enumerated() {
+            let code = try read([(0x1000, main), (0x2000, long + one.first), (0x3000, long + one.last)])
+            XCTAssertEqual(used(code, 4), one.kept ? [0x1100] : [], "\(number)")
+        }
     }
 
     func testAZeroInTheErrorRegister() throws {

@@ -28,7 +28,7 @@ struct SwiftViewTreeCaptures {
         case box(Int, Int64)
         /// The argument of a register, or with `offset` what is loaded through it.
         case argument(Int, offset: Int64?, width: Int)
-        case result(call: UInt64, symbol: String?, target: UInt64?)
+        case result(call: UInt64, symbol: SMBytes?, target: UInt64?)
         /// One of the two words of the result of the string literal initializer.
         case half(call: UInt64, second: Bool)
         /// The sixteen bytes of a SIMD register.
@@ -246,7 +246,7 @@ struct SwiftViewTreeCaptures {
             lost = try program.viewLosses(index, &work)
         }
 
-        let name = symbol.map { String($0.drop { $0 == "_" }) }
+        let name = symbol.map(SMBytes.bare)
         let before = run.state.registers
         let retain = name.map(Self.retains.contains) ?? false
         if !retain && !(name.map(Self.releases.contains) ?? false) {
@@ -287,7 +287,7 @@ struct SwiftViewTreeCaptures {
             run.state.registers[0] = .half(call: address, second: false)
             run.state.registers[1] = .half(call: address, second: true)
         } else if name.map({ !Self.releases.contains($0) }) ?? true {
-            run.state.registers[0] = .result(call: address, symbol: name, target: target)
+            run.state.registers[0] = .result(call: address, symbol: name.map { SMBytes($0) }, target: target)
         }
     }
 
@@ -711,7 +711,7 @@ struct SwiftViewTreeCaptures {
                 return stated("box", ["allocation": .string(Self.hex(run.boxes[number].allocation))])
             case .result(let call, let symbol, let target):
                 if let symbol {
-                    return stated("result", ["call": .string(Self.hex(call)), "symbol": .string(symbol)])
+                    return stated("result", ["call": .string(Self.hex(call)), "symbol": .string(symbol.string)])
                 }
                 if let target {
                     return stated("result", ["call": .string(Self.hex(call)), "target": .string(Self.hex(target))])

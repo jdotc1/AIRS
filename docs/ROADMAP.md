@@ -380,7 +380,13 @@ conformances. It gives no verdict, is not a profile, and changes no audit result
    adds the places of shared tails, the stored property of an action and the slot of a result.
    It is the types' tree, not the screen.
 
-Items 3, 5, 6 and 7 are document kinds of their own, each with its own contract, owned fixtures
+8. Done: references. One `airs.swift-references` document says, record by record, which bytes are
+   references and to what, which are values or zero at run time, which the reader does not
+   understand, and whether that account is all of the record
+   ([contract](swift/SWIFT_REFERENCES_CONTRACT.md)). The core module and a reference reader give the
+   same bytes. It has no command line yet.
+
+Items 3, 5, 6, 7 and 8 are document kinds of their own, each with its own contract, owned fixtures
 and two readers.
 
 ## 5. Not planned

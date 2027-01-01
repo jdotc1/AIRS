@@ -42,6 +42,8 @@ struct SDCodeReader {
     /// String literals and selector stubs (static data contract §5.15 and §5.16). The slot calls read the flow
     /// without them.
     var literalUses = true
+    /// The tables of the first flow, for the flow with the assumption of §7.1; nil for the first.
+    var assuming: Set<UInt64>?
     /// The stubs that lead to a function that allocates an object with the metadata in x0.
     private var allocators = Set<UInt64>()
     private var taskStarts = Set<UInt64>()
@@ -68,6 +70,10 @@ struct SDCodeReader {
         }
         var program = program()
         if literalUses { program.selectorStubs = try selectorStubs(&resolver.work) }
+        if let assuming {
+            program.assuming = true
+            program.knownTables = assuming
+        }
         var code = try SDAddressFlow.read(program, &resolver.work)
         code.starts = starts
         code.codeAddress = codeAddress
@@ -90,6 +96,7 @@ struct SDCodeReader {
         }, stubs: stubs, allocators: allocators, initializers: initializers, layouts: layouts, taskStarts: taskStarts,
            taskAllocations: taskAllocations, symbols: symbols)
         program.end = codeEnd
+        program.stubNames = stubSymbols
         program.slotTargets = slotTargets
         program.number = { address, width in
             guard image.isMapped(address, width), let at = try? image.offset(address, width) else { return nil }

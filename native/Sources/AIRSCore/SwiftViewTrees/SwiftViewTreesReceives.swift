@@ -119,7 +119,7 @@ struct SwiftViewTreeReceives {
             func callee(_ to: UInt64?) throws {
                 var takes: UInt32 = Self.arguments
                 var above = Self.unbounded, own = false
-                let name = to.flatMap { stubs[$0] }.map { String($0.drop { $0 == "_" }) }
+                let name = to.flatMap { stubs[$0] }.map(SMBytes.bare)
                 if let name, name == SwiftViewTreeSlots.stackProbe {
                     (takes, above) = (0, 0)
                 } else if let name, SwiftViewTreeSlots.releases.contains(name)
@@ -127,10 +127,10 @@ struct SwiftViewTreeReceives {
                     (takes, above) = (1, 0)
                     handed(takes)
                 } else if let name {
-                    let listed = SwiftViewTreeSlots.isAccessorImport(name) ? 4 : SwiftViewTreeSlots.runtime[name]
+                    let listed = SwiftViewTreeSlots.isAccessorImport(name) ? 4 : SwiftViewTreeSlots.runtime[SMBytes.ascii(name)]
                     if let listed {
                         (takes, above) = ((1 << UInt32(listed)) &- 1, 0)
-                    } else if SwiftViewTreeThinSelf.symbols.contains(name) {
+                    } else if SwiftViewTreeThinSelf.symbols.contains(SMBytes.ascii(name)) {
                         takes = Self.arguments & ~(1 << 20)
                     }
                     if listed == nil { handed() } else { handed(takes) }
@@ -160,7 +160,7 @@ struct SwiftViewTreeReceives {
             /// the call was handed such an address, or one was stored or lost before; else none.
             func returned(_ to: UInt64?) throws {
                 var changed: UInt32 = 0x7ffff | 1 << 30  // x0 to x18 and x30
-                let name = to.flatMap { stubs[$0] }.map { String($0.drop { $0 == "_" }) }
+                let name = to.flatMap { stubs[$0] }.map(SMBytes.bare)
                 if name == SwiftViewTreeSlots.stackProbe {
                     changed = 1 << 9 | 1 << 16 | 1 << 17 | 1 << 30
                 } else if let name {
@@ -213,7 +213,7 @@ struct SwiftViewTreeReceives {
                     }
                     break
                 }
-                if kind == .branchIf {
+                if kind == .branchIf {  // a test gives no address away: the register is not read
                     if let inner = effect?.target.flatMap({ body.index(of: $0) }) {
                         successors.append(inner)
                     } else {
@@ -430,8 +430,10 @@ struct SwiftViewTreeReceives {
             let moved = word & 0x7f3f_fc00 == 0x1e27_0000 || word & 0x7f3e_fc00 == 0x1e22_0000
                 || word & 0xbfe0_fc00 == 0x0e00_0c00 || word & 0xffe0_fc00 == 0x4e00_1c00
                 || word & 0xffff_fc00 == 0x9eaf_0000
+                || word & 0x7f3e_0000 == 0x1e02_0000  // SCVTF and UCVTF with a number of fraction bits
             return moved ? general(rn) : 0
         }
+        if word & 0xfff0_0000 == 0xd510_0000 { return general(rd) }  // MSR of a register
         let group = word >> 25 & 15
         if group == 8 || group == 9 {
             switch word >> 23 & 7 {

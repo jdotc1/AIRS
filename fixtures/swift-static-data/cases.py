@@ -626,8 +626,8 @@ def rows(model):
 
 
 def document(model):
-    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v11",
-            "flowModel": "swift-address-flow-v9", "metadataModel": "swift-runtime-metadata-v1",
+    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v13",
+            "flowModel": "swift-address-flow-v10", "metadataModel": "swift-runtime-metadata-v2",
             "pointerModel": "swift-metadata-pointer-v2", **rows(model)}
 
 
@@ -664,11 +664,36 @@ BASE = base_model()
 CASES = []
 
 
-def case(name, rule, edits=(), change=None):
+def add_likely(after, given):
+    """§7.1: `given` is the document with the assumption."""
+    rows = {row["address"]: row for row in after["records"]}
+    beside, alone = 0, []
+    for row in given["records"]:
+        here = rows.get(row["address"])
+        if row["state"] != "proven" or here and here["state"] == "proven":
+            continue
+        if here is None:
+            alone.append({"assumption": "calleeKeepsFrame", **row})
+            continue
+        uses = [use for use in row["uses"] if use not in here["uses"]]
+        here["likely"] = {"assumption": "calleeKeepsFrame", "state": "proven", **({"uses": uses} if uses else {}),
+                          **{key: value for key, value in row.items() if key not in here}}
+        beside += 1
+    if alone:
+        after["likely"] = alone
+    after["counts"]["likely"] = beside + len(alone)
+
+
+def case(name, rule, edits=(), change=None, assumed=None, verdict=None):
+    """`assumed` is the change with the assumption of §7.1, and `verdict` whether what is likely then is right."""
     model = copy.deepcopy(BASE)
     if change:
         change(model)
     before, after = document(BASE), document(model)
+    if assumed:
+        model = copy.deepcopy(BASE)
+        assumed(model)
+        add_likely(after, document(model))
     difference = {}
     for key in ("code", "captures", "elsewhere", "counts", "unclaimed"):
         if before[key] != after[key]:
@@ -676,12 +701,15 @@ def case(name, rule, edits=(), change=None):
     # §6.4: the whole list, or null for a document that has none.
     if before.get("importedLayouts") != after.get("importedLayouts"):
         difference["importedLayouts"] = after.get("importedLayouts")
+    if "likely" in after:
+        difference["likely"] = after["likely"]
     for key, of in (("records", lambda r: r["address"]), ("references", lambda r: f"{r['record']}+{r['offset']}")):
         old, new = {of(r): r for r in before[key]}, {of(r): r for r in after[key]}
         changed = {k: new.get(k) for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)}
         if changed:
             difference[key] = changed
-    CASES.append({"name": name, "image": NAME, "rule": rule, "edits": [list(e) for e in edits], "differs": difference})
+    CASES.append({"name": name, "image": NAME, "rule": rule, "edits": [list(e) for e in edits], "differs": difference,
+                  **({"likely": verdict} if verdict else {})})
 
 
 def no_lookup(cell, *calls, reason=None):
@@ -886,6 +914,59 @@ case("callee-with-a-frame-and-a-refused-word", "4.3 also when a word writes the 
      callee_refuses(no_lookup("cellT", "spill.c")))
 case("callee-that-stores-the-register-and-has-a-refused-word", "4.3 a register that the callee stores is kept",
      outlined_words(0xA9BF4FF4, ADDG, 0xA8C14FF4), callee_refuses(outlined_is_short))
+
+# §7.1: what is lost only because of what version 11 did not see is `likely`, and that can be wrong.
+def whole(name, *words):
+    """The function with these words; NOPs fill its room, and a return ends it."""
+    room = len(FUNCTIONS[name])
+    return [put(name, word, 4 * index) for index, word in enumerate([*words, *[NOP] * (room - 1 - len(words)), RET])]
+
+
+def over_one(pc, at):
+    return when(0xB4000000, 0, pc + 4, pc)
+
+
+def spills_over(*words):
+    return [*whole("nothing", *words), put("spill.n", bl("nothing"))]
+
+
+def each(*changes):
+    def change(model):
+        for one in changes:
+            one(model)
+    return change
+
+
+PUSH, POP = 0xF81F0FFE, 0xF84107FE
+SPILLED = no_lookup("cellT", "spill.c")
+case("callee-that-stores-above-its-own-push", "4.3 the frame of the caller is written",
+     spills_over(PUSH, str_(0, 31, 24), over_one, POP, RET), SPILLED, lambda model: None, "wrong")
+case("callee-that-stores-in-its-own-push", "4.3 the frame of the caller is not written",
+     spills_over(PUSH, str_(0, 31, 8), over_one, POP, RET))
+case("callee-that-calls-one-that-stores-above-it", "4.3 neither of the two moves the stack pointer",
+     [*outlined_words(over_one, str_(0, 31, 8), NOP), *spills_over(mov(9, 30), bl("outlined"), mov(30, 9), over_one, RET)],
+     each(outlined_is_short, SPILLED), outlined_is_short, "wrong")
+case("callee-that-stores-at-an-index-in-its-own-frame", "4.3 the bound is not known: 0 to 24 above its stack pointer",
+     spills_over(SUB_SP32, 0x927D0421, 0xF8216BE0, over_one, ADD_SP32, RET), SPILLED, lambda model: None, "right")
+case("callee-that-goes-to-a-computed-address-at-the-head-of-a-loop", "4.3 a BR x9 can lead to a word to which CBNZ x2 does",
+     spills_over(PUSH, add(9, 1, 4), 0xD61F0120, RET, str_(0, 31, 24), 0xB5FFFFE2, POP, RET), SPILLED, lambda model: None,
+     "wrong")
+case("callee-that-takes-its-push-back-into-no-register", "4.3 LDR xzr, [sp], #16 moves the stack pointer",
+     spills_over(PUSH, 0xF84107FF, str_(0, 31, 8), over_one, RET), SPILLED, lambda model: None, "wrong")
+case("callee-that-gives-the-address-of-its-entry-in-x9", "4.3 x0 to x18 and x20 at a call",
+     [*outlined_words(str_(0, 9, 8), NOP, NOP),
+      *spills_over(over_one, mov(10, 30), add(9, 31, 0), bl("outlined"), mov(30, 10), RET)],
+     each(outlined_is_short, SPILLED), outlined_is_short, "wrong")
+case("callee-that-swaps-the-address-of-its-entry-into-memory", "4.3 an update stores a register, too: SWP x9, x10, [x1]",
+     spills_over(add(9, 31, 0), over_one, 0xF829802A, ldr(11, 1), str_(0, 11, 8), RET), SPILLED, lambda model: None, "wrong")
+case("callee-that-calls-one-with-a-refused-word", "4.3 DC ZVA is refused, and can write anywhere",
+     [*outlined_words(add(9, 31, 16), 0xD50B7429, NOP),
+      *spills_over(over_one, 0xA9BF7BFD, bl("outlined"), 0xA8C17BFD, RET)],  # STP and LDP of x29, x30
+     callee_refuses(SPILLED), callee_refuses(), "wrong")
+case("callee-that-leaves-by-a-conditional-branch-to-one-that-writes-x19", "4.3 on any way out",
+     [*outlined_words(cbnz(0, "nothing"), NOP, NOP), *whole("nothing", mov(19, 1))], None, outlined_is_short, "wrong")
+case("callee-that-leaves-by-a-conditional-branch-to-one-that-writes-nothing", "4.3 on any way out",
+     outlined_words(cbz(0, "leaf"), NOP, NOP), outlined_is_short)
 
 # §6.1 reasons
 def zero_now(model):

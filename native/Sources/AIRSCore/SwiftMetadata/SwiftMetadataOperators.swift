@@ -34,6 +34,7 @@ extension SMProgram {
             guard take("L") else { throw unsupported([first]) }
             let discriminator = try pop { $0.cls == .identifier }
             let name = try pop { $0.cls == .identifier }
+            droppedDiscriminators[name.node] = discriminator.node
             try push(.privateName, name.node, [discriminator, name])
         case "s": try push(.module, swift(&graph), [])
         case "S": try standard(&graph)
@@ -43,8 +44,9 @@ extension SMProgram {
             popped = [name]
             let parent = try popContext(&graph, &popped)
             guard case .word(let text, let length) = graph[name.node].kind else { throw Self.malformed }
-            try push(.nominal, graph.add(.nominal(parent: parent, name: text, length: length, arguments: [], bound: false)),
-                     popped, substitute: true)
+            let node = graph.add(.nominal(parent: parent, name: text, length: length, arguments: [], bound: false))
+            if name.cls == .privateName { discriminators[node] = droppedDiscriminators[name.node] }
+            try push(.nominal, node, popped, substitute: true)
         case "P":
             let name = try popName()
             popped = [name]

@@ -84,8 +84,11 @@ def sources(word, kind):
         return tuple(r for r in registers if r != 31)
     if kind == 'vector' or word >> 25 & 7 == 7:  # a general register moved into a vector one
         moved = word & 0x7F3FFC00 == 0x1E270000 or word & 0x7F3EFC00 == 0x1E220000 \
-            or word & 0xBFE0FC00 == 0x0E000C00 or word & 0xFFE0FC00 == 0x4E001C00 or word & 0xFFFFFC00 == 0x9EAF0000
+            or word & 0xBFE0FC00 == 0x0E000C00 or word & 0xFFE0FC00 == 0x4E001C00 or word & 0xFFFFFC00 == 0x9EAF0000 \
+            or word & 0x7F3E0000 == 0x1E020000  # the last one: SCVTF and UCVTF with a number of fraction bits
         return general(rn) if moved else ()
+    if word & 0xFFF00000 == 0xD5100000:  # MSR of a register
+        return general(rd)
     group = word >> 25 & 15
     if group in (8, 9):
         family = word >> 23 & 7
@@ -579,8 +582,7 @@ class Image:
                     else:
                         callee(effect.target)
                     break
-                if kind == 'branch_if':
-                    got |= alive & set(sources(word, kind))
+                if kind == 'branch_if':  # a test gives no address away: the register is not read
                     for to in (effect.target, place + 4):
                         if target <= to < end:
                             successors.append(to)

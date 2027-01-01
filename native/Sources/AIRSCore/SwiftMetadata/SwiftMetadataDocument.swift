@@ -3,10 +3,14 @@ import Foundation
 public struct SwiftMetadataDocument: Equatable, Sendable {
     public static let kind = "airs.swift-metadata"
     public static let schemaVersion = 1
-    public static let model = "swift-runtime-metadata-v1"
+    public static let model = AnalysisModels.swiftMetadata
+    /// `model` and the models before it, of which it only adds keys: a saved document of each still opens.
+    public static let readableModels = ["swift-runtime-metadata-v1", model]
     public static let pointerModel = "swift-metadata-pointer-v1"
     public static let maximumBytes = 268_435_456
 
+    /// The model the document states.
+    public var model = Self.model
     public var image: SwiftMetadataImageInfo
     public var sections: [SwiftMetadataSection] = []
     public var uninterpretedSections: [String] = []
@@ -17,13 +21,16 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
     public var builtinLayouts: [SwiftMetadataBuiltinLayout] = []
     public var unattachedFields: [SwiftMetadataUnattachedFields] = []
     public var typeReferences = SwiftMetadataTypeReferences()
+    public var contexts: [SwiftMetadataContext] = []
+    public var contextsDeclined: String?
+    public var declinedAtDeclined: String?
 
     init(image: SwiftMetadataImageInfo) { self.image = image }
 
     var json: SMJSON {
-        .object([
+        var fields: [String: SMJSON] = [
             "kind": .string(Self.kind), "schemaVersion": .integer(UInt64(Self.schemaVersion)),
-            "model": .string(Self.model), "pointerModel": .string(Self.pointerModel), "image": image.json,
+            "model": .string(model), "pointerModel": .string(Self.pointerModel), "image": image.json,
             "sections": .list(sections) { $0.json },
             "uninterpretedSections": .list(uninterpretedSections) { .string($0) },
             "types": .list(types) { $0.json }, "protocols": .list(protocols) { $0.json },
@@ -32,7 +39,13 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
             "builtinLayouts": .list(builtinLayouts) { $0.json },
             "unattachedFields": .list(unattachedFields) { $0.json },
             "typeReferences": typeReferences.json
-        ])
+        ]
+        if model == Self.model {
+            fields["contexts"] = .list(contexts) { $0.json }
+            if let contextsDeclined { fields["contextsDeclined"] = .string(contextsDeclined) }
+            if let declinedAtDeclined { fields["declinedAtDeclined"] = .string(declinedAtDeclined) }
+        }
+        return .object(fields)
     }
 
     public func canonicalData() -> Data {
@@ -45,7 +58,7 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
     /// No declined record, part, name or unrecognized flag anywhere.
     public var isComplete: Bool {
         // A type's field descriptor carries its reason in `fieldMetadata` alone.
-        json.isFree(of: ["declined", "unrecognizedFlags"]) && !types.contains { $0.fieldMetadata.hasPrefix("declined:") }
+        json.isFree(of: ["declined", "unrecognizedFlags", "contextsDeclined", "declinedAtDeclined"]) && !types.contains { $0.fieldMetadata.hasPrefix("declined:") }
     }
 
     /// Every typeRef, once for each time it is written.
@@ -94,6 +107,15 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
         var parser = SMJSON.Parser(Array(data))
         let o = try SMObject(parser.value())
         var document = SwiftMetadataDocument(image: try o.required("image", SwiftMetadataImageInfo.init))
+        let model = try o.requiredTerm("model")
+        guard readableModels.contains(model) else { throw SMJSON.invalid() }
+        document.model = model
+        if model == Self.model {
+            guard o["contexts"] != nil else { throw SMJSON.invalid() }
+            document.contexts = try o.list("contexts") { try .init(SMObject($0)) }
+            document.contextsDeclined = try o.term("contextsDeclined")
+            document.declinedAtDeclined = try o.term("declinedAtDeclined")
+        }
         document.sections = try o.list("sections") { try .init(SMObject($0)) }
         document.uninterpretedSections = try o.strings("uninterpretedSections")
         document.types = try o.list("types") { try .init(SMObject($0)) }
@@ -103,7 +125,10 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
         document.builtinLayouts = try o.list("builtinLayouts") { try .init(SMObject($0)) }
         document.unattachedFields = try o.list("unattachedFields") { try .init(SMObject($0)) }
         document.typeReferences = try o.required("typeReferences", SwiftMetadataTypeReferences.init)
+        // The writer leaves the keys of a later model out, so one in an older document fails the comparison.
         guard document.countsAgree, document.isOrdered,
+              model == Self.model || document.sections.allSatisfy({ $0.declinedAt.isEmpty })
+                && document.types.allSatisfy({ $0.payloadSizeOffset == nil }),
               document.types.allSatisfy({ ["struct", "enum", "class"].contains($0.kind) }),
               document.canonicalData() == data else { throw SMJSON.invalid() }
         return document
@@ -115,6 +140,7 @@ public struct SwiftMetadataDocument: Equatable, Sendable {
             zip(addresses, addresses.dropFirst()).allSatisfy { strictly ? $0 < $1 : $0 <= $1 }
         }
         return rises(types.map(\.address), strictly: true) && rises(protocols.map(\.address), strictly: true)
+            && rises(contexts.map(\.address), strictly: true)
             && rises(conformances.map(\.address), strictly: true)
             && rises(associatedTypes.map(\.address), strictly: false)
             && rises(builtinLayouts.map(\.address), strictly: false)

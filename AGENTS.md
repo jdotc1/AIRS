@@ -73,13 +73,14 @@ is authoritative for versions, matrices and skip allowances; this summary can la
   test_private_python_reuse.RuntimeMetadataReuseTests.
   test_saved_observed_metadata_pair_without_runtime_access, and uploads the receipt.
 - native job: macOS 27 arm64 (the hosted `xcode-27` image), Xcode 27.3 or newer, Python 3.15.0. It records the host and
-  toolchain, builds the release AIRSApp and airs-entitlements products, runs
-  `swift test --package-path native` with AIRS_PYTHON set, and writes native-scope.json
+  toolchain, runs `swift test --package-path native` with AIRS_PYTHON set, and writes native-scope.json
   with the raw skip lines plus a step summary. Two skips are anticipated:
   PrivatePythonTests.testActualPrivateChildUsesIsolatedNoSiteNoBytecodeAndCancellationSettles
   (the private runtime is not prepared in CI) and
   BundleDiscoveryTests.testInvalidNamesConsumeEntryBudgetAndRemainVisible (a host that
   rejects the file name). Review every skip line before accepting a run.
+- native_release job: the same image and Xcode. It builds the release AIRSApp and
+  airs-entitlements products beside the native tests and keeps both build logs.
 - CI is source verification only. It does not qualify packaging, signing,
   notarization, a clean Mac or distribution, and it is not a distribution approval
   (README.md).
@@ -185,6 +186,9 @@ remain in force. Its rules:
   provenance text. Use repository-relative names, neutral fixture paths or generic
   wording, and do not print matching credential bytes in reports. Keep required
   licenses and legitimate third-party attribution.
+- Acknowledge every other project whose code is reused, in the same change that brings the
+  code: its name, link and license in `THIRD_PARTY_NOTICES.md`, and its license text beside
+  the code and in the packaged app.
 - Keep machine-specific locations in ignored local configuration or the execution
   environment, with documented portable defaults. Do not store local paths in GitHub
   repository variables or public CI definitions. A redaction must not leave an empty

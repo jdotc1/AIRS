@@ -83,12 +83,77 @@ class TableTests(unittest.TestCase):
                     result = self.check(case['name'], data, self.stated(case))
                 self.assertEqual(result, self.digests['cases'][case['name']])
 
+    def test_likely_counts_apart(self):
+        """§8.1: a case says whether what is likely in it is right; no compiled image has one of `calleeKeepsFrame`."""
+        found = {}
+        for case in CASES['cases']:
+            counts = case.get('differs', {}).get('counts', {})
+            self.assertEqual('likely' in case, 'likely' in counts, case['name'])
+            if 'likely' in case:
+                assumptions = {row['likely']['assumption'] for row in case['differs']['calls'].values()
+                               if row and 'likely' in row}
+                # The two assumptions meet in no row, and each case is about one of them.
+                self.assertEqual(len(assumptions), 1, case['name'])
+                key = assumptions.pop(), case['likely']
+                found[key] = found.get(key, 0) + counts['likely']
+        self.assertEqual(found, {('calleeKeepsFrame', 'right'): 1, ('calleeKeepsFrame', 'wrong'): 6,
+                                 ('brIsTailCall', 'right'): 16, ('brIsTailCall', 'wrong'): 1})
+        for path in (FIXTURES / 'expected').glob('*.json'):
+            for row in json.loads(path.read_text(encoding='utf-8'))['calls']:
+                self.assertNotEqual(row.get('likely', {}).get('assumption'), 'calleeKeepsFrame', path.name)
+
+    def test_tail_calls_against_the_compiler(self):
+        """§8.1 `brIsTailCall` on compiled code, sources/TailCalls.swift. Every row with a `likely`, and what the
+        compiler put there, as the unstripped twin of the build names it: in `Program.main`'s image each of `field`,
+        `Base.run`, `Sink.relay` and `move` ends in a jump behind its frame."""
+        # function: (reading, slot offset, targets). `field` calls a C function pointer, which no table holds.
+        # `run` calls `Base.step` through the class metadata (offset 80 holds it; its set is open), `relay` the witness
+        # of `Taker.take` (the one conformance), and `move` assigns through the value witness table (offset 24).
+        stated = {
+            'tails-o': {'field': ('unknown', None, None),
+                        'run': ('unknown', None, None),
+                        'relay': ('proven', 8, ['0x100001a58']),
+                        'move': ('proven', 24, [])},
+            'tails-arm64e': {'field': ('unknown', None, None),
+                             'run': ('proven', 80, []),
+                             'relay': ('proven', 8, ['0x100001c18'])},
+        }
+        starts = {'tails-o': {0x1000013e8: 'field', 0x1000016e4: 'run', 0x100001a60: 'relay', 0x100001cf4: 'move'},
+                  'tails-arm64e': {0x100001494: 'field', 0x10000180c: 'run', 0x100001c20: 'relay'}}
+        for name, rows in stated.items():
+            with self.subTest(name):
+                document = json.loads(self.M.outcome(self.R, self.image(name))[1])
+                found = {}
+                for row in document['calls']:
+                    if 'likely' in row:
+                        likely = row['likely']
+                        self.assertEqual(likely['assumption'], 'brIsTailCall')
+                        self.assertEqual((row['state'], row['reason']), ('unknown', 'otherEntry'))
+                        function = starts[name][int(row['function'], 16)]
+                        self.assertNotIn(function, found)
+                        found[function] = likely['state'], likely.get('offset'), likely.get('targets')
+                        if function == 'move':
+                            self.assertEqual(likely['convention']['role'], 'assignWithCopy')
+                self.assertEqual(found, rows)
+
     def test_changed_copies(self):
         self.assertGreaterEqual(len(self.digests['changed']), 400)
         for name, offset, written, expected in self.digests['changed']:
             with self.subTest(name, offset=offset, written=written):
                 data = self.M.changed(self.image(name), [[offset, written]])
                 self.assertEqual(self.M.outcome(self.R, data)[0], expected)
+
+
+class NameTests(unittest.TestCase):
+    def test_a_composed_and_a_decomposed_symbol_are_two_symbols(self):
+        # As `SwiftSlotCallsTests` has it: the composed name is bound in a writable slot, the other in `__got`.
+        R = load('swift_slot_calls_reference', 'scripts/swift_slot_calls_reference.py')
+        composed, decomposed = '$s4Caf\u00e9VN', '$s4Cafe\u0301VN'
+        reader = object.__new__(R.Reader)
+        reader.unread, reader.unfixed = False, None
+        reader.writable_places = lambda: [(0x8000, 0x9000)]
+        reader.entry_pointers = lambda: [(0x8000, ('import', composed)), (0x4000, ('import', decomposed))]
+        self.assertEqual((reader.fixed(composed), reader.fixed(decomposed)), (False, True))
 
 
 class CaseTests(unittest.TestCase):

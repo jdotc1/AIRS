@@ -180,7 +180,7 @@ private struct SwiftViewTreeWalk {
               let conformance = functions.conformances.first(where: { $0.address == found[0].address }) else { return nil }
         var held: [UInt64?] = []
         for entry in conformance.resilientWitnesses {
-            guard let symbol = entry.requirement?.symbol, symbol.hasSuffix("P4body4BodyQzvgTq") else { continue }
+            guard let symbol = entry.requirement?.symbol, SMBytes.ends(symbol, "P4body4BodyQzvgTq") else { continue }
             held.append(entry.function.function)
         }
         return held.count == 1 ? held[0] : nil

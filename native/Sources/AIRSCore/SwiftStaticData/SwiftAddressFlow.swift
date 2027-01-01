@@ -1,4 +1,4 @@
-/// Address flow `swift-address-flow-v9`: the values that registers and stack slots hold (contract §4).
+/// Address flow `swift-address-flow-v10`: the values that registers and stack slots hold (contract §4).
 
 /// A known value, or nothing known. `bits` is an address (for `size` the one the four bytes are read at), a
 /// stack offset, a register number, a number, or
@@ -8,7 +8,11 @@ struct SDValue: Equatable, Sendable {
         case unknown, page, address, stack, entry, word, name, length, type, constant, bound, result, size, signed,
             large, either,
             /// What `swift_allocObject` gave for the metadata at `bits`; only where `boxAllocators` are named.
-            box
+            box,
+            /// Only in the walk of an instantiation function (§5.9): the content of the cache, what
+            /// `swift_getWitnessTable` gave, what another call gave, the new table, a row that a call gives, and an
+            /// address that an instruction signed. `bits` of the last three is a position in a table.
+            cached, getterResult, called, newTable, filledRow, authed
     }
     var tag: Tag
     var bits: UInt64
@@ -113,12 +117,25 @@ struct SDBody {
     }
 }
 
+/// §7.1: the functions whose flow asked for a call that loses less with the assumption.
+final class SDAsked {
+    var functions = Set<Int>()
+    /// The function whose flow runs.
+    var running = 0
+    /// A limit was met in what is made for the assumption alone.
+    var limited = false
+
+    var differs: Bool { !functions.isEmpty && !limited }
+}
+
 /// What the flow reads: the functions and the lookup stubs.
 struct SDProgram {
     /// Function starts, ascending.
     let starts: [UInt64]
     let body: (Int) -> SDBody
     let stubs: [UInt64: SDStubArguments]
+    /// The symbol that each import stub leads to.
+    var stubNames: [UInt64: String] = [:]
     /// The stubs that allocate with the metadata in x0.
     var allocators = Set<UInt64>()
     /// For the view trees: the stubs whose calls are kept in `SDCode.watched`, and those of `swift_allocObject`,
@@ -141,6 +158,11 @@ struct SDProgram {
     let returnGivers = SDReturnGivers()
     let outsideEntries = SDOutsideEntries()
     private let callLosses = SDCallLosses()
+    /// §7.1: whether a call loses only what it loses with the assumption, and what the flow asked for.
+    var assuming = false
+    var asked = SDAsked()
+    /// The tables that a flow before this one read: they end one another here, too (§4.4).
+    var knownTables = Set<UInt64>()
     /// Where the last function ends, when that is known.
     var end: UInt64?
     /// The little-endian number of so many bytes at an address, nil where nothing is mapped (§4.4).
@@ -154,7 +176,14 @@ struct SDProgram {
 
     /// What a call of the function `index` does not keep (§4.3, rule 2), remembered for every flow of the image.
     func losses(_ index: Int, _ work: inout SMWork) throws -> SDCallLosses.Loss {
-        try callLosses.of(index, self, &work)
+        let found = try callLosses.of(index, self, &work)
+        guard let assumed = found.assumed else {
+            if assuming { throw SwiftMetadataRefusal(code: "workLimit") }
+            asked.limited = true
+            return found.strict
+        }
+        if assumed != found.strict { asked.functions.insert(asked.running) }
+        return assuming ? assumed : found.strict
     }
 
     /// The same for the view trees (their 8.5), where a refused word loses also what its function stores, and a
@@ -402,7 +431,7 @@ struct SDAddressFlow {
     private init(_ program: SDProgram) { self.program = program }
 
     static func read(_ program: SDProgram, _ work: inout SMWork) throws -> SDCode {
-        var known = Set<UInt64>()
+        var known = program.knownTables
         while true {
             var flow = SDAddressFlow(program)
             flow.readTables = known.sorted()
@@ -417,6 +446,8 @@ struct SDAddressFlow {
             try work.add(flow.ends.count)
             if flow.ends.allSatisfy({ Self.next(addresses, after: $0.key) == $0.value }) {
                 try flow.spreadRoles(&work)
+                flow.code.knownTables = known
+                flow.code.differs = program.asked.differs
                 return flow.code
             }
         }
@@ -437,6 +468,7 @@ struct SDAddressFlow {
     private mutating func function(_ index: Int, _ work: inout SMWork) throws {
         let body = program.body(index)
         current = index
+        program.asked.running = index
         targets = nil
         code.functions += 1
         code.words += body.instructions.count
@@ -1408,7 +1440,7 @@ struct SDAddressFlow {
         if value.tag == .address { use(value.bits, .layout, site, register) }
         guard value.tag == .bound else { return }
         let bound = bounds.values[Int(value.bits)]
-        if bound.offset == 64, program.symbols[bound.slot]?.hasSuffix("WV") == true {
+        if bound.offset == 64, program.symbols[bound.slot].map({ SMBytes.ends($0, "WV") }) == true {
             code.imported.insert(.init(from: site, register: register, slot: bound.slot))
         }
     }
@@ -1511,5 +1543,562 @@ struct SDAddressFlow {
                 use(reference.bits, .reference, call.site, bit % 8)
             }
         }
+    }
+}
+
+// MARK: - What an instantiation function stores (§5.9)
+
+/// A fact of a row of `filled`. Texts are compared by their bytes.
+indirect enum SDFact: Equatable, Sendable {
+    struct Field: Equatable, Sendable {
+        var key: String
+        var value: SDFact
+    }
+
+    /// A text is compared by its bytes: `SMBytes`.
+    case text(SMBytes), number(UInt64), list([SDFact]), fields([Field]), bool(Bool), null
+
+    static func string(_ value: String) -> SDFact { .text(SMBytes(value)) }
+    static func address(_ value: UInt64) -> SDFact { .string("0x" + String(value, radix: 16)) }
+    static func object(_ pairs: [(String, SDFact)]) -> SDFact { .fields(pairs.map { .init(key: $0.0, value: $0.1) }) }
+
+    var json: SMJSON {
+        switch self {
+        case .text(let value): .string(value.string)
+        case .number(let value): .integer(value)
+        case .bool(let value): .bool(value)
+        case .list(let values): .list(values) { $0.json }
+        case .fields(let fields): .fields(fields.map { ($0.key, $0.value.json) })
+        case .null: .null
+        }
+    }
+}
+
+/// What the walk needs beside the program.
+struct SDFillFacts {
+    /// The protocol conformance descriptors of the image.
+    let conformances: Set<UInt64>
+    let conditions: (UInt64) -> Int
+    /// Whether the file holds zero in the writable 8 bytes at an address; nil when they are none.
+    let cacheZero: (UInt64) -> Bool?
+}
+
+private struct SDSigned: Hashable {
+    let address: UInt64
+    let key: UInt32
+    let discriminator: UInt64?
+}
+
+/// A call of a helper before its getter, as a row describes it.
+private struct SDHelperCall: Equatable {
+    let place: UInt64
+    let symbol: SMBytes?
+    let target: UInt64
+    var arguments: [SDFact.Field] = []
+
+    var fields: [(String, SDFact)] {
+        [("call", .address(place)), symbol.map { ("symbol", SDFact.text($0)) } ?? ("address", .address(target)),
+         ("arguments", .fields(arguments))]
+    }
+}
+
+/// What `swift_getWitnessTable` was given on one way through a helper.
+private struct SDGetter: Equatable {
+    let conformance, metadata, arguments: SDValue?
+    let place: UInt64
+    let calls: [SDHelperCall]
+    let stack: [SDFact]
+}
+
+extension SDAddressFlow {
+    private static let getterName = "swift_getWitnessTable"
+    /// §5.9: instructions of all ways through a helper.
+    private static let helperSteps = 256
+    /// §5.9: the registers in which a function that a helper calls can receive the table.
+    private static let givenRegisters = [0, 1, 2, 3, 4, 5, 6, 7, 8, 20]
+
+    private struct FillTables {
+        var signed: [SDSigned] = []
+        var calls: [SDHelperCall] = []
+        var rows: [[SDFact.Field]] = []
+
+        mutating func signedValue(_ value: SDSigned) -> SDValue {
+            let position = signed.firstIndex(of: value) ?? signed.count
+            if position == signed.count { signed.append(value) }
+            return SDValue(tag: .authed, bits: UInt64(position))
+        }
+
+        mutating func call(_ value: SDHelperCall) -> SDValue {
+            let position = calls.firstIndex(of: value) ?? calls.count
+            if position == calls.count { calls.append(value) }
+            return SDValue(tag: .called, bits: UInt64(position))
+        }
+
+        mutating func row(_ pairs: [(String, SDFact)]) -> SDValue {
+            let value = pairs.map { SDFact.Field(key: $0.0, value: $0.1) }
+            let position = rows.firstIndex(of: value) ?? rows.count
+            if position == rows.count { rows.append(value) }
+            return SDValue(tag: .filledRow, bits: UInt64(position))
+        }
+
+        /// The address that a value is, signed or not; nil for every other value, such as the word that was read
+        /// at an address (`size`). No other place says when a value is an address.
+        func address(_ value: SDValue?) -> UInt64? {
+            switch value?.tag {
+            case .address?, .signed?: value?.bits
+            case .authed?: signed[Int(value!.bits)].address
+            default: nil
+            }
+        }
+
+        /// `PACIA` to `PACDB` with a register, and their forms with zero, keep the address that is signed.
+        mutating func sign(_ state: inout State, _ word: UInt32) -> Bool {
+            guard word & 0xffff_f000 == 0xdac1_0000 || word & 0xffff_f3e0 == 0xdac1_23e0 else { return false }
+            let register = Int(word & 31)
+            let held = state.registers[register]
+            guard register != 31, held.tag == .address || held.tag == .signed else { return false }
+            let modifier = Int(word >> 5 & 31)
+            var discriminator: UInt64?
+            if word & 0x2000 != 0 {
+                discriminator = 0
+            } else if modifier != 31, state.registers[modifier].tag == .constant {
+                discriminator = state.registers[modifier].bits
+            }
+            state.registers[register] = signedValue(.init(address: held.bits, key: word >> 10 & 3,
+                                                          discriminator: discriminator))
+            return true
+        }
+    }
+
+    private static func endsWithMc(_ symbol: String) -> Bool { symbol.utf8.suffix(2).elementsEqual("Mc".utf8) }
+
+    private static func clearAfterCall(_ state: inout State, _ result: SDValue) {
+        for register in 0...18 { state.registers[register] = .unknown }
+        state.registers[30] = .unknown
+        state.forgetSlotsAboveLow()
+        state.registers[0] = result
+    }
+
+    /// The symbol that `x0` of a getter is bound to, when it ends in `Mc`.
+    private func descriptorSymbol(_ value: SDValue?) -> String? {
+        guard let value, value.tag == .bound else { return nil }
+        let bound = bounds.values[Int(value.bits)]
+        guard bound.offset == 0, let symbol = program.symbols[bound.slot], Self.endsWithMc(symbol) else { return nil }
+        return symbol
+    }
+
+    /// §5.9: what the local helper at function `number` returns, when every way to a return gives either the
+    /// content of one word C that is not zero, or the result of `swift_getWitnessTable` which it stored to C.
+    /// `caller` holds the values of x0 to x8 and x20 at the call, by register.
+    private mutating func helper(_ number: Int, caller: [SDValue], _ facts: SDFillFacts, _ tables: inout FillTables,
+                                 _ work: inout SMWork) throws -> (reason: String?, row: [(String, SDFact)]) {
+        let body = program.body(number), count = body.instructions.count
+        struct Way {
+            var index: Int
+            var state: State
+            var tested: Bool?
+            var given: SDGetter?
+            var stored: Bool
+            var calls: [SDHelperCall]
+        }
+        var entry = State.entry
+        for register in [8, 20] { entry.registers[register] = SDValue(tag: .entry, bits: UInt64(register)) }
+        var pending = [Way(index: 0, state: entry, tested: nil, given: nil, stored: false, calls: [])]
+        var steps = 0
+        var caches = Set<UInt64>()
+        var getters: [SDGetter] = []
+        func failed(_ reason: String) -> (String?, [(String, SDFact)]) { (reason, []) }
+        /// A value of the helper in terms of the instantiator's.
+        func passed(_ value: SDValue?) -> SDValue? {
+            guard let value, value.tag != .unknown else { return nil }
+            if value.tag == .entry {
+                let found = caller[Int(value.bits)]
+                return found.tag == .unknown ? nil : found
+            }
+            return value
+        }
+        /// A value that the getter is given. What an earlier helper returned says nothing here.
+        func asGiven(_ value: SDValue?) -> SDValue? { value?.tag == .filledRow ? SDValue.unknown : value }
+        /// A value as a description states it, or nil when it is not proven.
+        func stated(_ raw: SDValue?) -> SDFact? {
+            guard let value = passed(raw) else { return nil }
+            switch value.tag {
+            case .constant: return .number(value.bits)
+            case .address, .signed, .authed: return tables.address(value).map { SDFact.address($0) }
+            case .called: return .object([("resultOf", .address(tables.calls[Int(value.bits)].place))])
+            case .entry: return value.bits < 3 ? .string("entry(x\(value.bits))") : nil
+            default: return nil
+            }
+        }
+        while var way = pending.popLast() {
+            while true {
+                steps += 1
+                if steps > Self.helperSteps { return failed("helperTooLong") }
+                guard way.index >= 0, way.index < count else { return failed("helperLeaves") }
+                try work.add(8)
+                let instruction = body.instructions[way.index]
+                let place = body.address(way.index), word = instruction.word
+                let rt = Int(word & 31), rn = Int(word >> 5 & 31)
+                way.index += 1
+                if !instruction.isData, let effect = instruction.effect {
+                    if effect.kind == .return {
+                        let value = way.state.registers[0]
+                        guard value.tag == .cached && way.tested == false || value.tag == .getterResult && way.stored
+                        else { return failed("helperResult") }
+                        break
+                    }
+                    if effect.kind == .trap { break }
+                } else {
+                    return failed("helperUnreadWord")
+                }
+                let effect = instruction.effect!
+                if effect.kind == .branchRegister { return failed("helperIndirectBranch") }
+                if effect.kind == .branch {
+                    guard let target = effect.target, let at = body.index(of: target), at > 0 else {
+                        return failed("helperLeaves")
+                    }
+                    way.index = at
+                } else if effect.kind == .branchIf {
+                    // Only `CBZ` and `CBNZ` of the word that was loaded from C.
+                    guard word & 0xfe00_0000 == 0xb400_0000, way.state.registers[rt].tag == .cached,
+                          way.tested == nil, let target = effect.target else { return failed("helperBranch") }
+                    guard let at = body.index(of: target), at > 0 else { return failed("helperLeaves") }
+                    let nonzero = word >> 24 & 1 != 0 ? at : way.index
+                    let zero = word >> 24 & 1 != 0 ? way.index : at
+                    var empty = way
+                    empty.index = zero
+                    empty.state.registers[rt] = .unknown
+                    empty.tested = true
+                    pending.append(empty)
+                    way.index = nonzero
+                    way.tested = false
+                } else if effect.kind == .call || effect.kind == .callRegister {
+                    let result: SDValue
+                    // A function that gets the table is a reason: no call of the helper may receive it.
+                    let handed = Self.givenRegisters.contains { passed(way.state.registers[$0])?.tag == .newTable }
+                    if effect.kind == .call, let target = effect.target,
+                       program.stubNames[target]?.utf8.elementsEqual(Self.getterName.utf8) == true {
+                        if way.tested != true || way.given != nil {
+                            return failed(way.tested == nil ? "helperNoTest" : "helperGetterPlace")
+                        }
+                        let first = passed(way.state.registers[0]), second = way.state.registers[1]
+                        if !way.calls.isEmpty && second.tag != .called { return failed("helperMetadata") }
+                        let array = asGiven(way.state.registers[2]) ?? .unknown
+                        if handed || array.tag == .stack && way.state.slots.contains(where: {
+                            $0.offset >= Int64(bitPattern: array.bits) && passed($0.value)?.tag == .newTable
+                        }) {
+                            return failed("helperTablePassed")
+                        }
+                        var stack: [SDFact] = []
+                        if array.tag == .stack, let known = tables.address(first), facts.conformances.contains(known) {
+                            for i in 0..<facts.conditions(known) {
+                                let held = way.state.slot(Int64(bitPattern: array.bits) &+ Int64(8 * i))
+                                stack.append(stated(held) ?? .null)
+                            }
+                        }
+                        way.given = SDGetter(conformance: asGiven(first), metadata: asGiven(second), arguments: array,
+                                             place: place,
+                                             calls: way.calls, stack: stack)
+                        result = SDValue(tag: .getterResult, bits: 0)
+                    } else {
+                        let target: SDValue? = effect.kind == .call
+                            ? effect.target.map { SDValue(tag: .address, bits: $0) }
+                            : passed(way.state.registers[Int(effect.rn ?? 31)])
+                        let address = tables.address(target)
+                        let symbol = address.flatMap { program.stubNames[$0] }
+                        guard let address, symbol != nil || program.function(at: address) != nil else {
+                            return failed(effect.kind == .callRegister ? "helperIndirectCall" : "helperOtherCall")
+                        }
+                        if way.tested != true || way.given != nil {
+                            return failed(way.tested == nil ? "helperNoTest" : "helperOtherCall")
+                        }
+                        if handed { return failed("helperTablePassed") }
+                        // No call gets an address of the frame.
+                        if (0..<8).contains(where: { way.state.registers[$0].tag == .stack }) {
+                            return failed("helperFrameGiven")
+                        }
+                        var call = SDHelperCall(place: place, symbol: symbol.map { SMBytes($0) }, target: address)
+                        for register in 0..<4 {
+                            if let value = stated(way.state.registers[register]) {
+                                call.arguments.append(.init(key: "x\(register)", value: value))
+                            }
+                        }
+                        way.calls.append(call)
+                        result = tables.call(call)
+                    }
+                    Self.clearAfterCall(&way.state, result)
+                } else if word & 0xffff_fc00 == 0xc8df_fc00 || word & 0xffff_fc00 == 0xc89f_fc00
+                            || (word & 0xffc0_0000 == 0xf940_0000 || word & 0xffc0_0000 == 0xf900_0000)
+                            && way.state.registers[rn].tag != .stack {
+                    let load = word & 0x0040_0000 != 0
+                    let offset = word & 0x0100_0000 != 0 ? UInt64(word >> 10 & 0xfff) * 8 : 0
+                    // A signed address is not one that a load can go through.
+                    let base = passed(way.state.registers[rn])
+                    let from = base?.tag == .page ? base?.bits : base?.tag == .authed ? nil : tables.address(base)
+                    guard let from else { return failed("helperCacheAddress") }
+                    caches.insert(from &+ offset)
+                    if caches.count > 1 { return failed("helperCacheDiffers") }
+                    if load {
+                        if way.tested != nil { return failed("helperLoad") }
+                        way.state.registers[rt] = SDValue(tag: .cached, bits: 0)
+                    } else {
+                        if way.state.registers[rt].tag != .getterResult { return failed("helperStore") }
+                        way.stored = true
+                    }
+                } else if [.load, .store, .update].contains(effect.kind),
+                          effect.rn.map({ way.state.registers[Int($0)].tag != .stack }) ?? true {
+                    return failed(effect.kind != .load ? "helperStore" : "helperLoad")
+                } else if word & 0xffff_ffe0 == 0xaa1f_03e0 {
+                    way.state.registers[rt] = SDValue(tag: .constant, bits: 0)
+                } else if !tables.sign(&way.state, word) {
+                    step(instruction, place, &way.state)
+                }
+            }
+            if let given = way.given { getters.append(given) }
+        }
+        guard let found = getters.first, let cache = caches.first else { return failed("helperNoGetter") }
+        if getters.contains(where: { $0 != found }) { return failed("helperGetterDiffers") }
+        guard let zero = facts.cacheZero(cache) else { return failed("helperCacheAddress") }
+        var keys: [(String, SDFact)] = [
+            ("form", .string("cachedWitnessTable")), ("helper", .address(body.start)), ("cache", .address(cache)),
+            ("cacheZero", .bool(zero)), ("getter", .address(found.place))]
+        if let address = tables.address(found.conformance), facts.conformances.contains(address) {
+            keys += [("conformance", .address(address)), ("conditions", .number(UInt64(facts.conditions(address))))]
+        } else if let symbol = descriptorSymbol(found.conformance) {
+            keys.append(("conformanceSymbol", .string(symbol)))
+        }
+        if found.calls.count > 1 { keys.append(("calls", .list(found.calls.map { .object($0.fields) }))) }
+        let metadata = found.metadata ?? .unknown
+        let afterCall = metadata.tag == .called
+        if afterCall {
+            var fields: [(String, SDFact)] = [("from", .string("accessor"))]
+            let call = tables.calls[Int(metadata.bits)]
+            fields += call.fields
+            if let request = call.arguments.first(where: { $0.key.utf8.elementsEqual("x0".utf8) }), case .number = request.value {
+                fields.append(("request", request.value))
+            }
+            keys.append(("metadata", .object(fields)))
+        } else if passed(metadata) == SDValue(tag: .entry, bits: 1) {
+            keys.append(("metadata", .object([("from", .string("entry(x1)"))])))
+        } else {
+            return failed("helperMetadata")
+        }
+        let arguments = passed(found.arguments)
+        if arguments == SDValue(tag: .constant, bits: 0) {
+            keys.append(("arguments", .string("none")))
+        } else if arguments == SDValue(tag: .entry, bits: 2) {
+            keys.append(("arguments", .string("entry(x2)")))
+        } else if !found.stack.isEmpty {
+            keys += [("arguments", .string("stackArray")), ("argumentWords", .list(found.stack))]
+        } else {
+            let left = (found.arguments ?? .unknown).tag == .unknown && afterCall
+            keys.append(("argumentsReason", .string(left ? "leftByCall" : "notStated")))
+        }
+        return (nil, keys)
+    }
+
+    /// §5.9: what the instantiation function at `start` stores in the words 1 to `words` - 1 of the table that it
+    /// receives in x0.
+    static func filled(_ program: SDProgram, start: UInt64, words: Int, _ facts: SDFillFacts, _ work: inout SMWork)
+        throws -> (reason: String?, rows: [[SDFact.Field]]) {
+        var flow = SDAddressFlow(program)
+        return try flow.fill(start, words, facts, &work)
+    }
+
+    private mutating func fill(_ start: UInt64, _ words: Int, _ facts: SDFillFacts, _ work: inout SMWork)
+        throws -> (reason: String?, rows: [[SDFact.Field]]) {
+        guard let number = program.function(at: start) else { return ("notAFunction", []) }
+        let body = program.body(number), count = body.instructions.count
+        let table = SDValue(tag: .entry, bits: 0), metadata = SDValue(tag: .entry, bits: 1)
+        var tables = FillTables()
+        typealias Stored = [Int: [SDFact.Field]]
+        // States are kept where a block starts only; inside a block one state runs on.
+        var leaders: Set<Int> = [0], looped = false
+        for i in 0..<count {
+            let instruction = body.instructions[i]
+            guard !instruction.isData, let effect = instruction.effect,
+                  effect.kind == .branch || effect.kind == .branchIf else { continue }
+            if let target = effect.target {
+                if let at = body.index(of: target) { leaders.insert(at) }
+                looped = looped || target <= body.address(i)
+            }
+            if effect.kind == .branchIf { leaders.insert(i + 1) }
+        }
+        var incoming: [Int: (state: State, stored: Stored)] = [0: (State.entry, [:])]
+        var pending = SDLowest()
+        pending.insert(0)
+        var returned: Stored?
+        /// The words that two ways store: a row stands when both have it.
+        func joined(_ one: Stored, _ other: Stored) -> Stored {
+            var found: Stored = [:]
+            for key in Set(one.keys).union(other.keys) {
+                if let a = one[key], a == other[key] {
+                    found[key] = a
+                } else {
+                    found[key] = [.init(key: "index", value: .number(UInt64(key))),
+                                  .init(key: "reason", value: .string("notOnEveryWay"))]
+                }
+            }
+            return found
+        }
+        while var index = pending.remove() {
+            if index >= count { return ("leaves", []) }
+            var (state, stored) = incoming[index]!
+            if looped {
+                try work.add(state.slots.count + stored.count)
+            } else {
+                incoming[index] = nil  // every block that leads here was read
+            }
+            var owned = false  // a copy of `stored` is charged before its first change
+            var successors: [Int]?
+            while true {
+                if index >= count { return ("leaves", []) }
+                try work.add(8)
+                let instruction = body.instructions[index]
+                let place = body.address(index)
+                guard !instruction.isData, let effect = instruction.effect else { return ("unreadWord", []) }
+                successors = nil
+                if effect.kind == .return {
+                    if let returned { try work.add(returned.count + stored.count) }
+                    returned = returned.map { joined($0, stored) } ?? stored
+                    successors = []
+                    break
+                }
+                if effect.kind == .trap {
+                    successors = []
+                    break
+                }
+                if effect.kind == .branchRegister || effect.kind == .callRegister { return ("indirectBranch", []) }
+                let getter = effect.kind == .call && effect.target.map({
+                    program.stubNames[$0]?.utf8.elementsEqual(Self.getterName.utf8) == true }) == true
+                if effect.kind == .branch || effect.kind == .branchIf {
+                    guard let target = effect.target, let at = body.index(of: target), at > 0 else { return ("leaves", []) }
+                    successors = effect.kind == .branch ? [at] : [index + 1, at]
+                } else if effect.kind == .call && !getter {
+                    guard let target = effect.target, let other = program.function(at: target) else {
+                        return ("otherCall", [])
+                    }
+                    for register in 0..<8 where state.registers[register].tag == .stack {
+                        let from = Int64(bitPattern: state.registers[register].bits)
+                        if state.slots.contains(where: { $0.offset >= from && $0.value == table }) {
+                            return ("otherCall", [])  // the callee gets the table
+                        }
+                    }
+                    // A register may still hold the table. The summary refuses a helper that hands it on.
+                    var caller = [SDValue](repeating: .unknown, count: 32)
+                    for register in Self.givenRegisters {
+                        let value = state.registers[register]
+                        caller[register] = value == table ? SDValue(tag: .newTable, bits: 0) : value
+                    }
+                    let found = try helper(other, caller: caller, facts, &tables, &work)
+                    if let reason = found.reason { return (reason, []) }
+                    Self.clearAfterCall(&state, tables.row(found.row + [("call", .address(place))]))
+                } else if effect.kind == .call {
+                    let first = state.registers[0], second = state.registers[1], array = state.registers[2]
+                    var leaves = first == table || second == table || array == table
+                    if array.tag == .stack {
+                        let from = Int64(bitPattern: array.bits)
+                        leaves = leaves || state.slots.contains { $0.offset >= from && $0.value == table }
+                    }
+                    if leaves { return ("tableLeaves", []) }
+                    var row: [(String, SDFact)] = []
+                    if let address = tables.address(first), facts.conformances.contains(address) {
+                        row.append(("conformance", .address(address)))
+                    } else if let symbol = descriptorSymbol(first) {
+                        row.append(("conformanceSymbol", .string(symbol)))
+                    }
+                    var result = SDValue.unknown
+                    if !row.isEmpty {
+                        row += [("form", .string("witnessTable")), ("call", .address(place))]
+                        if second == metadata { row.append(("metadata", .string("entry(x1)"))) }
+                        result = tables.row(row)
+                    }
+                    Self.clearAfterCall(&state, result)
+                } else if [.load, .store, .update].contains(effect.kind), effect.kind != .load,
+                          effect.rn.map({ state.registers[Int($0)].tag != .stack }) ?? true {
+                    // A sum with an entry value is not kept, so the table is reached from `entry(x0)` alone.
+                    guard let rn = effect.rn, state.registers[Int(rn)] == table, effect.kind == .store, !effect.vector,
+                          effect.width == 8, effect.registerCount == 1, effect.step == 0, let offset = effect.offset
+                    else { return ("unknownStore", []) }
+                    if offset % 8 != 0 || offset < 8 || Int(offset) >= 8 * words { return ("outsidePattern", []) }
+                    let register = Int(effect.firstRegister)
+                    let value = register == 31 ? SDValue.unknown : state.registers[register]
+                    if value == table { return ("tableLeaves", []) }
+                    let word = Int(offset) / 8
+                    var row: [SDFact.Field] = [.init(key: "index", value: .number(UInt64(word))),
+                                               .init(key: "from", value: .address(place))]
+                    if value.tag == .filledRow {
+                        row += tables.rows[Int(value.bits)]
+                    } else {
+                        row.append(.init(key: "reason", value: .string("storedValue")))
+                    }
+                    if !owned {
+                        try work.add(stored.count)
+                        owned = true
+                    }
+                    stored[word] = row
+                } else if !tables.sign(&state, instruction.word) {
+                    step(instruction, place, &state)
+                }
+                if successors != nil { break }
+                index += 1
+                if leaders.contains(index) {
+                    successors = [index]
+                    break
+                }
+            }
+            let next = successors ?? []
+            for (n, successor) in next.enumerated() {
+                if n + 1 < next.count { try work.add(state.slots.count + stored.count) }
+                if var held = incoming[successor] {
+                    try work.add(held.state.slots.count + held.stored.count)
+                    let merged = joined(held.stored, stored)
+                    let changed = held.state.meet(state)
+                    if !changed && merged == held.stored { continue }
+                    incoming[successor] = (held.state, merged)
+                } else {
+                    incoming[successor] = (state, stored)
+                }
+                pending.insert(successor)
+            }
+        }
+        guard let returned else { return ("noReturn", []) }
+        return (nil, returned.keys.sorted().map { returned[$0]! })
+    }
+}
+
+/// Word indexes that are still to be read, each once, lowest first.
+private struct SDLowest {
+    private var heap: [Int] = []
+    private var queued = Set<Int>()
+
+    mutating func insert(_ value: Int) {
+        guard queued.insert(value).inserted else { return }
+        heap.append(value)
+        var child = heap.count - 1
+        while child > 0, heap[child] < heap[(child - 1) / 2] {
+            heap.swapAt(child, (child - 1) / 2)
+            child = (child - 1) / 2
+        }
+    }
+
+    mutating func remove() -> Int? {
+        guard let lowest = heap.first else { return nil }
+        queued.remove(lowest)
+        let last = heap.removeLast()
+        if !heap.isEmpty {
+            heap[0] = last
+            var parent = 0
+            while true {
+                var least = parent
+                for child in [2 * parent + 1, 2 * parent + 2] where child < heap.count && heap[child] < heap[least] {
+                    least = child
+                }
+                if least == parent { break }
+                heap.swapAt(parent, least)
+                parent = least
+            }
+        }
+        return lowest
     }
 }

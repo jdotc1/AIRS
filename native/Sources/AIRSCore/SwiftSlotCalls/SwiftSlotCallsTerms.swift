@@ -1,4 +1,4 @@
-/// The terms of `swift-slot-flow-v9` (contract §3), each known by its number so that a state holds numbers.
+/// The terms of `swift-slot-flow-v10` (contract §3), each known by its number so that a state holds numbers.
 /// Number 0 is nothing known.
 
 /// The type of a `metadata` or `object` term.
@@ -6,7 +6,7 @@ enum SCType: Hashable {
     /// The descriptor of a type of this image.
     case local(UInt64)
     /// The accessor's symbol of a type of another image.
-    case symbol(String)
+    case symbol(SMBytes)
     case unnamed
 }
 
@@ -27,7 +27,7 @@ enum SCTerm: Hashable {
     case returned(at: UInt64, index: Int)
     /// The first term when `condition` holds for the flags of the word at `flags`, else the second.
     case either(flags: UInt64, condition: UInt8, Int32, Int32)
-    case imported(String)
+    case imported(SMBytes)
     case mask
     case isa(Int32, at: UInt64)
     case zero

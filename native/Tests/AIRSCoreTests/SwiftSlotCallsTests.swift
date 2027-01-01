@@ -6,6 +6,21 @@ import XCTest
 /// The native slot call reader against the documents and tables of `fixtures/swift-slot-calls`, and the
 /// accounting of §9.6 on each of its images.
 final class SwiftSlotCallsTests: XCTestCase {
+    /// Two spellings of one character are two names (`tests/test_swift_slot_calls_tables.py` has the same case).
+    func testAComposedAndADecomposedSymbolAreTwoSymbols() throws {
+        let image = try SMImage(Self.image("callers-c-o"))
+        let got = try XCTUnwrap(image.sections.first { $0.name == Array("__got".utf8) })
+        let data = try XCTUnwrap(image.sections.first { $0.name == Array("__data".utf8) })
+        let composed = "$s4Caf\u{e9}VN", decomposed = "$s4Cafe\u{301}VN"
+        var work = SMWork()
+        let found = try SCMetadataImports(image, [data.address: composed, got.address: decomposed], &work)
+        XCTAssertEqual(found.fixed, [SMBytes(decomposed)])
+        XCTAssertFalse(found.fixed.contains(SMBytes(composed)))
+        // Neither do a prefix and a suffix join a combining character to the letter before it.
+        XCTAssertTrue(SMBytes.begins("$s\u{301}", "$s"))
+        XCTAssertEqual(SMBytes.ascii("\u{212a}"), "")
+    }
+
     private struct Digests: Decodable {
         let images: [String: String]
         let cases: [String: String]
@@ -57,8 +72,8 @@ final class SwiftSlotCallsTests: XCTestCase {
         let original = Array(try Data(contentsOf: Self.folder.deletingLastPathComponent()
             .appendingPathComponent("swift-static-data/images/strings-o.macho")))
         let changed = SwiftTables.changed(original, [.init(offset: 3512, hex: "69100010290141b2c0035fd6")])
-        for (bytes, digest) in [(original, "9078247d50ef2d36e5fdcfbe8639f6082dad53507a36b5e2d74b60aa425968d3"),
-                                (changed, "597ea06087626f8c64e68cdf1dc1462f2e3b8717260af76e9a02579af47d6c67")] {
+        for (bytes, digest) in [(original, "18f8c57731d5737de22bbb3d4f0731d241fbeec7ce28f7cdc92b704dd3501a9b"),
+                                (changed, "debae96000be3607d31d3dbe7fbd859aa7ebc7db90f330ff3e6ed192b98c90b8")] {
             let text = String(decoding: try Self.document(bytes), as: UTF8.self)
                 .replacingOccurrences(of: "swift-slot-(calls|flow)-v[0-9]+", with: "swift-slot-$1", options: .regularExpression)
             XCTAssertEqual(SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined(), digest)

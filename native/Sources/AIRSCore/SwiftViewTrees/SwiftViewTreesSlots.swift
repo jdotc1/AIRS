@@ -69,7 +69,7 @@ struct SwiftViewTreeSlots {
 
     /// The metadata of one type: its name when it is read, else the call that gives it.
     enum Key: Hashable {
-        case name(String)
+        case name(SMBytes)
         case call(UInt64)
     }
 
@@ -129,7 +129,7 @@ struct SwiftViewTreeSlots {
         /// region stands for the whole region.
         case lost(Set<Address>)
         /// The word of a bound import slot that nothing writes after binding: the symbol.
-        case imported(String)
+        case imported(SMBytes)
     }
 
     /// The address of a value, or every one that a lost address may be.
@@ -291,7 +291,7 @@ struct SwiftViewTreeSlots {
             let row = result.rows[index]
             guard row.kind == "action" || row.kind == "closure" else { continue }
             func address(_ prefix: String) -> UInt64? {
-                row.evidence.first { $0.hasPrefix(prefix) }.flatMap { UInt64($0.dropFirst(prefix.count), radix: 16) }
+                row.evidence.first { SMBytes.begins($0, prefix) }.flatMap { UInt64($0.dropFirst(prefix.count), radix: 16) }
             }
             guard let call = address("call:0x"), let function = address("function:0x") else { continue }
             if address("through:0x") != nil {
@@ -306,8 +306,8 @@ struct SwiftViewTreeSlots {
             // An initializer that the table does not list is not known to write its result to x8.
             var places: [UInt64: Bool] = [:]
             for entry in rows[function] ?? [] {
-                let symbol = result.rows[entry.row].evidence.first { $0.hasPrefix("symbol:") }
-                places[entry.place] = symbol.map { initializers.contains(String($0.dropFirst(7))) } ?? false
+                let symbol = result.rows[entry.row].evidence.first { SMBytes.begins($0, "symbol:") }
+                places[entry.place] = symbol.map { initializers.contains(SMBytes.ascii(String(decoding: $0.utf8.dropFirst(7), as: UTF8.self))) } ?? false
             }
             let outcomes = try flow.read(function, places, &resolver)
             var claims: [UInt64: (SMJSON, [String])]??
@@ -658,7 +658,7 @@ struct SwiftViewTreeSlots {
     mutating func cover(_ address: Address, _ copied: Value?, _ state: inout State) {
         var first: Key?
         if let base = state.bases[address], let name = proofs[base.call]?.elements?.first,
-           case .metadata(let key) = copied, text(key) == name { first = base.metadata }
+           case .metadata(let key) = copied, text(key).map({ SMBytes.same($0, name) }) == true { first = base.metadata }
         for held in state.live.keys where held != address && held.region == address.region
             && !(held.offsets == address.offsets && held.constant < address.constant) {
             var more = held.offsets
@@ -959,7 +959,7 @@ struct SwiftViewTreeSlots {
             direct = to
             name = to.flatMap { stubs[$0] }
         }
-        name = name.map { String($0.drop { $0 == "_" }) }
+        name = name.map(SMBytes.bare)
         if name == Self.stackProbe {  // it keeps every other register and writes nothing at or above SP
             for register in [9, 16, 17, 30] { state.registers[register] = nil }
             return
@@ -970,7 +970,8 @@ struct SwiftViewTreeSlots {
             found = try receiving.of(direct, &resolver.work)
         } else if let name, Self.isAccessorImport(name) {
             found = .init(registers: 0xf, reach: 0)
-        } else if let name, Self.runtime[name] == nil, SwiftViewTreeThinSelf.symbols.contains(name) {
+        } else if let name, Self.runtime[SMBytes.ascii(name)] == nil,
+                    SwiftViewTreeThinSelf.symbols.contains(SMBytes.ascii(name)) {
             found = .init(registers: SwiftViewTreeReceives.arguments & ~(1 << 20), reach: SwiftViewTreeReceives.unbounded)
         }
         if let name, !places.contains(address), try sized(name, &state, &resolver) { return }
@@ -1182,7 +1183,7 @@ struct SwiftViewTreeSlots {
                 if let word { return instruction.word == word }
                 guard instruction.word & 0xfc00_0000 == 0x9400_0000, let target = instruction.effect?.target
                 else { return false }
-                return stubs[target]?.drop { $0 == "_" }.hasPrefix("swift_getTypeByMangledNameInContext") ?? false
+                return stubs[target].map { SMBytes.begins(SMBytes.bare($0), "swift_getTypeByMangledNameInContext") } ?? false
             }
         }
     }
@@ -1195,10 +1196,10 @@ struct SwiftViewTreeSlots {
         try listed(2, at: site, &state, &resolver)
         forget(&state)
         var elements: [String]?
-        if let text, text.hasPrefix("("), case .tuple(let parts) = SwiftTypeText.parsed(text).type {
+        if let text, SMBytes.begins(text, "("), case .tuple(let parts) = SwiftTypeText.parsed(text).type {
             elements = parts.map { ($0.label.map { $0 + ": " } ?? "") + $0.type.text }
         }
-        metadata(text.map(Key.name) ?? .call(address), at: address, proof: "mangledName", elements: elements, &state)
+        metadata(text.map { Key.name(SMBytes($0)) } ?? .call(address), at: address, proof: "mangledName", elements: elements, &state)
     }
 
     /// The name that the signed 32-bit word at `address` leads to.
@@ -1214,13 +1215,13 @@ struct SwiftViewTreeSlots {
     }
 
     func text(_ key: Key) -> String? {
-        if case .name(let text) = key { return text }
+        if case .name(let text) = key { return text.string }
         return nil
     }
 
     mutating func imported(_ name: String, at address: UInt64, site: UInt64, _ state: inout State,
                            _ resolver: inout SMResolver) throws {
-        if Self.modifiers.contains(name) {
+        if Self.modifiers.contains(SMBytes.ascii(name)) {
             // An inner tuple under a modifier: no element of it leaves.
             if case .address(let base) = state.registers[20], state.bases[base] != nil {
                 loseElements(base, &state)
@@ -1271,17 +1272,17 @@ struct SwiftViewTreeSlots {
             }
             if names.count == count { elements = names }
         }
-        if let registers = Self.runtime[name] {
+        if let registers = Self.runtime[SMBytes.ascii(name)] {
             try listed(registers, at: site, &state, &resolver)
         } else {
             try unlisted(&state, &resolver)
         }
         forget(&state)
         if name == "swift_getTupleTypeMetadata" || count > 0 {
-            let key = elements.map { Key.name("(" + $0.joined(separator: ", ") + ")") } ?? .call(address)
+            let key = elements.map { Key.name(SMBytes("(" + $0.joined(separator: ", ") + ")")) } ?? .call(address)
             metadata(key, at: address, proof: "tupleCall", elements: elements ?? [], count: count > 0 ? count : arity,
                      &state)
-        } else if Self.givesMetadata.contains(name) || name.hasPrefix("$s") && name.hasSuffix("Ma") {
+        } else if Self.givesMetadata.contains(SMBytes.ascii(name)) || SMBytes.begins(name, "$s") && SMBytes.ends(name, "Ma") {
             metadata(.call(address), at: address, proof: "call", elements: nil, &state)
         }
     }
@@ -1291,7 +1292,7 @@ struct SwiftViewTreeSlots {
     func onlyPayloadCases(_ value: Value?, _ state: State) -> Bool {
         let head = "SwiftUI._ConditionalContent<"
         guard case .metadata(let key) = value, let name = text(key),
-              name.hasPrefix(head) else { return false }
+              SMBytes.begins(name, head) else { return false }
         var depth = 1, previous: UInt8 = 0
         var rest = name.utf8.dropFirst(head.utf8.count)
         while let character = rest.first {
@@ -1342,7 +1343,7 @@ struct SwiftViewTreeSlots {
                 return try call(.address(to), at: site, site: site, level: level, &state, &resolver)
             }
             if case .imported(let symbol) = state.registers[register] {
-                return try call(.symbol(symbol), at: site, site: site, level: level, &state, &resolver)
+                return try call(.symbol(symbol.string), at: site, site: site, level: level, &state, &resolver)
             }
         }
         guard register < 31, case .witness(let metadata, let slot) = state.registers[register] else {
@@ -1797,7 +1798,7 @@ struct SwiftViewTreeSlots {
                 case .table(let key) where !indexed && !vector && width == 8:
                     value = .witness(key, at)
                 case .constant(let held) where !indexed && !vector && width == 8:
-                    value = try importedSlot(held &+ UInt64(bitPattern: at), &resolver).map(Value.imported)
+                    value = try importedSlot(held &+ UInt64(bitPattern: at), &resolver).map { Value.imported(SMBytes($0)) }
                 default:
                     if width == 8 && !vector { value = self.held(through: somewhere, at, state) }
                 }
