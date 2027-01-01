@@ -88,7 +88,8 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
                                            requirements: [], conditionalProtocols: [])
         let stubs: [UInt64: String] = [
             0x5000: "swift_getTupleTypeMetadata2", 0x5004: "swift_getWitnessTable", 0x5008: "swift_retain",
-            0x500c: "objc_msgSend", 0x5014: "swift_getTupleTypeMetadata", 0x5010: "_$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC", 0x6000: Self.initializer, 0x7000: Self.modifier,
+            0x500c: "objc_msgSend", 0x5014: "swift_getTupleTypeMetadata", 0x5018: "_bzero", 0x501c: "___chkstk_darwin", 0x5020: Self.thinSymbol,
+            0x5010: "_$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC", 0x6000: Self.initializer, 0x7000: Self.modifier,
         ]
         let bytes = try Data(contentsOf: Self.folder.appendingPathComponent("images/slots-o.macho"))
         var read = try SwiftFunctionMapReader().readResolving(Array(bytes))
@@ -614,4 +615,147 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
             }
         }
     }
+
+    // MARK: What a call receives, how far it writes and what moves
+
+    private static let thinSymbol = SwiftViewTreeThinSelf.symbols.min()!
+
+    /// Hand-written functions from 0x1000 on, 0x100 bytes apart, and what the first can receive. A function is given
+    /// as a closure over its start where it calls or branches.
+    private func received(_ functions: [[UInt32]]) throws -> SwiftViewTreeReceives.Takes {
+        let program = SDProgram(starts: functions.indices.map { 0x1000 + UInt64($0) * 0x100 }, body: { index in
+            let words = functions[index]
+            return SDBody(start: 0x1000 + UInt64(index) * 0x100, count: words.count, word: { words[$0] },
+                          isData: { _ in false })
+        }, stubs: [:])
+        var receiving = SwiftViewTreeReceives(program: program, stubs: [:])
+        var work = SMWork()
+        return try receiving.of(0x1000, &work)
+    }
+
+    /// `BL` or `B` from the word `at` of the first function to the function `to`.
+    private static func go(_ opcode: UInt32, at: Int, to: Int) -> UInt32 {
+        opcode | UInt32((to * 0x100 - at * 4) / 4) & 0x3ff_ffff
+    }
+
+    func testWhatAFunctionOfTheImageReceives() throws {
+        let down: UInt32 = 0xd100_83ff, up: UInt32 = 0x9100_83ff, store20: UInt32 = 0xf900_03f4
+        let load20: UInt32 = 0xf940_03f4, reads20: [UInt32] = [0xf940_0280, Self.ret]  // ldr x0, [x20]
+        func has(_ register: Int, _ functions: [[UInt32]]) throws -> Bool {
+            try received(functions).registers >> UInt32(register) & 1 != 0
+        }
+        // x20 saved, used, restored and handed on by the last jump.
+        XCTAssertTrue(try has(20, [[0xa9bf_4ff4, 0xa9bf_7bfd, Self.mov(20, 0), Self.go(0x9400_0000, at: 3, to: 1),
+                                    0xa8c1_7bfd, 0xa8c1_4ff4, Self.go(0x1400_0000, at: 6, to: 2)],
+                                   [Self.ret], reads20]))
+        // A saved x20 that does not come back is read: on one path only, or stored over.
+        XCTAssertTrue(try has(20, [[down, 0xb400_0040, store20, Self.mov(20, 0), load20, up,
+                                    Self.go(0x1400_0000, at: 6, to: 1)], reads20]))
+        XCTAssertTrue(try has(20, [[down, store20, 0xf900_03e1, Self.mov(20, 0), load20, up,
+                                    Self.go(0x1400_0000, at: 6, to: 1)], reads20]))
+        XCTAssertFalse(try has(20, [[down, store20, Self.mov(20, 1), Self.mov(20, 0), load20, up, Self.ret], reads20]))
+        // A call writes no argument.
+        XCTAssertTrue(try has(0, [[0xa9bf_7bfd, Self.go(0x9400_0000, at: 1, to: 1), 0xa8c1_7bfd,
+                                   Self.go(0x1400_0000, at: 3, to: 2)], [Self.ret], [0xf940_0001, Self.ret]]))
+        // The ways to the stack cells.
+        let save: UInt32 = 0xa9bf_7bfd, restore: UInt32 = 0xa8c1_7bfd, frame: UInt32 = 0x9100_03fd
+        let ways: [[UInt32]] = [
+            [save, frame, 0xf940_0ba8, restore, Self.ret],
+            [down, 0x9100_83e8, 0xd63f_0120, up, Self.ret],
+            [0x9100_03e8, 0xf81f_0fe8, 0xf940_03e9, 0xf940_012a, 0x9100_43ff, Self.ret],
+            [save, frame, 0xcb29_63ff, 0xf940_03e8, 0x9100_03bf, restore, Self.ret],
+            [0x8b2a_63e9, 0xf940_0120, Self.ret],  // add x9, sp, x10
+        ]
+        for words in ways { XCTAssertTrue(try received([words]).stack, "\(words)") }
+        XCTAssertFalse(try received([[down, 0xf940_03e8, up, Self.ret]]).stack)
+    }
+
+    func testAnAddressThatIsNotReceivedCanComeBack() throws {
+        // `pass(p) -> p`, which is no straight run, and then a callee that is not known.
+        var f = Function.tuple()
+        f.element(); f.element(0x30); f.emit(Self.mov(0, 21)); f.call(0x4000); f.call(0x8000)
+        f.consume(); f.emit(Self.ret)
+        XCTAssertEqual(try outcomes(f, through: [0xb400_0021]), ["usedByCall", "usedByCall"])
+    }
+
+    func testHowFarACalleeWrites() throws {
+        // bzero(tuple base, 32) reaches element 1, whose offset is loaded.
+        for (clear, expected) in [(true, ["writtenOver", "writtenOver"]), (false, ["slot 0 T", "slot 1 T"])] {
+            var f = Function.tuple()
+            f.element(); f.element(0x30)
+            if clear { f.emit(Self.mov(0, 21), 0xd280_0401); f.call(0x5018) }
+            f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), expected, "\(clear)")
+        }
+    }
+
+    func testStackProbeAndThinImport() throws {
+        // The probe receives nothing; a struct's initializer or static member has no context register.
+        for (stub, expected) in [(UInt64(0x501c), "slot 0 T"), (0x5020, "slot 0 T"), (0x500c, "usedByCall")] {
+            var f = Function.tuple()
+            f.element(); f.emit(Self.mov(27, 20), Self.mov(20, 21), Self.mov(0, 31), Self.mov(1, 31)); f.call(stub)
+            f.emit(Self.mov(20, 27)); f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected], "\(stub)")
+        }
+    }
+
+    func testAJumpThroughARegister() throws {
+        let save: UInt32 = 0xa9bf_7bfd, restore: UInt32 = 0xa8c1_7bfd, load: UInt32 = 0xf940_0008
+        let call: UInt32 = 0x9400_0040, jump: UInt32 = 0xd61f_0100
+        for (words, expected) in [([load, jump, save, call, restore, jump], false),
+                                  ([save, call, load, restore, jump], true)] {
+            let body = SDBody(start: 0x1000, count: words.count, word: { words[$0] }, isData: { _ in false })
+            var work = SMWork()
+            XCTAssertEqual(try SwiftViewTreeClosedTail.proven(body, [], &work), expected, "\(words)")
+        }
+    }
+
+    private func flow() -> SwiftViewTreeSlots {
+        let program = SDProgram(starts: [0x1000], body: { _ in
+            SDBody(start: 0x1000, count: 1, word: { _ in Self.ret }, isData: { _ in false })
+        }, stubs: [:])
+        return SwiftViewTreeSlots(program: program, stubs: [:], types: [])
+    }
+
+    func testWhatTakesATupleWhole() {
+        var flow = flow()
+        flow.proofs[0x10] = ("mangledName", ["A", "B"], 2)
+        let tuple = SwiftViewTreeSlots.Base(metadata: .name("(A, B)"), call: 0x10)
+        for (name, whole) in [("(A, B)", true), ("SwiftUI.TupleView<(A, B)>", true),
+                              ("SwiftUI.TupleContent<Pack{A, B}>", true), ("SwiftUI.TupleContent<Pack{B, A}>", false),
+                              ("SwiftUI.TupleContent<Pack{A}>", false)] {
+            XCTAssertEqual(flow.wholeTuple(tuple, .name(name)), whole, name)
+        }
+        // A move as another type loses every element; a take of element 0 does not.
+        let base = SwiftViewTreeSlots.Address(region: .frame, constant: -64)
+        for (name, kept) in [("A", true), ("SwiftUI.Group<(A, B)>", false)] {
+            var state = SwiftViewTreeSlots.State()
+            state.setBase(base, tuple)
+            state.live[base] = .init(place: 1, moved: 0)
+            flow.innerTuple(base, .metadata(.name(name)), &state)
+            XCTAssertEqual(state.live[base] != nil, kept, name)
+        }
+    }
+
+    func testAStoreBesideTheValueAndAnUnsafeRegion() throws {
+        var flow = flow()
+        var resolver = try SwiftFunctionMapReader().readResolving(Array(Data(
+            contentsOf: Self.folder.appendingPathComponent("images/slots-o.macho")))).resolver
+        let result = SwiftViewTreeSlots.Address(region: .result, constant: 0)
+        for (content, dirty) in [("SwiftUI.Button<SwiftUI.Text>", false), ("SwiftUI.Text", true)] {
+            var state = SwiftViewTreeSlots.State()
+            state.live[result] = .init(place: 1, path: ["modifier:$s7SwiftUI4ViewPAAE5modelyQrF"], moved: 0)
+            let type = "SwiftUI.ModifiedContent<\(content), SwiftUI._PaddingLayout>"
+            let opaque = "SwiftUI.ModifiedContent<<<opaque return type of $s7SwiftUI4ViewPAAE5modelyQr>>.0, X>"
+            let beside = result.adding(.init(metadata: .name(dirty ? type : opaque), at: 0x24))
+            try flow.write(beside, 8, &state, &resolver)
+            XCTAssertEqual(state.dirty, dirty, content)
+        }
+        var state = SwiftViewTreeSlots.State()
+        state.unsafe = [.frame]
+        state.cells[.init(region: .frame, constant: -8)] = .address(result)
+        try flow.closeUnsafe(&state, &resolver)
+        XCTAssertEqual(state.unsafe, [.frame, .result])
+    }
+
 }
