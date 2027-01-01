@@ -19,36 +19,46 @@ class Full(list):
 
 
 def build(G):
-    At, site, adr, blr, br, braa, cbz, b, add, addi, str_, ldp = (
-        G[n] for n in ("At", "site", "adr", "blr", "br", "braa", "cbz", "b", "add", "addi", "str_", "ldp"))
+    mov = G["mov"]
+    At, site, adr, blr, br, braa, cbz, b, add, addi, str_, ldp, ldr, ldur = (
+        G[n] for n in ("At", "site", "adr", "blr", "br", "braa", "cbz", "b", "add", "addi", "str_", "ldp", "ldr", "ldur"))
     RET, NOP, SP, PLAIN, SIGNED = G["RET"], G["NOP"], G["SP"], G["PLAIN"], G["SIGNED"]
     unmark = 0x920003BD | 0x0044F000  # AND X29, X29, #0xefffffffffffffff
 
-    def case(name, why, words, likely=(), image=PLAIN):
+    def case(name, why, words, likely=(), image=PLAIN, verdict="right", of_jump=None):
         """`words`: those of `probe`. `likely`: the indexes of the rows that have one; of each the kind: a call of
-        `jumper`, or a jump to a sum."""
+        `jumper`, or a jump whose target stays unknown, as `of_jump` states it where it is not a loaded word."""
         a = G["IMAGES"][image]
         start, kinds = a.at["probe"], dict(likely)
         exits = [hex(start + 4 * i) for i, kind in likely if kind == "jump"]
         body = list(words)
-        for i, (label, _, found) in enumerate(G["walk"](words)):
+        walked = list(G["walk"](words))
+        for i, (label, _, found) in enumerate(walked):
             if i not in kinds:
                 continue
+            # The target of a jump that was loaded is refused at its load, the word before it (§5.4).
+            loaded = i > 0 and words[i - 1] in loads
+            refusal = {"by": "noSibling", "at": hex(start + 4 * (i - 1))} if loaded else {"by": "targetUnknown"}
             said = ({"state": "notSlot", "reason": "constantTarget", "target": hex(a.at["jumper"])}
                     if kinds[i] == "call" else
-                    {"state": "unknown", "reason": "untracked", "refusal": {"by": "targetUnknown"}, "tailCall": True})
+                    {"state": "unknown", **(of_jump or {"reason": "untracked", "refusal": refusal}), "tailCall": True})
             body[i] = site(found.word, found.form,
                            {**found.row, "likely": {"assumption": "brIsTailCall", **said, "at": exits}})
             if label:
                 body[i] = At(label, body[i])
         body = Full(body + [NOP] * (G["size_of"]("probe") - len(body)))
         G["case"](name, "8.1 likely", why, {"probe": body}, image=image)
+        if likely:
+            G["CASES"][-1]["likely"] = verdict
+
+    loads = [ldur(9, SP, -24), ldr(9, 0)]
 
     def call():
         return adr(9, "jumper"), site(blr(9), "blr", G["other_entry"]())
 
     def jump(word=None, form="br"):
-        return add(9, 0, 1), site(br(9) if word is None else word, form, G["other_entry"]())
+        # A word of the frame that nothing stored: no rule of §3 takes a jump to it.
+        return loads[0], site(br(9) if word is None else word, form, G["other_entry"]())
 
     case("v15-jump-after-the-frame", "x29 and x30 are loaded from where they were stored and SP is back",
          [STP, FRAME, *call(), LDP, *jump()], [(3, "call"), (6, "jump")])
@@ -71,8 +81,19 @@ def build(G):
          [STP, FRAME, LDP, adr(9, "inside"), site(br(9), "br", G["other_entry"]()), At("inside", RET)])
     case("v15-switch-behind-a-given-frame", "the cases are reached by no way but the jump, which can go to them",
          [STP, FRAME, LDP, *jump(), *call(), RET])
-    case("v15-cases-that-a-branch-reaches", "every word has another way to it",
-         [STP, FRAME, cbz(0, "on"), LDP, *jump(), At("on", NOP), *call(), LDP, RET], [(5, "jump"), (8, "call")])
+    case("v15-cases-that-a-branch-reaches", "every word has another way to it, but the jump is to a sum",
+         [STP, FRAME, cbz(0, "on"), LDP, add(9, 0, 1), site(br(9), "br", G["other_entry"]()), At("on", NOP), *call(),
+          LDP, RET])
+    case("v15-jump-to-an-argument-moved", "a MOV keeps what an argument register held at the start",
+         [STP, FRAME, LDP, adr(10, "on"), cbz(1, "on"), mov(9, 2), site(br(9), "br", G["other_entry"]()),
+          At("on", RET)], [(6, "jump")],
+         of_jump={"reason": "noTable", "refusal": {"by": "notInternal", "condition": 5}})
+    case("v15-jump-through-memory-back-into-the-function",
+         "the memory holds an address behind the jump, which the jump takes: the assumption is false here",
+         [STP, FRAME, LDP, adr(10, "in"), str_(10, 0), cbz(1, "in"), loads[1], site(br(9), "br", G["other_entry"]()),
+          At("in", RET)], [(7, "jump")], verdict="wrong",
+         of_jump={"reason": "untypedTable", "loads": [{"address": hex(G["IMAGES"][PLAIN].at["probe"] + 4 * 6),
+                                                       "kind": "slot", "offset": 0}]})
     case("v15-jump-of-an-async-function", "the mark of the frame is set in x29 and taken out again",
          [MARK, STP32, FRAME, str_(22, SP, 16), LDP32, unmark, *jump()], [(7, "jump")])
     case("v15-jump-of-an-async-function-with-its-frame", "the frame is held",

@@ -105,6 +105,7 @@ RETURN_CHECK = (0xD50323FF, 0xCA1E07D0, 0xB6F00050, 0xD4388E20)
 LINK_SIGNS = frozenset((0xD503233F, 0xD503237F, 0xD50323BF, 0xD50323FF, 0xD50320FF))
 FRAME_MARK = 0xB24403BD  # ORR X29, X29, #0x1000000000000000: the word of an async function
 NOP = 0xD503201F
+AUTHENTICATIONS = frozenset((4, 5, 6, 7, 12, 13, 14, 15))  # AUTIA to AUTDZB: bits 10 to 15
 TAIL_ASSUMPTION = 'brIsTailCall'  # §8.1
 # §5.4: the C functions of a transparent call, which take nothing in x20. The list is closed:
 # swift_willThrow takes x20, and so does a retain or release that is named after that register.
@@ -4981,13 +4982,15 @@ class Reader:
     def frame_back(self, flow, number, exits):
         """§8.1: whether every BR at a word of `exits` stands after the function gave its frame back: on every
         way to it, x29 and x30 were stored and are loaded again from where they were stored, and SP holds
-        what it held at the start. A word that no way reaches, but padding and traps, refuses all of them."""
+        what it held at the start. A word that no way reaches, but padding and traps, refuses all of them, and so
+        does a BR whose address the function computed."""
         first, end = flow.starts[number], flow.ends[number]
         self.m.work(end - first)
         # (SP, x29 as an address of the frame, x29, x30, the places of the saved x29, those of x30).
         # Offsets are from SP at the start. x29 and x30 are 0 as at the start, 1 loaded back, else None.
         states = {first: (0, None, 0, 0, frozenset(), frozenset())}
         pending = [first]
+        before: dict = {}  # word: the words from which a way leads to it
         while pending:
             i = pending.pop()
             what, effect, written, writeback = flow.ops[i]
@@ -5054,6 +5057,7 @@ class Reader:
                           if first <= (a - flow.base) // 4 < end]
             out = sp, fp, x29, x30, saved29, saved30
             for j in after:
+                before.setdefault(j, set()).add(i)
                 held = states.get(j)
                 if held is None:
                     states[j] = out
@@ -5068,7 +5072,40 @@ class Reader:
             if i not in states and i not in flow.data and flow.ops[i][0] not in (D.DATA, D.TRAP) \
                     and flow.words[i] != NOP:
                 return False
-        return all(i in states and states[i][0] == 0 and states[i][2] == 1 and states[i][3] == 1 for i in exits)
+        return (all(i in states and states[i][0] == 0 and states[i][2] == 1 and states[i][3] == 1 for i in exits)
+                and all(self.taken_whole(flow, i, first, before) for i in exits))
+
+    def taken_whole(self, flow, index, first, before):
+        """§8.1: whether the function did not compute the address of the BR at `index`: on every way to it, the
+        register was last written by an 8-byte load, by a MOV from such a register or by an authentication, or it
+        is an argument or context register as at the start."""
+        stack, seen = [(index, branch_form(flow.words[index])[1])], set()
+        while stack:
+            at, register = stack.pop()
+            if register == 31 or at == first and not (register <= 8 or register in (20, 22)):
+                return False
+            for i in before.get(at, ()):
+                if (i, register) in seen:
+                    continue
+                seen.add((i, register))
+                self.m.work(1)
+                what, effect, written, writeback = flow.ops[i]
+                word = flow.words[i]
+                if what in (D.BL, D.BLR):
+                    if register <= 18 or register == 30:
+                        return False
+                    stack.append((i, register))
+                elif what == D.REFUSED:
+                    return False
+                elif register not in written or word >> 16 == 0xDAC1 and word >> 10 & 63 in AUTHENTICATIONS \
+                        and word & 31 == register:
+                    stack.append((i, register))
+                elif word & 0xFFE0FFE0 == 0xAA0003E0:
+                    stack.append((i, word >> 16 & 31))
+                elif not (what == D.MEMORY and effect.kind == 'load' and not effect.vector and effect.width == 8
+                          and register in effect.registers and not (writeback and register == effect.rn)):
+                    return False
+        return True
 
     def likely_tail(self, flow, sites, calls):
         """§8.1: [(row that is `unknown` for `otherEntry`, its `likely`)], under `brIsTailCall`. Each function

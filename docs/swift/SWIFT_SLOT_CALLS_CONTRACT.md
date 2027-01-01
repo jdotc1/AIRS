@@ -1052,8 +1052,8 @@ into the function.
 
 > A `BR` that stands after the function gave its frame back leaves the function.
 
-The assumption is not checked, and it can be false: a switch can stand behind the frame of a function whose frame covers only
-a part of it, and code written by hand can do as it likes. It is asked of a function of F whose other entries are all such
+The assumption is not checked, and it can be false: a jump through an address that is loaded from memory or passed by the
+caller can lead back into the function, as code written by hand may do. It is asked of a function of F whose other entries are all such
 `BR`s: none by a branch or a constant target behind its start, and none by an exception handler. Every one of those `BR`s must
 meet all of the following, or no row of the function has a `likely`:
 
@@ -1063,6 +1063,11 @@ meet all of the following, or no row of the function has a `likely`:
 2. On every way, `SP` at the `BR` holds what it held at the start.
 3. Every word of the function has a way from its first word, but padding (`NOP`), traps and data words: what nothing else
    reaches, a `BR` may go to.
+4. The function did not compute the address in the register of the `BR`. On every way, the last word that wrote the register
+   is an 8-byte load, a `MOV` from a register for which the same holds, or an authentication of the register itself; or no word
+   wrote it and it is an argument or context register (`x0` to `x8`, `x20`, `x22`). A call replaces `x0` to `x18` and `x30`. A
+   sum, a difference, an `ADR`, `ADRP`, `CSEL` or anything else as the origin disqualifies: the target of a switch is such a
+   sum, and a case that is reached both by the `BR` and by a branch meets condition 3.
 
 The ways are those of fall-through, direct branches and the cases of table jumps and open switches. `SP` and `x29` are
 followed by `ADD` and `SUB` with a constant and by the write-back of loads and stores; any other write makes them unknown. A
