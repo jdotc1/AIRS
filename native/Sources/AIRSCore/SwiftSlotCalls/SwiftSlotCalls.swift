@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v17"
+    public static let model = "swift-slot-calls-v18"
     public static let flowModel = "swift-slot-flow-v12"
 
     public struct Load: Equatable, Sendable {
@@ -130,6 +130,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var discriminator: Int?
         public var symbol: String?
         public var target: UInt64?
+        /// §5.5: of a row that is proven way by way, what differs on each way, ascending by `at`.
+        public var ways: [Way] = []
         /// §8.1: of an unknown row, what it states under an assumption.
         public var likely: SwiftLikely?
 
@@ -165,7 +167,41 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             b.text("conventionReason", conventionReason); b.text("record", record); b.flag("self", isSelf)
             b.flag("errorCleared", errorCleared); b.flag("errorTested", errorTested)
             b.number("discriminator", discriminator); b.text("symbol", symbol); b.address("target", target)
+            b.list("ways", ways) { $0.json }
             if let likely { b.put("likely", likely.json) }
+            return b.json
+        }
+    }
+
+    /// §5.5: one way into the place where paths meet, with the keys that are not the same for every way.
+    public struct Way: Equatable, Sendable {
+        /// The address of the last word of the way's block.
+        public var at: UInt64
+        public var targets: [String]?
+        public var closed: Bool?
+        public var openReason: String?
+        public var basis: String?
+        public var base: UInt64?
+        public var bases: [UInt64] = []
+        public var baseSymbol: String?
+        public var baseReason: String?
+        public var exact: Bool?
+        public var convention: Convention?
+        public var conventionReason: String?
+        public var loads: [Load] = []
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.address("at", at)
+            if let targets { b.put("targets", .list(targets) { .string($0) }) }
+            if let closed { b.put("closed", .bool(closed)) }
+            b.text("openReason", openReason); b.text("basis", basis); b.address("base", base)
+            b.list("bases", bases) { .string("0x" + String($0, radix: 16)) }
+            b.text("baseSymbol", baseSymbol); b.text("baseReason", baseReason)
+            if let exact { b.put("exact", .bool(exact)) }
+            if let convention { b.put("convention", convention.json) }
+            b.text("conventionReason", conventionReason)
+            b.list("loads", loads) { $0.json }
             return b.json
         }
     }
@@ -218,6 +254,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var functionClosed = 0
         public var functionOpen = 0
         public var functionComplete = 0
+        /// §5.5: the rows with `ways`.
+        public var ways = 0
         /// §8.1: the rows with a `likely`; in the counts above they are unknown.
         public var likely = 0
 
@@ -229,6 +267,7 @@ public struct SwiftSlotCalls: Equatable, Sendable {
                             "function": map(function), "functionClosed": .integer(UInt64(functionClosed)),
                             "functionOpen": .integer(UInt64(functionOpen)),
                             "functionComplete": .integer(UInt64(functionComplete))]
+            if ways > 0 { values["ways"] = .integer(UInt64(ways)) }
             if likely > 0 { values["likely"] = .integer(UInt64(likely)) }
             return .object(values)
         }

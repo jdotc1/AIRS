@@ -5,6 +5,8 @@ public struct SwiftLikely: Equatable, Sendable {
     public static let assumption = "calleeKeepsFrame"
     /// The other assumption that a slot call can name.
     public static let tailAssumption = "brIsTailCall"
+    /// The third, which contains the first: a call also leaves the spilled tables of the frame.
+    public static let spillAssumption = "calleeKeepsSpills"
 
     /// The assumption under which the keys stand.
     public let by: String
@@ -25,7 +27,7 @@ public struct SwiftLikely: Equatable, Sendable {
 
     /// What `given` states and `row`, which is unknown, does not, with the keys of `apart` as `given` has them; nil
     /// when both have another key with different values.
-    init?(beside row: SMJSON, _ given: SMJSON, apart: Set<String>) {
+    init?(beside row: SMJSON, _ given: SMJSON, apart: Set<String>, assumption: String = SwiftLikely.assumption) {
         guard case .fields(let old) = row, case .fields(let new) = given else { return nil }
         let held = Dictionary(old.map { ($0.key, $0.value) }) { first, _ in first }
         var kept: [(key: String, value: SMJSON)] = []
@@ -36,7 +38,7 @@ public struct SwiftLikely: Equatable, Sendable {
             }
             kept.append(field)
         }
-        by = Self.assumption
+        by = assumption
         fields = kept
     }
 

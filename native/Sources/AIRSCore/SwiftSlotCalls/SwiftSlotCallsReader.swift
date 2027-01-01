@@ -83,7 +83,7 @@ struct SCTables {
 }
 
 /// What every reading of the functions starts from.
-private struct SCGround {
+struct SCGround {
     let program: SDProgram
     let end: UInt64
     let data: [(start: UInt64, end: UInt64)]
@@ -96,7 +96,7 @@ private struct SCGround {
 /// A `likely` and the position of its row.
 private typealias SCLikely = (row: Int, likely: SwiftLikely)
 
-private struct SCRead {
+struct SCRead {
     var sites: [SCSite] = []
     var uses = SCUses()
     var calls: [SCCall] = []
@@ -178,7 +178,7 @@ struct SCBuilding {
     var bases: (function: UInt64, masks: [UInt32])?
     /// False when some pointer slots cannot be listed, so that no function is closed inside, and none has
     /// a receiver or is a value witness.
-    private var entriesReadable = false
+    private(set) var entriesReadable = false
 
     var image: SMImage { resolver.image }
 
@@ -353,9 +353,14 @@ struct SCBuilding {
         var strings = 0, items = 0
         result.json.measure(items: &items, strings: &strings)
         try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
-        let callee = try calleeLikely(reads, strict, ground, flow)
+        let settled = flow
+        let callee = try calleeLikely(reads, strict, ground, settled)
         let tail = try tailLikely(reads, ground, pointers, &flow)
         stateLikely([callee, tail])
+        // §5.5, then the reading that contains that of `calleeKeepsFrame`, for the rows that both leave alone.
+        try stateWays(reads, strict, ground, pointers, flow)
+        let spill = try calleeLikely(reads, strict, ground, settled, spills: true, without: Set(callee.map(\.row)))
+        stateLikely([spill])
         return result
     }
 
@@ -389,17 +394,7 @@ struct SCBuilding {
                 if site.form == "br", tableJumps[site.address] != nil || flow.openSwitches.contains(site.address) {
                     continue
                 }
-                // §3: an async return and a direct async call come before the rows of §4.
-                switch flow.terms[site.target.term] {
-                case .imported, .address: result.sites[position].asyncReturn = false
-                case .code(let term):
-                    result.sites[position].asyncReturn = site.asyncReturn
-                    if case .address(let record) = flow.terms[term], site.released,
-                       !metadata.image.architecture.hasPrefix("arm64e") || site.form == "br" {
-                        result.sites[position].direct = asyncPointers[record]
-                    }
-                default: break
-                }
+                findAsync(&result.sites[position], asyncPointers, flow)
                 if result.sites[position].asyncReturn || result.sites[position].direct != nil {
                     result.tails.insert(site.address)
                     continue
@@ -447,6 +442,19 @@ struct SCBuilding {
                 }
             }
             return result
+    }
+
+    /// §3: an async return and a direct async call come before the rows of §4.
+    func findAsync(_ site: inout SCSite, _ asyncPointers: [UInt64: UInt64], _ flow: SCFlow) {
+        switch flow.terms[site.target.term] {
+        case .imported, .address: site.asyncReturn = false
+        case .code(let term):
+            if case .address(let record) = flow.terms[term], site.released,
+               !metadata.image.architecture.hasPrefix("arm64e") || site.form == "br" {
+                site.direct = asyncPointers[record]
+            }
+        default: break
+        }
     }
 
     /// The rows from the readings of all functions: other entries, §5.2 to §5.4. With `wanted`, only those of
@@ -571,21 +579,28 @@ struct SCBuilding {
         return rows
     }
 
-    /// §8.1: beside each unknown row, what it states under the assumption of the static data contract §7.1. Only
-    /// the functions are read again that asked for a call to which it matters, in copies of the reader and its flow.
-    /// A limit met there gives none of them.
+    /// §8.1: beside each unknown row, what it states under the assumption of the static data contract §7.1, or,
+    /// with `spills`, under that of `calleeKeepsSpills`. Only the functions are read again that asked for a call to
+    /// which it matters, in copies of the reader and its flow. A limit met there gives none of them. The rows at
+    /// the positions of `without` are given none.
     private func calleeLikely(_ reads: [SCRead], _ strict: Set<Int>, _ ground: SCGround,
-                              _ flow: SCFlow) throws -> [SCLikely] {
-        guard flow.program.asked.differs else { return [] }
+                              _ flow: SCFlow, spills: Bool = false,
+                              without skipped: Set<Int> = []) throws -> [SCLikely] {
+        var asking = flow.program.asked.functions
+        if spills { asking.formUnion(flow.spilled) }
+        guard !asking.isEmpty, !flow.program.asked.limited else { return [] }
         // A row of an unread image or of another entry gets none.
         let without: Set<String> = ["pointersNotRead", "otherEntry"]
-        let wanted = Set(result.calls.filter { $0.state == "unknown" && !without.contains($0.reason ?? "") }
-            .map(\.address))
+        let wanted = Set(result.calls.indices.filter {
+            result.calls[$0].state == "unknown" && !without.contains(result.calls[$0].reason ?? "")
+                && !skipped.contains($0)
+        }.map { result.calls[$0].address })
         if wanted.isEmpty { return [] }
-        let differing = flow.program.asked.functions.sorted()
+        let differing = asking.sorted()
         var other = self, again = flow, readings = reads, strictly = strict
         again.program.assuming = true
         again.program.asked = SDAsked()
+        again.keepsSpills = spills
         other.resolver.work = SMWork()
         other.passed = [:]
         other.returnedValues = [:]
@@ -611,7 +626,9 @@ struct SCBuilding {
         for position in result.calls.indices where wanted.contains(result.calls[position].address) {
             guard let row = rows[result.calls[position].address],
                   let more = SwiftLikely(beside: result.calls[position].json, row.json,
-                                         apart: ["state", "reason", "refusal", "conventionReason"]) else { continue }
+                                         apart: ["state", "reason", "refusal", "conventionReason"],
+                                         assumption: spills ? SwiftLikely.spillAssumption : SwiftLikely.assumption)
+            else { continue }
             found.append((position, more))
         }
         return found
@@ -1299,6 +1316,7 @@ struct SCBuilding {
     /// Every signed 32-bit word outside the code words, but those that hold a byte of one of `slots`, with what
     /// it leads to from its own address and from `imageBase`.
     mutating func signedWords(_ data: [(start: UInt64, end: UInt64)], but slots: [UInt64], named: [UInt64] = [],
+                              fromBase: Bool = true,
                               _ found: (_ at: UInt64, _ target: UInt64) -> Void) throws {
         /// Whether the four bytes hold a byte of a pointer slot.
         func isPointer(_ address: UInt64) -> Bool {
@@ -1325,7 +1343,8 @@ struct SCBuilding {
                 let value = UInt64(bitPattern: Int64(Int32(bitPattern: image.u32(file: region.offset + position))))
                 let at = section.address &+ UInt64(position)
                 let own = ownWords.contains(at)
-                for target in own ? [at &+ value] : [at &+ value, image.imageBase &+ value] where !isPointer(at) {
+                for target in own || !fromBase ? [at &+ value] : [at &+ value, image.imageBase &+ value]
+                where !isPointer(at) {
                     found(at, target)
                 }
                 var low = 0, high = named.count
@@ -1384,6 +1403,11 @@ struct SCBuilding {
                 result.calls[index].reason = "pointersNotRead"
             }
         }
+        count()
+    }
+
+    /// Adds what the rows say to the counts, which have none of it yet.
+    mutating func count() {
         for call in result.calls {
             result.counts.state[call.state, default: 0] += 1
             if let reason = call.reason { result.counts.reason[reason, default: 0] += 1 }
