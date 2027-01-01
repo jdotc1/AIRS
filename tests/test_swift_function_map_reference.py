@@ -84,7 +84,7 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(json.loads(text), found)
         self.assertEqual(found['kind'], 'airs.swift-function-map')
         self.assertEqual(found['model'], 'swift-function-map-v1')
-        self.assertEqual(found['metadataModel'], 'swift-runtime-metadata-v1')
+        self.assertEqual(found['metadataModel'], 'swift-runtime-metadata-v2')
 
 class RobustnessTests(unittest.TestCase):
     def ends_properly(self, data):

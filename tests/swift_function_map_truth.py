@@ -39,7 +39,7 @@ FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "swift-function
 TRUTH = FIXTURES / "truth"
 
 HEADER = {"kind": "airs.swift-function-map", "schemaVersion": 1, "model": "swift-function-map-v1",
-          "metadataModel": "swift-runtime-metadata-v1", "pointerModel": "swift-metadata-pointer-v1"}
+          "metadataModel": "swift-runtime-metadata-v2", "pointerModel": "swift-metadata-pointer-v1"}
 METHOD_KINDS = ("method", "init", "getter", "setter", "modifyCoroutine", "readCoroutine")
 REQUIREMENT_KINDS = ("baseProtocol", "method", "init", "getter", "setter", "readCoroutine", "modifyCoroutine",
                      "associatedType", "associatedConformance")
