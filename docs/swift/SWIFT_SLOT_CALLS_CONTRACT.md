@@ -272,9 +272,15 @@ The page reaches an `ADD` whose source register holds it there. The page is *los
 - `x0`-`x8`, `x20` or `x22` holds it at a `BL` or `BLR`, or one of these or `x19`-`x29` at a `RET` or where the path leaves the function;
 - any register holds it at a `BR` form that is neither a table jump nor an open switch: its targets can be words of this function, as those of a computed `goto` are;
 - a path from its `ADRP` comes to a `BL` or `BLR` while a register holds it, in a function for which the unwind data names a handler table: the unwinder enters a landing pad with `x19`-`x28` as they were;
+- any other register than these holds it at a `BL`, or where a direct branch leaves the function, and the code that the branch leads to *takes the register as it is*: an outlined function can finish the address;
 - or the path comes to a refused or a data word while a register holds it.
 
+Code *takes a register as it is* when a path from its first word comes to a word that reads the register before one writes it. The paths are the direct branches, taken or not, the fall-throughs and the cases of table jumps and open switches, through functions too:
+at a `BL` both the word it leads to and the next word follow, and at a `BLR` the next word. They end at a word that writes the register, a `RET`, any other `BR` form, a trap, a data word, and outside the code words. A store of general registers into the frame (D §4.4)
+does not read the registers that it stores: that is how a callee saves them. A refused word reads every register.
+
 An `ADD` is here a 64-bit one of an immediate without a shift; any other word that reads the page loses sight of it. A page that is lost sight of reaches every such `ADD` of its function, in any order, as if each could have it as its source. The same holds wherever this contract asks for an `ADRP` with an `ADD` of one function.
+The sums are those of one function: an address whose `ADD` is in another function than its `ADRP` is not seen. Where the code takes the register as it is, the function's own `ADD`s stand in for it, which is no proof.
 
 | Term | Meaning |
 | --- | --- |
@@ -489,6 +495,7 @@ The further functions that give metadata are `swift_getTupleTypeMetadata`, `swif
 A **coroutine accessor** is a function whose symbol begins with `$s` and ends, in front of an optional `Z` (a static member) and then an optional `Tj` (a dispatch thunk), in `vM`, `vr`, `iM` or `ir`: the modify or the read accessor of a variable or a subscript.
 A mangling is read from the front and its last operator is the outermost, so these letters are the accessor unless they belong to something else. So the symbol has no `.` (a suffix of the compiler's own functions); no decimal number in it,
 which is any run of digits or the end of one, counts bytes from behind it to the end of these two letters or to a place between there and the end of the symbol, that end included (an identifier, as in `$s4main3ivM`); and what stands in front of them does not end in an `A` with nothing but digits and lowercase letters behind it (a run of substitutions).
+This is no whole demangler: a name made by hand could still end so without being an accessor; a compiler's name should not.
 It runs up to the place where the value can be used and returns in `x0` the function that its caller calls once to end the access. `resume(s)` is that function.
 
 The **mangled name helper** is a function of F that consists of exactly these words, where `BL` leads to a stub of `swift_getTypeByMangledNameInContext` or `swift_getTypeByMangledNameInContext2`. In an arm64e image, and in no other, `PACIBSP` can come first and `RETAB` can stand for `RET`. As a callee of the table it is never walked through.
