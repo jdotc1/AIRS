@@ -15,9 +15,11 @@ import swift_view_trees_slots as S
 FIXTURES = ROOT / 'fixtures' / 'swift-view-trees'
 BASE = 0x1000
 BUTTON, TUPLE, OWN, MODIFIER, KEY, COUNTED = 0x9000, 0x9100, 0x9200, 0x9300, 0x9400, 0x9500
+MEMSET, FOREIGN = 0x9600, 0x9700
 NAMES = {BUTTON: '$s7SwiftUI6ButtonVfC', TUPLE: 'swift_getTupleTypeMetadata2',
          MODIFIER: '$s7SwiftUI4ViewPAAE5modelyQrF', COUNTED: 'swift_getTupleTypeMetadata',
-         KEY: '$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC'}
+         KEY: '$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC',
+         MEMSET: 'memset', FOREIGN: 'swift_getForeignTypeMetadata'}
 
 
 class Words(S.Image):
@@ -355,7 +357,7 @@ def to(number, word=0x94000000):
     return number, word
 
 
-def flow_with(body, *others, end=END, accessors=()):
+def flow_with(body, *others, end=END, accessors=(), whole=False):
     """The flow of F, whose body can go to the functions `others`; `accessors` are the numbers of those
     that are metadata accessors."""
     items = FRAME + body + end
@@ -376,7 +378,7 @@ def flow_with(body, *others, end=END, accessors=()):
     calls = [BASE + 4 * i for i, item in enumerate(items)
              if isinstance(item, tuple) and item[0](BASE + 4 * i) == bl(BUTTON)[0](BASE + 4 * i)]
     one = S.FunctionFlow(image, BASE, calls)
-    return [element(one.outcome(place)[0]) for place in calls]
+    return [one.outcome(place)[0] if whole else element(one.outcome(place)[0]) for place in calls]
 
 
 class CalleesThatAreNotReadThrough(unittest.TestCase):
@@ -583,6 +585,103 @@ def buttons(items, words=None):
              if isinstance(item, tuple) and item[0](BASE + 4 * i) == bl(BUTTON)[0](BASE + 4 * i)]
     one = S.FunctionFlow(words or Words(items), BASE, calls)
     return [element(one.outcome(place)[0]) for place in calls]
+
+
+class NothingIsForgottenAboutACall(unittest.TestCase):
+    """Each with words that were read wrongly and words beside them that were not."""
+    BLR_X9, DOWN, UP = 0xD63F0120, 0xD10043FF, 0x910043FF    # blr x9 ; sub, add sp, sp, #16
+    SP9 = 0x910003E9                                          # mov x9, sp
+
+    def received(self, *functions, at=0):
+        image = image_of(*functions)
+        return image.receives(image.starts[at])
+
+    def test_a_call_that_is_read_through_speaks_for_itself_only(self):
+        # The second body is not read through, whatever the body in it was: its result does not come back.
+        given = (PAIR + SECOND + [buffer(), mov(8, 22), mov(0, 31), bl(BUTTON), mov(0, 22), to(0), 0xF900001F]
+                 + witness(0x20, 19, 22) + built(21))                               # str xzr, [x0]
+        plain = flow_with(given, [cbz(9, 1), to(1), RET], [RET])
+        self.assertEqual(flow_with(given, [to(1), cbz(9, 1), RET], [RET]), plain)
+
+    def test_a_write_back_keeps_the_address(self):
+        frame = [self.DOWN, self.SP9]
+        tail = [ldr(0, 9, 0), 0xF9000001, self.UP, RET]                             # str x1, [x0]
+        past, before, inside = 0xF842052A, 0xF8410D2A, 0xF840852A   # ldr x10, [x9], #32 ; [x9, #16]! ; [x9], #8
+        self.assertTrue(self.received(frame + [past] + tail)[1])
+        self.assertTrue(self.received(frame + [before] + tail)[1])
+        self.assertFalse(self.received(frame + [inside] + tail)[1])
+
+    def test_unlike_addresses_of_the_frame_are_one_that_is_not_known(self):
+        # Two branches reach one place, with x9 = sp from one and sp + 8 from the other.
+        ways = [self.DOWN, cbz(11, 3), add_imm(9, 31, 0), b(3), add_imm(9, 31, 8), b(1)]
+        self.assertFalse(self.received([self.DOWN, self.SP9, ldr(0, 9, 0), self.UP, RET])[1])
+        self.assertTrue(self.received(ways + [ldr(0, 9, 0), self.UP, RET])[1])
+        self.assertFalse(self.received(ways + [mov(9, 10), self.UP, RET])[1])
+
+    def test_a_saved_x20_that_a_helper_can_read_is_read(self):
+        body = [self.DOWN, 0xF90007F4, ['bl', 1], self.UP, RET]                      # str x20, [sp, #8]
+        self.assertIn(20, self.received(body, [ldr(0, 31, 8), RET])[0])
+        self.assertNotIn(20, self.received(body, [mov(9, 10), RET])[0])
+
+    def test_running_past_the_last_word(self):
+        self.assertIn(0, self.received([mov(9, 10)], [RET])[0])
+        self.assertIn(0, self.received([['bl', 1]], [RET])[0])
+        self.assertIn(0, self.received([cbz(9, 0)], [RET])[0])
+        self.assertEqual(self.received([mov(9, 10), RET], [RET]), (frozenset(), False))
+
+    def test_every_function_is_read_to_the_least_fixpoint(self):
+        # Eight calls in each of nine functions: every depth of them is read, and each function a few times.
+        chain = [[['bl', n + 1]] * 8 + [RET] for n in range(12)]
+        self.assertEqual(self.received(*chain, [RET])[0], frozenset())
+        self.assertEqual(self.received(*chain, [ldr(0, 3, 0), RET])[0], {3})
+        # Two that call each other, asked for in either order.
+        pair = [['bl', 1], RET], [cbz(9, 2), ['bl', 0], ldr(8, 3, 0), RET]
+        image = image_of(*pair)
+        later, first = image.receives(image.starts[1]), image.receives(image.starts[0])
+        self.assertEqual((first, later), (self.received(*pair), self.received(*pair, at=1)))
+        self.assertEqual(first[0], {3})
+
+    def test_the_register_that_a_test_reads_is_not_received(self):
+        self.assertNotIn(0, self.received([cbz(0, 1), RET])[0])
+        self.assertIn(0, self.received([ldr(8, 0, 0), RET])[0])
+
+    def test_a_call_inside_a_body_gets_what_stands_in_its_registers(self):
+        # The body reads no x0 of its caller, and hands the result's address to a callee that is not known.
+        body = [mov(19, 8), bl(BUTTON), to(0)]
+        self.assertEqual(flow_with(body, [mov(0, 19), self.BLR_X9, RET]), ['usedByCall'])
+        self.assertEqual(flow_with(body, [mov(0, 31), self.BLR_X9, RET]), ['result'])
+
+    def test_a_body_that_is_not_read_through_has_consumed_nothing(self):
+        body = PAIR + [buffer(), ldrsw(9, 20, 0x30), add(21, 22, 9), mov(8, 22), bl(BUTTON), mov(0, 22), mov(1, 20),
+                       to(0)]
+        self.assertEqual(flow_with(body, [bl(FOREIGN), RET]), [0])
+        self.assertEqual(flow_with(body, [bl(FOREIGN), cbz(0, 1), RET]), ['usedByCall'])
+
+    def test_a_write_covers_the_element_bases_in_its_bytes(self):
+        before, after = 0xF81FC2BF, 0xF80042BF            # stur xzr, [x21, #-4] ; [x21, #4]
+        body = PAIR + SECOND + built(19)
+        self.assertEqual(flow_with(body + [after] + built(21)), [0, 1])
+        self.assertNotEqual(flow_with(body + [before] + built(21)), [0, 1])
+
+    def test_sums_of_constants_wrap(self):
+        movn = 0x92800002                                 # movn x2, #0
+        for added, expected in ((1, [0, 1]), (9, ['writtenOver', 1])):
+            body = (PAIR + SECOND + [buffer(), mov(8, 22), mov(0, 31), bl(BUTTON), mov(0, 22), mov(1, 31), movn,
+                                     add_imm(2, 2, added), bl(MEMSET)] + witness(0x20, 19, 22) + built(21))
+            self.assertEqual(flow_with(body), expected, added)
+
+    def test_a_sized_write_goes_over_what_is_held(self):
+        body = PAIR + [add_imm(0, 31, 16), mov(1, 31), 0xD2AFFFE2, bl(MEMSET)]    # movz x2, #0x7fff, lsl #16
+        self.assertEqual(flow_with(body), [])
+
+    def test_an_accessor_gives_no_element_names(self):
+        body = ([mov(19, 8), to(0), mov(23, 0), to(1), mov(2, 0), mov(1, 23), bl(TUPLE), mov(20, 0)]
+                + SECOND + built(19) + built(21))
+        found = flow_with(body, [RET], [RET], accessors=[0, 1], whole=True)
+        self.assertEqual([o['slot']['element'] for o in found], [0, 1])
+        for row in found:
+            self.assertNotIn('type', row['slot']['tuple'])
+            self.assertNotIn('elementType', row['slot'])
 
 
 class WhatACallReads(unittest.TestCase):

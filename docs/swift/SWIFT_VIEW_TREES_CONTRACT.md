@@ -738,7 +738,9 @@ The cases, the first that applies:
    `sp` or `x29`, or by the writeback of a load or store. Such a run is not read through when `sp` is
    proven to come back: after storing the caller's `x29` it set `x29` from `sp` by an immediate, later set
    `sp` from `x29` by an immediate, and `sp` is at its entry value at the `RET` or final `B`. Otherwise it
-   is read through, and `sp` is not known after it.
+   is read through, and `sp` is not known after it. The form is checked before the first word of the run is
+   taken. Inside the run a `BLR`, and any call without a list, receives what stands in its registers then:
+   what the function as a whole receives counts only when it is not read through.
 7. A callee on no list.
 
 **`BLR` and its authenticated forms.** A target that is the witness (M, s):
@@ -765,7 +767,8 @@ target that is the 8-byte word loaded, at a constant address, from a bound impor
 
 **Sized writes.** `memcpy`, `memmove`, `memset` and `bzero` with a constant length n below 2^31 in `x2`
 (`x1` for `bzero`) and an address in `x0` (for the copies, in `x1` too) write [x0, x0+n) and read [x1,
-x1+n). A cell or value of a region is outside a range only when that is certain: it has the range's loaded
+x1+n). A write of n bytes at a, by one of these or by a store, writes every element base b of the same
+loaded offsets with a ≤ b < a + n, misaligned ones too. Sums of constants are of 64 bits and wrap. A cell or value of a region is outside a range only when that is certain: it has the range's loaded
 offsets and none of its first 8 bytes lie in it; or it has all of them and more, and its constant is at or
 beyond the range's end; or the range's address has all of its loaded offsets and more, and its constant
 + 8 is at or below the range's start. All else of the region is inside and is lost, wiped or made dirty as
@@ -853,28 +856,45 @@ static setter or subscript, a function that throws or is async, a closure, a thu
 Listed runtime functions take their count of registers; `swift_retain` and its kin take `x0`.
 
 **Functions of the image.** A function receives a register of `x0` to `x8`, `x20` only when some path from
-its first word reads it, or reaches a call or jump that receives it, before a word writes it.
-- Paths go over `B`, conditional branches (the register tested is read) and `BL`; a callee is judged by this
-  same rule. Recursion, more than 8 levels or more than 4,096 words: everything is received.
+its first word reads it, or reaches a call or jump that receives it, before a word writes it. What the
+functions of an image receive is the least solution over their calls: each starts with nothing received and
+is read again when what one of its callees receives has grown. Recursion needs no rule of its own, and no
+answer depends on which function is asked for first.
+- Paths go over `B`, conditional branches and `BL`; a callee is judged by this same rule. The register that
+  `CBZ` or `TBZ` tests is not read: a test gives no address away.
+- A function of more than 4,096 words, one with a reached word that is not modelled (a load or store
+  included), and one whose reading is not settled after 16,384 steps receive everything and the cells.
+- A path that runs past the last word of the function receives every register not yet written, and the
+  cells, behind a `BL` or a conditional branch too: nothing here proves that a call does not return.
 - `BL` writes nothing for this purpose: a register still holds the incoming value after it.
-- A `BR`, `BLR`, a load or store that is not modelled, a data word that is reached and a word with unknown
-  reads receive every register not yet written.
+- A `BR`, a `BLR` and a data word that is reached receive every register not yet written.
 - The base and index of a load or store, and every register a store writes out, are read.
 - **x20 saved.** An 8-byte `STR` or `STP` of the unwritten `x20` to the body's own frame is no read, and the
   8-byte load of the same bytes into `x20` is no write. The save is kept path by path and counts as a read
   when: another store, or a partial or other load, touches those bytes; a load or store in the frame has
   no known offset; an address of the frame at or below them is formed, or one that is not known; the
-  paths that meet do not agree on it; an unmodelled access comes whose base is `sp` or holds a frame
-  address, or any unmodelled access, `BR` or `BLR` after some register other than `x29` was given an address
-  of the frame.
+  paths that meet do not agree on it; a function of the image that receives the cells is called with `sp`
+  not as at entry, or not known, since it can read them through its own `sp`; a `BR` or `BLR` comes after
+  some register other than `x29` was given an address of the frame.
+
+**Addresses of the frame.** A register holds the entry `sp` plus a known constant where an `ADD` or `SUB`
+of an immediate, a 64-bit move or the write-back of a load or store made it so (a load that also writes its
+base is no write-back). It holds an address of the frame **that is not known** where the paths that meet
+disagree, one side holding no frame address included, where a write-back has no known step, and where
+another data word made it from a frame address. A use of such a register receives the cells and counts the
+save as read: as base or index of a load or store, as operand of a data word, stored as data, in `x0` to
+`x28` at a `BL`, a `B` out, a `BR` or a `BLR` whose callee is not listed, and in a register that a listed
+callee takes. The same happens at once when a frame address, known or not, is stored as data, when a word
+takes one and writes no general register (a move into a vector register), and when a data word other than a
+move or an `ADD` or `SUB` of an immediate reads one.
 
 **Stack cells.** A function of the image receives the cells at `sp` only when, on these paths, it loads or
-stores at or above its entry `sp` (or at an offset not known), forms an address at or above it or one that
-is not known, reaches a data word or an unmodelled access, calls or jumps with `sp` as at entry (or no
+stores at or above its entry `sp` (or at an offset not known), forms an address at or above it, uses one
+that is not known (above), reaches a data word or an unmodelled access, calls or jumps with `sp` as at entry (or no
 longer known) to code that receives them or is not known, or joins paths with different `sp`.
 
 **What comes back.** An address in `x0` to `x7` that a function of the image does not receive, and is not
-read through, is a lost address in the same register after the call: the function may return it
+read through by that call, is a lost address in the same register after the call: the function may return it
 untouched.
 
 ## 9. Checks
