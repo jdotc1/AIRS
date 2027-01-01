@@ -5150,7 +5150,7 @@ class Reader:
                     and flow.words[i] != NOP:
                 return False
         return (all(i in states and states[i][0] == 0 and states[i][2] == 1 and states[i][3] == 1 for i in exits)
-                and all(flow.taken_whole(i, first, before) for i in exits))
+                and all(flow.taken_whole(i, number, before) for i in exits))
 
     def likely_tail(self, flow, sites, calls):
         """§8.1: [(row that is `unknown` for `otherEntry`, its `likely`)], under `brIsTailCall`. Each function

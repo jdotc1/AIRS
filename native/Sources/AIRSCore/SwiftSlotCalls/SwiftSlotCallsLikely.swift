@@ -123,43 +123,12 @@ extension SCBuilding {
             && instruction.word != 0xd503_201f {
             return false
         }
-        return try exits.allSatisfy { address in
-            guard let position = body.index(of: address), let state = states[position] else { return false }
+        let jumps = exits.compactMap { body.index(of: $0) }
+        guard jumps.count == exits.count, jumps.allSatisfy({ position in
+            guard let state = states[position] else { return false }
             return state.sp == 0 && state.x29 == 1 && state.x30 == 1
-        } && (try exits.allSatisfy { address in
-            guard let position = body.index(of: address) else { return false }
-            return try takesWhole(body, position, before: before)
-        })
-    }
-
-    /// Whether the function did not compute the address of the `BR` at `position`: on every way to it, the register
-    /// was last written by an 8-byte load, by a `MOV` from such a register or by an authentication, or it is an
-    /// argument or context register as at the start.
-    private mutating func takesWhole(_ body: SDBody, _ position: Int, before: [Set<Int>]) throws -> Bool {
-        var stack = [(position, Int(body.instructions[position].word >> 5 & 31))]
-        var seen = Set<Int>()
-        while let (at, register) = stack.popLast() {
-            if register == 31 || at == 0 && !(register <= 8 || register == 20 || register == 22) { return false }
-            for previous in before[at].sorted() where seen.insert(previous << 5 | register).inserted {
-                try resolver.work.add(1)
-                let instruction = body.instructions[previous]
-                let word = instruction.word
-                guard let effect = instruction.effect else { return false }
-                if effect.kind == .call || effect.kind == .callRegister {
-                    if register <= 18 || register == 30 { return false }
-                    stack.append((previous, register))
-                } else if effect.writes >> UInt32(register) & 1 == 0
-                    || word >> 16 == 0xdac1 && [4, 5, 6, 7, 12, 13, 14, 15].contains(word >> 10 & 63)
-                        && Int(word & 31) == register {
-                    stack.append((previous, register))
-                } else if word & 0xffe0_ffe0 == 0xaa00_03e0 {
-                    stack.append((previous, Int(word >> 16 & 31)))
-                } else if !(effect.kind == .load && !effect.vector && effect.width == 8
-                    && effect.registers.contains(register) && !(effect.step != 0 && effect.rn.map(Int.init) == register)) {
-                    return false
-                }
-            }
-        }
-        return true
+        }) else { return false }
+        let sources = before.map { $0.sorted() }
+        return try jumps.allSatisfy { try body.takesWhole($0, before: sources, &resolver.work) }
     }
 }

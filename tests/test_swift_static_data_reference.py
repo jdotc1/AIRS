@@ -315,12 +315,12 @@ class FlowTests(unittest.TestCase):
                 # A load into no register moves the stack pointer all the same: LDR xzr and LDP xzr, x19.
                 ([[push, 0xF84107FF, store(0, 31, 8), RET]], 16), ([[push, 0xA8C14FFF, store(0, 31, 8), RET]], 16),
                 # A BR to an address that the function computed leads to the head of a loop, too: BR x10 after ADD, CSEL,
-                # MOV from a sum, and behind a call; and every BR when an ADR forms an address inside the function.
+                # MOV from a sum, and behind a load that changes its base; and every BR when an ADR forms an address inside.
                 ([[add(10, 1, 4), 0xD61F0140, RET, *loop]], 16), ([[down, add(10, 1, 4), 0xD61F0140, RET, *loop]], 0),
                 ([[0x9A82002A, 0xD61F0140, RET, *loop]], 16), ([[0xD61F0140, RET, *loop]], 16),
                 ([[add(9, 1, 4), move(10, 9), 0xD61F0140, RET, *loop]], 16),
                 ([[load(10, 0), over, add(10, 10, 4), 0xD61F0140, RET, *loop]], 16),
-                ([[0x10000048, load(10, 0), 0xD61F0140, RET, *loop]], 16),
+                ([[0xF840054A, 0xD61F0140, RET, *loop]], 16), ([[0x10000048, load(10, 0), 0xD61F0140, RET, *loop]], 16),
                 # A known limit: one that was loaded whole, or is an argument, leads to what nothing else leads to.
                 ([[load(10, 0), 0xD61F0140, RET, *loop]], 0), ([[0xD61F0020, RET, *loop]], 0),
                 ([[load(9, 0), move(10, 9), 0xDAC1192A, 0xD61F0140, RET, *loop]], 0),

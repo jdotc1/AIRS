@@ -822,8 +822,10 @@ class Flow:
         states, pending = {first: {31: 0}}, [first]  # word: {register: distance at most, None when not known}
         while pending:
             index = pending.pop()
-            what, effect, writes, target = self.ops[index]
-            word, held = self.words[index], dict(states[index])
+            self.charge(1 + len(ways[index]))
+            # The place behind the last word, to which `BR`s lead, passes on what they hold.
+            what, effect, writes, target = self.ops[index] if index < end else (OTHER, None, (), 0)
+            word, held = self.words[index] if index < end else 0, dict(states[index])
             far = {r for r, at in held.items() if at is None or at >= 0}  # at the caller's frame, or may be
             leaves = what in (BL, BLR, BR)
             if what == DATA:  # a path into words that are no code
@@ -1346,31 +1348,36 @@ class Flow:
 
     def jump_ways(self, number):
         """§4.3, rule 2: `link_ways`, but a `BR` whose address the function computed leads to every word that is no
-        data."""
+        data. The `BR`s of each kind lead there through one place behind the last word, which is no word: the ways are
+        as many as the words, not as the words times the `BR`s."""
         first, end = self.starts[number], self.ends[number]
         ways = self.link_ways(number, False)
         whole = [i for i in range(first, end) if self.ops[i][0] == BR]
         if not whole:
             return ways
-        every = [i for i in range(first, end) if self.ops[i][0] != DATA]
+        ways[end], ways[end + 1] = ways[whole[0]], [i for i in range(first, end) if self.ops[i][0] != DATA]
+        ways.update((i, [end]) for i in whole)
         low, high = self.base + 4 * first, self.base + 4 * end
         inside = any(self.ops[i][0] == ADDRESS and low < self.ops[i][1].value < high for i in range(first, end))
+        before: dict = {}
+        for i, several in ways.items():
+            for j in several:
+                before.setdefault(j, []).append(i)
+        self.charge(2 * (end - first))
         while True:  # a `BR` that leads to more words is a way to the others
-            before: dict = {}
-            for i, several in ways.items():
-                for j in several:
-                    before.setdefault(j, []).append(i)
-            computed = [i for i in whole if inside or not self.taken_whole(i, first, before)]
+            computed = {i for i in whole if inside or not self.taken_whole(i, number, before)}
             if not computed:
                 return ways
-            for i in computed:
-                ways[i] = every
+            ways.update((i, [end + 1]) for i in computed)
+            before.setdefault(end + 1, []).extend(sorted(computed))
             whole = [i for i in whole if i not in computed]
+            before[end] = whole
 
-    def taken_whole(self, index, first, before):
+    def taken_whole(self, index, number, before):
         """§4.3, rule 2: whether the function did not compute the address of the `BR` at `index`: on every way to it the
         register was last written by an 8-byte load, by a `MOV` from such a register or by an authentication, or it is
         an argument or context register as at the start."""
+        first, end = self.starts[number], self.ends[number]
         pending, seen = [(index, self.words[index] >> 5 & 31)], set()
         while pending:
             at, register = pending.pop()
@@ -1381,6 +1388,9 @@ class Flow:
                     continue
                 seen.add((i, register))
                 self.charge(1)
+                if i >= end:  # the place behind the last word
+                    pending.append((i, register))
+                    continue
                 what, effect, writes, target = self.ops[i]
                 word = self.words[i]
                 if what in (BL, BLR):

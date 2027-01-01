@@ -197,6 +197,7 @@ final class SwiftAddressFlowTests: XCTestCase {
         let down = sub(31, 31, 32), up = add(31, 31, 32), by: UInt32 = 0xcb29_63ff  // sub sp, sp, x9
         let x9 = add(9, 31, 0), writes = str(0, 9), over = cbz(1, 8), arg = str(0, 31, 16), x29 = add(29, 31, 0)
         let long = [UInt32](repeating: nop, count: 16), far = SDFrameWrites.far
+        let loop = w(ret, str(0, 31, 8), 0xb5ff_ffe1, ret), x10 = add(10, 1, 4), br10: UInt32 = 0xd61f_0140
         let cases: [(functions: [[Word]], above: Int64)] = [
             ([w(arg, ret)], 24), ([w(down, arg, up, ret)], 0), ([w(down, str(0, 31, 32), up, ret)], 8),
             // Above its own push, and in it.
@@ -225,6 +226,26 @@ final class SwiftAddressFlowTests: XCTestCase {
             ([w(add(8, 31, 16), str(8, 1), ret)], far), ([w(down, add(8, 31, 16), str(8, 1), up, ret)], 0),
             ([w(add(19, 31, 16)) + [.bl(1)] + w(ret), w(str(0, 19), ret)], far),
             ([w(add(19, 31, 16)) + [.bl(1)] + w(ret), w(ret)], 0),
+            // In x9 to x18 as well at a BL or B to a function, not at a BLR; and stored by SWP, CAS, STLXR and CASP.
+            ([w(add(9, 31, 16)) + [.bl(1)] + w(ret), w(ret)], far),
+            ([w(add(18, 31, 16)) + [.bl(1)] + w(ret), w(ret)], far),
+            ([w(add(9, 31, 16), 0xd63f_0100, ret)], 0), ([w(add(8, 31, 16), 0xd63f_0100, ret)], far),
+            ([w(down, add(9, 31, 32)) + [.b(1, 0)], w(ret)], far), ([w(down, x9) + [.bl(1)] + w(up, ret), w(ret)], 0),
+            ([w(x9, 0xf829_816a, ret)], far), ([w(x9, 0xc8aa_7d69, ret)], far), ([w(x9, 0xc808_fd69, ret)], far),
+            ([w(x9, 0x482a_7d68, ret)], far), ([w(down, x9, 0xf829_816a, up, ret)], 0), ([w(x9, 0xf82a_8169, ret)], 0),
+            // A load into no register moves the stack pointer all the same: LDR xzr and LDP xzr, x19.
+            ([w(push, 0xf841_07ff, str(0, 31, 8), ret)], 16), ([w(push, 0xa8c1_4fff, str(0, 31, 8), ret)], 16),
+            // A BR to an address that the function computed leads to the head of a loop, too: BR x10 after ADD, CSEL,
+            // MOV from a sum, and behind a load that changes its base; and every BR when an ADR forms an address inside.
+            ([w(x10, br10) + loop], 16), ([w(down, x10, br10) + loop], 0),
+            ([w(0x9a82_002a, br10) + loop], 16), ([w(br10) + loop], 16),
+            ([w(add(9, 1, 4), mov(10, 9), br10) + loop], 16), ([w(ldr(10, 0), over, add(10, 10, 4), br10) + loop], 16),
+            ([w(0xf840_054a, br10) + loop], 16), ([w(0x1000_0048, ldr(10, 0), br10) + loop], 16),
+            // A known limit: one that was loaded whole, or is an argument, leads to what nothing else leads to.
+            ([w(ldr(10, 0), br10) + loop], 0), ([w(0xd61f_0020) + loop], 0),
+            ([w(ldr(9, 0), mov(10, 9), 0xdac1_192a, br10) + loop], 0),
+            // A refused word in a callee.
+            ([[.bl(1)] + w(ret), w(0xd50b_7429, ret)], far), ([w(ret), w(0xd50b_7429, ret)], 0),
             // A callee writes above the frame of its caller, too.
             ([[.bl(1)] + w(ret), w(arg, ret)], 24), ([w(down) + [.bl(1)] + w(up, ret), w(arg, ret)], 0),
             ([w(down) + [.bl(1)] + w(up, ret), w(str(0, 31, 40), ret)], 16),
@@ -237,7 +258,7 @@ final class SwiftAddressFlowTests: XCTestCase {
             ([w(arg, up) + [.bl(1)] + w(ret), [.bl(0)] + w(ret)], far),
             // On into the next function; into a function behind its start; nothing behind the last one.
             ([w(mov(9, 10)), w(arg, ret)], 24), ([w(mov(9, 10), ret), w(arg, ret)], 0), ([w(mov(9, 10))], far),
-            ([[.b(1, 1)], w(down, arg, up, ret)], far), ([w(refused, arg, ret)], far),
+            ([[.b(1, 1)], w(down, arg, up, ret)], far), ([w(refused, ret)], far),
         ]
         for (number, one) in cases.enumerated() {
             var starts: [UInt64] = [], next: UInt64 = 0x1000

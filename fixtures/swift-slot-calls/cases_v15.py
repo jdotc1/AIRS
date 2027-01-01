@@ -84,6 +84,8 @@ def build(G):
     case("v15-cases-that-a-branch-reaches", "every word has another way to it, but the jump is to a sum",
          [STP, FRAME, cbz(0, "on"), LDP, add(9, 0, 1), site(br(9), "br", G["other_entry"]()), At("on", NOP), *call(),
           LDP, RET])
+    case("v15-jump-to-a-word-loaded-over-its-own-base", "LDR x10, [x10], #0 writes x10 as its base as well",
+         [STP, FRAME, LDP, ldr(10, 0), 0xF840054A, site(br(10), "br", G["other_entry"]())])
     case("v15-jump-to-an-argument-moved", "a MOV keeps what an argument register held at the start",
          [STP, FRAME, LDP, adr(10, "on"), cbz(1, "on"), mov(9, 2), site(br(9), "br", G["other_entry"]()),
           At("on", RET)], [(6, "jump")],
