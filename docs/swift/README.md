@@ -28,6 +28,8 @@ The first eight rows are readers of the native core. The four pages **Types**, *
 **Views & Buttons** and **Constants & Text** are described in
 [The Swift pages of the application](../NATIVE_SWIFT_PAGES.md).
 
+[How far to trust `swift-slot-calls`](HOW_FAR_TO_TRUST_IT.md) sets its answers beside the compiler's.
+
 ## Other files in this folder
 
 These record how the broad profile was checked and packaged, or hold data of a contract. They are not

@@ -1,0 +1,218 @@
+"""The at-scale comparison of Swift slot calls, on made-up inputs: tying by call, dispatch and line, the target check
+and the verdict table. Nothing is built; the disassembly and the line table of the compiles are stated here."""
+import importlib.util
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('swift_slot_calls_truth_at_scale',
+                                              ROOT / 'fixtures/swift-slot-calls/truth_at_scale.py')
+S = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = S
+spec.loader.exec_module(S)
+
+IR = '''define swiftcc void @f(ptr %0) !dbg !1 {
+  call swiftcc void %a(ptr swiftself %0), !dbg !2
+  call swiftcc void %b(ptr swiftself %0), !dbg !3
+}
+!1 = distinct !DISubprogram(name: "f")
+!2 = !DILocation(line: 7, column: 3, scope: !1)
+!3 = !DILocation(line: 9, column: 5, scope: !1)'''
+
+SIL = '''public class Outer {
+  public class Base {
+  }
+  public class Middle : Outer.Base {
+  }
+  final class Leaf : Outer.Middle {
+  }
+}
+sil_vtable Base {
+  #Outer.Base.put: (Outer.Base) -> (Int) -> () : @$sBaseInt // Base.put(_:)
+  #Outer.Base.put: (Outer.Base) -> (String) -> () : @$sBaseString // Base.put(_:)
+}
+sil_vtable Middle {
+  #Outer.Base.put: (Outer.Base) -> (Int) -> () : @$sMiddleInt [override]
+  #Outer.Base.put: (Outer.Base) -> (String) -> () : @$sBaseString [inherited]
+}
+sil_vtable Leaf {
+  #Outer.Base.put: (Outer.Base) -> (Int) -> () : @$sLeafInt [override]
+  #Outer.Base.put: (Outer.Base) -> (String) -> () : @$sBaseString [inherited]
+}
+sil_witness_table hidden Box: Shown module m {
+  method #Shown.show: <Self where Self : Shown> (Self) -> () -> () : @$sBoxShow // witness
+}
+sil_witness_table Crate: Shown module m {
+  method #Shown.show: <Self where Self : Shown> (Self) -> () -> () : @$sCrateShow // witness
+}'''
+
+
+def slot(**more):
+    return {'kind': 'slot', 'table': 'class', 'offset': 88, 'async': False,
+            'declaration': 'Outer.Base.put', 'base': None, **more}
+
+
+def class_apply(static='Outer.Base', exact=False, kind='(Outer.Base) -> (Int) -> ()'):
+    return {'form': 'class', 'named': 'Outer', 'member': 'Base.put', 'static': static, 'exact': exact,
+            'signature': kind}
+
+
+class TyingTests(unittest.TestCase):
+    def test_each_call_gets_its_own_line(self):
+        calls = {'f': [{'id': 1, 'text': 1, 'truth': slot()}, {'id': 2, 'text': 2, 'truth': slot(offset=96)}]}
+        changed, truths = S.by_call(IR.split('\n'), IR, calls)
+        self.assertEqual(sorted(truths), [1, 2])
+        self.assertIn('!dbg !4', changed[1])
+        self.assertIn('!dbg !5', changed[2])
+        self.assertIn(f'!4 = !DILocation(line: {S.T.LABEL + 1}, column: 1, scope: !1)', changed)
+
+    def test_calls_of_one_dispatch_share_a_line(self):
+        calls = {'f': [{'text': 1, 'truth': slot(base='A', _sets=[['x']])},
+                       {'text': 2, 'truth': slot(base='B', _sets=[['y']])}]}
+        changed, truths = S.by_dispatch(IR.split('\n'), calls)
+        self.assertEqual(list(truths), [1])
+        self.assertIsNone(truths[1]['base'])
+        self.assertEqual(truths[1]['_sets'], [['x'], ['y']])
+        self.assertIn('!dbg !4', changed[1])
+        self.assertIn('!dbg !4', changed[2])
+
+    def test_only_reproduced_code_ties_a_branch(self):
+        code = [(0x100, 'ldr', ''), (0x104, 'blr', 'x8')]
+        spans = [(0, 4, 'f', 0, 0), (4, 8, 'f', S.T.LABEL + 1, 1)]
+        twin = {'_f': code, '_g': [(0x200, 'blr', 'x8')]}
+        again = {'_f': [(0, 'ldr', ''), (4, 'blr', 'x8')], '_g': [(8, 'blr', 'x9')]}
+        with mock.patch.dict(S.CODE, twin, clear=True), \
+                mock.patch.object(S.T, 'line_table', lambda member: spans), \
+                mock.patch.object(S.T, 'disassembly', lambda member: again):
+            self.assertEqual(S.tied(Path('o'), {1: slot()}), ({0x104: slot()}, ['_f']))
+
+    def test_call_then_dispatch_then_exact_line(self):
+        where = ('a.swift', 7, 3)
+        by_function = {'f': [[{'where': list(where), 'truth': slot(offset=64)}]]}
+
+        def tie(exact=(), merged=(), at=where, symbols=('f',)):
+            return S.tie(list(symbols), list(exact), list(merged), at, by_function, set())
+
+        self.assertEqual(tie([slot(_sets=[['x']])], [slot(offset=1)]), (slot(), 'call', [['x']]))
+        self.assertEqual(tie(merged=[slot(offset=72)])[:2], (slot(offset=72), 'dispatch'))
+        self.assertEqual(tie()[:2], (slot(offset=64), 'line'))
+        self.assertIsNone(tie(at=('a.swift', 7, 0))[0])
+        self.assertIsNone(tie(at=('a.swift', 7, 4))[0])
+        self.assertEqual(tie([slot(), slot(offset=96)])[1], 'different IR calls or folded functions at one place')
+        self.assertEqual(tie([{'gap': 'not explained'}])[:2], (None, 'not explained'))
+        self.assertEqual(tie(at=(None, 0, 0), symbols=('g',))[1], 'function has no IR (not Swift of these modules)')
+
+    def test_arm64e_stack_probe(self):
+        code = [(0, 'adrp', 'x17, 0x6000 <_a+0x6000>'), (4, 'add', 'x17, x17, #0x10'), (8, 'ldr', 'x16, [x17]'),
+                (12, 'blraa', 'x16, x17')]
+        self.assertEqual(S.signed_probes(code, {0x6010: '___chkstk_darwin'}), {12})
+        self.assertEqual(S.signed_probes(code, {0x6010: '_swift_retain'}), set())
+
+
+class TargetTests(unittest.TestCase):
+    def test_overloads_and_nested_classes(self):
+        tables = S.Tables(SIL)
+        self.assertEqual(tables.targets(class_apply()),
+                         {'Base': '$sBaseInt', 'Middle': '$sMiddleInt', 'Leaf': '$sLeafInt'})
+        self.assertEqual(set(tables.targets(class_apply(kind='(Outer.Base) -> (String) -> ()')).values()),
+                         {'$sBaseString'})
+        self.assertEqual(set(tables.targets(class_apply('Outer.Middle'))), {'Middle', 'Leaf'})
+        self.assertEqual(tables.targets(class_apply('Outer.Leaf', exact=True)), {'Leaf': '$sLeafInt'})
+        witness = {'form': 'witness', 'named': 'Shown', 'member': 'show', 'static': None, 'exact': False,
+                   'signature': '<Self where Self : Shown> (Self) -> () -> ()'}
+        self.assertEqual(tables.targets(witness), {'Box': '$sBoxShow', 'Crate': '$sCrateShow'})
+
+    def test_each_apply_gets_its_type(self):
+        body = ['  %2 = class_method %0, #Outer.Base.put : (Outer.Base) -> (Int) -> (), $@convention(method) () -> ()',
+                '  %3 = apply %2(%1, %0) : $@convention(method) () -> ()']
+        applies = [{'form': 'class'}]
+        S.signatures(body, applies)
+        self.assertEqual(applies[0]['signature'], '(Outer.Base) -> (Int) -> ()')
+
+
+class VerdictTests(unittest.TestCase):
+    AT = {0x1000: ['_$sCaller'], 0x2000: ['_$sBaseInt'], 0x3000: ['_$sMiddleInt'], 0x4000: ['_$sMiddleMn'],
+          0x5000: ['_$sBaseMn']}
+    PARENTS = {'Middle': 'Base', 'Leaf': 'Middle'}
+    NAMES = {'$sBaseInt': 'm.Outer.Base.put(Swift.Int) -> ()', '$sMiddleInt': 'm.Outer.Middle.put(Swift.Int) -> ()',
+             '$sCaller': 'm.caller() -> ()', '$sMiddleMn': 'nominal type descriptor for m.Outer.Middle',
+             '$sBaseMn': 'nominal type descriptor for m.Outer.Base'}
+
+    def score(self, rows, truths):
+        return S.score(rows, truths, self.AT, self.NAMES, [0x1000, 0x2000, 0x3000], lambda address: (None, 0, 0),
+                       self.PARENTS)
+
+    def proven(self, **more):
+        return {'state': 'proven', 'table': 'class', 'offset': 88, **more}
+
+    def test_verdicts_by_state(self):
+        function = {'kind': 'function', 'call': 'swift'}
+        rows = {0x1004: self.proven(), 0x1008: self.proven(offset=96), 0x100c: self.proven(),
+                0x1010: {'state': 'function', 'pair': 'loaded', 'call': 'swift'},
+                0x1014: {'state': 'notSlot', 'reason': 'importPointer'},
+                0x1018: {'state': 'unknown', 'reason': 'untracked',
+                         'likely': {'assumption': 'calleeKeepsFrame', **self.proven()}},
+                0x101c: {'state': 'unknown', 'reason': 'untracked',
+                         'likely': {'assumption': 'calleeKeepsFrame', **self.proven(table='valueWitness')}},
+                0x1020: {'state': 'jumpTable'}, 0x1024: {'state': 'function', 'pair': 'arguments'}}
+        truths = {address: (slot(), 'call', []) for address in (0x1004, 0x1008, 0x1010, 0x1018, 0x101c)}
+        truths.update({0x100c: (None, 'no source line', []), 0x1014: ({'kind': 'stackProbe'}, 'code', []),
+                       0x1024: (function, 'line', [])})
+        report = self.score(rows, truths)
+        self.assertEqual(report['rows'], {
+            'proven class': {'agree': 1, 'wrong': 1, 'noTruth': 1}, 'function loaded': {'wrong': 1},
+            'function arguments': {'agree': 1}, 'notSlot importPointer': {'agree': 1},
+            'jumpTable': {'not compared': 1}})
+        self.assertEqual(report['likely'], {'calleeKeepsFrame proven class': {'agree': 1},
+                                            'calleeKeepsFrame proven valueWitness': {'wrong': 1}})
+        self.assertEqual([row['address'] for row in report['wrong']], ['0x1008', '0x1010', '0x101c'])
+        self.assertEqual(report['noTruthReasons'], {'proven class': {'no source line': 1}})
+
+    def test_a_nested_type_names_its_member(self):
+        report = self.score({0x1004: self.proven(targets=['0x2000'])}, {0x1004: (slot(), 'call', [])})
+        self.assertEqual(report['rows'], {'proven class': {'agree': 1}})
+
+    def test_target_sets(self):
+        both = ['$sBaseInt', '$sMiddleInt']
+
+        def one(targets, closed, sets, how='call'):
+            row = self.proven(targets=targets, closed=closed)
+            sets = [{str(number): symbol for number, symbol in enumerate(found)} for found in sets]
+            report = self.score({0x1004: row}, {0x1004: (slot(), how, sets)})
+            self.assertEqual(report['rows'], {'proven class': {'agree': 1}})
+            return report['targetSets'], [entry['missing'] for entry in report['closedLacking']]
+
+        self.assertEqual(one(['0x2000', '0x3000'], True, [both]), ({'row closed: holds the set': 1}, []))
+        self.assertEqual(one(['0x2000'], True, [both]), ({'row closed: lacks one': 1}, [['$sMiddleInt']]))
+        self.assertEqual(one(['0x2000'], False, [both]), ({'row open: lacks one': 1}, []))
+        self.assertEqual(one(['0x2000'], True, []), ({'row closed: the tables state no set': 1}, []))
+        # Merged calls can all be at the branch; at a line only one of them is.
+        apart = [['$sBaseInt'], both]
+        self.assertEqual(one(['0x2000'], True, apart, 'line')[0], {'row closed: holds the set': 1})
+        self.assertEqual(one(['0x2000'], True, apart, 'dispatch')[0], {'row closed: lacks one': 1})
+
+    def test_an_exact_subclass_agrees(self):
+        tables = {'Base': '$sBaseInt', 'Middle': '$sMiddleInt'}
+
+        def one(base, exact, static):
+            row = self.proven(base=base, exact=exact, closed=True, targets=['0x3000'])
+            return self.score({0x1004: row}, {0x1004: (slot(base=static), 'call', [tables])})
+
+        report = one('0x4000', True, 'Base')  # a fresh Middle where the compiler has a Base
+        self.assertEqual(report['rows'], {'proven class': {'agree': 1}})
+        self.assertEqual(report['narrowerExact'], [{'address': '0x1004', 'exact': 'Middle', 'compiler': 'Base'}])
+        self.assertEqual((report['targetSets'], report['closedLacking']), ({'row closed: holds the set': 1}, []))
+        # Without `exact` the narrower class is not explained, and a wider one never is.
+        self.assertEqual(one('0x4000', False, 'Base')['rows'], {'proven class': {'wrong': 1}})
+        self.assertEqual(one('0x5000', True, 'Middle')['rows'], {'proven class': {'wrong': 1}})
+
+    def test_reports_add_up(self):
+        report = self.score({0x1004: self.proven()}, {0x1004: (slot(), 'call', [])})
+        added = S.total([report, report])
+        self.assertEqual((added['images'], added['rows']['proven class'], added['wrong']), (2, {'agree': 2}, 0))
+
+
+if __name__ == '__main__':
+    unittest.main()
