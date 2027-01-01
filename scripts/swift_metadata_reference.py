@@ -820,6 +820,7 @@ class Machine:
         self.reference_index = 0
         self.stack: list[Node] = []
         self.substitutions: list[Node] = []
+        self.discriminators: dict = {}  # a private name, or a nominal type so named: what `LL` dropped
         self.words: list[str] = []
         self.deepest = 0
         self.work = work
@@ -1228,9 +1229,11 @@ class Machine:
         if op == 'L':
             if not self.take_if('L'):
                 raise Declined('unsupportedOperator:L')
-            self.pop('identifier')
+            discriminator = self.pop('identifier')
             name = self.pop('identifier')
-            self.emit(Node('private', name.parts))
+            node = Node('private', name.parts)
+            self.discriminators[node] = discriminator
+            self.emit(node)
         elif op == 's':
             self.emit(Node('module', ('Swift',)))
         elif op == 'S':
@@ -1241,7 +1244,10 @@ class Machine:
             name = self.pop_name()
             context = self.pop_context()
             cat = 'protocol' if op == 'P' else 'nominal'
-            self.emit(level_name(context, name, op != 'P', cat=cat), True)
+            node = level_name(context, name, op != 'P', cat=cat)
+            if name in self.discriminators:
+                self.discriminators[node] = self.discriminators[name]
+            self.emit(node, True)
         elif op == 'E':
             module = self.pop('identifier', 'module')
             inner = self.pop('nominal')
@@ -1469,6 +1475,7 @@ class Reader:
         self.refs_declined: dict[str, int] = {}
         self.lengths: dict[str, int] = {}
         self.cache: dict = {}
+        self.context_parts: dict = {}  # what §6.3 states of each context walked
 
     def work(self, amount):
         self.worked += amount
@@ -1632,6 +1639,7 @@ class Reader:
     def _walk(self, address, level):
         image = self.image
         entries = []  # (kind, flags, address, name, extension parts)
+        parents = []  # the resolved parent of each entry; None for a module
         base = None
         while True:
             if len(entries) == CONTEXT_LIMIT:
@@ -1669,6 +1677,7 @@ class Reader:
                 elif target[1] % 4 or not image.mapped(target[1], 8) or image.u32(target[1]) & 31:
                     raise Declined('contextChain')
             entries.append((kind, flags, address, name, extension))
+            parents.append(target)
             if kind == 'module':
                 break
             if target[0] == 'import':
@@ -1705,6 +1714,8 @@ class Reader:
             contexts.insert(0, (kind, flags, at, counts))
         if chain.length > TEXT_LIMIT:
             raise Declined('textLimit')
+        for (kind, flags, at, name, extension), target in zip(entries, parents):
+            self.context_parts[at] = (kind, flags, name, target, extension)
         return Walk(entries[0][0], entries[0][1], chain, module, private, contexts, imported)
 
     def context_name(self, address, kind, flags):
@@ -1988,6 +1999,104 @@ class Reader:
             self.cache[key] = found
         return found
 
+    # §6.3 The context table
+    def context_table(self, lists):
+        wanted = [int(entry['address'], 16) for key in ('types', 'protocols') for entry in lists[key]]
+        stack = [lists[key] for key in lists]
+        kinds = {name for name, _ in CONTEXT_KINDS.values()}
+        while stack:
+            value = stack.pop()
+            if isinstance(value, list):
+                stack.extend(value)
+            elif isinstance(value, dict):
+                if 'form' in value and 'name' in value and 'address' in value and value.get('kind') in kinds:
+                    wanted.append(int(value['address'], 16))
+                stack.extend(value.values())
+        rows = {}
+        for address in wanted:
+            path = []
+            while address is not None and address not in rows and address not in path:
+                path.append(address)
+                target = self.context_parts[address][3]
+                address = target[1] if target is not None and target[0] == 'local' else None
+            for at in reversed(path):
+                rows[at] = self.context_row(at, rows)
+        return [rows[address][0] for address in sorted(rows)]
+
+    def context_row(self, address, rows):
+        """(the row, the cumulative parameter count or None when it is not known)."""
+        kind, flags, name, target, extension = self.context_parts[address]
+        row = {'address': hexadecimal(address), 'kind': kind, 'flags': flags}
+        if name is not None:
+            row['name'] = name
+        total = 0
+        if target is not None and target[0] == 'local':
+            row['parent'] = hexadecimal(target[1])
+            total = rows[target[1]][1]
+        elif target is not None:
+            row['parentSymbol'] = target[1]
+            if not target[1].endswith('MXM'):
+                total = None
+        if flags & 0x80 and (kind in NOMINAL or kind in ('anonymous', 'extension')):
+            header = address + CONTEXT_KINDS[flags & 31][1] + (8 if kind in NOMINAL else 0)
+            try:
+                if total is None:
+                    raise Declined('outerCount')
+                self.image.require(header, 8)
+                count = self.image.u16(header)
+                if count < total:
+                    raise Declined('genericParameter')
+                row['parameters'], total = count - total, count
+            except Declined as error:
+                row['parametersReason'] = error.reason
+                total = None
+        if kind == 'extension':
+            value, counts = extension
+            row['extends'] = self.text(value)
+            if counts == 'x':
+                row['protocolExtension'] = True
+            if flags & 0x80:
+                # §6.2 has read this generic context, so it is there.
+                found = [self.requirement(at) for at in self.generic_context(address + 12).requirements]
+                if found:
+                    row['requirements'] = len(found)
+                    if all('text' in entry for entry in found):
+                        row['constraints'] = [entry['text'] for entry in found]
+        if kind == 'anonymous':
+            row.update(self.private_name(address, flags))
+        elif target is not None and target[0] == 'import' and target[1].endswith('MXX'):
+            row['discriminatorReason'] = 'importedContext'
+        return row, total
+
+    def private_name(self, address, flags):
+        """§6.4: the mangled name of an anonymous context, and the discriminator it holds."""
+        if not flags & 0x10000:
+            return {'discriminatorReason': 'noMangledName'}
+        found = {}
+        try:
+            position = address + 8
+            if flags & 0x80:
+                position = align4(self.generic_context(position).end)
+            name = self.image.direct(position)
+            if name is None:
+                raise Declined('nullReference')
+            code, references = self.scan(name)
+            if references:
+                raise Declined('symbolicReference')
+            found['mangledName'] = code
+            machine = Machine(code, work=self.work)
+            try:
+                node = machine.run('type')
+            except Declined:
+                raise Declined('nameNotRead') from None
+            discriminator = machine.discriminators.get(node)
+            if discriminator is None:
+                raise Declined('noPrivateName')
+            found['discriminator'] = self.text(discriminator)
+        except Declined as error:
+            found['discriminatorReason'] = error.reason
+        return found
+
     # §7.1 Generic context
     def generic_context(self, position: int) -> Generic:
         return self.cached(('generic', position), lambda: self._generic_context(position))
@@ -2173,7 +2282,10 @@ class Reader:
             count = image.u32(address + 20)
             entry['fieldOffsetVector'] = image.u32(address + 24)
         else:
-            entry['payloadCases'] = image.u32(address + 20) & 0xFFFFFF
+            word = image.u32(address + 20)
+            entry['payloadCases'] = word & 0xFFFFFF
+            if word >> 24:
+                entry['payloadSizeOffset'] = word >> 24
             entry['emptyCases'] = image.u32(address + 24)
             count = entry['payloadCases'] + entry['emptyCases']
         if superclass is not None:
@@ -2542,6 +2654,7 @@ class Reader:
     def sections(self, lists):
         image = self.image
         out = []
+        self.declined_at = []  # for each entry of `out`, {reason: addresses}
         seen = {'types': set(), 'protocols': set(), 'conformances': set()}
         pointed: set[int] = set()
         for name, size_of_record in RECORD_SECTIONS:
@@ -2549,10 +2662,12 @@ class Reader:
                 continue
             address, size = image.record_sections[name]
             declined: dict[str, int] = {}
+            declined_at: dict[str, list] = {}
             records = read = 0
 
-            def decline(reason):
+            def decline(reason, record):
                 declined[reason] = declined.get(reason, 0) + 1
+                declined_at.setdefault(reason, []).append(hexadecimal(record))
 
             def keep(destination, entry):
                 self.account(entry)
@@ -2562,7 +2677,7 @@ class Reader:
             if address % 4:
                 records = 1
                 self.add_items(1)
-                decline('misalignedAddress')
+                decline('misalignedAddress', address)
             elif size_of_record:
                 whole, rest = divmod(size, size_of_record)
                 records = whole + bool(rest)
@@ -2580,9 +2695,9 @@ class Reader:
                             keep('builtinLayouts', self.builtin_record(at))
                         read += 1
                     except Declined as error:
-                        decline(error.reason)
+                        decline(error.reason, at)
                 if rest:
-                    decline('partialRecord')
+                    decline('partialRecord', address + whole * size_of_record)
             else:
                 at, end = address, address + size
                 fields = name == '__swift5_fieldmd'
@@ -2591,27 +2706,27 @@ class Reader:
                     records += 1
                     self.add_items(1)
                     if end - at < 16:
-                        decline('partialRecord')
+                        decline('partialRecord', at)
                         break
                     if not image.mapped(at, end - at):
-                        decline('unmappedAddress')
+                        decline('unmappedAddress', at)
                         break
                     if fields:
                         kind, stored, count = struct.unpack('<HHI', image.read(at + 8, 8))
                     else:
                         count, stored = struct.unpack('<2I', image.read(at + 8, 8))
                     if stored != width:
-                        decline('recordSize')
+                        decline('recordSize', at)
                         break
                     if 16 + width * count > end - at:
-                        decline('partialRecord')
+                        decline('partialRecord', at)
                         break
                     self.work(16 + width * count)
                     if not fields:
                         keep('associatedTypes', self.associated_record(at, count))
                         read += 1
                     elif kind > 7:
-                        decline('fieldKind')
+                        decline('fieldKind', at)
                     else:
                         if at not in pointed:
                             keep('unattachedFields', self.unattached_record(at, kind, count))
@@ -2620,6 +2735,7 @@ class Reader:
             out.append(compact({'name': name, 'address': hexadecimal(address), 'bytes': size,
                                 'records': records, 'read': read, 'declined': declined},
                                ('name', 'address', 'bytes', 'records', 'read')))
+            self.declined_at.append(declined_at)
         return out
 
     def uninterpreted(self):
@@ -2669,7 +2785,7 @@ class Reader:
     def document(self) -> dict:
         lists: dict[str, list] = {name: [] for name in (
             'types', 'protocols', 'conformances', 'associatedTypes', 'builtinLayouts', 'unattachedFields')}
-        document = {'kind': 'airs.swift-metadata', 'schemaVersion': 1, 'model': 'swift-runtime-metadata-v1',
+        document = {'kind': 'airs.swift-metadata', 'schemaVersion': 1, 'model': 'swift-runtime-metadata-v2',
                     'pointerModel': 'swift-metadata-pointer-v%d' % self.pointers, 'image': self.image_entry(),
                     'uninterpretedSections': self.uninterpreted()}
         self.account(document)
@@ -2686,7 +2802,40 @@ class Reader:
             {'total': self.refs_read + sum(declined.values()), 'read': self.refs_read,
              'declined': declined}, ('total', 'read'))
         self.account(document['typeReferences'])
+        self.locations(document)
         return document
+
+    def fits(self, value):
+        """Counts a part that the document may do without; False, and nothing counted, when it does not fit."""
+        items, strings, stack = 0, 0, [value]
+        while stack:
+            value = stack.pop()
+            if isinstance(value, str):
+                strings += utf8_length(value)
+            elif isinstance(value, dict):
+                stack.extend(value.values())
+            elif isinstance(value, list):
+                items += len(value)
+                stack.extend(value)
+        if self.items + items > ITEM_LIMIT or self.strings + strings > STRING_LIMIT:
+            return False
+        self.items += items
+        self.strings += strings
+        return True
+
+    # §12.4 The facts that never refuse an image
+    def locations(self, document):
+        if self.fits(dict(enumerate(self.declined_at))):
+            for section, found in zip(document['sections'], self.declined_at):
+                if found:
+                    section['declinedAt'] = found
+        else:
+            document['declinedAtDeclined'] = 'documentLimit'
+        rows = self.context_table({key: document[key] for key in (
+            'types', 'protocols', 'conformances', 'associatedTypes', 'builtinLayouts', 'unattachedFields')})
+        if not self.fits(rows):
+            rows, document['contextsDeclined'] = [], 'documentLimit'
+        document['contexts'] = rows
 
 
 def read_image(data: bytes) -> dict:

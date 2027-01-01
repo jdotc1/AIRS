@@ -6,7 +6,7 @@ AIRS reads that description from an ARM64 Mach-O file as data, what each result 
 reader must decline.
 
 - Document kind `airs.swift-metadata`, schema 1.
-- Reader model `swift-runtime-metadata-v1`; pointer model `swift-metadata-pointer-v1`.
+- Reader model `swift-runtime-metadata-v2`; pointer model `swift-metadata-pointer-v1`.
 - Layout authority: `include/swift/ABI/{Metadata,MetadataValues,GenericContext}.h` at
   `swift-6.4.4-RELEASE`, confirmed against compiler output for the owned fixtures in
   `fixtures/swift-runtime-metadata`. Where a comment, a header and the compiler's output disagree,
@@ -122,7 +122,7 @@ A count read from the image is first compared with the mapped bytes left for its
 not fit, the part is declined `unmappedAddress` and no entry is read. A part that is only stepped
 over needs no such check; what is read after it does.
 
-Two limits refuse the whole image with `documentLimit`. Neither depends on the order in which a
+Two limits refuse the whole image with `documentLimit`. What §12.4 names is not counted for them. Neither depends on the order in which a
 reader works, because each is a property of the document it would write:
 
 - more than 2,000,000 items, where an item is a section record or an element of any list in the
@@ -350,6 +350,50 @@ are level 0. An extension met at level 4 is `contextChain`, so the one that led 
 Only the value of the extended type counts here: its text is not formed. `M` is the full name of the
 extension's parent.
 
+### 6.3 Context table
+
+`contexts` states the chains that §6 walks. It has one row for every context on the walk of every entry
+of `types` and `protocols`, and of every reference record that has `address`, `name` and the `kind` of a
+context. Each context has one row, however many walks meet it; rows are ordered by address.
+
+- `flags` is the whole flags word, `kind` the name of its kind in the table of §6.
+- `name` is the context's own name (§6, §6.1) for a module, protocol, class, struct or enum.
+- `parent` is the address of the next context. When the parent is an imported symbol, `parentSymbol` is
+  that symbol. A module has neither.
+- `parameters` is written for a class, struct, enum, anonymous context or extension with flag `0x80`:
+  its parameter count (§7.1.1) less the count of the generic context around it, so the parameters of this
+  level only. When that cannot be told, `parametersReason` is written instead: `outerCount` (the count
+  around it is not known: a context around it is imported and is not a module, or has a reason itself),
+  `unmappedAddress` (the header), `genericParameter` (the count is below the one around it).
+- An extension has `extends`, the `T` of §6.2, and `protocolExtension` when `T` came from the requirement
+  on `x`. `requirements` is the number of requirements of its own generic context, and `constraints` their
+  texts, in order, only when every one has a text. These are strings, not typeRefs: `typeReferences`
+  does not count them.
+
+A reference record joins to its row by `address`. A reference of kind `accessor`, `existentialShape`,
+`objcProtocol` or `objcClass`, and one to an imported symbol, names no context of this image: it has no
+row, and its `kind` or `symbol` says which of these it is. For an `accessor` reference inside a larger type, no compiled fixture
+has one; the case is a copy with one reference changed.
+
+Two types under one anonymous context address share that scope. That is all it says about them.
+
+### 6.4 Names of anonymous contexts
+
+An anonymous context with flag bit 16 (`HasMangledName` of `AnonymousContextDescriptorFlags`,
+`MetadataValues.h`) is followed by a direct pointer to its mangled name: after the parent, or, with
+flag `0x80`, at the next multiple of 4 after its generic context (`TargetAnonymousContextDescriptor`,
+`Metadata.h`). The name is scanned as in §5 and stored as `mangledName`. Where the declaration is local
+to a function, the name of an outer anonymous context is the function's.
+
+`discriminator` is written only when §8 reads the name as a nominal type whose own name is a private
+name: it is the identifier that `LL` drops. Otherwise `discriminatorReason` says why there is none:
+`noMangledName` (bit 16 is not set), `symbolicReference` (the name holds a reference; `mangledName` is
+then left out), `nameNotRead` (§8 does not read it as a type), `noPrivateName`, or the reason for which
+the generic context or the name could not be read. A row whose `parentSymbol` is an `MXX` symbol has
+`discriminatorReason` `importedContext` unless it is itself anonymous. So a private declaration has, on
+its chain, a discriminator or a reason. A release build usually states neither name; the runtime names
+of classes are not read by this model.
+
 ## 7. Types
 
 A record is a direct pointer with kind. It is checked in this order:
@@ -388,7 +432,8 @@ The context flag `0x80` gives the trait `generic`. `noncopyable` and `nonescapab
 - `accessor` is the address of the metadata accessor. It must be mapped for one byte, else
   `accessor:unmappedAddress`.
 - `superclass` is a type reference, left out when the pointer is null.
-- `payloadCases` is bits 0–23 of the payload word.
+- `payloadCases` is bits 0–23 of the payload word. `payloadSizeOffset` is bits 24–31, written when not 0:
+  where the metadata of the enum keeps its payload size, in pointer-sized words from its address point.
 - `fieldOffsetVector` is the stored word. With `resilientSuperclass` it is relative to a value the
   runtime computes.
 
@@ -920,9 +965,11 @@ string. Zero is a value and is written.
 
 - Addresses are strings: `0x` and lower-case hexadecimal without leading zeros.
 - `flags` and `unrecognizedFlags` are integers.
+- `declinedAt` of a section is an object from reason to the addresses of the records declined for it,
+  ascending, each once. A remainder is at its own address; a walked record at its head.
 - A `declined` value on a single object is a reason; on a type, protocol or conformance it is a list
   of `part:reason`; in `sections` and `typeReferences` it is an object from reason to count.
-- The top-level lists of records are ordered by address. Lists inside an entry keep the stored
+- The top-level lists of records and `contexts` are ordered by address. Lists inside an entry keep the stored
   order, except `traits` and a list of `declined` parts, which are sorted by bytes and hold no
   string twice. `sections` follows the table of §3 and names only sections that are there.
 
@@ -930,12 +977,15 @@ string. Zero is a value and is written.
 
 ```
 document      kind! schemaVersion! model! pointerModel! image! sections! uninterpretedSections! types! protocols! conformances!
-              associatedTypes! builtinLayouts! unattachedFields! typeReferences!
+              associatedTypes! builtinLayouts! unattachedFields! typeReferences! contexts!
+              contextsDeclined declinedAtDeclined
 image         architecture! fileType! bytes! sha256! uuid imageBase! platform minimumOS sdk swiftABI swiftLanguage pointers!
 pointers      encoding! formats importsFormat importCount
-section       name! address! bytes! records! read! declined
+section       name! address! bytes! records! read! declined declinedAt
+context       address! kind! flags! name parent parentSymbol parameters parametersReason extends
+              protocolExtension requirements constraints mangledName discriminator discriminatorReason
 type          address! kind! name! module private section! flags! unrecognizedFlags traits accessor generic superclass
-              fieldMetadata! fields payloadCases emptyCases fieldOffsetVector declined
+              fieldMetadata! fields payloadCases emptyCases payloadSizeOffset fieldOffsetVector declined
 generic       parameters requirements conditionalProtocols
 parameter     name kind! key
 requirement   kind subject type protocol layout protocols key pack value text declined
@@ -996,6 +1046,14 @@ A failure that is already recorded inside a typeRef, reference, requirement, fie
 requirement or associated type is not repeated in its owner's list. `fieldMetadata` alone carries
 the reasons that concern a type's field descriptor. When a part cannot be located because an earlier
 part failed, only the first one that failed is named.
+
+### 12.4 What never refuses an image
+
+`contexts` and `declinedAt` repeat where things are. They are added after everything else is counted
+for §3.1, first every `declinedAt`, then `contexts`. Each is written whole when its items and string
+bytes still fit under both limits, and is otherwise left out whole: `declinedAtDeclined` or
+`contextsDeclined` is then `documentLimit`, and `contexts` is empty. So no image that reads without
+them is refused because of them. The two reasons are not counted.
 
 ## 13. Checks
 

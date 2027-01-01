@@ -533,7 +533,7 @@ def document_values(base: Base, architecture: str, pointer_format: int, imports_
         return {"mangled": "_____", "references": [reference(kind, label, name)], "text": name}
 
     values = base.image_values() + [
-        ["/kind", "airs.swift-metadata"], ["/schemaVersion", 1], ["/model", "swift-runtime-metadata-v1"],
+        ["/kind", "airs.swift-metadata"], ["/schemaVersion", 1], ["/model", "swift-runtime-metadata-v2"],
         ["/pointerModel", "swift-metadata-pointer-v1"],
         ["/image/architecture", architecture], ["/image/fileType", "dylib"], ["/image/imageBase", "0x100000000"],
         ["/image/uuid", locate_uuid(base)], ["/image/platform", 1], ["/image/minimumOS", "27.0.0"],
@@ -1871,7 +1871,7 @@ def long_cases(base: Base) -> None:
     at = base.sections["__TEXT", "__swift5_fieldmd"]
     size = 16 + 12 * total
     many = [put(types_header + 40, u64(0)), put(fields_header + 40, u64(size)), put(unattached + 12, u32(total))]
-    fixed = ["airs.swift-metadata", "swift-runtime-metadata-v1", "swift-metadata-pointer-v1",
+    fixed = ["airs.swift-metadata", "swift-runtime-metadata-v2", "swift-metadata-pointer-v1",
              "arm64", "dylib", hashlib.sha256(base.data).hexdigest(), locate_uuid(base), "0x100000000",
              "27.0.0", "27.0.0", "chained",
              "__swift5_types", address(base.long(types_header + 32)),

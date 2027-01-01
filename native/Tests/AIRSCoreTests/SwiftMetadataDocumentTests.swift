@@ -19,7 +19,7 @@ final class SwiftMetadataDocumentTests: XCTestCase {
         var document = try read("plain-c")
         document.uninterpretedSections = ["a\"b\\c\n\u{1}\u{e9}\u{1f600}"]
         let text = String(decoding: document.canonicalData(), as: UTF8.self)
-        XCTAssertTrue(text.hasPrefix("{\"associatedTypes\":[],\"builtinLayouts\":[],\"conformances\":[],\"image\":{\"architecture\""))
+        XCTAssertTrue(text.hasPrefix("{\"associatedTypes\":[],\"builtinLayouts\":[],\"conformances\":[],\"contexts\":[],\"image\":{\"architecture\""))
         XCTAssertTrue(text.contains(#""uninterpretedSections":["a\"b\\c\n\u0001\u00e9\ud83d\ude00"]"#))
         XCTAssertTrue(text.contains("\"typeReferences\":{\"read\":0,\"total\":0}"))
         XCTAssertTrue(text.hasSuffix("}\n") && !text.contains(": "))

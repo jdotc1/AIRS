@@ -64,7 +64,7 @@ def place(where):
 
 class ComparerTests(unittest.TestCase):
     def check(self, name):
-        document = json.loads((EXPECTED / (name + '.json')).read_text(encoding='utf-8'))
+        document = T.stated_by_v1(json.loads((EXPECTED / (name + '.json')).read_text(encoding='utf-8')))
         truth = T.load_truth(name)
         self.assertEqual(T.compare(document, truth), [])
         missed, kept = set(), set()
@@ -92,7 +92,7 @@ class ComparerTests(unittest.TestCase):
         self.assertLessEqual(kept, OPTIONAL)
 
     def test_lists_count(self):
-        document = json.loads((EXPECTED / 'library.json').read_text(encoding='utf-8'))
+        document = T.stated_by_v1(json.loads((EXPECTED / 'library.json').read_text(encoding='utf-8')))
         truth = T.load_truth('library')
         for key, value in document.items():
             if not isinstance(value, list) or not value:

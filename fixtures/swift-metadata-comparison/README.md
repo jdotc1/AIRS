@@ -35,6 +35,9 @@ that must give no row.
 - `cases.py`: makes the pairs of small documents for check 2 of the contract.
 - `cases.json`: the cases that `cases.py` writes, one on each line, with the expected values.
 
+`documents/before-v1.json` and `documents/after-v1.json` are the pair as the reader model
+`swift-runtime-metadata-v1` wrote it. They are kept as they are, so that saved documents go on to compare.
+
 ## Expected documents
 
 `expected/before-after.json` is the comparison of the two versions. `digests.json` has the outcome of

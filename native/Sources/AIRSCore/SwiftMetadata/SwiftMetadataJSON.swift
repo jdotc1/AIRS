@@ -305,6 +305,23 @@ struct SMObject {
     func strings(_ key: String) throws -> [String] {
         try list(key) { guard case .string(let text) = $0 else { throw SMJSON.invalid() }; return text }
     }
+    /// Lists of addresses by reason, each list not empty and strictly ascending.
+    func addresses(_ key: String) throws -> [String: [UInt64]] {
+        guard let value = self[key] else { return [:] }
+        guard case .fields(let entries) = value else { throw SMJSON.invalid() }
+        var result = [String: [UInt64]](minimumCapacity: entries.count)
+        for entry in entries {
+            guard case .array(let items) = entry.value, !items.isEmpty else { throw SMJSON.invalid() }
+            let found = try items.map { item -> UInt64 in
+                guard case .string(let text) = item, text.hasPrefix("0x"), text.utf8.count <= 18,
+                      let address = UInt64(text.dropFirst(2), radix: 16) else { throw SMJSON.invalid() }
+                return address
+            }
+            guard zip(found, found.dropFirst()).allSatisfy(<) else { throw SMJSON.invalid() }
+            result[try Self.term(entry.key)] = found
+        }
+        return result
+    }
     func counts(_ key: String) throws -> [String: Int] {
         guard let value = self[key] else { return [:] }
         guard case .fields(let entries) = value else { throw SMJSON.invalid() }
