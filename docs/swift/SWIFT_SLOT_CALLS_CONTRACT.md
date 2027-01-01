@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v14`, flow `swift-slot-flow-v10`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v15`, flow `swift-slot-flow-v10`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -998,13 +998,14 @@ Neither error key says that the callee throws.
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
 call      address! function! form! state! tailCall reason refusal pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
-          jumpTable targets symbols closed complete openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target
+          jumpTable targets symbols closed complete openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target likely
+likely    assumption! and keys of a call and at (§8.1)
 convention  role! origin! stackSize register! metadataFrom! kept!
 metadataFrom  root! register slot symbol function address loads!
 kept      value! slot! stores! load!
 refusal   by! condition at
 load      address! kind! offset!
-counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete!
+counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete! likely
 ```
 
 | Key | Value |
@@ -1037,6 +1038,47 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 A row has the error keys in every state but `jumpTable`, and a row with `otherEntry` has only `address`, `function`, `form`,
 `state` and `reason`. Lines are as in S §7, with `row` `image` and `call`.
 Limits are those of M §3.1, an item being an element of any list.
+
+### 8.1 Likely
+
+Some rows are `unknown` only because one thing is not proven that compiled code nearly always keeps. What they would say is
+given apart, in the key `likely`, under a named assumption. A `likely` is no proof. No statement outside a `likely` rests on
+one: the document without the keys of the name `likely` is the document of a reader that does not know them, byte for byte. It
+is never evidence for another row, in this document or in another, and a consumer that learns that an assumption does not hold
+withdraws every `likely` of that assumption at once.
+
+**`brIsTailCall`.** A `BR` that no rule of §3 takes makes every row of its function `otherEntry`, since it could go back
+into the function.
+
+> A `BR` that stands after the function gave its frame back leaves the function.
+
+The assumption is not checked, and it can be false: a switch can stand behind the frame of a function whose frame covers only
+a part of it, and code written by hand can do as it likes. It is asked of a function of F whose other entries are all such
+`BR`s: none by a branch or a constant target behind its start, and none by an exception handler. Every one of those `BR`s must
+meet all of the following, or no row of the function has a `likely`:
+
+1. On every way from the first word to the `BR`, `x29` and `x30` were each stored while they held what they held at the start,
+   and were then loaded by 8-byte loads from the place where they were stored. A function that stores them nowhere has no
+   frame, and does not qualify.
+2. On every way, `SP` at the `BR` holds what it held at the start.
+3. Every word of the function has a way from its first word, but padding (`NOP`), traps and data words: what nothing else
+   reaches, a `BR` may go to.
+
+The ways are those of fall-through, direct branches and the cases of table jumps and open switches. `SP` and `x29` are
+followed by `ADD` and `SUB` with a constant and by the write-back of loads and stores; any other write makes them unknown. A
+store to the place of a saved word forgets it. `PACIBSP` and its like and the two words that set and take out the mark of an
+async frame in `x29` leave the value what it was. A word that the table of effects refuses makes all unknown.
+
+**The row.** Each function is read by itself: its `BR`s are taken as tail calls and its number is no other entry, and what the
+rest of the image says, of callers and targets too, is what it was. A row that is `unknown` with the reason `otherEntry`
+stays as it is and has one more key, `likely`, an object of `assumption`, of `state`, `reason`, `refusal` and
+`conventionReason` as the row so read has them, of each other key of that row that the unknown one does not have, and of `at`,
+the addresses of the `BR`s taken so, ascending. A row that stays `unknown` has a `likely` only where it then states a key of
+the call besides `state`, `reason`, `refusal` and `conventionReason`, as `tailCall` of the `BR` itself.
+
+`counts.likely` is the number of rows with a `likely`, of all assumptions, left out when it is 0; in every other count they
+are what their row states. When the reading of a function under the assumption meets a limit, which counts from 0 for it, or
+the document with the keys would be over one, no row has a `likely`.
 
 ## 9. Checks
 

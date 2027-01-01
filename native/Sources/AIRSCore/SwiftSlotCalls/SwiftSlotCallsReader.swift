@@ -92,7 +92,7 @@ struct SCBuilding {
     var branches: Set<SDCode.TableBranch> = []
     var records: [UInt64] = []
     /// What the plain `BR`s that can be open switches could lead to, and their anchors and tables.
-    private var possible: [UInt64: (key: SCCaseKey, cases: Set<UInt64>)] = [:]
+    var possible: [UInt64: (key: SCCaseKey, cases: Set<UInt64>)] = [:]
     /// The functions that are internal but for the other entries of their callers, with those callers.
     private var callers: [UInt64: Set<Int>] = [:]
     var passed: [SCArgument: SCPassed] = [:]
@@ -298,6 +298,8 @@ struct SCBuilding {
             var calls: [SCCall] = []
             var tails = Set<UInt64>()
             var entered = false
+            /// The `BR`s by which the function is entered: those that no rule takes, ascending.
+            var rejected: [UInt64] = []
             var spared: [UInt64] = []
             var exits: [SCExit] = []
             /// Whether the function can give no function value: it has a `BR` form or can run past its end.
@@ -380,7 +382,12 @@ struct SCBuilding {
                         && isClosedInside(index, start, next, silent, &flow)
                         && noWordLeadsInside(start, next, program, end, data)
                 }
-                if leaves { result.tails.insert(site.address) } else { result.entered = true }
+                if leaves {
+                    result.tails.insert(site.address)
+                } else {
+                    result.entered = true
+                    result.rejected.append(site.address)
+                }
             }
             return result
         }
@@ -390,7 +397,10 @@ struct SCBuilding {
         // §3: each witness call by which an address did not lower `low` has to be one by its row. A function
         // where one is not is read again, and with it what callers pass.
         var strict = Set<Int>()
+        /// The functions that a constant target through a register enters behind their start.
+        var middled = Set<Int>()
         while true {
+            middled = []
             entered = others.union(reads.indices.filter { reads[$0].entered })
             // §3: a call or jump through a register to an address behind the start of a function enters it there.
             for read in reads {
@@ -401,6 +411,7 @@ struct SCBuilding {
                     if case .address(let address) = flow.terms[term],
                        let other = Self.function(containing: address, program, end), program.starts[other] != address {
                         entered.insert(other)
+                        middled.insert(other)
                     }
                 }
             }
@@ -481,28 +492,10 @@ struct SCBuilding {
                     var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
                     call.reason = "otherEntry"
                     result.calls.append(call)
-                } else if site.form == "br", let jump = tableJumps[site.address] {
-                    var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
-                    call.state = "jumpTable"
-                    call.jumpTable = jump.table
-                    call.targets = jump.text
-                    result.calls.append(call)
                 } else {
-                    var call = try row(site, start, open: flow.openSwitches.contains(site.address),
-                                       reads[index].uses, &flow)
-                    call.tailCall = reads[index].tails.contains(site.address)
-                    if call.reason == "untracked" || call.reason == "noTable"
-                        || call.state == "function" && call.closed == false {
-                        if refused.function != start {
-                            refused = SCRefusalContext(function: start)
-                            for other in sites where !other.isJump || reads[index].tails.contains(other.address) {
-                                refused.calls[other.address] = other
-                            }
-                        }
-                        call.refusal = try refusal(site, start, program.body(index), reads[index].uses,
-                                                   entered, program, &flow, stubs: reader.stubSymbols)
-                    }
-                    result.calls.append(call)
+                    result.calls.append(try call(site, start, sites, reads[index].tails, program.body(index),
+                                                 reads[index].uses, entered, program, &flow,
+                                                 stubs: reader.stubSymbols))
                 }
                 // Ends a document that is too large before its rows are all made.
                 items += 1 + result.calls[result.calls.count - 1].loads.count
@@ -517,7 +510,91 @@ struct SCBuilding {
         items = 0
         result.json.measure(items: &items, strings: &strings)
         try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
+
+        // §8.1, `brIsTailCall`: of the functions whose other entries are all `BR`s that no rule takes. Each is read
+        // by itself, with nothing that another gave under the assumption; the rows above stay as they are.
+        var rowAt: [UInt64: Int] = [:]
+        for (position, row) in result.calls.enumerated() where row.state == "unknown" && row.reason == "otherEntry" {
+            rowAt[row.address] = position
+        }
+        var likely: [(row: Int, likely: SwiftSlotCalls.Likely)] = []
+        let work = resolver.work, transparent = transparentSites
+        let jumps = tableJumps, open = possible, openSwitches = flow.openSwitches
+        resolver.work = SMWork()
+        do {
+            for index in program.starts.indices
+            where reads[index].entered && !others.contains(index) && !middled.contains(index) {
+                let start = program.starts[index]
+                let body = program.body(index)
+                let exits = reads[index].rejected
+                guard try givesFrameBack(body, exits, cases: { address in
+                    jumps[address]?.targets
+                        ?? (openSwitches.contains(address) ? open[address]?.cases.sorted() ?? [] : [])
+                }) else { continue }
+                let tails = reads[index].tails.union(exits)
+                let opened = entered.subtracting([index])
+                transparentSites = [:]
+                refused = SCRefusalContext()
+                var sites = reads[index].sites
+                try findPairs(&sites, tails, body, start, reads[index].uses, &flow, program: program,
+                              stubs: reader.stubSymbols)
+                for site in sites {
+                    try resolver.work.add(values: 1)
+                    guard let position = rowAt[site.address] else { continue }
+                    let given = try call(site, start, sites, tails, body, reads[index].uses, opened, program, &flow,
+                                         stubs: reader.stubSymbols)
+                    let found = SwiftSlotCalls.Likely(assumption: "brIsTailCall", rows: [given], at: exits.sorted())
+                    // A row that stays unknown is given only where it states something of the call.
+                    if given.state == "unknown" && found.keys.allSatisfy({
+                        ["state", "reason", "refusal", "conventionReason"].contains($0.key)
+                    }) { continue }
+                    likely.append((position, found))
+                }
+            }
+        } catch is SwiftMetadataRefusal {
+            likely = []
+        }
+        resolver.work = work
+        transparentSites = transparent
+        refused = SCRefusalContext()
+        if !likely.isEmpty {
+            for found in likely { result.calls[found.row].likely = found.likely }
+            result.counts.likely = likely.count
+            strings = 0
+            items = 0
+            result.json.measure(items: &items, strings: &strings)
+            if items > SMBudget.items || strings > SMBudget.strings {
+                for found in likely { result.calls[found.row].likely = nil }
+                result.counts.likely = 0
+            }
+        }
         return result
+    }
+
+    /// The row of a site of a function with no other entry.
+    private mutating func call(_ site: SCSite, _ start: UInt64, _ sites: [SCSite], _ tails: Set<UInt64>,
+                               _ body: SDBody, _ uses: SCUses, _ entered: Set<Int>, _ program: SDProgram,
+                               _ flow: inout SCFlow, stubs: [UInt64: String]) throws -> SwiftSlotCalls.Call {
+        if site.form == "br", let jump = tableJumps[site.address] {
+            var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
+            call.state = "jumpTable"
+            call.jumpTable = jump.table
+            call.targets = jump.text
+            return call
+        }
+        var call = try row(site, start, open: flow.openSwitches.contains(site.address), uses, &flow)
+        call.tailCall = tails.contains(site.address)
+        if call.reason == "untracked" || call.reason == "noTable"
+            || call.state == "function" && call.closed == false {
+            if refused.function != start {
+                refused = SCRefusalContext(function: start)
+                for other in sites where !other.isJump || tails.contains(other.address) {
+                    refused.calls[other.address] = other
+                }
+            }
+            call.refusal = try refusal(site, start, body, uses, entered, program, &flow, stubs: stubs)
+        }
+        return call
     }
 
     /// §3: the async function pointer records that F or D proves, each with its function in this image.

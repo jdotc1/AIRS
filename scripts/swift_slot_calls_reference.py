@@ -40,7 +40,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v14'
+MODEL = 'swift-slot-calls-v15'
 FLOW_MODEL = 'swift-slot-flow-v10'
 
 # What §3 adds to D's instruction kinds.
@@ -104,6 +104,8 @@ RETURN_CHECK = (0xD50323FF, 0xCA1E07D0, 0xB6F00050, 0xD4388E20)
 # PACIASP, PACIBSP, AUTIASP, AUTIBSP, XPACLRI: they sign, check or strip x30 where it stands.
 LINK_SIGNS = frozenset((0xD503233F, 0xD503237F, 0xD50323BF, 0xD50323FF, 0xD50320FF))
 FRAME_MARK = 0xB24403BD  # ORR X29, X29, #0x1000000000000000: the word of an async function
+NOP = 0xD503201F
+TAIL_ASSUMPTION = 'brIsTailCall'  # §8.1
 # §5.4: the C functions of a transparent call, which take nothing in x20. The list is closed:
 # swift_willThrow takes x20, and so does a retain or release that is named after that register.
 C_FUNCTIONS = frozenset("""swift_retain swift_release swift_retain_n swift_release_n swift_bridgeObjectRetain
@@ -4975,6 +4977,151 @@ class Reader:
         return sum(1 for address, word in self.code_words()
                    if word >> 25 == 0x6B and not start <= address < end and branch_form(word) is not None)
 
+    # §8.1 Likely
+    def frame_back(self, flow, number, exits):
+        """§8.1: whether every BR at a word of `exits` stands after the function gave its frame back: on every
+        way to it, x29 and x30 were stored and are loaded again from where they were stored, and SP holds
+        what it held at the start. A word that no way reaches, but padding and traps, refuses all of them."""
+        first, end = flow.starts[number], flow.ends[number]
+        self.m.work(end - first)
+        # (SP, x29 as an address of the frame, x29, x30, the places of the saved x29, those of x30).
+        # Offsets are from SP at the start. x29 and x30 are 0 as at the start, 1 loaded back, else None.
+        states = {first: (0, None, 0, 0, frozenset(), frozenset())}
+        pending = [first]
+        while pending:
+            i = pending.pop()
+            what, effect, written, writeback = flow.ops[i]
+            word = flow.words[i]
+            sp, fp, x29, x30, saved29, saved30 = states[i]
+            self.m.work(1 + len(saved29) + len(saved30))
+            if what == D.REFUSED:
+                sp = fp = x29 = x30 = None
+            elif what == D.MEMORY and effect.rn is not None:
+                base = sp if effect.rn == 31 else fp if effect.rn == 29 else None
+                at = None if base is None or effect.offset is None else base + effect.offset
+                loaded = {}
+                if effect.kind != 'load':
+                    if at is not None:
+                        low, high = at, at + effect.size
+                        saved29 = frozenset(d for d in saved29 if not (d < high and d + 8 > low))
+                        saved30 = frozenset(d for d in saved30 if not (d < high and d + 8 > low))
+                        if not effect.vector and effect.width == 8:
+                            for n, r in enumerate(effect.registers):
+                                if r == 29 and x29 == 0:
+                                    saved29 = saved29 | {at + 8 * n}
+                                if r == 30 and x30 == 0:
+                                    saved30 = saved30 | {at + 8 * n}
+                elif at is not None and not effect.vector and effect.width == 8:
+                    for n, r in enumerate(effect.registers):
+                        if r == 29 and at + 8 * n in saved29 or r == 30 and at + 8 * n in saved30:
+                            loaded[r] = 1
+                moved = None
+                if writeback and base is not None and effect.step is not None:
+                    moved = base + effect.step
+                if 29 in written:
+                    x29, fp = loaded.get(29), None
+                if 30 in written:
+                    x30 = loaded.get(30)
+                if writeback and effect.rn == 31:
+                    sp = moved
+                if writeback and effect.rn == 29:
+                    fp, x29 = moved, None
+            elif what == D.ADD and (31 in written or 29 in written):
+                base = sp if effect.rn == 31 else fp if effect.rn == 29 else None
+                moved = None if base is None else base + effect.value
+                if 31 in written:
+                    sp = moved
+                if 29 in written:
+                    fp, x29 = moved, None
+            else:
+                if what in (D.BL, D.BLR):
+                    x30 = None
+                if 31 in written:
+                    sp = None
+                if 29 in written and not (word == FRAME_MARK or word & 0xFF8003FF == 0x920003BD):
+                    x29, fp = None, None
+                if 30 in written and what not in (D.BL, D.BLR) and word not in LINK_SIGNS:
+                    x30 = None
+            after = []
+            if what not in (D.B, D.BR, D.RET, D.TRAP, D.DATA) and i + 1 < end:
+                after.append(i + 1)
+            if what in (D.B, D.COND):
+                target = (flow.ops[i][3] - flow.base) // 4
+                if first <= target < end:
+                    after.append(target)
+            if i in self.edges:
+                after += [(a - flow.base) // 4 for a in self.edges[i][1]
+                          if first <= (a - flow.base) // 4 < end]
+            out = sp, fp, x29, x30, saved29, saved30
+            for j in after:
+                held = states.get(j)
+                if held is None:
+                    states[j] = out
+                else:
+                    met = tuple(a if a == b else None for a, b in zip(held[:4], out[:4])) \
+                        + (held[4] & out[4], held[5] & out[5])
+                    if met == held:
+                        continue
+                    states[j] = met
+                pending.append(j)
+        for i in range(first, end):
+            if i not in states and i not in flow.data and flow.ops[i][0] not in (D.DATA, D.TRAP) \
+                    and flow.words[i] != NOP:
+                return False
+        return all(i in states and states[i][0] == 0 and states[i][2] == 1 and states[i][3] == 1 for i in exits)
+
+    def likely_tail(self, flow, sites, calls):
+        """§8.1: [(row that is `unknown` for `otherEntry`, its `likely`)], under `brIsTailCall`. Each function
+        is read by itself, with nothing that another gave under the assumption, and all is put back."""
+        candidates = {number: {cause[1] for cause in causes} for number, causes in self.other.items()
+                      if all(cause[0] == 'br' for cause in causes)}
+        if not candidates:
+            return []
+        rows: dict = {}
+        for (index, number), row in zip(sites, calls):
+            if number in candidates and row['state'] == 'unknown' and row['reason'] == 'otherEntry':
+                rows.setdefault(number, []).append((index, row))
+        witnesses: dict = {}
+        for index, number in self.witness_jumps:
+            witnesses.setdefault(number, []).append(index)
+        # `context_memo` and `takes_memo` stay: a function with such a `BR` reads its context either way.
+        names = ('transparent_memo', 'users_memo', 'tails', 'other')
+        kept = {name: getattr(self, name) for name in names}
+        self.m.worked = 0
+        found = []
+        try:
+            for number, places in sorted(rows.items()):
+                self.other = {n: c for n, c in kept['other'].items() if n != number}
+                self.tails = kept['tails'] | candidates[number]
+                self.transparent_memo, self.users_memo = {}, {}
+                exits = set(candidates[number])
+                for index in witnesses.get(number, ()):
+                    # A witness jump that its own row does not prove is one of these BRs too.
+                    self.passed_counts = False
+                    if 'convention' not in self.row(flow, index, number, self.other):
+                        exits.add(index)
+                    self.passed_counts = True
+                exits = sorted(exits)
+                if not self.frame_back(flow, number, exits):
+                    continue
+                at = [hexadecimal(flow.base + 4 * i) for i in exits]
+                for index, row in places:
+                    given = self.row(flow, index, number, self.other)
+                    more = {key: value for key, value in given.items()
+                            if key in ('state', 'reason', 'refusal', 'conventionReason') or key not in row}
+                    # A row that stays unknown is given only where it states something of the call.
+                    if given['state'] == 'unknown' and not set(more) - {'state', 'reason', 'refusal',
+                                                                        'conventionReason'}:
+                        continue
+                    found.append((row, {'assumption': TAIL_ASSUMPTION, **more, 'at': at}))
+        except Refusal:
+            return []
+        finally:
+            self.passed_counts = True
+            for name, value in kept.items():
+                setattr(self, name, value)
+        return found
+
     def document(self) -> dict:
         declined, words, starts, data = self.stubs.functions()
         base = self.stubs.code[0] if self.stubs.code else 0
@@ -5080,6 +5227,17 @@ class Reader:
                     'functionModel': slots['functionModel'], 'image': slots['image'],
                     'counts': counts, 'calls': calls}
         S.limits(document)
+        beside = self.likely_tail(flow, sites, calls)
+        if beside:
+            for call, more in beside:
+                call['likely'] = more
+            counts['likely'] = len(beside)
+            try:
+                S.limits(document)
+            except Refusal:
+                for call, _ in beside:
+                    del call['likely']
+                del counts['likely']
         return document
 
 

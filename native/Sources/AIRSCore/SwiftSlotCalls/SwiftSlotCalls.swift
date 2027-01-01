@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v14"
+    public static let model = "swift-slot-calls-v15"
     public static let flowModel = "swift-slot-flow-v10"
 
     public struct Load: Equatable, Sendable {
@@ -118,6 +118,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var discriminator: Int?
         public var symbol: String?
         public var target: UInt64?
+        /// §8.1: beside an `otherEntry` row.
+        public var likely: Likely?
 
         var json: SMJSON {
             var b = SMBuilder()
@@ -147,7 +149,28 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             b.text("conventionReason", conventionReason); b.text("record", record); b.flag("self", isSelf)
             b.flag("errorCleared", errorCleared); b.flag("errorTested", errorTested)
             b.number("discriminator", discriminator); b.text("symbol", symbol); b.address("target", target)
+            if let likely { b.put("likely", likely.json) }
             return b.json
+        }
+    }
+
+    /// §8.1: what an unknown row would say under an assumption.
+    public struct Likely: Equatable, Sendable {
+        public var assumption: String
+        /// The row so read: one element.
+        public var rows: [Call]
+        /// The `BR`s that are taken as the assumption says, ascending.
+        public var at: [UInt64]
+
+        /// The keys of the row so read that the unknown row does not have, and `state` and `reason`.
+        var keys: [(key: String, value: SMJSON)] {
+            guard let row = rows.first, case .fields(let fields) = row.json else { return [] }
+            return fields.filter { !["address", "function", "form"].contains($0.key) }
+        }
+
+        var json: SMJSON {
+            .fields([("assumption", .string(assumption))] + keys
+                    + [("at", .list(at) { .string("0x" + String($0, radix: 16)) })])
         }
     }
 
@@ -179,15 +202,19 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var functionClosed = 0
         public var functionOpen = 0
         public var functionComplete = 0
+        /// The rows with a `likely`; written when there are some.
+        public var likely = 0
 
         var json: SMJSON {
             func map(_ values: [String: Int]) -> SMJSON { .object(values.mapValues { .integer(UInt64($0)) }) }
-            return .object(["sites": .integer(UInt64(sites)), "outsideFunctions": .integer(UInt64(outsideFunctions)),
+            var values: [String: SMJSON] = ["sites": .integer(UInt64(sites)), "outsideFunctions": .integer(UInt64(outsideFunctions)),
                             "state": map(state), "reason": map(reason), "table": map(table),
                             "closed": .integer(UInt64(closed)), "open": .integer(UInt64(open)),
                             "function": map(function), "functionClosed": .integer(UInt64(functionClosed)),
                             "functionOpen": .integer(UInt64(functionOpen)),
-                            "functionComplete": .integer(UInt64(functionComplete))])
+                            "functionComplete": .integer(UInt64(functionComplete))]
+            if likely > 0 { values["likely"] = .integer(UInt64(likely)) }
+            return .object(values)
         }
     }
 
