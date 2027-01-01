@@ -19,8 +19,8 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
   statement of v17 stays.
 - Model v19 goes back behind a way that is not proven by itself (§5.5, *ways behind a way*), and adds `likely` under
   `storesKeepSpills` (§8.1). The flow is that of v18. A row that §5.5 proves has no `likely` any more; every other statement of v18 stays.
-- Model v20 finds an async return behind a conditional branch (§3), takes the sum of an `ADRP` and an `ADD` for an address only where the page
-  reaches the `ADD` (§3, *closed inside*), and reads 32-bit words that lead into a function from their own address alone for a jump with a whole target (§3).
+- Model v20 finds an async return behind a conditional branch (§3), and takes the sum of an `ADRP` and an `ADD` for an address only where the page
+  reaches the `ADD` (§3, *closed inside*).
   So fewer functions have another entry. The flow is that of v19.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
@@ -210,9 +210,8 @@ word, named by its base (`SP` or `x29`) and offset, that some path last stored s
 A word of the frame whose slot the flow does not know can be a sum that was spilled, so (1) takes none.
 
 (2) No address inside the function can be such a value: the function is closed inside (below), and no signed 32-bit word
-outside the code words, those of the pointer slots included, leads into it behind its start when it is taken as a distance from its own address, and from nothing else, as in §5.5.
-No word is taken as a distance from `imageBase`: the words of an image that are such distances are those of its unwind tables, and the places inside a function that these name,
-its landing pads, are another entry by themselves.
+outside the code and the pointer slots leads into it behind its start, read as in condition 3 of §5.2 (the sum of the
+word and its address, or, for a word of no proven record, of the word and `imageBase`).
 
 (3) It leaves as a tail call does. The stack pointer holds what it held at the start. For `x29`, `x30` and each of
 `x19`-`x28` that a word of the function stores with `SP` or `x29` as base, on every path back from the `BR` the last word
@@ -249,10 +248,12 @@ Every rule reads pointers, and F, as S does: M and F with version 2 (M §4.2), s
 record of F in this contract is that of F read so, not that of F's own document or of the F that D reads (D §5.13). A computed jump goes to such an address or to the sum of an address and a number, and a sum is not loaded as a pointer.
 
 **Where a page goes.** From the word behind an `ADRP`, along every direct branch, taken or not, every fall-through and the cases of table jumps and open switches, a register
-*holds the page*: the one that the `ADRP` writes, and each to which a 64-bit register move copies it from one that holds it, until a word writes that register. A `BL` or `BLR` writes `x0`-`x18` and `x30`.
+*holds the page*: the one that the `ADRP` writes, and each to which a 64-bit register move copies it from one that holds it, until a word writes that register. A `BL` or `BLR` writes `x30` alone here:
+a callee can leave any other register as it was, and outlined functions do.
 The page reaches an `ADD` whose source register holds it there. The page is *lost sight of* when
 
-- a register that holds it is read by any other word than such an `ADD`, a 64-bit register move, or a load or store that has it only as its base, with a constant offset and without writeback;
+- a register that holds it is read by any other word than such an `ADD`, a 64-bit register move, or a load or store that has it only as its base, with a constant offset and without writeback
+  (a word also reads a register of which it keeps bits, as `MOVK` and `BFM` do);
 - `x0`-`x8`, `x20` or `x22` holds it at a `BL` or `BLR`, or one of these or `x19`-`x29` at a `RET`, at a `BR` form that is neither a table jump nor an open switch, or where the path leaves the function;
 - or the path comes to a refused or a data word while a register holds it.
 
