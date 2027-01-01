@@ -33,6 +33,7 @@ G = load("swift_slot_calls_cases", HERE.parent / "swift-slot-calls" / "cases.py"
 At, RET, NOP, SP, XZR, B = G.At, G.RET, G.NOP, G.SP, G.XZR, G.B
 adr, adrp, ldr, ldr_lo, mov, movz, blr, br, blraaz, bl, b, cbz, signing = (
     G.adr, G.adrp, G.ldr, G.ldr_lo, G.mov, G.movz, G.blr, G.br, G.blraaz, G.bl, G.b, G.cbz, G.signing)
+ldr_register = G.ldr_register
 
 IMAGE = "synthetic-parameter-calls"
 
@@ -67,9 +68,9 @@ def csel(d, n, m, condition=0):
 
 # ------------------------------------------------------------------ the image
 
-ROOMS = {"f": 16, "g": 16, "h": 16, "k": 16, "m": 16, "n": 16, "decl": 16, "acc": 16, "fan": 140}
+ROOMS = {"f": 16, "g": 16, "h": 16, "k": 16, "m": 16, "n": 16, "decl": 16, "acc": 16, "fan": 140, "wide": 264}
 LEAVES = [f"l{i:02}" for i in range(65)]
-ORDER = ["f", "g", "h", "k", "m", "n", "decl", "acc", "fan", "t1", "t2", "t3", *LEAVES]
+ORDER = ["f", "g", "h", "k", "m", "n", "decl", "acc", "fan", "wide", "t1", "t2", "t3", *LEAVES]
 # `t3` reads x20: it takes a context. Every other target only returns.
 BASE_BODIES = {"t3": [ldr(0, 20), RET]}
 G.SIZES.update(ROOMS)
@@ -172,11 +173,11 @@ def call(at, form="br", **observed):
 
 
 def P(register, state="closed", reason=None, calls=(), handed=(), callers=(), functions=(), symbols=(), null=False,
-      context=None, ambiguous=False, pairs=(), unknown_at=(), limit=False):
+      context=None, ambiguous=False, pairs=(), unknown_at=(), limit=False, pairs_over=False):
     """`context`: the context register; `pairs`: (value, place of the call where the context word was taken)."""
     return dict(register=register, state=state, reason=reason, calls=calls, handed=handed, callers=callers,
                 functions=functions, symbols=symbols, null=null, context=context, ambiguous=ambiguous, pairs=pairs,
-                unknown_at=unknown_at, limit=limit)
+                unknown_at=unknown_at, limit=limit, pairs_over=pairs_over)
 
 
 def function(name, *parameters, condition=None, at=None):
@@ -235,6 +236,8 @@ def document(stated, places, not_covered=(), elsewhere=()):
                          "summary": summary}
             if p["limit"]:
                 parameter["limit"] = True
+            if p["pairs_over"]:
+                parameter["pairsOverLimit"] = True
             if p["context"] is not None:
                 parameter["contextRegister"] = p["context"]
             if p["ambiguous"]:
@@ -243,7 +246,7 @@ def document(stated, places, not_covered=(), elsewhere=()):
                 parameter["moreCallers"] = True
             if p["unknown_at"]:
                 parameter["unknownAt"] = [hex(v) for v in sorted(places[n] for n in p["unknown_at"])]
-            if p["context"] is not None and not p["limit"]:
+            if p["context"] is not None and not p["limit"] and not p["pairs_over"]:
                 found = {(resolved(v), places[at] if at else -1) for v, at in p["pairs"]}
                 parameter["pairs"] = [
                     {**({"kind": k} if k == "null" else {"kind": k, KEY[k]: hex(w) if k == "function" else w}),
@@ -254,6 +257,10 @@ def document(stated, places, not_covered=(), elsewhere=()):
             parameter["calls"] = []
             for at, form, observed in sorted(p["calls"], key=lambda c: places[c[0]]):
                 row = {"address": address(at), "form": form, "targetCount": targets, "complete": complete, **reason}
+                observed = dict(observed)
+                signed = observed.pop("authenticated", False)
+                if signed or form.startswith(("blraa", "blrab", "braa", "brab")):
+                    row["authenticated"] = True
                 if observed.get("x20") == "pair":
                     row["contextRegister"] = p["register"] + 1
                 if observed:
@@ -466,6 +473,38 @@ case("two-selects-of-two-conditions", "4", "two joined words and no pairing: unp
                       callers=[caller("m.j", "b", F("t1", "unpaired"), F("t2", "unpaired"))],
                       pairs=[(F("t1", "unpaired"), "m.j"), (F("t2", "unpaired"), "m.j")]))])
 
+case("a-way-that-cannot-be-followed-back", "3 way by way",
+     "one way lacks the context and its place further back is refused: it keeps its function",
+     {"f": PAIR, "m": [cbz(2, "else"), adr(0, "t1"), mov(1, XZR), b("join"), At("else", adr(0, "t2")), ldr_register(1, 3, 4),
+                       At("join", bl("f"))]},
+     [function("f", P(0, calls=[pair_call()], functions=["t1", "t2"], context=1,
+                      callers=[caller("m.join", "bl", F("t1", "null"), F("t2", "unknown"))],
+                      pairs=[(F("t1", "null"), "m.join"), (F("t2", "unknown"), "m.join")]))])
+
+case("one-way-hands-on-and-one-passes", "4 the order", "the context register of `g` comes from the way that hands on",
+     {"f": PAIR, "g": [cbz(2, "join"), adr(0, "t1"), movz(1), At("join", b("f"))],
+      "m": passes_to("g", adr(0, "t2"), mov(1, 20))},
+     [function("f", P(0, calls=[pair_call()], functions=["t1", "t2"], context=1,
+                      callers=[caller("g.join", "b", F("t1", "null"), PAR(0, ("argument", 1)))],
+                      pairs=[(F("t1", "null"), "g.join"), (F("t2", "ownContext"), "m.j")])),
+      function("g", P(0, handed=[("g.join", "f", 0)], functions=["t2"], context=1,
+                      callers=[caller("m.j", "b", F("t2", "ownContext"))],
+                      pairs=[(F("t2", "ownContext"), "m.j")]))])
+
+
+def many(count):
+    """`wide` passes t1 with no context to `h` by `count` conditional branches, which change no register."""
+    return [adr(0, "t1"), movz(1), *[At(f"c{i}", cbz(9, "h")) for i in range(count)], RET]
+
+
+case("more-pairs-than-a-row-holds", "5 limits of the pairs",
+     "257 calls of a helper that hands on: 257 pairs, which are dropped; the targets stay complete",
+     {"f": PAIR, "h": passes_to("f"), "wide": many(257)},
+     [function("f", P(0, calls=[pair_call()], functions=["t1"], context=1, pairs_over=True,
+                      callers=[caller("h.j", "b", PAR(0, ("argument", 1)))])),
+      function("h", P(0, handed=[("h.j", "f", 0)], functions=["t1"], context=1, pairs_over=True,
+                      callers=[caller(f"wide.c{i}", "conditional", F("t1", "null")) for i in range(257)]))])
+
 # ------------------------------------------------------------------ circles
 
 CIRCLE = {"g": [cbz(1, "s"), At("j", b("h")), At("s", br(0))], "h": passes_to("g")}
@@ -557,6 +596,11 @@ case("signed-and-authenticated", "3", "a PAC word keeps the term; an AUT word le
                       callers=[caller("m.a", "bl", F("t1")), caller("m.j", "b", U("authenticated"))],
                       unknown_at=["m.j"]))])
 
+case("an-authentication-before-the-call", "1 8", "the branch does not authenticate, the word before it does",
+     {"f": [SAVE, signing(4, 0), At("s", blr(0)), LOAD, RET], "m": TO_F},
+     [function("f", P(0, calls=[call("f.s", "blr", authenticated=True)], functions=["t1"],
+                      callers=[caller("m.j", "b", F("t1"))]))])
+
 case("the-result-of-a-call", "3", "what a function returns is followed as P follows it",
      # The factory has one RET: a RET that nothing reaches would be an exit with nothing known.
      {"f": CALLS_X0, "n": Full([adr(0, "t1"), *[NOP] * 14, RET]), "m": [bl("n"), At("j", b("f"))]},
@@ -608,7 +652,7 @@ case("64-targets", "5 limits", "the most targets that a row holds",
 
 case("65-targets", "5 limits", "one more: no list, not complete",
      {"f": CALLS_X0, "fan": fan(65)},
-     [function("f", P(0, "unknownCaller", "limit", calls=[plain_call()], callers=from_fan(65), limit=True))])
+     [function("f", P(0, "overLimit", "limit", calls=[plain_call()], callers=from_fan(65), limit=True))])
 
 
 # ------------------------------------------------------------------ the files
