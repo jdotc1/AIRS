@@ -884,7 +884,11 @@ disagree, one side holding no frame address included, where a write-back has no 
 another data word made it from a frame address. A use of such a register receives the cells and counts the
 save as read: as base or index of a load or store, as operand of a data word, stored as data, in `x0` to
 `x28` at a `BL`, a `B` out, a `BR` or a `BLR` whose callee is not listed, and in a register that a listed
-callee takes. The same happens at once when a frame address, known or not, is stored as data, when a word
+callee takes. A callee may return with any register that it may change moved: after a `BL` or a `BLR`,
+`x0` to `x18`, `x30` and what §8.5 says the callee loses of `x19` to `x28` hold no known distance from
+the entry `sp`. Each holds an address of the frame that is not known when a frame address stood in `x0`
+to `x8` or `x20` at the call, or one was stored before; otherwise none. The stack probe changes `x9`,
+`x16`, `x17` and `x30` only, and a retain leaves `x0`. The same happens at once when a frame address, known or not, is stored as data, when a word
 takes one and writes no general register (a move into a vector register), and when a data word other than a
 move or an `ADD` or `SUB` of an immediate reads one.
 

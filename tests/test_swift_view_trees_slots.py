@@ -611,6 +611,15 @@ class NothingIsForgottenAboutACall(unittest.TestCase):
         self.assertTrue(self.received(frame + [before] + tail)[1])
         self.assertFalse(self.received(frame + [inside] + tail)[1])
 
+    def test_a_call_leaves_no_known_distance_from_sp(self):
+        # H can give back x0 moved: what is then loaded through it is not known to be a cell of the body.
+        def body(register):
+            return [self.DOWN, add_imm(register, 31, 8), ['bl', 1], ldr(1, register, 0), 0xF900003F, self.UP, RET]
+
+        for h in ([add_imm(0, 0, 8), RET], [mov(9, 10), RET]):
+            self.assertTrue(self.received(body(0), h)[1])
+            self.assertFalse(self.received(body(19), h)[1])
+
     def test_unlike_addresses_of_the_frame_are_one_that_is_not_known(self):
         # Two branches reach one place, with x9 = sp from one and sp + 8 from the other.
         ways = [self.DOWN, cbz(11, 3), add_imm(9, 31, 0), b(3), add_imm(9, 31, 8), b(1)]

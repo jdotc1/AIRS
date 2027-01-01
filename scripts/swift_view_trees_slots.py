@@ -479,6 +479,24 @@ class Image:
                 if any(r <= 28 and r in registers and at is None for r, at in frame.items()):
                     unplaced()
 
+            def came_back(changed):  # what a callee leaves in them: no known distance from the entry SP
+                given = low == -1 << 63 or any(r in frame for r in (*range(9), 20))
+                for r in changed:
+                    if given:
+                        frame[r] = None
+                    else:
+                        frame.pop(r, None)
+
+            def returned(to):  # after a `BL`
+                name = self.symbol(to)
+                if name == CHKSTK:
+                    came_back((9, 16, 17, 30))
+                elif name in RETAINS:
+                    came_back((*range(1, 19), 30))
+                else:
+                    lost = self.lost_by_call(to)[0] if name is None and to in self.startset else ()
+                    came_back((*range(19), *lost, 30))
+
             def callee(to):
                 nonlocal got, stack
                 name = self.symbol(to)
@@ -533,10 +551,12 @@ class Image:
                     stack = stack or not sp
                     if what == D.BR:
                         break
+                    came_back((*range(19), 30))
                     place += 4
                     continue
                 if kind == 'call':
                     callee(effect.target)
+                    returned(effect.target)
                     place += 4
                     continue
                 if kind == 'branch':
