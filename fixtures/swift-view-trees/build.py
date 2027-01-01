@@ -19,9 +19,11 @@ import subprocess
 HERE = Path(__file__).resolve().parent
 JOBS = 3
 PROGRAMS = {"views": "Views", "shelf": "Shelf", "words": "Words", "forms": "Forms", "kept": "Kept", "paths": "Paths",
-            "slots": "Slots", "stored": "Stored"}
+            "slots": "Slots", "stored": "Stored", "orchard": "Orchard"}
 LEVELS = {"onone": ("arm64", "-Onone"), "o": ("arm64", "-O"), "osize": ("arm64", "-Osize"),
           "arm64e": ("arm64e", "-O")}
+# A program that is built at some of the levels only.
+BUILT = {"orchard": ("o", "arm64e")}
 
 
 def run(*command: str, cwd: Path) -> str:
@@ -68,7 +70,7 @@ def main() -> None:
         shutil.copyfile(HERE / "sources" / f"{module}.swift", output / f"{module}.swift")
     with ThreadPoolExecutor(JOBS) as pool:
         records = list(pool.map(lambda one: build(*one, output),
-                                [(stem, level) for stem in arguments.programs for level in LEVELS]))
+                                [(stem, level) for stem in arguments.programs for level in BUILT.get(stem, LEVELS)]))
     version = run(compiler(), "--version", cwd=output).splitlines()[0]
     if arguments.install:
         for record in records:
@@ -80,7 +82,7 @@ def main() -> None:
             if before["toolchain"] != version:
                 raise SystemExit("another compiler than the manifest's: build every program")
             made = {**{record["name"]: record for record in before["images"]}, **made}
-        order = [f"{stem}-{level}" for stem in PROGRAMS for level in LEVELS]
+        order = [f"{stem}-{level}" for stem in PROGRAMS for level in BUILT.get(stem, LEVELS)]
         manifest.write_text(json.dumps({"toolchain": version, "images": [made[name] for name in order]},
                                        indent=2) + "\n")
     print(f"{len(records)} images")

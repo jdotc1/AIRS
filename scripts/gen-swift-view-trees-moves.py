@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
-"""Write docs/swift/swift_view_trees_moves.json: the modifiers of `View` that a slot goes through (§8.10).
+"""Write docs/swift/swift_view_trees_moves.json: what §8.10 reads of SwiftUI: the modifiers of `View` that a
+slot goes through, and the constructors and static members whose metatype is thin.
 
-A modifier is listed when the compiler, given a call of it, passes the view it is called on in x20
-and the place of the result in x8. One function is written for each public method of `View` in the
-SDK's interfaces, with the method's own parameters, into a library that is compiled at -Onone and -O
-and never run; the registers are read from it. A declaration that does not compile, or whose call is
-inlined, is not listed.
+A modifier is listed when the compiler, given a call of it, passes the view or scene it is called on in x20
+and the place of the result in x8. One function is written for each public method of `View`, of `Scene` and
+of `ModifiedContent where Modifier == AccessibilityAttachmentModifier` in the SDK's interfaces, with the
+method's own parameters, into a library that is compiled at -Onone and -O and never run; the registers are
+read from it. A declaration that does not compile, or whose call is inlined, is not listed. `popoverCore` is
+internal: it is read in the compiler's own copy of `popover`'s exported implementation, a method whose view
+is already in x20.
+
+`thinSelf` names the constructors, static functions and static getters of structs and enums that
+SwiftUI and SwiftUICore export, read from their `.tbd` files and demangled: a call of one has no
+context register. They stand by context, the shared beginning of the symbol once. Above 400 KB the
+types whose name begins with `_` are left out.
 """
 from __future__ import annotations
 
@@ -14,6 +22,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+from typing import NamedTuple
 
 import swift_metadata_reference as M
 import swift_view_trees_slots as S
@@ -21,6 +30,11 @@ import swift_view_trees_slots as S
 OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "swift" / "swift_view_trees_moves.json"
 SYMBOL = re.compile(r"\$s7SwiftUI4ViewPAAE(\d+)(.*)")
 EXTENSION = re.compile(r"^(?:@[\w.]+(?:\([^)]*\))? )*(?:public )?extension (?:SwiftUI(?:Core)?\.)?View\b")
+ACCESSIBLE = re.compile(r"extension (?:SwiftUI(?:Core)?\.)?ModifiedContent where Modifier == "
+                        r"(?:SwiftUI\.)?AccessibilityAttachmentModifier \{")
+SCENE = re.compile(r"extension (?:SwiftUI(?:Core)?\.)?Scene \{")
+BUILDER = re.compile(r"@(?:\w+\.)?ContentBuilder ")  # an attribute that a sample cannot repeat
+WRAPPER = re.compile(r"_\$s7SwiftUI4ViewPAAE7popover")
 FUNCTION = re.compile(r"\bfunc\s+(`?\w+`?)\s*")
 
 
@@ -52,12 +66,12 @@ def split(text: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-def declarations(interface: str) -> list[str]:
-    """The public methods in the extensions of `View`, each one line of the interface."""
+def declarations(interface: str, extension: re.Pattern = EXTENSION) -> list[str]:
+    """The public methods in the extensions of `View`, or of what `extension` names, each one line of the interface."""
     found, inside = [], False
     for line in interface.splitlines():
         if not inside:
-            inside = bool(EXTENSION.match(line)) and line.rstrip().endswith("{")
+            inside = bool(extension.search(line)) and line.rstrip().endswith("{")
         elif line.startswith("}"):
             inside = False
         elif re.match(r"  (?! )", line) and FUNCTION.search(line) and "static " not in line:
@@ -133,41 +147,176 @@ def compile_samples(samples: dict[int, str], scratch: Path, level: str) -> Path:
 
 
 class Probe(S.FunctionFlow):
-    """The slot flow of a sample, which notes what each modifier's call is given."""
+    """The slot flow of one function of a sample, which notes what each modifier's call is given."""
 
-    def __init__(self, image, function):
+    def __init__(self, image, function, prefix, receiver):
+        self.prefix, self.receiver = prefix, receiver  # the register that holds the view at entry
         self.seen: dict[str, bool] = {}
         super().__init__(image, function, ())
 
     def entry(self):
         state = super().entry()
-        state.regs[0] = S.address("self")
+        state.regs[self.receiver] = S.address("self")
         return state
 
     def call(self, state, target, place, depth):
         name = self.image.symbol(target) or ""
-        if SYMBOL.match(name):
+        if name.startswith(self.prefix):
             right = state.regs.get(20) == S.address("self") and state.regs.get(8) == S.address("res")
             self.seen[name] = right and self.seen.get(name, True)
         super().call(state, target, place, depth)
 
 
-def read(library: Path, samples: dict[int, str]) -> dict[str, bool]:
+def read(library: Path, samples: dict[int, str], context: "Context") -> dict[str, bool]:
     """symbol → whether every call of it in its sample had the view in x20 and the result in x8."""
     data = library.read_bytes()
     image = S.Image(data, M.Reader(data), [], ())
     listing = subprocess.run(["xcrun", "nm", str(library)], capture_output=True, text=True, check=True).stdout
     found: dict[str, bool] = {}
     for row in (line.split() for line in listing.splitlines()):
-        match = len(row) == 3 and row[1] in "tT" and re.match(r"_\$s5Moves\d+s(\d+)", row[2])
+        if len(row) != 3 or row[1] not in "tT":
+            continue
+        if context.inlined and WRAPPER.match(row[2]):
+            for name, right in Probe(image, int(row[0], 16), context.prefix, 20).seen.items():
+                if name.startswith(context.prefix + "11popoverCore"):
+                    found[name] = right and found.get(name, True)
+        match = re.match(r"_\$s5Moves\d+s(\d+)", row[2])
         if not match or int(match.group(1)) not in samples:
             continue
         method = re.search(r"\{ v\.`?(\w+)`?\(", samples[int(match.group(1))]).group(1)
-        probe = Probe(image, int(row[0], 16))
-        for name, right in probe.seen.items():
-            symbol = SYMBOL.match(name)
-            if symbol.group(2)[:int(symbol.group(1))] == method:
+        for name, right in Probe(image, int(row[0], 16), context.prefix, 0).seen.items():
+            symbol = re.match(r"(\d+)(.*)", name[len(context.prefix):])
+            if symbol and symbol.group(2)[:int(symbol.group(1))] == method:
                 found[name] = right and found.get(name, True)
+    return found
+
+
+class Context(NamedTuple):
+    """One kind of receiver: which declarations, how a sample takes it, and how its symbols begin."""
+    extension: re.Pattern
+    prefix: str
+    generic: str = "VV: View"
+    receiver: str = "_ v: VV"
+    result: str = "some View"
+    inlined: bool = False  # only `popover`, whose exported implementation calls an internal method
+
+
+CONTEXTS = (
+    Context(EXTENSION, "$s7SwiftUI4ViewPAAE"),
+    Context(ACCESSIBLE, "$s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE",
+            receiver="_ v: ModifiedContent<VV, AccessibilityAttachmentModifier>"),
+    Context(SCENE, "$s7SwiftUI5ScenePAAE", generic="VV: Scene", result="some Scene"),
+    Context(EXTENSION, "$s7SwiftUI4ViewPAAE", inlined=True),
+)
+
+
+def samples_of(context: Context, interfaces: list[str]) -> tuple[int, dict[int, str]]:
+    """(the number of declarations, their samples)."""
+    lines: dict[str, None] = {}
+    for text in interfaces:
+        lines.update(dict.fromkeys(declarations(text, context.extension)))
+    if context.inlined:
+        lines = {line: None for line in lines if re.search(r"func popover\b", line)}
+    samples = {}
+    for number, line in enumerate(lines):
+        text = sample(number, BUILDER.sub("", line) if context.inlined else line)
+        if text:
+            samples[number] = (text.replace("<VV: View", "<" + context.generic, 1)
+                               .replace("_ v: VV", context.receiver, 1)
+                               .replace("-> some View", "-> " + context.result, 1))
+    return len(lines), samples
+
+
+NOMINAL = {"Structure", "Enum", "BoundGenericStructure", "BoundGenericEnum"}
+DOUBTFUL = {"ThrowsAnnotation", "AsyncAnnotation", "TypedThrowsAnnotation", "ProtocolWitness", "DispatchThunk",
+            "MergedFunction", "PartialApplyForwarder", "CurryThunk", "Suffix"}
+
+
+def thin(tree: str) -> bool:
+    """§8.10: a constructor, static function or static getter of a struct or an enum, whose metatype is thin, so that
+    a call of it has no context register. `tree` is what `swift-demangle --tree-only` prints for the symbol."""
+    nodes = [(len(m.group(1)) // 2, m.group(2)) for m in re.finditer(r"^( *)kind=(\w+)", tree, re.M)]
+    if not nodes or DOUBTFUL & {kind for _, kind in nodes}:
+        return False
+
+    def kids(i):
+        depth, found = nodes[i][0], []
+        for j in range(i + 1, len(nodes)):
+            if nodes[j][0] <= depth:
+                break
+            if nodes[j][0] == depth + 1:
+                found.append(j)
+        return found
+
+    top = [i for i, (depth, _) in enumerate(nodes) if depth == 1]
+    if len(top) != 1:
+        return False
+    member, i = None, top[0]
+    if nodes[i][1] == "Allocator":
+        member = i
+    elif nodes[i][1] == "Static" and kids(i):
+        i = kids(i)[0]
+        if nodes[i][1] == "Function":
+            member = i
+        elif nodes[i][1] == "Getter" and kids(i):
+            member = kids(i)[0]
+    if member is None or not kids(member):
+        return False
+    context = kids(member)[0]
+    if nodes[context][1] == "Extension" and len(kids(context)) > 1:
+        context = kids(context)[1]
+    return nodes[context][1] in NOMINAL
+
+
+def thin_self(sdk: str) -> list[str]:
+    """The exported symbols of SwiftUI and SwiftUICore that `thin` accepts."""
+    symbols: set[str] = set()
+    for module in ("SwiftUI", "SwiftUICore"):
+        stubs = Path(sdk, "System/Library/Frameworks", module + ".framework", module + ".tbd").read_text()
+        symbols.update(s for s in re.findall(r"_(\$s[A-Za-z0-9_$]+)", stubs) if s.endswith(("fC", "FZ", "vgZ")))
+    ordered, found = sorted(symbols), []
+    for start in range(0, len(ordered), 400):
+        batch = ordered[start:start + 400]
+        printed = subprocess.run(["xcrun", "swift-demangle", "--tree-only", *batch], capture_output=True,
+                                 text=True, check=True).stdout
+        trees = re.split(r"^Demangling for .*$\n", printed, flags=re.M)[1:]
+        if len(trees) != len(batch):
+            raise SystemExit("swift-demangle: %d trees for %d symbols" % (len(trees), len(batch)))
+        found.extend(symbol for symbol, tree in zip(batch, trees) if thin(tree))
+    return found
+
+
+def context(symbol: str) -> str:
+    """The symbol up to the end of its nominal type, or of its module."""
+    at = 2
+    end = at
+    while True:
+        if symbol.startswith(("So", "s", "S"), at) and at == 2:
+            at += 2 if symbol.startswith("So", at) else 1
+            end = at
+            if symbol[2] == "S" and symbol[3:4] != "o":
+                return symbol[:4]
+            continue
+        match = re.compile(r"\d+").match(symbol, at)
+        if not match:
+            return symbol[:end]
+        after = match.end() + int(match.group())
+        if symbol[after:after + 1] in ("V", "O", "C"):
+            at = end = after + 1
+        elif at == 2:
+            at = end = after
+        else:
+            return symbol[:end]
+
+
+def grouped(symbols: list[str]) -> dict[str, list[str]]:
+    """{context: [the rest of each symbol]}; above 400 KB without the types whose name begins with `_`."""
+    found: dict[str, list[str]] = {}
+    for symbol in symbols:
+        prefix = context(symbol)
+        found.setdefault(prefix, []).append(symbol[len(prefix):])
+    if len(json.dumps(found, separators=(",", ":"))) > 400_000:
+        found = {p: r for p, r in found.items() if not re.search(r"\d+_\w*[VOC]$", p)}
     return found
 
 
@@ -179,21 +328,29 @@ def main(argv=None) -> None:
     xcrun = lambda *a: subprocess.run(["xcrun", "--sdk", "macosx", *a], capture_output=True, text=True,
                                       check=True).stdout.strip()
     sdk, version = xcrun("--show-sdk-path"), xcrun("--show-sdk-version")
-    lines: dict[str, None] = {}
-    for module in ("SwiftUI", "SwiftUICore"):
-        interface = Path(sdk, "System/Library/Frameworks", module + ".framework/Modules", module + ".swiftmodule",
-                         "arm64e-apple-macos.swiftinterface")
-        lines.update(dict.fromkeys(declarations(interface.read_text())))
-    samples = {number: text for number, line in enumerate(lines) if (text := sample(number, line))}
-    written = len(samples)
+    interfaces = [Path(sdk, "System/Library/Frameworks", module + ".framework/Modules", module + ".swiftmodule",
+                       "arm64e-apple-macos.swiftinterface").read_text() for module in ("SwiftUI", "SwiftUICore")]
+    counts = [0, 0, 0]  # declarations, samples, compiled
     found: dict[str, bool] = {}
-    for level in ("-Onone", "-O"):
-        for name, right in read(compile_samples(samples, options.scratch, level), samples).items():
-            found[name] = right and found.get(name, True)
-    document = {"sdk": version, "declarations": len(lines), "samples": written, "compiled": len(samples),
-                "modifiers": sorted(name for name, right in found.items() if right)}
-    OUTPUT.write_text(json.dumps(document, indent=1) + "\n")
-    print({k: v for k, v in document.items() if k != "modifiers"}, "listed", len(document["modifiers"]),
+    for context in CONTEXTS:
+        declared, samples = samples_of(context, interfaces)
+        written = len(samples)
+        for level in ("-Onone", "-O"):
+            if not samples:
+                break
+            library = compile_samples(samples, options.scratch, level)
+            for name, right in read(library, samples, context).items():
+                found[name] = right and found.get(name, True)
+        if not context.inlined:  # its declarations are among the first context's
+            counts = [a + b for a, b in zip(counts, (declared, written, len(samples)))]
+    document = {"sdk": version, "declarations": counts[0], "samples": counts[1], "compiled": counts[2],
+                "modifiers": sorted(name for name, right in found.items() if right),
+                "thinSelf": grouped(thin_self(sdk))}
+    listed = json.dumps(document.pop("thinSelf"), separators=(",", ":"))
+    OUTPUT.write_text(json.dumps(document, indent=1)[:-2] + ',\n "thinSelf": ' + listed + "\n}\n")
+    document["thinSelf"] = json.loads(listed)
+    print({k: v for k, v in document.items() if k not in ("modifiers", "thinSelf")}, "listed",
+          len(document["modifiers"]), "thin", len(document["thinSelf"]),
           "seen with other registers", sorted(name for name, right in found.items() if not right))
 
 

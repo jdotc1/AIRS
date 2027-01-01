@@ -4,6 +4,79 @@ enum SwiftViewTreeModifiers {
     static let sdk = "27.3"
 
     static let table = #"""
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE13accessibility10identifierACyxAEGSS_tF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE13accessibility11inputLabelsACyxAEGSayAA4TextVG_tF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE13accessibility12removeTraitsACyxAEGAA0eJ0V_tF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE13accessibility12sortPriorityACyxAEGSd_tF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE13accessibility15activationPointACyxAEGAA04UnitJ0V_tF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE13accessibility15activationPointACyxAEGSo7CGPointV_tF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE13accessibility19selectionIdentifierACyxAEGs11AnyHashableV_tF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE13accessibility4hintACyxAEGAA4TextV_tF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE13accessibility5labelACyxAEGAA4TextV_tF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE13accessibility5valueACyxAEGAA4TextV_tF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE13accessibility6hiddenACyxAEGSb_tF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE13accessibility9addTraitsACyxAEGAA0eJ0V_tF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE17accessibilityHint_9isEnabledACyxAEGAA18LocalizedStringKeyV_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE17accessibilityHint_9isEnabledACyxAEGAA4TextV_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE17accessibilityHint_9isEnabledACyxAEGqd___SbtSyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE17accessibilityHintyACyxAEGAA18LocalizedStringKeyVF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE17accessibilityHintyACyxAEGAA4TextVF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE17accessibilityHintyACyxAEGqd__SyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE18accessibilityLabel_9isEnabledACyxAEGAA18LocalizedStringKeyV_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE18accessibilityLabel_9isEnabledACyxAEGAA4TextV_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE18accessibilityLabel_9isEnabledACyxAEGqd___SbtSyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE18accessibilityLabelyACyxAEGAA18LocalizedStringKeyVF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE18accessibilityLabelyACyxAEGAA4TextVF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE18accessibilityLabelyACyxAEGqd__SyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE18accessibilityValue_9isEnabledACyxAEGAA18LocalizedStringKeyV_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE18accessibilityValue_9isEnabledACyxAEGAA4TextV_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE18accessibilityValue_9isEnabledACyxAEGqd___SbtSyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE18accessibilityValueyACyxAEGAA18LocalizedStringKeyVF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE18accessibilityValueyACyxAEGAA4TextVF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE18accessibilityValueyACyxAEGqd__SyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE19accessibilityAction5named_ACyxAEGAA18LocalizedStringKeyV_yyctF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE19accessibilityAction5named_ACyxAEGAA4TextV_yyctF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE19accessibilityAction5named_ACyxAEGqd___yyctSyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE19accessibilityActionyACyxAEGAA0eI4KindV_yyctF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE19accessibilityHidden_9isEnabledACyxAEGSb_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE19accessibilityHiddenyACyxAEGSbF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE20accessibilityHeadingyACyxAEGAA0eI5LevelOF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityAddTraitsyACyxAEGAA0eJ0VF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityDragPoint_11description9isEnabledACyxAEGAA04UnitJ0V_AA18LocalizedStringKeyVSbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityDragPoint_11description9isEnabledACyxAEGAA04UnitJ0V_AA4TextVSbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityDragPoint_11description9isEnabledACyxAEGAA04UnitJ0V_qd__SbtSyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityDragPoint_11descriptionACyxAEGAA04UnitJ0V_AA18LocalizedStringKeyVtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityDragPoint_11descriptionACyxAEGAA04UnitJ0V_AA4TextVtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityDragPoint_11descriptionACyxAEGAA04UnitJ0V_qd__tSyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityDropPoint_11description9isEnabledACyxAEGAA04UnitJ0V_AA18LocalizedStringKeyVSbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityDropPoint_11description9isEnabledACyxAEGAA04UnitJ0V_AA4TextVSbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityDropPoint_11description9isEnabledACyxAEGAA04UnitJ0V_qd__SbtSyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityDropPoint_11descriptionACyxAEGAA04UnitJ0V_AA18LocalizedStringKeyVtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityDropPoint_11descriptionACyxAEGAA04UnitJ0V_AA4TextVtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE22accessibilityDropPoint_11descriptionACyxAEGAA04UnitJ0V_qd__tSyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE23accessibilityIdentifier_9isEnabledACyxAEGSS_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE23accessibilityIdentifieryACyxAEGSSF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE23accessibilityZoomActionyACyxAEGyAA0ei7GestureJ0VcF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE24accessibilityDirectTouch_7optionsACyxAEGSb_AA0eiJ7OptionsVtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE24accessibilityInputLabels_9isEnabledACyxAEGSayAA18LocalizedStringKeyVG_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE24accessibilityInputLabels_9isEnabledACyxAEGSayAA4TextVG_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE24accessibilityInputLabels_9isEnabledACyxAEGSayqd__G_SbtSyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE24accessibilityInputLabelsyACyxAEGSayAA18LocalizedStringKeyVGF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE24accessibilityInputLabelsyACyxAEGSayAA4TextVGF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE24accessibilityInputLabelsyACyxAEGSayqd__GSyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE25accessibilityRemoveTraitsyACyxAEGAA0eJ0VF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE25accessibilityScrollActionyACyxAEGyAA4EdgeOcF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE25accessibilityScrollStatus_9isEnabledACyxAEGAA18LocalizedStringKeyV_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE25accessibilityScrollStatus_9isEnabledACyxAEGAA4TextV_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE25accessibilityScrollStatus_9isEnabledACyxAEGqd___SbtSyRd__lF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE25accessibilitySortPriorityyACyxAEGSdF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE28accessibilityActivationPoint_9isEnabledACyxAEGAA04UnitJ0V_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE28accessibilityActivationPoint_9isEnabledACyxAEGSo7CGPointV_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE28accessibilityActivationPointyACyxAEGAA04UnitJ0VF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE28accessibilityActivationPointyACyxAEGSo7CGPointVF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE29accessibilityAdjustableActionyACyxAEGyAA0E19AdjustmentDirectionOcF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE38accessibilityRespondsToUserInteraction_9isEnabledACyxAEGSb_SbtF
+        $s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE38accessibilityRespondsToUserInteractionyACyxAEGSbF
         $s7SwiftUI4ViewPAAE10dialogIconyQrAA5ImageVSgF
         $s7SwiftUI4ViewPAAE10focusScopeyQrAA9NamespaceV2IDVF
         $s7SwiftUI4ViewPAAE10gaugeStyleyQrqd__AA05GaugeE0Rd__lF
@@ -26,6 +99,8 @@ enum SwiftViewTreeModifiers {
         $s7SwiftUI4ViewPAAE11buttonStyleyQrqd__AA06ButtonE0Rd__lF
         $s7SwiftUI4ViewPAAE11contextMenuyQrAA07ContextE0Vyqd__GSgAaBRd__lF
         $s7SwiftUI4ViewPAAE11pickerStyleyQrqd__AA06PickerE0Rd__lF
+        $s7SwiftUI4ViewPAAE11popoverCore11isPresented16attachmentAnchor10arrowEdges0F10Detachable7contentQrAA7BindingVySbG_AA017PopoverAttachmentI0OAA4EdgeO3SetVSgSbqd__yctAaBRd__lF
+        $s7SwiftUI4ViewPAAE11popoverCore4item16attachmentAnchor10arrowEdges7contentQrAA7BindingVyqd__SgG_AA017PopoverAttachmentH0OAA4EdgeO3SetVSgqd_0_qd__cts12IdentifiableRd__AaBRd_0_r0_lF
         $s7SwiftUI4ViewPAAE11submitLabelyQrAA06SubmitE0VF
         $s7SwiftUI4ViewPAAE11submitScopeyQrSbF
         $s7SwiftUI4ViewPAAE11toggleStyleyQrqd__AA06ToggleE0Rd__lF
@@ -416,5 +491,40 @@ enum SwiftViewTreeModifiers {
         $s7SwiftUI4ViewPAAE9menuStyleyQrqd__AA04MenuE0Rd__lF
         $s7SwiftUI4ViewPAAE9onCommand_7performQr10ObjectiveC8SelectorV_yycSgtF
         $s7SwiftUI4ViewPAAE9onOpenURL7performQry10Foundation0F0Vc_tF
+        $s7SwiftUI5ScenePAAE10dialogIconyQrAA5ImageVSgF
+        $s7SwiftUI5ScenePAAE11defaultSize5width6heightQr12CoreGraphics7CGFloatV_AItF
+        $s7SwiftUI5ScenePAAE11defaultSizeyQrSo6CGSizeVF
+        $s7SwiftUI5ScenePAAE11environmentyQrqd__SgRld__C11Observation10ObservableRd__lF
+        $s7SwiftUI5ScenePAAE11windowLevelyQrAA06WindowE0VF
+        $s7SwiftUI5ScenePAAE11windowStyleyQrqd__AA06WindowE0Rd__lF
+        $s7SwiftUI5ScenePAAE14backgroundTask_6actionQrAA010BackgroundE0Vyqd__qd_0_G_qd_0_qd__YaYbcts8SendableRd__sAIRd_0_r0_lF
+        $s7SwiftUI5ScenePAAE14dialogSeverityyQrAA06DialogE0VF
+        $s7SwiftUI5ScenePAAE15commandsRemovedQryF
+        $s7SwiftUI5ScenePAAE15defaultPositionyQrAA9UnitPointVF
+        $s7SwiftUI5ScenePAAE15windowIdealSizeyQrAA06WindoweF0VF
+        $s7SwiftUI5ScenePAAE16keyboardShortcut_9modifiers12localizationQrAA13KeyEquivalentV_AA14EventModifiersVAA08KeyboardE0V12LocalizationVtF
+        $s7SwiftUI5ScenePAAE16keyboardShortcutyQrAA08KeyboardE0VSgF
+        $s7SwiftUI5ScenePAAE17defaultAppStorageyQrSo14NSUserDefaultsCF
+        $s7SwiftUI5ScenePAAE17menuBarExtraStyleyQrqd__AA04MenuefG0Rd__lF
+        $s7SwiftUI5ScenePAAE17windowManagerRoleyQrAA06WindoweF0VF
+        $s7SwiftUI5ScenePAAE18windowResizabilityyQrAA06WindowE0VF
+        $s7SwiftUI5ScenePAAE18windowToolbarStyleyQrqd__AA06WindoweF0Rd__lF
+        $s7SwiftUI5ScenePAAE19restorationBehavioryQrAA0c11RestorationE0VF
+        $s7SwiftUI5ScenePAAE20transformEnvironment_0D0Qrs15WritableKeyPathCyAA0E6ValuesVqd__G_yqd__zctlF
+        $s7SwiftUI5ScenePAAE20windowIdealPlacementyQrAA06WindowF0VAA0G10LayoutRootV_AA0gF7ContextVtcF
+        $s7SwiftUI5ScenePAAE21defaultLaunchBehavioryQrAA0ceF0VF
+        $s7SwiftUI5ScenePAAE21handlesExternalEvents8matchingQrShySSG_tF
+        $s7SwiftUI5ScenePAAE22defaultWindowPlacementyQrAA0eF0VAA0E10LayoutRootV_AA0eF7ContextVtcF
+        $s7SwiftUI5ScenePAAE23dialogSuppressionToggle12isSuppressedQrAA7BindingVySbG_tF
+        $s7SwiftUI5ScenePAAE23dialogSuppressionToggle_12isSuppressedQrAA18LocalizedStringKeyV_AA7BindingVySbGtF
+        $s7SwiftUI5ScenePAAE23dialogSuppressionToggle_12isSuppressedQrAA4TextV_AA7BindingVySbGtF
+        $s7SwiftUI5ScenePAAE23dialogSuppressionToggle_12isSuppressedQrqd___AA7BindingVySbGtSyRd__lF
+        $s7SwiftUI5ScenePAAE23windowToolbarLabelStyle5fixedQrAA0efG0V_tF
+        $s7SwiftUI5ScenePAAE23windowToolbarLabelStyleyQrAA7BindingVyAA0efG0VGF
+        $s7SwiftUI5ScenePAAE24persistentSystemOverlaysyQrAA10VisibilityOF
+        $s7SwiftUI5ScenePAAE28windowBackgroundDragBehavioryQrAA017WindowInteractionG0VF
+        $s7SwiftUI5ScenePAAE8onChange2of7initial_Qrqd___Sbyqd___qd__tctSQRd__lF
+        $s7SwiftUI5ScenePAAE8onChange2of7initial_Qrqd___SbyyctSQRd__lF
+        $s7SwiftUI5ScenePAAE8onChange2of7performQrqd___yqd__ctSQRd__lF
         """#
 }

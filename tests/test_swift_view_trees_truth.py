@@ -43,9 +43,9 @@ SHELF = {
 class ViewTreeTruthTests(unittest.TestCase):
     def test_images_are_those_of_the_manifest(self):
         records = json.loads((HERE / "manifest.json").read_text())["images"]
-        self.assertEqual(sorted(r["name"] for r in records),
-                         sorted(f"{stem}-{level}" for stem in ("views", "shelf", "words", "forms", "kept", "paths", "slots", "stored")
-                                for level in LEVELS))
+        built = [f"{stem}-{level}" for stem in ("views", "shelf", "words", "forms", "kept", "paths", "slots", "stored")
+                 for level in LEVELS]
+        self.assertEqual(sorted(r["name"] for r in records), sorted(built + ["orchard-arm64e", "orchard-o"]))
         for record in records:
             data = (HERE / "images" / f"{record['name']}.macho").read_bytes()
             self.assertEqual(hashlib.sha256(data).hexdigest(), record["sha256"], record["name"])
