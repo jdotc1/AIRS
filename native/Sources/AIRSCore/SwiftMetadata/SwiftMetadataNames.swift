@@ -52,6 +52,9 @@ struct SMProgram {
     var stack: [SMItem] = []
     var substitutions: [SMItem] = []
     var words: [String] = []
+    /// What `LL` dropped: by the name's node, and by the node of a nominal type so named.
+    var droppedDiscriminators: [Int: Int] = [:]
+    var discriminators: [Int: Int] = [:]
     private var swiftModule: Int?
 
     init(tokens: [SMToken], references: [SMReferenceItem] = []) {

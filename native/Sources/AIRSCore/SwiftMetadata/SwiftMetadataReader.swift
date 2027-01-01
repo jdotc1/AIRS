@@ -33,6 +33,12 @@ struct SMReading {
     var budget = SMBudget()
     var result: SwiftMetadataDocument
     var recordCount = 0
+    /// The item limit that the finished document is counted against; only a test lowers it.
+    var itemLimit = SMBudget.items
+    /// The context table's own bound (§12.4), what is spent of it, and the requirement texts read.
+    var additionLimit = 1 << 24
+    var added = 0
+    var additionTexts: [UInt64: String?] = [:]
     /// Field descriptors that entries of `types` point to.
     var namedDescriptors = Set<UInt64>()
     private var seenTypes = Set<UInt64>()
@@ -80,9 +86,13 @@ struct SMReading {
         result.unattachedFields.sort { $0.address < $1.address }
         result.typeReferences = SwiftMetadataDocument.count(result.writtenTypeReferences)
 
+        // §12.4: the limits are counted without the facts that never refuse an image.
+        let places = result.sections.map(\.declinedAt)
+        for index in result.sections.indices { result.sections[index].declinedAt = [:] }
         var items = recordCount, strings = 0
         result.json.measure(items: &items, strings: &strings)
-        try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
+        try SMBudget.require(items <= itemLimit && strings <= SMBudget.strings)
+        try locations(places, items: items, strings: strings)
         return result
     }
 
@@ -118,7 +128,7 @@ struct SMReading {
         var summary = SwiftMetadataSection(name: name, address: section.address, bytes: section.size)
         if section.address % 4 != 0 {
             summary.records = 1
-            summary.declined = ["misalignedAddress": 1]
+            summary.decline("misalignedAddress", at: section.address)
             try count(records: 1)
         } else {
             // The section lies inside its segment's file-backed part, so its size is bounded by the image.
@@ -131,10 +141,10 @@ struct SMReading {
                     try read(&self, section.address + UInt64(index * size))
                     summary.read += 1
                 } catch let declined as SMDeclined {
-                    summary.declined[declined.reason, default: 0] += 1
+                    summary.decline(declined.reason, at: section.address + UInt64(index * size))
                 }
             }
-            if remainder != 0 { summary.declined["partialRecord", default: 0] += 1 }
+            if remainder != 0 { summary.decline("partialRecord", at: section.address + UInt64(whole * size)) }
         }
         if keep { result.sections.append(summary) }
         return summary
@@ -145,13 +155,13 @@ struct SMReading {
         guard let section = image.textSection(name) else { return nil }
         var summary = SwiftMetadataSection(name: name, address: section.address, bytes: section.size)
         let isFields = name == "__swift5_fieldmd"
+        var offset: UInt64 = 0
         func stop(_ reason: String) throws {
             summary.records += 1
-            summary.declined[reason, default: 0] += 1
+            summary.decline(reason, at: section.address + offset)
             try count(records: 1)
         }
         if section.address % 4 != 0 { try stop("misalignedAddress"); return summary }
-        var offset: UInt64 = 0
         while offset < section.size {
             try Task.checkCancellation()
             let left = section.size - offset
@@ -169,7 +179,7 @@ struct SMReading {
                 else { try associated(at, count: Int(entries)) }
                 summary.read += 1
             } catch let declined as SMDeclined {
-                summary.declined[declined.reason, default: 0] += 1
+                summary.decline(declined.reason, at: at)
             }
             offset += 16 + entries * entrySize
         }
@@ -232,7 +242,9 @@ struct SMReading {
 
         let fieldCount: Int
         if isEnum {
-            let payload = Int(try image.word(address + 20) & 0xff_ffff)
+            let word = try image.word(address + 20)
+            let payload = Int(word & 0xff_ffff)
+            if word >> 24 != 0 { entry.payloadSizeOffset = Int(word >> 24) }
             let empty = Int(try image.word(address + 24))
             entry.payloadCases = payload
             entry.emptyCases = empty

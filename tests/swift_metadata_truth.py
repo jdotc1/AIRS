@@ -647,7 +647,10 @@ class Image:
             count, offset = words.u32(), words.u32()
             entry["fieldOffsetVector"] = offset
         else:
-            entry["payloadCases"] = words.u32() & 0xFFFFFF
+            word = words.u32()
+            entry["payloadCases"] = word & 0xFFFFFF
+            if word >> 24:
+                entry["payloadSizeOffset"] = word >> 24
             entry["emptyCases"] = words.u32()
             count = entry["payloadCases"] + entry["emptyCases"]
         if superclass:
@@ -854,7 +857,7 @@ class Image:
         attached = {target_of(self.words[symbol][4])[1] for symbol in listed("Mn") if self.words[symbol][4] != 0}
         sections, other = self.sections({"__swift5_fieldmd": len(listed("MF")),
                                          "__swift5_assocty": len(listed("MA"))})
-        return {"kind": "airs.swift-metadata", "schemaVersion": 1, "model": "swift-runtime-metadata-v1",
+        return {"kind": "airs.swift-metadata", "schemaVersion": 1, "model": "swift-runtime-metadata-v2",
                 "pointerModel": "swift-metadata-pointer-v1", "image": self.header(), "sections": sections,
                 "uninterpretedSections": other, "types": types,
                 "protocols": [self.protocol_entry(symbol) for symbol in listed("Mp")],
@@ -918,10 +921,21 @@ def walked(value, where: str = ""):
             yield from walked(item, f"{where} {label}" if label and "." not in where else f"{where}[{index}]")
 
 
+def stated_by_v1(document: dict) -> dict:
+    """Without the keys that the context table adds; fixtures/swift-record-parents checks those."""
+    kept = {key: value for key, value in document.items()
+            if key not in ("contexts", "contextsDeclined", "declinedAtDeclined")}
+    if isinstance(kept.get("sections"), list):
+        kept["sections"] = [{k: v for k, v in s.items() if k != "declinedAt"} if isinstance(s, dict) else s
+                            for s in kept["sections"]]
+    return kept
+
+
 def compare(document: dict, truth: dict) -> list[str]:
     """Every disagreement, one line each; an empty list means the document matches."""
     if not isinstance(document, dict):
         return ["document: not an object"]
+    document = stated_by_v1(document)
     wanted, lines = expected(truth), []
     for key in sorted(set(document) | set(wanted)):
         if key not in LISTS:

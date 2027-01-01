@@ -309,7 +309,7 @@ def case(name: str, base: Base, rule: str, why: str, edits=(), change=None, also
 
 def document(base: Base, architecture: str = "arm64", **lists) -> dict:
     made = {"kind": "airs.swift-function-map", "schemaVersion": 1, "model": "swift-function-map-v1",
-            "metadataModel": "swift-runtime-metadata-v1", "pointerModel": "swift-metadata-pointer-v1",
+            "metadataModel": "swift-runtime-metadata-v2", "pointerModel": "swift-metadata-pointer-v1",
             "image": {"architecture": architecture}}
     for key in LISTS:
         made[key] = lists.get(key, [])

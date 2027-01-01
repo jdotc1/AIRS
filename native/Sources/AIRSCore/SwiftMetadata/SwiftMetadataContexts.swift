@@ -14,6 +14,16 @@ struct SMContext {
 
 struct SMKey: Hashable { let address: UInt64; let level: Int }
 
+/// What §6.3 states of a context that a walk has met.
+struct SMContextPart {
+    let kind: Int
+    let flags: UInt32
+    let name: String?
+    let parent: SMSlotTarget?
+    let extends: String?
+    let protocolExtension: Bool
+}
+
 /// Everything that names and contexts need: the image, its pointers, the value graph and the caches.
 struct SMResolver {
     static let kindNames = [0: "module", 1: "extension", 2: "anonymous", 3: "protocol", 4: "opaqueType",
@@ -25,6 +35,7 @@ struct SMResolver {
     var graph = SMGraph()
     var work = SMWork()
     var contexts: [SMKey: Result<SMContext, SMDeclined>] = [:]
+    var parts: [UInt64: SMContextPart] = [:]
     var names: [SMKey: SMName] = [:]
     var imports: [[UInt8]: Result<SMImported, SMDeclined>] = [:]
     /// Parameters of each depth that a generic extension starts; nil when all are one depth.
@@ -82,6 +93,8 @@ struct SMResolver {
         let kind: Int
         var name = ""
         var extended: Int?
+        var flags: UInt32 = 0
+        var parent: SMSlotTarget?
     }
 
     private mutating func walk(_ start: UInt64, level: Int) throws -> SMContext {
@@ -99,6 +112,7 @@ struct SMResolver {
             }
             guard image.isMapped(address, size) else { throw SMDeclined("unmappedAddress") }
             var step = Step(address: address, kind: kind)
+            step.flags = flags
             if kind == 0 || kind == 3 || kind >= 16 {
                 step.name = try contextName(address, kind: kind, flags: flags)
             }
@@ -108,9 +122,10 @@ struct SMResolver {
             }
             let parent = Int32(bitPattern: try image.word(address + 4))
             guard (kind == 0) == (parent == 0) else { throw SMDeclined("contextChain") }
-            steps.append(step)
-            if kind == 0 { break }
+            if kind == 0 { steps.append(step); break }
             let target = try indirectable(address + 4, parent)
+            step.parent = target
+            steps.append(step)
             switch target {
             case .symbol(let symbol):
                 let imported = try imported(symbol)
@@ -132,6 +147,15 @@ struct SMResolver {
         do {
             let found = try named(steps, outer: outer)
             try graph.requireRoom()
+            for step in steps {
+                var extends: String?
+                if let extended = step.extended { extends = try graph.text(extended, &work) }
+                let named = step.kind == 0 || step.kind == 3 || step.kind >= 16
+                let fromConstraint = if case .some(.none) = extensionGroups[step.address] { true } else { false }
+                parts[step.address] = SMContextPart(
+                    kind: step.kind, flags: step.flags, name: named ? step.name : nil, parent: step.parent,
+                    extends: extends, protocolExtension: step.kind == 1 && fromConstraint)
+            }
             return found
         } catch {
             graph.truncate(to: mark)

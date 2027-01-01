@@ -389,7 +389,7 @@ def document(model):
             found.setdefault(row[key], {"proven": 0, "unknown": 0})[row["state"]] += 1
         counts[name] = found
     return {"kind": "airs.swift-dispatch-slots", "schemaVersion": 1, "model": "swift-dispatch-slots-v3",
-            "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
+            "metadataModel": "swift-runtime-metadata-v2", "functionModel": "swift-function-map-v1",
             "pointerModel": "swift-metadata-pointer-v2", "sections": model.sections, "counts": counts, **lists}
 
 

@@ -760,10 +760,13 @@ class Reader:
                 counts[name].setdefault(entry['kind'], {'proven': 0, 'unknown': 0})
             for entry in entries:
                 counts[name][entry[key]][entry['state']] += 1
+        # The keys of a section row that this document's contract lists, by name.
+        listed = ('name', 'address', 'bytes', 'records', 'read', 'declined')
         document = {'kind': KIND, 'schemaVersion': 1, 'model': MODEL,
                     'metadataModel': self.metadata['model'], 'functionModel': self.map['model'],
                     'pointerModel': self.metadata['pointerModel'], 'image': self.metadata['image'],
-                    'sections': [s for s in self.metadata['sections'] if s['name'] in SECTIONS],
+                    'sections': [{key: s[key] for key in listed if key in s}
+                                 for s in self.metadata['sections'] if s['name'] in SECTIONS],
                     'counts': counts, 'types': types, 'tables': tables, 'slots': slots}
         limits(document)
         return document
