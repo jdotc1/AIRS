@@ -376,6 +376,30 @@
       ],
       "size": 94624,
       "sha256": "0bbf820f3656ba411b48745581dc5946203b14e68a35fe4f7f037b22f86d2bc3"
+    },
+    {
+      "name": "orchard-o",
+      "source": "sources/Orchard.swift",
+      "module": "Orchard",
+      "target": "arm64-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 140224,
+      "sha256": "2e4c8d8cc943153bc5225d22ff9c2affd4ee8e9045352438e0a3ee306910275b"
+    },
+    {
+      "name": "orchard-arm64e",
+      "source": "sources/Orchard.swift",
+      "module": "Orchard",
+      "target": "arm64e-apple-macos27.0",
+      "options": [
+        "-O",
+        "-whole-module-optimization"
+      ],
+      "size": 156584,
+      "sha256": "4671c592b5cddcb9d914e003ce857b2a3c26c22ac8bda99e58d6850c7ed460a3"
     }
   ]
 }

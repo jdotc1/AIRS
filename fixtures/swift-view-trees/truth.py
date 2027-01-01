@@ -87,7 +87,7 @@ def chooses_values(statement: dict) -> bool:
         and not re.search(r'\$__builder|"build[A-Z][A-Za-z]*"', json.dumps(statement)) and not returns(statement)
 
 
-SLOTTED = ("Slots", "Stored")  # the programs whose truth also states places among neighbours and stored actions
+SLOTTED = ("Slots", "Stored", "Orchard")  # the programs whose truth also states places among neighbours and stored actions
 
 
 def called(expression: dict) -> str | None:

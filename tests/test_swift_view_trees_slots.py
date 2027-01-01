@@ -635,7 +635,7 @@ class Fixtures(unittest.TestCase):
 
     def test_truth(self):
         checked = 0
-        for image in sorted((FIXTURES / 'images').glob('slots-*.macho')):
+        for image in sorted([*(FIXTURES / 'images').glob('slots-*.macho'), *(FIXTURES / 'images').glob('orchard-*.macho')]):
             rows = R.read_image(image.read_bytes())['rows']
             truth = json.loads((FIXTURES / 'truth' / (image.stem + '.json')).read_text())
             groups = [(view['type'], group) for view in truth['views'] for group in view.get('groups', [])]
