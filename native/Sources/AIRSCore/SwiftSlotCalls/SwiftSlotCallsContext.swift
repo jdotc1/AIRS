@@ -3,6 +3,7 @@
 
 /// The parts of the async functions, by the number of their function.
 private struct SCParts {
+    var entries = Set<Int>()
     var returns = Set<Int>()
     var all: [Int] = []
     var leads: [Int: Set<Int>] = [:]
@@ -12,15 +13,16 @@ private struct SCParts {
 
 extension SCBuilding {
     /// The starts of F's three lists of async parts.
-    private func partStarts() -> [[UInt64]] {
+    func partStarts() -> [[UInt64]] {
         [functions.asyncEntries, functions.asyncReturns, functions.asyncContinuations]
             .map { $0.compactMap(\.function.function) }
     }
 
-    /// The uses of the code that give the address of the start of a part.
-    func usesOfParts(_ uses: Set<SDCode.Use>) throws -> [SDCode.Use] {
+    /// The uses of the code, of any kind, of the address of the start of a part. `stateSums` adds the words with an
+    /// `ADR` or an `ADRP` and an `ADD`.
+    func usesOfParts(_ uses: Set<SDCode.Use>) throws -> [SCPartWord] {
         let starts = Set(partStarts().joined())
-        return uses.filter { ($0.by == .formed || $0.by == .moved) && starts.contains($0.address) }
+        return uses.filter { starts.contains($0.address) }.map { SCPartWord(address: $0.address, from: $0.from) }
     }
 
     /// The most parts that are joined.
@@ -37,7 +39,8 @@ extension SCBuilding {
     }
 
     /// The parts and what leads to what; nil when a function is in two of F's lists.
-    private mutating func parts(_ ground: SCGround, _ pointers: [(slot: UInt64, target: UInt64)]) throws -> SCParts? {
+    private mutating func parts(_ ground: SCGround, _ pointers: [(slot: UInt64, target: UInt64)],
+                                _ opened: Set<UInt64>) throws -> SCParts? {
         let program = ground.program
         var lists: [Set<Int>] = []
         for starts in partStarts() {
@@ -52,6 +55,7 @@ extension SCBuilding {
         if !entries.isDisjoint(with: returns) || !entries.isDisjoint(with: continuations)
             || !returns.isDisjoint(with: continuations) { return nil }
         var parts = SCParts()
+        parts.entries = entries
         parts.returns = returns
         let all = entries.union(returns).union(continuations)
         parts.all = all.sorted()
@@ -65,31 +69,66 @@ extension SCBuilding {
             try resolver.work.add(values: 1)
             if let index = numbers[pointer.target] { parts.bare.insert(index) }
         }
-        for use in partUses {
+        // The words that form the anchor or the table of a part's own jumps state nothing (§3, *closed inside*).
+        var silent: [Int: Set<UInt64>] = [:]
+        for use in partWords {
             try resolver.work.add(values: 1)
             guard let to = numbers[use.address] else { continue }
+            if silent[to] == nil {
+                let body = program.body(to)
+                var words = Set<UInt64>()
+                for position in body.instructions.indices {
+                    let address = body.address(position)
+                    if tableJumps[address] == nil && !opened.contains(address) { continue }
+                    try resolver.work.add(values: body.instructions.count)
+                    SCFormingWords.add(body, address, to: &words)
+                }
+                silent[to] = words
+            }
+            if silent[to]!.contains(use.from) { continue }
             guard let from = Self.holder(use.from, ground), all.contains(from) else { parts.bare.insert(to); continue }
-            if !entries.contains(to) { parts.leads[from, default: []].insert(to) }
+            parts.leads[from, default: []].insert(to)
         }
         for index in program.starts.indices {
             let body = program.body(index)
             try resolver.work.add(body.instructions.count)
             for instruction in body.instructions where !instruction.isData {
-                guard let effect = instruction.effect, effect.kind == .branch || effect.kind == .branchIf,
+                guard let effect = instruction.effect,
+                      effect.kind == .branch || effect.kind == .branchIf || effect.kind == .call,
                       let target = effect.target, let to = numbers[target] else { continue }
-                if all.contains(index) { parts.leads[index, default: []].insert(to) }
+                if effect.kind != .call && all.contains(index) { parts.leads[index, default: []].insert(to) }
                 else { parts.bare.insert(to) }
             }
         }
+        try noteOutside(ground, numbers, &parts)
         return parts
     }
 
-    /// The parts that are joined by *leads to*, in either direction, each group ascending.
+    /// A branch in code of no function, or an address that it states, leaves the ways into its part not known: each
+    /// `ADR` there, and each `ADRP` there with each 64-bit `ADD` of an immediate there.
+    private mutating func noteOutside(_ ground: SCGround, _ numbers: [UInt64: Int], _ parts: inout SCParts) throws {
+        var named = Set<UInt64>(), pages = Set<UInt64>(), immediates = Set<UInt64>()
+        try codeWords(ground.program, ground.end, ground.data) { word, address, inside in
+            guard !inside, let effect = ARM64Effect.decode(word, at: address) else { return }
+            if let target = effect.target, effect.kind == .branch || effect.kind == .branchIf { named.insert(target) }
+            if word & 0x1f00_0000 == 0x1000_0000, let value = effect.value {
+                if word >> 31 != 0 { pages.insert(value) } else { named.insert(value) }
+            }
+            if word & 0xffc0_0000 == 0x9100_0000 { immediates.insert(UInt64(word >> 10 & 0xfff)) }
+        }
+        let (pairs, overflow) = pages.count.multipliedReportingOverflow(by: immediates.count)
+        try resolver.work.add(values: overflow ? 1 << 30 : pairs + named.count)
+        for page in pages { for immediate in immediates { named.insert(page &+ immediate) } }
+        for address in named { if let part = numbers[address] { parts.bare.insert(part) } }
+    }
+
+    /// The parts that are joined by *leads to*, in either direction and not over a way into an entry part, each
+    /// group ascending.
     private mutating func groups(_ parts: SCParts) throws -> [[Int]] {
         var joined: [Int: [Int]] = [:]
         for (from, targets) in parts.leads {
             try resolver.work.add(values: targets.count)
-            for to in targets {
+            for to in targets where !parts.entries.contains(to) {
                 joined[from, default: []].append(to)
                 joined[to, default: []].append(from)
             }
@@ -126,16 +165,19 @@ extension SCBuilding {
             flow.context = reading
             var found = try flow.function(index, strict: strict.contains(index), &building.resolver)
             var out = flow.context!
-            var jumps = Set<UInt64>()
+            var jumps = Set<UInt64>(), returns = Set<UInt64>()
             for position in found.indices where found[position].isJump {
                 let site = found[position]
                 if site.form == "br", building.tableJumps[site.address] != nil
                     || flow.openSwitches.contains(site.address) { continue }
                 building.findAsync(&found[position], ground.asyncPointers, flow)
-                if !found[position].asyncReturn { jumps.insert(site.address) }
+                if found[position].asyncReturn { returns.insert(site.address) }
+                else { jumps.insert(site.address) }
             }
-            out.ways.removeAll { $0.jump && !jumps.contains($0.at) }
+            // An async return is a way out for what goes out, and for no slot that goes on.
+            out.ways.removeAll { $0.jump && !jumps.contains($0.at) && !returns.contains($0.at) }
             for way in out.ways { out.handed.formUnion(way.handed) }
+            out.ways.removeAll { returns.contains($0.at) }
             sites[index] = found.filter { wanted.contains($0.address) }
             held[index] = out
             var met: SCContextSlots?
@@ -164,7 +206,15 @@ extension SCBuilding {
 
         var starts: [Int: SCContextSlots] = [:]
         var done = Set<Int>()
-        var pending = group.filter { parts.bare.contains($0) }
+        // A part is reached when its ways in are not known (an entry part's are not asked), or when a reached part
+        // leads to it. One that is not reached starts with no slot, whatever leads to it.
+        var reached = Set(group.filter { parts.bare.contains($0) })
+        var from = Array(reached)
+        while let index = from.popLast() {
+            try resolver.work.add(values: 1 + (parts.leads[index]?.count ?? 0))
+            for to in parts.leads[index] ?? [] where reached.insert(to).inserted { from.append(to) }
+        }
+        var pending = group.filter { parts.bare.contains($0) || !reached.contains($0) }
         for index in pending { starts[index] = SCContextSlots() }
         var waiting = Set(pending)
         while true {
@@ -174,7 +224,7 @@ extension SCBuilding {
                 let out = try read(index, starts[index] ?? SCContextSlots(), &self, &flow)
                 if held[index]!.limited { return [] }
                 guard let out else { continue }
-                for to in (parts.leads[index] ?? []).sorted() where !parts.bare.contains(to) {
+                for to in (parts.leads[index] ?? []).sorted() where !parts.bare.contains(to) && reached.contains(to) {
                     try resolver.work.add(values: 1 + out.slots.count)
                     if var start = starts[to] {
                         if !start.meet(out, &flow.reloads, &flow.terms) { continue }
@@ -214,7 +264,7 @@ extension SCBuilding {
         other.transparentSites = [:]
         var found: [SCLikely] = []
         do {
-            guard let parts = try other.parts(ground, pointers) else { return [] }
+            guard let parts = try other.parts(ground, pointers, flow.openSwitches) else { return [] }
             for group in try other.groups(parts) where group.count <= Self.mostParts {
                 // Only the groups with a wanted row are read.
                 let asked = try group.contains { index in
@@ -227,9 +277,8 @@ extension SCBuilding {
                     let start = ground.program.starts[index]
                     let given = try other.row(site, start, open: again.openSwitches.contains(site.address),
                                               reads[index].uses, tablesOnly: true, &again)
-                    // The loads of this reading can lie in other parts, and stand here when they differ.
-                    var apart: Set = ["state", "reason", "refusal", "conventionReason"]
-                    if given.loads != result.calls[position].loads { apart.insert("loads") }
+                    // The `likely` has loads of its own, which can lie in other parts.
+                    let apart: Set = ["state", "reason", "refusal", "conventionReason", "loads"]
                     guard given.state == "proven", given.table == "valueWitness",
                           var likely = SwiftLikely(beside: result.calls[position].json, given.json, apart: apart,
                                                    assumption: SwiftLikely.contextAssumption)
@@ -240,6 +289,8 @@ extension SCBuilding {
                             loads.append((reload.load, reload.slot, value))
                         }
                     }
+                    // A row that no load from a slot gave is not of this assumption.
+                    if loads.isEmpty { continue }
                     loads.sort { ($0.load, $0.slot, $0.value) < ($1.load, $1.slot, $1.value) }
                     try other.resolver.work.add(values: loads.count)
                     likely.add("asyncContext", .list(loads) {

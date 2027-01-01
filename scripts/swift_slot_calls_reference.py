@@ -1635,14 +1635,21 @@ class ContextState(State):
                             self.came.copy())
 
     def meet(self, other) -> bool:
-        # Two addresses of the context with different `k` are one in it without a number.
+        # Addresses of the context with different `k`, or on only some paths, are one in it without a number.
         theirs, changed = other.copy(), False
-        for mine, given in ((self.regs, theirs.regs), (self.slots, theirs.slots)):
-            for key, one in list(mine.items()):
-                two = given.get(key)
-                if two is not None and one != two and one[0] == 'ctx' == two[0]:
-                    changed = changed or one != UNKNOWN_CONTEXT
-                    mine[key] = given[key] = UNKNOWN_CONTEXT
+        for name, mine, given in (('regs', self.regs, theirs.regs), ('slots', self.slots, theirs.slots)):
+            for key in [*mine, *(key for key in given if key not in mine)]:
+                one, two = mine.get(key), given.get(key)
+                if one == two or not any(term is not None and term[0] == 'ctx' for term in (one, two)):
+                    continue
+                changed = changed or one != UNKNOWN_CONTEXT
+                mine[key] = given[key] = UNKNOWN_CONTEXT
+                mark = key if name == 'regs' else ('slot', key)
+                self.via.pop(mark, None)
+                theirs.via.pop(mark, None)
+                for term in (one, two):  # where it can be a frame address, `low` still counts its number
+                    if term is not None and term[0] == 's' and (self.low is None or term[1] < self.low):
+                        self.low, changed = term[1], True
         changed = super().meet(theirs) or changed
         # The slots meet as registers do.
         held = State(dict(self.context))
@@ -1709,7 +1716,7 @@ class ContextFlow(Flow):
             super().walk(number, state, index, index + 1, found)
 
     def call(self, state, target, place, facts, depth=0):
-        """§8.1: a call that returns leaves x22 as it was."""
+        """§8.1: a BL or BLR leaves x22 what it was, whatever term that is, in this reading only."""
         self.note_call(state, place)
         regs = state.regs
         walked = (target is not None and depth < D.SHORT_DEPTH
@@ -1723,10 +1730,13 @@ class ContextFlow(Flow):
                 if came is not None and r in regs:
                     state.came[r] = came
             return
-        kept = regs.get(22)
+        kept, came = regs.get(22), state.via.get(22)
         super().call(state, target, place, facts, depth)
-        if kept is not None and kept[0] in ('ctx', 'callee', 'unauthed'):
+        # What this call returns is new each time it runs: a result of an earlier run does not stay.
+        if kept is not None and not dependent(kept, ('returned',), place):
             regs[22] = kept
+            if came is not None:
+                state.via[22] = came
         for r in (*range(19), 30):
             state.came.pop(r, None)
 
@@ -1825,7 +1835,7 @@ class ContextFlow(Flow):
         if (number and effect.step is None or W.is_register_offset(word)) and W.rm(word) != 31:
             other = regs.get(W.rm(word))
         context = state.context
-        if other is not None and other[0] == 'ctx':
+        if other == UNKNOWN_CONTEXT:
             context.clear()
         if base is None or base[0] != 'ctx':
             return
@@ -2443,6 +2453,7 @@ class Reader:
         starts = [flow.base + 4 * start for start in flow.starts]
         # by the number of a function, the starts of functions that its words give as a value
         starts_given: list = [set() for _ in starts]
+        self.states = states = [set() for _ in starts]  # §8.1: the addresses that the words of a function state
         for number, start in enumerate(flow.starts):
             end = flow.ends[number]
             pages, immediates, counted = set(), set(), set()
@@ -2463,6 +2474,7 @@ class Reader:
                     if index not in forming:
                         stated.add(value)
                         starts_given[number].add(value)
+                        states[number].add(value)
                     given.update(leads_to(value))
             self.m.work(len(pages) * len(immediates))
             for page in pages:
@@ -2474,9 +2486,9 @@ class Reader:
                 sums = self.page_sums(flow, number, counted, forming)
                 stated.update(sums)
                 starts_given[number].update(sums)
+                states[number].update(sums)
         uses = DataFlow(flow.base, flow.words, [flow.base + 4 * start for start in flow.starts], flow.data,
                         self.stubs.stub_symbol, self.bound_symbol).facts()[0]
-        self.data_uses = uses  # §8.1: which part forms the address of which
         slots_to = {slot: found[1] for slot, found in self.entry_pointers() if found[0] == 'local'}
         named.update(use[0] for use in uses)
         for use in uses:
@@ -2486,6 +2498,7 @@ class Reader:
                 number = bisect_right(flow.starts, index) - 1
                 if number >= 0:
                     starts_given[number].update((use[0], slots_to.get(use[0])))
+                    states[number].add(use[0])
         for address in {use[0] for use in uses}:
             given.update(leads_to(address))
         self.declared = declared | set(methods)
@@ -6102,35 +6115,53 @@ class Reader:
     def part_ways(self, flow, parts):
         """§8.1: {part: the parts that it leads to} and the parts whose ways in are not known."""
         starts = {flow.base + 4 * flow.starts[n]: n for n in parts}
-        low = flow.base + 4 * flow.starts[0]
-        high = flow.base + 4 * len(flow.words)
         leads: dict = {n: set() for n in parts}
         unknown = {n for n in parts if n in self.other}
         unknown.update(starts[found[1]] for _, found in self.entry_pointers()
                        if found[0] == 'local' and found[1] in starts)
-        self.m.work(len(flow.words) + len(self.data_uses))
-        for use in self.data_uses:
-            b = starts.get(use[0])
-            if b is None or parts[b] == 'entry':
+        if self.unread:  # a pointer that is not read can lead to any part
+            unknown = set(parts)
+        words = self.code_words()
+        self.m.work(len(flow.words) + len(words) + sum(map(len, self.states)))
+        for a, given in enumerate(self.states):
+            for value in given:
+                b = starts.get(value)
+                if b is None or parts[b] == 'entry':
+                    continue
+                if a in parts:
+                    leads[a].add(b)
+                else:
+                    unknown.add(b)
+        pages, immediates = set(), set()
+        for address, word in words:  # code of no function
+            index = (address - flow.base) // 4
+            number = bisect_right(flow.starts, index) - 1
+            if number >= 0 and index < flow.ends[number]:
                 continue
-            index = (use[2] - flow.base) // 4
-            a = bisect_right(flow.starts, index) - 1
-            if a in parts and index < flow.ends[a]:
-                leads[a].add(b)
-            else:
-                unknown.add(b)
-        for address, word in self.code_words():
-            if W.is_adr(word) and not low <= address < high:
+            if W.is_adr(word):
                 value = A.decode_effect(word, address).value
-                if value in starts:
-                    unknown.add(starts[value])
+            elif W.is_adrp(word):
+                pages.add(A.decode_effect(word, address).value)
+                continue
+            elif W.add_x_immediate(word) is not None:
+                immediates.add(W.add_x_immediate(word)[2])
+                continue
+            else:
+                kind = D.classify(word, address)
+                if kind[0] not in (D.B, D.COND):
+                    continue
+                value = kind[3]
+            if value in starts:
+                unknown.add(starts[value])
+        self.m.work(len(pages) * len(starts))
+        unknown.update(n for start, n in starts.items() if any((start - page) & MASK in immediates for page in pages))
         for number, first in enumerate(flow.starts):
             for index in range(first, flow.ends[number]):
                 op = flow.ops[index]
-                if op[0] not in (D.B, D.COND) or op[3] not in starts:
+                if op[0] not in (D.B, D.BL, D.COND) or op[3] not in starts:
                     continue
                 b = starts[op[3]]
-                if number not in parts:
+                if op[0] == D.BL or number not in parts:
                     unknown.add(b)
                 elif number != b or op[0] == D.B:
                     leads[number].add(b)
@@ -6209,6 +6240,8 @@ class Reader:
         found = []
         try:
             leads, unknown = other.part_ways(again, parts)
+            # A way into an entry part starts a context of its own: it joins no parts.
+            leads = {a: {b for b in targets if parts[b] != 'entry'} for a, targets in leads.items()}
             joined: dict = {n: {n} for n in parts}
             for a, targets in leads.items():
                 for b in targets:
@@ -6243,6 +6276,8 @@ class Reader:
                     more['asyncContext'] = [
                         {'load': hexadecimal(load), 'slot': k, 'value': value}
                         for load, k, value in sorted(came.get(flow.base + 4 * index, ()))]
+                    if not more['asyncContext']:
+                        continue  # the value came by x22 alone
                     if 'baseSymbol' in new:
                         more['importedAccessor'] = True
                     found.append((row, more))

@@ -33,6 +33,8 @@ def build(G):
         types = section("__TEXT", "__swift5_types", 4)
         got, meta = section("__DATA_CONST", "__got", 8), section("__DATA_CONST", "__const", 8)
         data = section("__DATA", "__data", 8)
+        text.label("gap")  # code of no function
+        text.raw(struct.pack("<2I", NOP, NOP))
         for name in ORDER:
             text.label(name)
             text.raw(G["encoded"](name, [RET], at.get(name, 0), at))
@@ -140,7 +142,7 @@ def build(G):
         bodies = dict(bodies)
         for part, what in likely:
             walked = list(G["walk"](bodies[part]))
-            index, found = next((i, f) for i, (_, _, f) in enumerate(walked) if f)
+            index, found = [(i, f) for i, (_, _, f) in enumerate(walked) if f][what.get("nth", 0)]
             tables = [address(place) for place in what.get("table", [("pe1", "table")])]
             loads = [{"address": tables[0], "kind": "valueWitnessTable", "offset": -8,
                       **({"also": tables[1:]} if tables[1:] else {})},
@@ -193,6 +195,13 @@ def build(G):
                   At("slot", ldr(10, 19, 48)),
                   site(blr(10), "blr", unknown("untypedTable", [("kept", "load", 32), ("slot", "slot", 48)])),
                   addi(SP, SP, 32), RET]}, [("pc1", BOX)])
+
+    # The two BLR run one behind the other: x22 still holds the witness at the second, in this reading only.
+    twice = [At("kept", ldr(19, 22, 32)), At("slot", ldr(22, 19, 48)),
+             site(blr(22), "blr", unknown("untypedTable", [("kept", "load", 32), ("slot", "slot", 48)])),
+             site(blr(22), "blr", unknown("untracked", refusal={"by": "targetUnknown"})), RET]
+    case("v22-a-witness-in-x22-called-twice", "a BLR leaves x22 what it was, whatever term that is",
+         {"pe1": one, "pc1": twice}, [("pc1", BOX), ("pc1", {**BOX, "nth": 1})])
 
     # ------------------------------------------------------------------ the context of a return part
 
@@ -255,6 +264,61 @@ def build(G):
          {"pe1": one, "pc1": uses(), "pc2": []},
          edits=[G["IMAGES"][IMAGE].rel("list.pc2", "pe1")])
 
+    case("v22-a-bl-to-a-part", "a BL of any function goes to the start of pc1",
+         {"pe1": one, "pc1": uses(), "pn1": [bl("pc1"), RET]})
+    parts = G["IMAGES"][IMAGE]
+    to_pc1 = struct.pack("<I", 0x14000000 | (parts.at["pc1"] - parts.at["gap"]) // 4 & 0x3FFFFFF)
+    case("v22-a-branch-from-code-of-no-function", "a B in front of the first function goes to pc1",
+         {"pe1": one, "pc1": uses()}, edits=[parts.write("gap", to_pc1)])
+
+    def in_the_gap(*words):
+        return [parts.write("gap", struct.pack("<2I", *words))]
+
+    page = lambda: G["adrp"](9, "pc1")(parts.at["gap"], parts.at)
+    low = parts.at["pc1"] & 0xFFF
+    case("v22-an-adrp-and-add-in-code-of-no-function", "the two in front of the first function state the start of pc1",
+         {"pe1": one, "pc1": uses()}, edits=in_the_gap(page(), 0x91000000 | low << 10 | 9 << 5 | 9))
+    case("v22-an-adrp-and-load-in-code-of-no-function", "LDR W9, [X9, #lo] states no address: the ways stay known",
+         {"pe1": one, "pc1": uses()}, [("pc1", BOX)], edits=in_the_gap(page(), 0xB9400000 | low // 4 << 10 | 9 << 5 | 9))
+
+    # ------------------------------------------------------------------ a part for which D gives no uses
+
+    # ADR of the own start: a BR of pe1 can enter it in a way that D does not see, so D gives it no uses.
+    RETURNED = {"state": "notSlot", "reason": "asyncReturn", "tailCall": True}
+
+    def unseen(there):
+        return {"pe1": [*box(48), G["adrp"](9, "pc1"), G["lo"](9, 9, "pc1"), adr(10, "pe1"), cbz(0, "back"), RET,
+                        At("back", ldr(0, 22, 8)), site(G["br"](0), "br", RETURNED)],
+                "pc1": there}
+
+    KEPT = {"of": "box", "context": [("kept", 48, "table")]}
+    case("v22-a-part-without-uses-hands-on", "pe1 states pc1 by ADRP and ADD, and pc1 hands context(16) on",
+         unseen([*uses(48)[:-1], addi(0, 22, 16), bl("stub.retain"), RET]))
+    case("v22-a-part-without-uses", "the same words without the hand-out", unseen(uses(48)), [("pc1", KEPT)])
+
+    # ------------------------------------------------------------------ x22 alone, and x22 built on a call that runs again
+
+    case("v22-a-value-that-came-by-x22-alone", "the table never stood in a slot: asyncContext would be empty",
+         {"pe1": [*leads("pc1"), RET],
+          "pc1": [bl("acc.Box"), At("table", ldur(22, 0, -8)), bl("stub.retain"), At("slot", ldr(10, 22, 48)),
+                  site(blr(10), "blr", unknown("untracked", refusal={"by": "noSibling", "at": "slot"})), RET]})
+    case("v22-x22-built-on-a-call-that-runs-again", "X22 holds the result of the BL that the loop comes back to",
+         {"pe1": one,
+          "pc1": [At("top", bl("pn1")), site(blr(22), "blr", unknown("untracked", refusal={"by": "targetUnknown"})),
+                  mov(22, 0), cbz(1, "top"), RET],
+          "pn1": [cbz(0, "out"), At("out", RET)]})
+
+    # ------------------------------------------------------------------ a way into an entry part joins no parts
+
+    def two_chains(there):
+        """pc1 and pc2 both jump to `there`, and pc2 hands context(32) to a call."""
+        return {"pe1": one, "pc1": [*uses()[:-1], b(there)], "pc2": [addi(0, 22, 32), bl("stub.retain"), b(there)]}
+
+    case("v22-two-parts-jump-to-a-shared-entry-part", "pe2 starts a context of its own: what pc2 hands on stays with pc2",
+         two_chains("pe2"), [("pc1", BOX)])
+    case("v22-two-parts-jump-to-a-shared-continuation", "pc3 joins them, so what pc2 hands on takes the slot of pc1",
+         two_chains("pc3"))
+
     # ------------------------------------------------------------------ stores in a part
 
     def storing(*words):
@@ -272,6 +336,14 @@ def build(G):
     kept_in("v22-a-store-through-an-unknown-base", "the assumption: every other store leaves the slots", str_(0, 1))
     case("v22-a-store-through-a-context-without-a-number", "ADD X9, X22, X1 computes another address",
          storing(add(9, 22, 1), str_(0, 9)))
+
+    case("v22-a-context-address-on-one-path", "X9 is context(0) on one path alone: a store through it clears every slot",
+         storing(cbz(1, "on"), mov(9, 22), At("on", str_(0, 9))))
+    STR_REGISTER = 0xF8206800  # STR Xt, [Xn, Xm]
+    case("v22-a-register-offset-from-the-context", "STR X0, [X22, X1]: the place is not known",
+         storing(STR_REGISTER | 1 << 16 | 22 << 5))
+    case("v22-a-register-offset-in-the-context", "STR X0, [X1, X9] with X9 computed from X22",
+         storing(add(9, 22, 1), STR_REGISTER | 9 << 16 | 1 << 5))
 
     # pn1 branches, so the flow does not walk through it: what it stores in its caller's context is not seen.
     case("v22-an-outlined-function-writes-the-slot", "the assumption is false: the callee replaces the table",

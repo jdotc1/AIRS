@@ -47,6 +47,25 @@ struct SCContextSlots: Equatable {
 
 /// A way out of a part: a `RET`, a branch that leaves the function, or a `BR` form, which can also turn out to
 /// stay in it or to be an async return.
+/// A word of the code that states the address of the start of an async part.
+struct SCPartWord {
+    let address: UInt64
+    let from: UInt64
+}
+
+/// §8.1: the x22 of the calls that a walk is in, which each of them leaves what it was. A term that is built on what
+/// a call or a load gives that runs again is nothing known here, too.
+struct SCKeptRegisters {
+    private var values: [SCValue] = []
+
+    mutating func push(_ value: SCValue) { values.append(value) }
+    mutating func pop() -> SCValue { values.removeLast() }
+
+    mutating func forget(_ isOld: (SCValue) -> Bool) {
+        for position in values.indices where isOld(values[position]) { values[position] = SCValue() }
+    }
+}
+
 struct SCContextWay {
     let at: UInt64
     let jump: Bool
@@ -86,10 +105,16 @@ extension SCTerms {
     /// A term that every rule that asks for a value takes for nothing known.
     func isOfContext(_ term: Int32) -> Bool { isContextAddress(term) || self[term] == .calledContext }
 
-    /// The term of two paths: addresses of the context that differ have no number, else as `join`.
+    /// Whether two terms differ and one is an address of the context, so that only some paths have the number.
+    func isContextMix(_ first: Int32, _ second: Int32) -> Bool {
+        first != second && (isContextAddress(first) || isContextAddress(second))
+    }
+
+    /// The term of two paths: where one has an address of the context and they differ, it has no number; else as
+    /// `join`.
     mutating func merge(_ first: Int32, _ second: Int32) -> Int32 {
         if first == second { return first }
-        if isContextAddress(first) && isContextAddress(second) { return number(.inContext) }
+        if isContextMix(first, second) { return number(.inContext) }
         return join(first, second)
     }
 
