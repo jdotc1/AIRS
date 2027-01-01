@@ -376,7 +376,7 @@ def reads_frame(word, effect):
     if effect.kind in ('load', 'store', 'update'):
         return effect.rn == 31
     # Of the other words, ADD and SUB of an immediate or an extended register read 31 as SP.
-    return W.rn(word) == 31 and (word & 0x1F800000 == 0x11000000 or word & 0x1FE00000 == 0x0B200000)
+    return W.adds_or_subtracts_from_sp(word)
 
 
 def words_of(term):
@@ -926,7 +926,7 @@ class Flow(D.Flow):
             else:
                 self.bases.setdefault(self.home, {})[place] = base
             if not self.walking and base is not None and base[0] in ('p', 'a') and offset is not None \
-                    and self.words[(place - self.base) // 4] & 0xFFC00000 == 0xF9400000 \
+                    and W.is_ldr_x(self.words[(place - self.base) // 4]) \
                     and self.reader.binding((base[1] + offset) & MASK) == ASYNC_FLAGS:
                 self.extended.add(self.home)
         if base == D.MAYBE and kind == 'load':
