@@ -1282,7 +1282,8 @@ has a slot that the callee does not write and that no longer belongs to the valu
 2. **Toolchain truth.** For each indirect branch of the unstripped twin, SIL (`class_method`, `witness_method`)
    and IR give the dispatch: kind, declaring type and member, and from the sources' access levels whether its set is closed. IR and the
    linker map give offsets and implementations. The branch is tied to its IR call, where that fails to its
-   function and source line, and otherwise it is a gap without an answer. No reader takes part.
+   function and source line, and otherwise it is a gap without an answer. Where the receiver is a block argument whose incoming values all have an exact type, the set is
+   that of these types. No reader takes part.
 3. **Score.** A `proven` row is *right* when `table`, `offset`, `base`, `exact` and `record`, as far as the row
    states them, agree with the dispatch of its branch, every target is one of the truth's candidates, and, with
    `closed` true, the truth's set is closed and the targets are exactly those. Any other `proven` row is
