@@ -61,7 +61,7 @@ struct SSBuilding {
         self.functions = functions
         result = SwiftDispatchSlots(image: metadata.image)
         let shared: Set = ["__swift5_types", "__swift5_types2", "__swift5_protos", "__swift5_proto"]
-        result.sections = metadata.sections.filter { shared.contains($0.name) }
+        result.sections = metadata.sections.filter { shared.contains($0.name) }.map(\.listedKeys)
         for (index, type) in metadata.types.enumerated() { typeIndex[type.address] = index }
         for (index, item) in metadata.protocols.enumerated() { protocolIndex[item.address] = index }
         points = .init(repeating: [], count: metadata.types.count)

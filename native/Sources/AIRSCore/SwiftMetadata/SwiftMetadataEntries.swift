@@ -90,6 +90,12 @@ public struct SwiftMetadataSection: Equatable, Sendable, Identifiable {
         read = try o.requiredNumber("read"); declined = try o.counts("declined")
         declinedAt = try o.addresses("declinedAt")
     }
+    /// The row as the function map and the dispatch slots copy it: the keys their contracts list, by name.
+    var listedKeys: SwiftMetadataSection {
+        var row = SwiftMetadataSection(name: name, address: address, bytes: bytes)
+        row.records = records; row.read = read; row.declined = declined
+        return row
+    }
     mutating func decline(_ reason: String, at address: UInt64) {
         declined[reason, default: 0] += 1
         declinedAt[reason, default: []].append(address)
