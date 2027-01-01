@@ -944,4 +944,13 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
             XCTAssertEqual(SwiftViewTreeSlots.saves(body), saved, "\(words)")
         }
     }
+
+    func testWhatACallGivesBackMayBeAnAddressOfTheFrame() throws {
+        // sub sp; add xN, sp, #8; bl H; ldr x1, [xN]: x0 comes back not known, x19 is kept.
+        for (register, reaches) in [(UInt32(0), true), (19, false)] {
+            let words: [UInt32] = [0xd100_43ff, 0x9100_23e0 | register, Self.go(0x9400_0000, at: 2, to: 1),
+                                   0xf940_0001 | register << 5, 0x9100_43ff, Self.ret]
+            XCTAssertEqual(try received([words, [Self.mov(9, 10), Self.ret]]).stack, reaches, "x\(register)")
+        }
+    }
 }

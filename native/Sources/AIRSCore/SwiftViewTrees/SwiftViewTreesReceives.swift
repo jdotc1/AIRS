@@ -142,6 +142,25 @@ struct SwiftViewTreeReceives {
                 stack = stack || reads
             }
 
+            /// After a call, what it does not keep holds no known address of the frame: one that is not known where
+            /// the call was handed such an address, or one was stored or lost before; else none.
+            func returned(_ to: UInt64?) throws {
+                var changed: UInt32 = 0x7ffff | 1 << 30  // x0 to x18 and x30
+                let name = to.flatMap { stubs[$0] }.map { String($0.drop { $0 == "_" }) }
+                if name == SwiftViewTreeSlots.stackProbe {
+                    changed = 1 << 9 | 1 << 16 | 1 << 17 | 1 << 30
+                } else if let name {
+                    if SwiftViewTreeSlots.retains.contains(name) { changed &= ~1 }
+                } else if let index = to.flatMap({ program.function(at: $0) }) {
+                    changed |= try program.viewLosses(index, &work).registers & 0x1ff8_0000
+                }
+                var held = path.adrift
+                for register in path.frame.keys { held |= 1 << UInt32(register) }
+                let unknown = held & Self.arguments != 0 || path.low == .min
+                for register in 0..<31 where changed >> UInt32(register) & 1 != 0 { path.frame[register] = nil }
+                path.adrift = unknown ? path.adrift | changed : path.adrift & ~changed
+            }
+
             while position >= 0 && position < count {
                 steps += 1
                 if steps > 4 * Self.wordLimit { return Self.worst }
@@ -162,11 +181,13 @@ struct SwiftViewTreeReceives {
                     got |= path.alive
                     stack = stack || path.sp == nil || path.sp == 0
                     if kind == .branchRegister { break }
+                    try returned(nil)
                     position += 1
                     continue
                 }
                 if kind == .call {
                     try callee(effect?.target)
+                    try returned(effect?.target)
                     position += 1
                     continue
                 }
