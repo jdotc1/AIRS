@@ -2,7 +2,9 @@
 import json
 from pathlib import Path
 import sys
+import types
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'scripts'), str(ROOT / 'src')]
@@ -29,6 +31,7 @@ class Words(S.Image):
         self.initializers = frozenset({NAMES[BUTTON]})
         self.accessors = {}
         self.kinds, self.texts = {}, {}
+        self.thin, self.arguments, self.pointed, self.links, self.tails = frozenset(), {}, [], None, {}
 
     def symbol(self, target):
         return NAMES.get(target)
@@ -462,6 +465,121 @@ class UnlistedInitializers(unittest.TestCase):
 
         self.assertEqual(placed(data)['slot']['element'], 1)
         self.assertEqual(placed(changed), {'slotUnknown': 'notProven'})
+
+
+def image_of(*functions):
+    """Several hand-written functions; `['bl' or 'b', n]` goes to the function `n`."""
+    starts, at = [], BASE
+    for body in functions:
+        starts.append(at)
+        at += 4 * len(body)
+    items = []
+    for body in functions:
+        for one in body:
+            if isinstance(one, list):
+                word, target = 0x94000000 if one[0] == 'bl' else 0x14000000, starts[one[1]]
+                one = (lambda pc, word=word, target=target: word | (target - pc) >> 2 & 0x3FFFFFF,)
+            items.append(one)
+    words = Words(items)
+    words.starts, words.startset = starts, set(starts)
+    return words
+
+
+def buttons(items, words=None):
+    calls = [BASE + 4 * i for i, item in enumerate(items)
+             if isinstance(item, tuple) and item[0](BASE + 4 * i) == bl(BUTTON)[0](BASE + 4 * i)]
+    one = S.FunctionFlow(words or Words(items), BASE, calls)
+    return [element(one.outcome(place)[0]) for place in calls]
+
+
+class WhatACallReads(unittest.TestCase):
+    """§8.11, each with words that hand a register or the stack cells over and words that do not."""
+    SAVE_20, LOAD_20 = 0xA9BF4FF4, 0xA8C14FF4          # stp x20, x19, [sp, #-16]! ; ldp
+    SAVE, LOAD, SET_FP = 0xA9BF7BFD, 0xA8C17BFD, 0x910003FD
+    DOWN, UP, STR_20 = 0xD10083FF, 0x910083FF, 0xF90003F4     # sub, add sp ; str x20, [sp]
+    READS_20 = [ldr(0, 20, 0), RET]
+
+    def received(self, *functions):
+        return image_of(*functions).receives(BASE)
+
+    def test_x20_saved_used_and_restored_is_still_the_incoming_one(self):
+        body = [self.SAVE_20, self.SAVE, mov(20, 0), ['bl', 1], self.LOAD, self.LOAD_20, ['b', 2]]
+        self.assertIn(20, self.received(body, [RET], self.READS_20)[0])
+
+    def test_a_saved_x20_that_does_not_come_back_is_read(self):
+        one_path = [self.DOWN, cbz(0, 2), self.STR_20, mov(20, 0), ldr(20, 31, 0), self.UP, ['b', 1]]
+        stored_over = [self.DOWN, self.STR_20, 0xF90003E1, mov(20, 0), ldr(20, 31, 0), self.UP, ['b', 1]]
+        kept = [self.DOWN, self.STR_20, mov(20, 1), mov(20, 0), ldr(20, 31, 0), self.UP, RET]
+        self.assertIn(20, self.received(one_path, self.READS_20)[0])
+        self.assertIn(20, self.received(stored_over, self.READS_20)[0])
+        self.assertNotIn(20, self.received(kept, self.READS_20)[0])
+
+    def test_a_call_writes_no_argument(self):
+        body = [self.SAVE, ['bl', 1], self.LOAD, ['b', 2]]
+        self.assertIn(0, self.received(body, [RET], [ldr(1, 0, 0), RET])[0])
+
+    def test_ways_to_the_stack_cells(self):
+        above = [self.SAVE, self.SET_FP, ldr(8, 29, 16), self.LOAD, RET]
+        handed_on = [self.DOWN, 0x910083E8, 0xD63F0120, self.UP, RET]                   # add x8, sp, #32 ; blr
+        spilled = [0x910003E8, 0xF81F0FE8, ldr(9, 31, 0), ldr(10, 9, 0), 0x910043FF, RET]
+        moved = [self.SAVE, self.SET_FP, 0xCB2963FF, ldr(8, 31, 0), 0x910003BF, self.LOAD, RET]  # sub sp, sp, x9
+        indexed = [0x8B2A63E9, ldr(0, 9, 0), RET]                                       # add x9, sp, x10
+        for body in (above, handed_on, spilled, moved, indexed):
+            self.assertTrue(self.received(body)[1], body)
+        self.assertFalse(self.received([self.DOWN, ldr(8, 31, 0), self.UP, RET])[1])
+
+    def test_an_address_that_is_not_received_can_come_back(self):
+        main = FRAME + PAIR + SECOND + built(19) + built(21) \
+            + [mov(0, 21), ['bl', 1], (lambda pc: 0x94000000 | (BASE + 0x40000 - pc) >> 2 & 0x3FFFFFF,)] + END
+        words = image_of(main, [cbz(1, 1), RET])          # `pass(p) -> p`, not read through
+        self.assertEqual(buttons(main, words), ['usedByCall', 'usedByCall'])
+
+    def test_a_bound_slot_counts_only_where_nothing_writes_after_binding(self):
+        for segment, want in (('__DATA', None), ('__DATA_CONST', '_f'), ('__AUTH_CONST', '_f')):
+            where = types.SimpleNamespace(segment_of=lambda a, n, name=segment: types.SimpleNamespace(name=name))
+            image = types.SimpleNamespace(code=types.SimpleNamespace(bound_symbol=lambda slot: '_f', image=where))
+            self.assertEqual(S.Image.imported(image, 0x1000), want, segment)
+
+    def test_a_jump_through_a_register_before_the_frame_is_no_tail_call(self):
+        early = image_of([ldr(8, 0, 0), 0xD61F0100, self.SAVE, ['bl', 1], self.LOAD, 0xD61F0100], [RET])
+        tail = image_of([self.SAVE, ['bl', 1], ldr(8, 0, 0), self.LOAD, 0xD61F0100], [RET])
+        self.assertFalse(S.proven_function(early.words, BASE, 0, 6, [])[0])
+        self.assertTrue(S.proven_function(tail.words, BASE, 0, 5, [])[0])
+
+
+class WhatIsWritten(unittest.TestCase):
+    """§8.10: how far a copy of bytes writes, which type takes a tuple whole, and what leaves a result."""
+
+    def test_bzero_of_a_known_length_reaches_the_next_element(self):
+        zero = BASE + 0x50000
+        with unittest.mock.patch.dict(NAMES, {zero: 'bzero'}):
+            body = PAIR + SECOND + built(19) + built(21)
+            cleared = FRAME + body + [mov(0, 19), 0xD2800401, bl(zero)] + END          # mov x1, #32
+            self.assertTrue(all(isinstance(one, str) for one in buttons(cleared)))
+            self.assertEqual(buttons(FRAME + body + END), [0, 1])
+
+    def test_tuple_content_of_the_elements_in_order_takes_the_tuple(self):
+        pair = ('meta', ('type', '(A, B)'), 'mangledName', BASE, '(A, B)', ('A', 'B'), 2)
+        for listed, consumed in (('A, B', 2), ('B, A', 0), ('A', 0)):
+            one = S.FunctionFlow(image_of([RET]), BASE, [])
+            state, base = one.entry(), S.address('frame', -64)
+            state.tuples[base] = pair
+            state.live = {base: (1, (), 0), S.address('frame', -64, ((pair[1], 0x30),)): (2, (), 0)}
+            moved = ('meta', ('type', 'x'), 'mangledName', BASE, 'SwiftUI.TupleContent<Pack{%s}>' % listed, None, None)
+            state.regs.update({0: S.address('frame', -128), 1: base, 2: moved, 9: ('witness', moved, 0x20)})
+            one.consumed.clear()
+            one.indirect(state, 9)
+            self.assertEqual(sum(len(points) for points in one.consumed.values()), consumed, listed)
+
+    def test_a_store_into_the_modifier_beside_the_value_leaves_the_result_clean(self):
+        words = image_of([bl(BUTTON), RET])
+        for content, dirty in (('SwiftUI.Button<SwiftUI.Text>', False), ('SwiftUI.Text', True)):
+            one = S.FunctionFlow(words, BASE, [])
+            state = one.entry()
+            state.live[S.address('res')] = (BASE, (), BASE)
+            kind = ('type', 'SwiftUI.ModifiedContent<%s, SwiftUI._PaddingLayout>' % content)
+            one.write(state, S.address('res', 0, ((kind, 0x24),)))
+            self.assertEqual(state.dirty, dirty, content)
 
 
 class Fixtures(unittest.TestCase):

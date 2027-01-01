@@ -1256,6 +1256,7 @@ class FunctionFlow:
             self.taken(state, image.accessors[target])
             self.clobber(state)
             regs[0] = self.metadata(place, 'call')
+            self.not_read_through(state, target)
         elif target in image.startset and depth < 3 and self.through(state, target, depth + 1):
             self.read_through = True
         else:
