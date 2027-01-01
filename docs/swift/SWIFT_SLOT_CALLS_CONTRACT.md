@@ -1263,11 +1263,12 @@ write-back by a constant moves along. Any other write of the register ends the c
 any other address is taken to lie outside the frame (§10). Only `SP` and `x29` count for where the words are stored and
 loaded again.
 
-**Compiled truth.** `sources/TailCalls.swift` of the fixtures gives seven rows with this `likely`, at `-O` for arm64 and
-arm64e, which the tables test holds against the unstripped twins: three name a target or a value witness's role, one more a
-slot of an open class set, none is wrong, and three name nothing (a C function pointer, and an arm64 receiver that is not
-proven). Compiled code rarely needs the assumption in an image as small as a fixture: the jump is refused there only when a
-word could be an address inside its function, which that source brings about on purpose, without linker hints.
+**Compiled truth.** `sources/TailCalls.swift` of the fixtures was written to give rows with this `likely`: its functions
+hold a page and an `ADD` immediate, formed apart, whose sum lies inside the function. Since model v20 the page does not reach
+that `ADD` (§3, *closed inside*), so the seven rows are stated outright, at `-O` for arm64 and arm64e, and the tables test holds
+them against the unstripped twins: three name a target or a value witness's role, one more a slot of an open class set, none
+is wrong, and three name nothing (a C function pointer, and an arm64 receiver that is not proven). The compiled images still
+have nine rows with this `likely`, none at a call through a table that the truth describes.
 
 **The row.** Each function is read by itself: its `BR`s are taken as tail calls and its number is no other entry, and what the
 rest of the image says, of callers and targets too, is what it was. A row that is `unknown` with the reason `otherEntry`
@@ -1348,8 +1349,8 @@ compiler saved, whose address it gives to nobody, and it takes for granted that 
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
    finds outside data; every one has one row.
 7. **Likely** (§8.1). No compiled image of the fixtures has one under `calleeKeepsFrame`, so the toolchain truth says nothing
-   about those; the seven under `brIsTailCall` (§8.1), the five under `calleeKeepsSpills` and the nine under `storesKeepSpills`, all right,
-   are held against it. Each case that has one says whether it is right, and these are counted apart, by assumption: under
+   about those; the five under `calleeKeepsSpills` and the nine under `storesKeepSpills`, all right,
+   are held against it, and the nine under `brIsTailCall` (§8.1) stand at no call through a table that it describes. Each case that has one says whether it is right, and these are counted apart, by assumption: under
    `calleeKeepsFrame` six wrong and one right, under `brIsTailCall` one wrong and 16 right, under `calleeKeepsSpills` three wrong
    and five right, under `storesKeepSpills` one wrong and six right. That shows what an assumption does when it is false, and not
    how often it is.

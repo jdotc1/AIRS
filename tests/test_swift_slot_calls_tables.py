@@ -105,10 +105,11 @@ class TableTests(unittest.TestCase):
                 self.assertNotEqual(row.get('likely', {}).get('assumption'), 'calleeKeepsFrame', path.name)
 
     def test_tail_calls_against_the_compiler(self):
-        """§8.1 `brIsTailCall` on compiled code, sources/TailCalls.swift. Every row with a `likely`, and what the
-        compiler put there, as the unstripped twin of the build names it: in `Program.main`'s image each of `field`,
-        `Base.run`, `Sink.relay` and `move` ends in a jump behind its frame."""
-        # function: (reading, slot offset, targets). `field` calls a C function pointer, which no table holds.
+        """§8.1, sources/TailCalls.swift. The row of each `BR` behind a frame, and what the compiler put there, as the
+        unstripped twin of the build names it: in `Program.main`'s image each of `field`, `Base.run`, `Sink.relay` and
+        `move` ends in one. Their functions hold a page and an `ADD` immediate whose sum lies inside them, and the page
+        does not reach that `ADD` (§3, *closed inside*), so no row needs `brIsTailCall`."""
+        # function: (state, slot offset, targets). `field` calls a C function pointer, which no table holds.
         # `run` calls `Base.step` through the class metadata (offset 80 holds it; its set is open), `relay` the witness
         # of `Taker.take` (the one conformance), and `move` assigns through the value witness table (offset 24).
         stated = {
@@ -127,15 +128,14 @@ class TableTests(unittest.TestCase):
                 document = json.loads(self.M.outcome(self.R, self.image(name))[1])
                 found = {}
                 for row in document['calls']:
-                    if 'likely' in row:
-                        likely = row['likely']
-                        self.assertEqual(likely['assumption'], 'brIsTailCall')
-                        self.assertEqual((row['state'], row['reason']), ('unknown', 'otherEntry'))
-                        function = starts[name][int(row['function'], 16)]
-                        self.assertNotIn(function, found)
-                        found[function] = likely['state'], likely.get('offset'), likely.get('targets')
-                        if function == 'move':
-                            self.assertEqual(likely['convention']['role'], 'assignWithCopy')
+                    self.assertNotIn('likely', row)
+                    function = starts[name].get(int(row['function'], 16))
+                    if function is None or not row.get('tailCall'):
+                        continue
+                    self.assertNotIn(function, found)
+                    found[function] = row['state'], row.get('offset'), row.get('targets')
+                    if function == 'move':
+                        self.assertEqual(row['convention']['role'], 'assignWithCopy')
                 self.assertEqual(found, rows)
 
     def test_changed_copies(self):
