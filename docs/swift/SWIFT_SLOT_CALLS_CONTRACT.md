@@ -269,10 +269,12 @@ The page reaches an `ADD` whose source register holds it there. The page is *los
 - a register that holds it is read by any other word than such an `ADD`, a 64-bit register move, or a load or store that has it only as its base, with a constant offset and without writeback
   (a word also reads a register of which it keeps bits, as `MOVK` and `BFM` do; the PAC and AUT hints and `XPACLRI` read those of `x16`, `x17` and `x30` that they work on;
   an atomic, an exclusive or an ordered load or store without an offset has the offset 0; a prefetch is no load, and a word of the system group reads its register);
-- `x0`-`x8`, `x20` or `x22` holds it at a `BL` or `BLR`, or one of these or `x19`-`x29` at a `RET`, at a `BR` form that is neither a table jump nor an open switch, or where the path leaves the function;
+- `x0`-`x8`, `x20` or `x22` holds it at a `BL` or `BLR`, or one of these or `x19`-`x29` at a `RET` or where the path leaves the function;
+- any register holds it at a `BR` form that is neither a table jump nor an open switch: its targets can be words of this function, as those of a computed `goto` are;
+- a path from its `ADRP` comes to a `BL` or `BLR` while a register holds it, in a function for which the unwind data names a handler table: the unwinder enters a landing pad with `x19`-`x28` as they were;
 - or the path comes to a refused or a data word while a register holds it.
 
-A page that is lost sight of reaches every such `ADD` of its function, in any order, as if each could have it as its source. The same holds wherever this contract asks for an `ADRP` with an `ADD` of one function.
+An `ADD` is here a 64-bit one of an immediate without a shift; any other word that reads the page loses sight of it. A page that is lost sight of reaches every such `ADD` of its function, in any order, as if each could have it as its source. The same holds wherever this contract asks for an `ADRP` with an `ADD` of one function.
 
 | Term | Meaning |
 | --- | --- |
@@ -485,6 +487,8 @@ The further functions that give metadata are `swift_getTupleTypeMetadata`, `swif
 `swift_getTypeByMangledNameInContext2` and `swift_getTypeByMangledNameInContextInMetadataState2`. A lookup by name can give null; the load of a table in front of null ends the program before any call.
 
 A **coroutine accessor** is a function whose symbol begins with `$s` and ends, in front of an optional `Z` (a static member) and then an optional `Tj` (a dispatch thunk), in `vM`, `vr`, `iM` or `ir`: the modify or the read accessor of a variable or a subscript.
+A mangling is read from the front and its last operator is the outermost, so these letters are the accessor unless they belong to something else. So the symbol has no `.` (a suffix of the compiler's own functions); no decimal number in it,
+which is any run of digits or the end of one, counts bytes from behind it to the end of these two letters or to a place between there and the end of the symbol, that end included (an identifier, as in `$s4main3ivM`); and what stands in front of them does not end in an `A` with nothing but digits and lowercase letters behind it (a run of substitutions).
 It runs up to the place where the value can be used and returns in `x0` the function that its caller calls once to end the access. `resume(s)` is that function.
 
 The **mangled name helper** is a function of F that consists of exactly these words, where `BL` leads to a stub of `swift_getTypeByMangledNameInContext` or `swift_getTypeByMangledNameInContext2`. In an arm64e image, and in no other, `PACIBSP` can come first and `RETAB` can stand for `RET`. As a callee of the table it is never walked through.
