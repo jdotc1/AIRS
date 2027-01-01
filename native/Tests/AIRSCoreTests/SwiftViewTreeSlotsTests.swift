@@ -792,4 +792,20 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         XCTAssertEqual(state.unsafe, [.frame, .result])
     }
 
+
+    func testARunThatBringsStackPointerBackFromAnUnknownAmount() {
+        let frame: [UInt32] = [0xa9bf_4ff4, 0xa901_7bfd, 0x9100_43fd]  // push; stp x29, x30; add x29, sp, #16
+        let probe: UInt32 = 0xcb29_63ff, close: UInt32 = 0xd100_43bf  // sub sp, sp, x9; sub sp, x29, #16
+        let loads: [UInt32] = [0xa941_7bfd, 0xa8c1_4ff4]
+        for (words, unknown, back) in [(frame + [probe, close] + loads, true, true),
+                                       (frame + [probe] + loads, true, false),
+                                       (frame + loads, false, false)] {
+            let body = SDBody(start: 0x1000, count: words.count + 1, word: { ($0 < words.count ? words[$0] : Self.ret) },
+                              isData: { _ in false })
+            let found = SwiftViewTreeSlots.stackPointer(of: body)
+            XCTAssertEqual(found.unknown, unknown, "\(words)")
+            XCTAssertEqual(found.back, back, "\(words)")
+        }
+    }
+
 }

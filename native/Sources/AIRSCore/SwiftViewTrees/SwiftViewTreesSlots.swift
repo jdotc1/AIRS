@@ -704,6 +704,11 @@ struct SwiftViewTreeSlots {
         guard let known = state.bases[base] else { return }
         try resolver.work.add(values: 1 + state.live.count)
         let spent = state.spent.contains(base)
+        // At the place of another tuple that was not consumed: built into it.
+        let built = state.live.keys.filter {
+            $0 != base && state.bases[$0] != nil && !state.spent.contains($0) && element($0, state)?.base == base
+        }
+        for address in built { lose(address, "notATupleElement", &state) }
         for (address, value) in state.live {
             guard let found = element(address, state), found.base == base else { continue }
             state.live[address] = nil
@@ -948,9 +953,19 @@ struct SwiftViewTreeSlots {
             if level < 3, straight(program.body(index)) {
                 let body = program.body(index)
                 try resolver.work.add(body.instructions.count)
+                // Nothing that a proven run does to `sp` is seen from outside: it is a callee on no list.
+                let pointer = Self.stackPointer(of: body)
+                if pointer.back {
+                    try unlisted(&state, &resolver)
+                    forget(&state)
+                    return try notReadThrough(index, &state, &resolver)
+                }
                 state.registers[30] = nil
                 let saves = Self.saves(body), outer = saved
-                defer { saved = outer }
+                defer {
+                    saved = outer
+                    if pointer.unknown { state.stack = nil }  // it can leave `sp` moved
+                }
                 for (position, inner) in body.instructions.enumerated() {
                     switch inner.effect?.kind {
                     case .return:
@@ -977,6 +992,48 @@ struct SwiftViewTreeSlots {
         }
         try unlisted(&state, &resolver)
         forget(&state)
+    }
+
+    /// Does the straight run move `sp` by an amount that is not known, and is `sp` then proven to be back at its
+    /// entry value at the end? Back means by way of `x29`: set from `sp` after the caller's was stored.
+    static func stackPointer(of body: SDBody) -> (unknown: Bool, back: Bool) {
+        var sp: Int64? = 0, fp: Int64?  // from the `sp` at the entry
+        var kept = false, written = false, unknown = false
+        for instruction in body.instructions {
+            guard let effect = instruction.effect else { continue }
+            if effect.kind == .return || effect.kind == .branch { break }
+            let value = effect.kind == .add ? effect.value.map { Int64(bitPattern: $0) } : nil
+            func moved(_ base: Int64?, by step: Int64) -> Int64? {
+                guard let base else { return nil }
+                let sum = base.addingReportingOverflow(step)
+                return sum.overflow ? nil : sum.partialValue
+            }
+            switch effect.kind {
+            case .load, .store, .update:
+                let first = effect.registerCount >= 1 && effect.firstRegister == 29
+                let second = effect.registerCount >= 2 && effect.secondRegister == 29
+                if effect.kind == .store, effect.rn == 31, effect.width == 8, !effect.vector, first || second,
+                   !written {
+                    kept = true
+                }
+                if effect.rn == 31, effect.step != 0 { sp = effect.step.flatMap { moved(sp, by: Int64($0)) } }
+            default:
+                if effect.writesSP {
+                    if let value, effect.rd == 31, effect.rn == 29 || effect.rn == 31 {
+                        sp = moved(effect.rn == 31 ? sp : fp, by: value)
+                    } else {
+                        sp = nil
+                        unknown = true
+                    }
+                    continue
+                }
+            }
+            if effect.writes & 1 << 29 != 0 {
+                written = true
+                fp = effect.rn == 31 && kept ? value.flatMap { moved(sp, by: $0) } : nil
+            }
+        }
+        return (unknown, unknown && sp == 0)
     }
 
     /// One straight run to its first `RET` or `B` out of the function; what stands behind that word is not run.
@@ -1165,7 +1222,7 @@ struct SwiftViewTreeSlots {
             if case .address(let source) = second { innerTuple(source, third, &state) }
             if case .address(let source) = second, let base = state.bases[source],
                case .metadata(let given) = third {
-                tuple = wholeTuple(base, given)
+                tuple = spelledByReference(given, state) && wholeTuple(base, given)
                 if tuple { try consume(source, at: site, &state, &resolver) }
             }
             do {
