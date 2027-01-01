@@ -1467,7 +1467,8 @@ a constant of 16 bits nor an address with such a constant.
 | any other, an `AUT` and an `XPAC` word included | none |
 
 **Only whole words go through the frame.** An 8-byte store of a general register gives its slot the stamp of that
-register, and an 8-byte load of a general register from a slot takes it, one register of a pair like a single one. A store
+register, and an 8-byte load of a general register from a slot takes it, one register of a pair like a single one; the
+zero register has no stamp, so a store of `XZR` gives the slot none, unlike a move from it. A store
 of another size or of another kind of register leaves the slot without a stamp, and a load of another size gives none.
 A stamp is kept and lost as a term is: by calls, by the walk through a callee and the registers that it restores, by
 stores that cannot be placed and by refused words, but that `PACGA` gives its own `Xd` its stamp. A `number` in `x21` is
@@ -1586,8 +1587,8 @@ rows with `signed`; the other rows of `counts.sites` are branches of which no au
    `signed` is scored by itself, in the arm64e images. The truth is the `ptrauth` operand bundle of the IR call of the
    branch: the key, and the modifier as a number (zero, or a constant alone), as `llvm.ptrauth.blend` of an address and a
    number (both), or as the address of a value (an address alone). A modifier that the IR takes from elsewhere is a gap.
-   The call is tied to its branch as above; a branch whose place has no line is tied when every bundle of its function says
-   the same, and else is a gap. A `signed` is *wrong* when its `key` differs, or a `constant` or `address` that is not `null`
+   The call is tied to its branch as above; where neither the call nor a line ties it, it is tied when every bundle of its
+   function says the same, and else is a gap, as is a stack probe, which the IR does not call. A `signed` is *wrong* when its `key` differs, or a `constant` or `address` that is not `null`
    differs; a `null` is *unknown*. A wrong one fails the tests. The truth states no term for the address, so `addressFrom`
    is held by the cases alone.
 4. **Two readers** give the same bytes for every fixture, every case and a table of changed copies.

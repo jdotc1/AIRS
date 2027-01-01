@@ -43,7 +43,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v24'
+MODEL = 'swift-slot-calls-v25'
 FLOW_MODEL = 'swift-slot-flow-v14'
 
 # What §3 adds to D's instruction kinds.
@@ -483,6 +483,74 @@ def witness_form(term):
             and OWN_REGISTERS.get(VALUE_ROLES.get(term[2])) is not None)
 
 
+# §8.2 How a call is signed. A note is (stamp, signature), each None when there is none. A stamp is
+# ('number' or 'stamped', constant or None for `differs`) or WIDE; a signature is (key, constant, address,
+# constantReason).
+
+WIDE = ('wide', None)
+NO_NOTE = (None, None)
+
+
+def holds_constant(stamp):
+    """§8.2: whether the stamp is a `number` or `wide`."""
+    return stamp is not None and stamp[0] != 'stamped'
+
+
+def met_stamps(one, two):
+    if one == two:
+        return one
+    if WIDE in (one, two):
+        return WIDE
+    kinds = [None if stamp is None else stamp[0] for stamp in (one, two)]
+    if kinds[0] == kinds[1]:
+        return kinds[0], None
+    return WIDE if 'number' in kinds else None
+
+
+def met_signatures(one, two):
+    if one is None or two is None or one[0] != two[0]:
+        return None
+    if one == two:
+        return one
+    key, constant, address, _ = one
+    reason = 'untracked' if 'untracked' in (one[3], two[3]) else 'differs'
+    if address != two[2]:
+        return key, None, None, reason
+    if constant is not None and constant == two[1]:
+        return key, constant, address, None
+    return key, None, address, reason
+
+
+def met_notes(one, two):
+    found = {}
+    for key in one.keys() | two.keys():
+        mine, theirs = one.get(key, NO_NOTE), two.get(key, NO_NOTE)
+        note = met_stamps(mine[0], theirs[0]), met_signatures(mine[1], theirs[1])
+        if note != NO_NOTE:
+            found[key] = note
+    return found
+
+
+def says(key, constant, address, reason, source=None):
+    """§8.2: the `signed` of one row."""
+    found = {'key': key, 'constant': constant, 'address': address}
+    if constant is None:
+        found['constantReason'] = reason
+    if address and source is not None:
+        found['addressFrom'] = source
+    return found
+
+
+def branch_key(form):
+    return 'IA' if form.startswith(('blraa', 'braa')) else 'IB'
+
+
+def built_of(term, tag):
+    """Whether the term is, or is built on, a term of `tag`."""
+    return term[0] == tag or any(isinstance(part, tuple) and part and isinstance(part[0], str)
+                                 and built_of(part, tag) for part in term)
+
+
 class Flow(D.Flow):
     def __init__(self, reader, base, words, starts, data):
         self.reader = reader
@@ -520,6 +588,12 @@ class Flow(D.Flow):
         self.watch: frozenset = frozenset()  # §5.5: the blocks whose edges are watched
         self.entering: dict = {}  # (block, watched block): the state that passes
         self.starting = frozenset(starts)
+        self.signing = False  # whether a function is read a second time, for `signed` (§8.2)
+        self.signed: dict = {}  # address of an authenticating branch: its `signed`
+        self.notes = None  # {register or ('slot', d): note}, during the second reading
+        self.walked_through: dict = {}  # address of a function: the words of the callees that it walks through
+        self.stripped = False  # whether the function of the second reading has an `XPAC` word
+        self.ended = None  # what the flow of the last function ended with
 
     def charge(self, words):
         self.reader.m.work(words)
@@ -570,6 +644,7 @@ class Flow(D.Flow):
         """One word, and what the values that it writes came through."""
         what, effect, writes, number = op
         regs, via = state.regs, state.via
+        noted = None if self.notes is None else self.note_word(state, op, place)
         if writes_flags(self.words[(place - self.base) // 4]):  # §3: a select of these flags is past
             drop(state, ('either',), place)
         reloads: dict = {}
@@ -618,6 +693,8 @@ class Flow(D.Flow):
         for r in writes:
             via.pop(r, None)
         via.update(reloads)
+        if noted is not None:
+            noted()
 
     def one(self, state, op, place, facts):
         what, effect, writes, number = op
@@ -1107,6 +1184,8 @@ class Flow(D.Flow):
             for r in (9, 16, 17, 30):
                 state.regs.pop(r, None)
                 state.via.pop(r, None)
+                if self.notes is not None:
+                    self.notes.pop(r, None)
         return found
 
     def metadata_uses(self, state, op, target, place):
@@ -1205,12 +1284,16 @@ class Flow(D.Flow):
             self.chain.append(place)
             restored = self.restored(self.function[target])
             held = [(r, regs.get(r), state.via.get(r)) for r in restored]
+            noted = None if self.notes is None else [(r, self.notes.get(r)) for r in restored]
+            self.walked_through.setdefault(self.home, set()).update(body)
             outer, self.walked_words = self.walked_words, {self.base + 4 * i for i in body}
             for i in body:
                 op = self.ops[i]
                 what, at = op[0], self.base + 4 * i
                 if what in (D.BL, D.BLR):
                     regs.pop(30, None)
+                    if self.notes is not None:
+                        self.notes.pop(30, None)
                     for term in self.metadata_taken(state, op, op[3]):
                         self.walked_use('used', term)
                     self.walk_called = True
@@ -1224,6 +1307,10 @@ class Flow(D.Flow):
             self.walking -= 1
             self.chain.pop()
             self.give_back(state, held)
+            for r, note in noted or ():  # a stamp is the bits, which the callee puts back
+                self.notes.pop(r, None)
+                if note is not None:
+                    self.notes[r] = note
             outer |= self.walked_words
             self.walked_words = outer
             return
@@ -1269,6 +1356,9 @@ class Flow(D.Flow):
                 if i or value is None:
                     state.set(i, ('returned', place, i))
                     state.via.pop(i, None)
+        if self.notes is not None:
+            self.lose_notes(state, () if number is None else lost, number is not None and every,
+                            number is not None and refused)
         if value is not None:
             state.set(0, value)
             if value[0] == 'metadata' and target is not None:
@@ -1459,6 +1549,225 @@ class Flow(D.Flow):
             i += 1
         return False
 
+    # §8.2 The second reading ---------------------------------------------------
+
+    def signs(self, number):
+        """§8.2: whether the function can have a `signed`; also notes whether it has an `XPAC` word."""
+        first, end = self.starts[number], self.ends[number]
+        words = self.words
+        forms = {found[0] for found in map(branch_form, words[first:end]) if found is not None}
+        if not forms:
+            return False
+        walked = self.walked_through.get(self.base + 4 * first, ())
+        read = [words[i] for i in (*range(first, end), *walked)]
+        if forms <= {'blr', 'br'} and not any(
+                found is not None and found[0] in ('IA', 'IB') for found in map(W.pac_form, read)):
+            return False
+        self.stripped = any(word & 0xFFFFFBE0 == 0xDAC143E0 for word in read)
+        return True
+
+    def sign(self, number):
+        """§8.2: the stamps and signatures of one function, over the terms and marks that its flow ended with.
+        It counts no work."""
+        if self.ended is None:
+            return
+        states, unknown, limits, cases = self.ended
+        metered = self.reader.m
+        worked, metered.worked = metered.worked, -(1 << 62)
+        entries = {block: {} for block in unknown}
+        pending, queued = sorted(entries), set(entries)
+        try:
+            while pending:
+                block = heapq.heappop(pending)
+                queued.discard(block)
+                self.notes = dict(entries[block])
+                self.block_first, self.limit = block, limits[block]
+                self.walk(number, states[block].copy(), block, limits[block], D.Facts())
+                for successor in self.successors(number, block, limits[block], cases):
+                    held = entries.get(successor)
+                    met = dict(self.notes) if held is None else met_notes(held, self.notes)
+                    if met != held:
+                        entries[successor] = met
+                        if successor not in queued:
+                            queued.add(successor)
+                            heapq.heappush(pending, successor)
+        finally:
+            self.notes = None
+            metered.worked = worked
+
+    def note_word(self, state, op, place):
+        """§8.2: what the word at `place` makes of the stamps and signatures, as a function that is applied
+        when the flow has taken the word."""
+        what, effect, writes, number = op
+        word = self.words[(place - self.base) // 4]
+        notes = self.notes
+        d, n = word & 31, word >> 5 & 31
+        packed = word & 0xFFE0FC00 == 0x9AC03000  # PACGA
+        if what == D.REFUSED:
+            def refused():
+                notes.clear()
+                if packed and d != 31:
+                    notes[d] = WIDE, None
+            return refused
+        made: dict = {}  # register, or ('slot', d): note
+        gone = None  # the slots that a store takes: 'all', 'above' or (start, end)
+        signed = W.pac_form(word) if what == PAC else None
+        if packed:
+            made[d] = WIDE, None
+        elif what == D.MOVE:
+            made[effect.rd] = (('number', 0), None) if effect.rm == 31 else notes.get(effect.rm, NO_NOTE)
+        elif word & 0x1F800000 == 0x12800000:  # MOVN, MOVZ, MOVK
+            opc, shift, k = word >> 29 & 3, word >> 21 & 3, word >> 5 & 0xFFFF
+            if opc == 3:
+                if holds_constant(notes.get(d, NO_NOTE)[0]):
+                    made[d] = WIDE, None
+                elif word >> 31 and shift == 3:
+                    made[d] = ('stamped', k), None
+            else:
+                made[d] = (('number', k) if opc == 2 and not shift else WIDE), None
+        elif word & 0x1F800000 == 0x11000000:  # ADD, SUB of an immediate
+            if holds_constant(notes.get(n, NO_NOTE)[0]):
+                made[d] = WIDE, None
+        elif word & 0x7F800000 == 0x32000000 and n == 31:  # ORR of an immediate with the zero register
+            made[d] = WIDE, None
+        elif signed is not None:
+            key, _, modifier = signed
+            if key is None:
+                if word & 0xFFFFFBE0 != 0xDAC143E0:  # a PAC word, not an XPAC word
+                    made[d] = WIDE, None
+            elif key in ('IA', 'IB'):
+                if modifier is None:
+                    read = 0, False, None
+                else:
+                    v = state.regs.get(d)
+                    read = self.read_modifier(state, modifier, None if v == D.MAYBE else v)[:3]
+                made[d] = None, (key, *read)
+        elif what == D.MEMORY and effect.rn is not None:
+            base = state.regs.get(effect.rn)
+            offset = effect.offset
+            general = not effect.vector and effect.width == 8 and len(effect.registers) <= 2
+            at = base[1] + offset if base is not None and base[0] == 's' and offset is not None else None
+            if effect.kind == 'load':
+                if at is not None and general:
+                    for i, r in enumerate(effect.registers):
+                        if effect.registers.count(r) == 1 and not (number and r == effect.rn):
+                            made[r] = notes.get(('slot', at + 8 * i), NO_NOTE)
+            elif base != ('block',):
+                if at is None:
+                    gone = 'all' if effect.rn in (29, 31) else 'above'
+                else:
+                    gone = at, at + effect.size
+                    if general and effect.kind == 'store':
+                        for i, r in enumerate(effect.registers):
+                            if r != 31:
+                                made['slot', at + 8 * i] = notes.get(r, NO_NOTE)
+
+        def apply():
+            for r in writes:
+                notes.pop(r, None)
+            if gone is not None:
+                for key in [key for key in notes if isinstance(key, tuple)]:
+                    held = key[1]
+                    if (gone == 'all' or gone == 'above' and state.low is not None and held + 8 > state.low
+                            or isinstance(gone, tuple) and held < gone[1] and held + 8 > gone[0]):
+                        del notes[key]
+            for key, note in made.items():
+                if note != NO_NOTE and (isinstance(key, tuple) or key in writes):
+                    notes[key] = note
+
+        return apply
+
+    def lose_notes(self, state, lost, every, refused):
+        """§8.2: a stamp and a signature are lost at a call as a term is."""
+        notes = self.notes
+        stamp, signature = notes.get(21, NO_NOTE)
+        if stamp is not None and stamp[0] == 'number':
+            notes.pop(21)
+            if signature is not None:
+                notes[21] = None, signature
+        gone = [r for r in notes if not isinstance(r, tuple) and (r <= 18 or r == 30)]
+        if self.home in self.reader.async_functions:
+            gone.append(22)
+        gone += [r for r in lost if r not in (21, 22) or refused]
+        gone += [key for key in notes if isinstance(key, tuple)
+                 and (every or state.low is not None and key[1] + 8 > state.low)]
+        for key in gone:
+            notes.pop(key, None)
+
+    def by_form(self, m, v):
+        """§8.2: whether the modifier term `m` is an address by its form, `v` being the term of the target."""
+        if m is None or is_joined(m):
+            return False
+        if m[0] in ('a', 's', 'block'):
+            return True
+        if m[0] == 'plus' and m[1][0] in ('import', 'metadata', 'object', 'witness'):
+            return True
+        if v is not None and v[0] == 'code':
+            v = v[1]
+        if v is None or v[0] != 'load':
+            return False
+        t, o = v[1], v[2]
+        if o == 0 and m == t:
+            base = m
+        elif m[0] == 'plus' and m[1] == t and m[2] == o and mark_of(m) is None:
+            base = m[1]
+        else:
+            return False
+        if built_of(t, 'blend') or exactly(base) != exactly(t):
+            return False
+        return marked_within(t) or not self.stripped
+
+    def address_term(self, m, v):
+        """§8.2: the term of the address in the modifier `m`, or None."""
+        if m is not None and m[0] == 'blend':
+            return m[1]
+        return m if self.by_form(m, v) else None
+
+    def read_modifier(self, state, register, v):
+        """§8.2: (constant, address, constantReason, term of the address) of the modifier in `register`."""
+        stamp = self.notes.get(register, NO_NOTE)[0]
+        m = state.regs.get(register)
+        if m == D.MAYBE:
+            m = None
+        if stamp == WIDE:
+            return None, None, 'untracked', None
+        if stamp is not None:
+            kind, constant = stamp
+            address = kind == 'stamped'
+            return (constant, address, 'differs' if constant is None else None,
+                    self.address_term(m, v) if address else None)
+        if m == ('zero',):
+            return 0, False, None, None
+        if self.by_form(m, v):
+            return 0, True, None, m
+        return None, None, 'untracked', None
+
+    def sign_branch(self, state, index):
+        """§8.2: the `signed` of the branch at `index`, when it authenticates."""
+        form, target, register = branch_form(self.words[index])
+        v = state.regs.get(target)
+        if v == D.MAYBE:
+            v = None
+        place = self.base + 4 * index
+        term = None
+        if form in ('blr', 'br'):
+            signature = self.notes.get(target, NO_NOTE)[1]
+            if signature is None:
+                self.signed.pop(place, None)
+                return
+            key, constant, address, reason = signature
+            mark = mark_of(v)
+            if address and mark is not None and mark[0] in ('IA', 'IB'):
+                term = self.address_term(mark[1], v)
+        else:
+            key = branch_key(form)
+            if register is None:
+                constant, address, reason = 0, False, None
+            else:
+                constant, address, reason, term = self.read_modifier(state, register, v)
+        source = None if term is None else self.reader.address_from(term)
+        self.signed[place] = says(key, constant, address, reason, source)
+
     # §3 Order: D §4.4, but a block that nothing reaches passes its state on like any other.
     def run(self, number):
         """One function, again when a call that an address passed by turns out to be no witness call."""
@@ -1467,17 +1776,21 @@ class Flow(D.Flow):
         self.strict_now = number in self.strict
         while True:
             self.home = first
-            for held in (self.sites, self.reached, self.calls, self.used, self.exits):
+            for held in (self.sites, self.reached, self.calls, self.used, self.exits, self.signed):
                 for place in range(first, end, 4):
                     held.pop(place, None)
             for held in (self.stacked, self.walked):
                 for key in [key for key in held if key[0] == first]:
                     del held[key]
+            self.walked_through.pop(first, None)
             self.crossed, self.spared, self.again = set(), set(), False
             self.run_once(number)
             if not self.again:
                 break
         self.spared_by[number] = sorted(self.spared)
+        if self.signing and self.signs(number):
+            self.sign(number)
+        self.ended = None
 
     def blocks(self, number):
         """(the first words of the instruction blocks, {block: its end}, {(table, anchor): the cases})."""
@@ -1520,6 +1833,8 @@ class Flow(D.Flow):
             if what != D.DATA and W.is_branch_register_group(words[index]) and branch_form(words[index]):
                 self.sites[base + 4 * index] = {r: t for r, t in state.regs.items() if t != D.MAYBE}
                 self.reached[base + 4 * index] = dict(state.via)
+                if self.notes is not None:
+                    self.sign_branch(state, index)
             if what in D.BRANCHES or what == D.DATA:
                 place, target = base + 4 * index, op[3]
                 if what in (D.B, D.BL, D.COND) and target in self.function:
@@ -1529,6 +1844,8 @@ class Flow(D.Flow):
                     self.exits[place] = tuple(None if t == D.MAYBE else t for t in (state.regs.get(0), state.regs.get(1)))
                 if what == D.BL or what == D.BLR:
                     state.regs.pop(30, None)
+                    if self.notes is not None:
+                        self.notes.pop(30, None)
                     held = state.regs.get(op[1].rn) if what == D.BLR else None
                     probed = self.probe(state, op, target)
                     if what == D.BLR and place in self.crossed:
@@ -1548,7 +1865,9 @@ class Flow(D.Flow):
                         self.call(state, target, place, found)
                 elif what == D.COND:
                     if not low_address <= target < high_address:
+                        notes, self.notes = self.notes, None  # the call is on the branch's way alone
                         self.call(state.copy(), target, place, found)
+                        self.notes = notes
             else:
                 self.step(state, op, base + 4 * index, found)
 
@@ -1587,6 +1906,7 @@ class Flow(D.Flow):
             return
         order, limits, cases = self.blocks(number)
         jumps = self.reader.edges
+        unknown = [first]  # the blocks that start with no stamps and no signatures
         states = {first: self.entry_state(number)}
         facts: dict = {}
         falls: dict = {}
@@ -1625,7 +1945,9 @@ class Flow(D.Flow):
                 break
             block = order[unreached]
             states[block] = self.unreached_state()
+            unknown.append(block)
             pending, queued = [block], {block}
+        self.ended = states, unknown, limits, cases
 
 
 # §8.1, contextKeepsTables ------------------------------------------------------
@@ -5662,7 +5984,29 @@ class Reader:
             return self.loads(term[1])
         return []
 
+    def address_from(self, term):
+        """§8.2: `addressFrom` of the term of an address, or None."""
+        offset = 0
+        if term[0] == 'plus':
+            offset, term = term[2], term[1]
+        source = None if is_joined(term) else self.source_of(term)
+        return None if source is None else {'offset': offset, **source}
+
     def row(self, flow, index, number, other):
+        found = self.stated_row(flow, index, number, other)
+        form, _, register = branch_form(flow.words[index])
+        if number in other:  # the word alone
+            signed = None
+            if form not in ('blr', 'br'):
+                signed = says(branch_key(form), 0, False, None) if register is None else \
+                    says(branch_key(form), None, None, 'otherEntry')
+        else:
+            signed = flow.signed.get(flow.base + 4 * index)
+        if signed is not None:
+            found['signed'] = signed
+        return found
+
+    def stated_row(self, flow, index, number, other):
         place = flow.base + 4 * index
         function = flow.base + 4 * flow.starts[number]
         form, target_register, modifier = branch_form(flow.words[index])
@@ -6020,7 +6364,7 @@ class Reader:
                 or not all(map(same, ('table', 'offset', 'discriminator', 'record'))):
             return None
         new = {key: row[key] for key in ('address', 'function', 'form', 'self', 'errorCleared', 'errorTested',
-                                         'tailCall') if key in row}
+                                         'tailCall', 'signed') if key in row}
         new.update({key: given[0][key] for key in ('state', 'table', 'offset', 'discriminator', 'record')
                     if key in given[0]})
         # Functions of the image by address, then imports by name.
@@ -6069,7 +6413,7 @@ class Reader:
         other, again = copied(self), copied(flow)
         for name in ('context_memo', 'transparent_memo', 'users_memo', 'takes_memo', 'predecessors'):
             setattr(other, name, type(getattr(self, name))())
-        again.reader = other
+        again.reader, again.signing = other, False
         other.m.worked = 0
         found = []
         try:
@@ -6129,7 +6473,7 @@ class Reader:
         for name in ('context_memo', 'transparent_memo', 'users_memo', 'takes_memo', 'tails', 'predecessors'):
             setattr(other, name, type(getattr(self, name))())
         again.reader, again.keeps, again.spills, again.losses = other, True, spills, {}
-        again.stores = stores
+        again.stores, again.signing = stores, False
         other.m.worked = 0
         found = []
         try:
@@ -6476,7 +6820,7 @@ class Reader:
         for name in ('context_memo', 'transparent_memo', 'users_memo', 'takes_memo', 'predecessors'):
             setattr(other, name, type(getattr(self, name))())
         again.__class__ = ContextFlow
-        again.reader, again.part_kinds = other, parts
+        again.reader, again.part_kinds, again.signing = other, parts, False
         other.m.worked = 0
         found = []
         try:
@@ -6568,6 +6912,13 @@ class Reader:
         ways = sum('ways' in call for call in calls)
         if ways:
             counts['ways'] = ways
+        signed: dict = {}
+        for call in calls:
+            if 'signed' in call:
+                forms = signed.setdefault(call['signed']['key'], {})
+                forms[call['form']] = forms.get(call['form'], 0) + 1
+        if signed:
+            counts['signed'] = signed
         return counts
 
     def state_ways(self, document, found):
@@ -6597,6 +6948,7 @@ class Reader:
         self.m.work(len(words))
         self.jumps = self.table_jumps(base)
         flow = Flow(self, base, words, starts, data)
+        flow.signing = True
         self.open_switches = self.open_switch_tables(flow)
         self.edges = {**self.jumps, **self.open_switches}
         sites = []
