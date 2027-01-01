@@ -1109,7 +1109,7 @@ meet all of the following, or no row of the function has a `likely`:
 3. Every word of the function has a way from its first word, but padding (`NOP`), traps and data words: what nothing else
    reaches, a `BR` may go to.
 4. The function did not compute the address in the register of the `BR`. On every way, the last word that wrote the register
-   is an 8-byte load, a `MOV` from a register for which the same holds, or an authentication of the register itself; or no word
+   is an 8-byte load that does not change it as its base, a `MOV` from a register for which the same holds, or an authentication of the register itself; or no word
    wrote it and it is an argument or context register (`x0` to `x8`, `x20`, `x22`). A call replaces `x0` to `x18` and `x30`. A
    sum, a difference, an `ADR`, `ADRP`, `CSEL` or anything else as the origin disqualifies: the target of a switch is such a
    sum, and a case that is reached both by the `BR` and by a branch meets condition 3.
