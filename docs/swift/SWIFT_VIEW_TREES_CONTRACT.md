@@ -436,10 +436,9 @@ one root are three counts.
 
 §8.8 to §8.10 are new in `swift-view-trees-v2`. §8.8 adds rows; §8.9 and §8.10 add keys to `action`
 and `closure` rows and nothing else. No key of `swift-view-trees-v1` has another meaning, so the
-schema stays 1. `swift-view-trees-v3` adds no row and no key (§8.3). `swift-view-trees-v4` adds none either:
-after a call it loses more, as `swift-static-data-v12` does. `swift-view-trees-v5` adds no row and one key,
-`slot.conditional` (§8.12): §8.10 to §8.12 let more rows state `slot` or `result`, more modifiers are listed,
-and the tag store of `_ConditionalContent` keeps its value (§8.10).
+schema stays 1. `swift-view-trees-v3` adds no row and no key (§8.3). Version 4 was not published. Version 5
+adds no row and one key, `slot.conditional` (§8.12): §8.10 to §8.12 let more rows state `slot` or `result`,
+more modifiers are listed, and the tag store of `_ConditionalContent` keeps its value (§8.10).
 
 ### 8.8 Places
 
