@@ -198,17 +198,12 @@ extension SCBuilding {
         for site in sites where !site.isJump || tails.contains(site.address) { calls[site.address] = site }
         var context: SCPairs?
         var users: [Int: SCUsers] = [:]
+        var writes: [Int: SCLastWrites] = [:]
         for position in sites.indices {
             let site = sites[position]
             guard calls[site.address] != nil, !site.x20Marked, plainButIA(site.target, flow),
                   let name = siblings(site.target.term, site.x20, flow),
                   let at = graph.position(of: site.address) else { continue }
-            // §5.4: the second word of the same pair is where a context belongs, whatever else reads it.
-            if name == "loaded" {
-                sites[position].pair = true
-                sites[position].pairName = name
-                continue
-            }
             if context == nil {
                 var before = [[Int]](repeating: [], count: graph.starts.count)
                 for block in graph.starts.indices {
@@ -216,8 +211,14 @@ extension SCBuilding {
                 }
                 context = SCPairs(body: body, graph: graph, before: before)
             }
-            guard try isSet(at, site, calls, context!, &users, start, uses, &flow, program: program, stubs: stubs)
-            else { continue }
+            if try !isSet(at, site, calls, context!, &users, start, uses, &flow, program: program, stubs: stubs) {
+                // §5.4: the second word of a loaded pair is where a context belongs, whatever else reads it, but
+                // for a pair out of kept memory.
+                guard name == "loaded" else { continue }
+                let loads = loadsOfPair(site.target.term, site.x20, start, flow)
+                if try isOutOfKeptMemory(loads, context!, start, &writes) { continue }
+                sites[position].contextAlsoRead = true
+            }
             sites[position].pair = true
             sites[position].pairName = name
         }
@@ -251,14 +252,7 @@ extension SCBuilding {
                                stubs: [UInt64: String]) throws -> (unset: Bool, write: UInt64?) {
         let graph = uses.graph
         guard let at = graph.position(of: site.address) else { return (true, nil) }
-        if refused.before.isEmpty {
-            refused.before = [[Int]](repeating: [], count: graph.starts.count)
-            for block in graph.starts.indices {
-                try resolver.work.add(values: 1 + graph.successors[block].count)
-                for to in graph.successors[block] { refused.before[to].append(block) }
-            }
-        }
-        let before = refused.before
+        let before = try predecessors(graph)
         let context = SCPairs(body: body, graph: graph, before: before)
         var writes = Set<Int>()
         var seen = [Bool](repeating: false, count: graph.starts.count)
@@ -597,6 +591,7 @@ extension SCBuilding {
             call.call = "block"; call.context = "x0"
         } else if pair {
             call.call = "swift"; call.context = "x20"; call.pair = site.pairName
+            call.contextAlsoRead = site.contextAlsoRead
         } else {
             // What x20 holds does not matter when no target takes a context. Else it is an argument when one of
             // them takes a context, but for a form that signs no context.

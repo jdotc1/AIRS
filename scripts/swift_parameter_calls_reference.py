@@ -34,7 +34,7 @@ KINDS = ('function', 'import', 'null', 'parameter', 'unknown')
 FROM = (None, 'null', 'new', 'loaded', 'ownContext', 'argument', 'unpaired', 'unknown')
 NOT_FOLLOWED = ('loaded', 'context', 'stackArgument', 'result')
 REASONS = ('addressTaken', 'exported', 'entriesNotListed', 'pointersNotRead', 'callerNotRead', 'noCaller',
-           'unknownCaller', 'notFollowed', 'noSource')
+           'unknownCaller', 'notFollowed')
 
 
 def roots(term):
@@ -80,7 +80,7 @@ class Parameters(P.Reader):
         self.flow_of = flow
         self.words_at = dict((address, word) for address, word in self.code_words())
         self.direct_memo, self.reading_memo, self.alone_memo = {}, {}, {}
-        self.again = None
+        self.ways_copy = None
 
     def start_of(self, number):
         return self.flow_of.base + 4 * self.flow_of.starts[number]
@@ -107,14 +107,14 @@ class Parameters(P.Reader):
 
     def ways_reader(self):
         """A copy of this reader and of its flow, which reads ways; the work is the document's."""
-        if self.again is None:
+        if self.ways_copy is None:
             other, again = P.copied(self), P.copied(self.flow_of)
             for name in ('context_memo', 'transparent_memo', 'users_memo', 'takes_memo', 'predecessors'):
                 setattr(other, name, type(getattr(self, name))())
-            again.reader = other
+            again.reader, again.signing = other, False
             inside = other.slots_inside(again) | other.led_inside(again, True)
-            self.again = other, again, inside, {}
-        return self.again
+            self.ways_copy = other, again, inside, {}
+        return self.ways_copy
 
     def graph_of(self, number):
         other, again, _, graphs = self.ways_reader()
@@ -146,7 +146,7 @@ class Parameters(P.Reader):
         again = self.ways_reader()[1]
         state = entering[way, chain[0]].copy()
         names = ('sites', 'reached', 'calls', 'exits', 'accessed', 'used', 'stacked', 'walked', 'framed', 'taken',
-                 'crossed', 'spared')
+                 'crossed', 'spared', 'bases')
         kept = {name: getattr(again, name) for name in names}
         for name, held in kept.items():
             setattr(again, name, type(held)())
@@ -219,54 +219,8 @@ class Parameters(P.Reader):
 
     def returned_set(self, term, number):
         """§5.4 of P, `Set(t)` of a `returned` in the function `number`: the functions, or None."""
-        inputs = self.function_set(self.flow_of, term, self.start_of(number))
-        self.solve([node for _, node in inputs if node])
-        value = self.contribution(inputs, self.values, final=True)
+        value = self.value_of(self.function_set(self.flow_of, term, self.start_of(number)), final=True)
         return sorted(value[1]) if value is not None and value[0] == 'functions' else None
-
-    def solve(self, wanted):
-        """The least solution of the nodes that P's document did not ask for, as P solves them."""
-        inputs: dict = {}
-        wanted = list(wanted)
-        flow = self.flow_of
-        while wanted:
-            node = wanted.pop()
-            if node in inputs or node in self.values:
-                continue
-            if node[0] == 'p':
-                found = []
-                for source, caller in self.internal[node[1]]:
-                    self.m.work(1)
-                    found += self.passed_term(flow, flow.calls[source].get(node[2]), self.start_of(caller))
-            else:
-                found = self.results(flow, node[1], node[2])
-            inputs[node] = found
-            wanted += [held for _, held in found if held]
-        if not inputs:
-            return
-        values = self.values
-        values.update(dict.fromkeys(inputs))
-        dependents: dict = {}
-        for node, found in inputs.items():
-            for _, held in found:
-                if held in inputs:
-                    dependents.setdefault(held, []).append(node)
-
-        def run(pending):
-            while pending:
-                node = pending.pop()
-                self.m.work(1 + len(inputs[node]))
-                value = P.join(values[node], self.contribution(inputs[node], values))
-                if value != values[node]:
-                    values[node] = value
-                    pending += dependents.get(node, ())
-
-        run(list(inputs))
-        unanswered = {held for found in inputs.values() for strict, held in found
-                      if held in inputs and strict is True and values[held] is None}
-        for node in unanswered:
-            values[node] = P.NOTHING
-        run([held for node in unanswered for held in dependents.get(node, ())])
 
     def values_of(self, term, number):
         """§3: the values that a call in the function `number` passes for a term: [(kind, what)]."""
@@ -477,18 +431,17 @@ class Parameters(P.Reader):
         facts: dict = {}
 
         def fact(parameter):
-            """(targets, symbols, null, unknown reasons, whether a value is no parameter, members named)."""
+            """(targets, symbols, null, unknown reasons, members named)."""
             found = facts.get(parameter)
             if found is None:
                 functions, symbols, reasons, named = set(), set(), set(), set()
-                null = other = False
+                null = False
                 for at, passed in values_for(parameter):
                     self.m.work(1 + len(passed))
                     for (kind, what), _ in passed:
                         if kind == 'parameter':
                             named.add((self.start_of(self.holder_of(at)), what))
                             continue
-                        other = True
                         if kind == 'function':
                             functions.add(what)
                         elif kind == 'import':
@@ -497,7 +450,7 @@ class Parameters(P.Reader):
                             null = True
                         else:
                             reasons.add(what)
-                found = facts[parameter] = functions, symbols, null, reasons, other, named
+                found = facts[parameter] = functions, symbols, null, reasons, named
             return found
 
         walks: dict = {}
@@ -508,7 +461,7 @@ class Parameters(P.Reader):
             if found is None:
                 members, order = {parameter}, [parameter]
                 for member in order:
-                    for new in sorted(fact(member)[5]):
+                    for new in sorted(fact(member)[4]):
                         self.m.work(1)
                         if new not in members:
                             members.add(new)
@@ -536,13 +489,13 @@ class Parameters(P.Reader):
         pending = list(parameters)
         seen = set(parameters)
         while pending:
-            for new in fact(pending.pop())[5]:
+            for new in fact(pending.pop())[4]:
                 if new not in seen:
                     seen.add(new)
                     pending.append(new)
         named_by: dict = {}
         for parameter in seen:
-            for new in fact(parameter)[5]:
+            for new in fact(parameter)[4]:
                 named_by.setdefault(new, []).append(parameter)
         bad = {p for p in seen if fact(p)[3] or p[0] not in self.internal}
         pending = list(bad)
@@ -718,8 +671,6 @@ class Parameters(P.Reader):
                             found.add(condition_reason(member[0]))
                         found.update('notFollowed' if why in NOT_FOLLOWED else 'unknownCaller'
                                      for why in fact(member)[3])
-                    if not any(fact(member)[4] for member in members):
-                        found.add('noSource')
                     if found:
                         state, reason = 'unknownCaller', min(found, key=REASONS.index)
                     else:

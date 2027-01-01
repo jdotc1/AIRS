@@ -101,6 +101,50 @@ def line_table(dsym: Path) -> list:
 
 
 # ---------------------------------------------------------------- IR
+SIGNING_KEYS = ("IA", "IB", "DA", "DB")
+AUTHENTICATING = ("blraa", "blrab", "blraaz", "blrabz", "braa", "brab", "braaz", "brabz")
+
+
+def signing(arguments: str, values: dict) -> dict | None:
+    """How the `ptrauth` bundle of a call says that its callee is signed: None without one; without `constant`
+    when the modifier comes from elsewhere."""
+    found = re.search(r'\[ "ptrauth"\(i32 (\d+), i64 (.*?)\) \]', arguments)
+    if not found:
+        return None
+    key, operand = SIGNING_KEYS[int(found[1])], found[2]
+    value = values.get(operand, operand)
+    if re.fullmatch(r"-?\d+", value):
+        return {"key": key, "constant": int(value), "byAddress": False}
+    if blend := re.match(r"(?:tail )?call i64 @llvm\.ptrauth\.blend\(i64 \S+, i64 (\d+)\)", value):
+        return {"key": key, "constant": int(blend[1]), "byAddress": True}
+    if value.startswith("ptrtoint "):
+        return {"key": key, "constant": 0, "byAddress": True}
+    return {"key": key}
+
+
+def signed_branches(ir, machine: dict, ties: dict, exact: dict, probes: set) -> tuple[list, list]:
+    """(what the IR says of each authenticating branch, the branches of which it says nothing)."""
+    found, gaps = [], []
+    for symbol in machine:
+        for address, mnemonic, _, where in machine[symbol]:
+            if mnemonic not in AUTHENTICATING:
+                continue
+            if address in probes:  # the backend adds the call of the probe: the IR has none
+                gaps.append({"address": hex(address), "reason": "a stack probe"})
+                continue
+            calls = ties[address] if address in exact or where[1] else ir.calls.get(symbol[1:], [])
+            said = {json.dumps(call["signing"], sort_keys=True) for call in calls if call["signing"]}
+            one = json.loads(said.pop()) if len(said) == 1 else None
+            if one and "constant" in one:
+                found.append({"address": hex(address), **one})
+            else:
+                gaps.append({"address": hex(address),
+                             "reason": "a modifier from elsewhere" if one else
+                             f"{len(said)} signings at one place" if said else "no IR call with a bundle"})
+    return (sorted(found, key=lambda r: int(r["address"], 16)),
+            sorted(gaps, key=lambda r: int(r["address"], 16)))
+
+
 class IR:
     """The indirect calls of one IR module and where each callee comes from."""
 
@@ -170,7 +214,8 @@ class IR:
                 origin = ("load", ("load", ("param",), -8), spilled)
             came = came_from(self, name, callee[1], values, stores, parameters, header) if self.origins else None
             self.count += 1
-            self.calls[name].append({"came": came, "sized": self.table_base(callee[1], values, stores) in sized,
+            self.calls[name].append({"signing": signing(arguments, values),
+                                     "came": came, "sized": self.table_base(callee[1], values, stores) in sized,
                                      "text": number, "id": self.count, "where": where or (None, 0, 0), "origin": origin,
                                      "source": self.source(name, callee[1], values, stores, parameters, header),
                                      "self": "swiftself" in arguments, "error": "swifterror" in arguments,
@@ -1394,6 +1439,9 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
                 "records": sorted(records, key=lambda r: int(r["address"], 16)),
                 "gaps": sorted(gaps, key=lambda r: int(r["address"], 16)),
                 "jumpTables": [hex(address) for address, _ in jumps], "irCallsWithoutBranch": lost}
+    signed, unsigned = signed_branches(ir, machine, ties, exact_calls, probes | pointer_probes(twin))
+    if signed or unsigned:
+        document["signing"], document["signingGaps"] = signed, unsigned
     if not name.startswith(("closures-", "passing-", "restored-")):
         return document
     probes_through_pointer(twin, document)
@@ -1553,15 +1601,20 @@ def metadata_of(record: dict, source: list, headers: dict) -> dict:
     return {"is": "type" if types else "unsettled", "from": origin, **({"types": types} if types else {})}
 
 
-def probes_through_pointer(image: Path, document: dict) -> None:
-    """A stack probe of arm64e calls through a signed pointer of the import table, `blraa x16, x17` after
-    `ldr x16, [x17]` of a fixed address, which the shared truth does not know. State each as a probe."""
+def pointer_probes(image: Path) -> set:
+    """The stack probes of arm64e that call through a signed pointer of the import table: `blraa x16, x17`
+    after `ldr x16, [x17]` of a fixed address."""
     listing = tool("llvm-objdump", "-d", "--no-show-raw-insn", str(image))
     code = [(int(m[1], 16), " ".join(m[2].split())) for m in
             re.finditer(r"^\s*([0-9a-f]+):\s+(\S.*)$", listing, re.M)]
-    probes = {code[i][0] for i in range(3, len(code))
-              if code[i][1] == "blraa x16, x17" and code[i - 1][1] == "ldr x16, [x17]"
-              and code[i - 2][1].startswith("add x17, x17, #") and code[i - 3][1].startswith("adrp x17,")}
+    return {code[i][0] for i in range(3, len(code))
+            if code[i][1] == "blraa x16, x17" and code[i - 1][1] == "ldr x16, [x17]"
+            and code[i - 2][1].startswith("add x17, x17, #") and code[i - 3][1].startswith("adrp x17,")}
+
+
+def probes_through_pointer(image: Path, document: dict) -> None:
+    """State each stack probe through a pointer, which the shared truth does not know, as a probe."""
+    probes = pointer_probes(image)
     moved = []
     for key in ("records", "gaps"):
         keep = []
@@ -2148,9 +2201,14 @@ def score_functions(document: dict, truth: dict) -> dict:
 
     for record in truth["records"]:
         kind = record.get("kind")
+        address = record["address"]
+        # A branch through a slot of a table is no call of a function value, in whichever image it stands.
+        if record.get("throughSlot") and record.get("table") in ("classMetadata", "protocolWitness", "valueWitness") \
+                and rows.get(address, {}).get("state") == "function":
+            bad(address, f'a function value at a {record["table"]} call')
+            continue
         if kind not in ("function", "asyncReturn", "asyncDirect"):
             continue
-        address = record["address"]
         row = rows.get(address)
         if row is None:
             counts["notFound"] += 1

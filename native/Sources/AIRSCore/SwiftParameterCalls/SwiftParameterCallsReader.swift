@@ -88,6 +88,8 @@ struct SPReading {
         flow.passingTargets = starts
         flow.keepsStates = true
         flow.program.asked = SDAsked()
+        // How a call is signed is P's to say.
+        flow.readsSigned = false
         wordsInto = building.entriesReadable ? try building.wordsInto(ground.program, ground, prepared.pointers) : []
         self.passing = passing
         self.flow = flow

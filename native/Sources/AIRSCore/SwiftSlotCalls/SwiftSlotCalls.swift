@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v24"
+    public static let model = "swift-slot-calls-v26"
     public static let flowModel = "swift-slot-flow-v14"
 
     public struct Load: Equatable, Sendable {
@@ -81,6 +81,60 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         }
     }
 
+    /// §8.2: with which key and modifier an authenticated branch checks the pointer that it takes.
+    public struct Signed: Equatable, Sendable {
+        /// The address that is part of the modifier: `offset` added to what `base` leads to.
+        public struct Address: Equatable, Sendable {
+            public var offset: Int64
+            public var base: Convention.Source
+        }
+
+        /// `IA` or `IB`.
+        public var key: String
+        /// Nil where the constant is not known; `constantReason` then says why.
+        public var constant: Int?
+        /// Nil where it is not known whether an address is part of the modifier.
+        public var address: Bool?
+        public var constantReason: String?
+        public var addressFrom: Address?
+
+        /// §8.2, rows without a reading: what the word of a branch of this `form` states alone, or nil.
+        init?(wordAlone form: String) {
+            guard form != "blr", form != "br" else { return nil }
+            key = form.hasPrefix("blrab") || form.hasPrefix("brab") ? "IB" : "IA"
+            if form.hasSuffix("z") {
+                constant = 0
+                address = false
+            } else {
+                constantReason = "otherEntry"
+            }
+        }
+
+        init(key: String, constant: Int?, address: Bool?) {
+            self.key = key
+            self.constant = constant
+            self.address = address
+        }
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.put("key", .string(key))
+            b.put("constant", constant.map { .integer(UInt64($0)) } ?? .null)
+            b.put("address", address.map { .bool($0) } ?? .null)
+            b.text("constantReason", constantReason)
+            if let from = addressFrom {
+                var a = SMBuilder()
+                a.put("offset", SwiftSlotCalls.signed(from.offset))
+                a.put("root", .string(from.base.root)); a.number("register", from.base.register)
+                if let slot = from.base.slot { a.put("slot", SwiftSlotCalls.signed(slot)) }
+                a.address("address", from.base.address); a.number("index", from.base.index)
+                a.put("loads", .list(from.base.loads) { SwiftSlotCalls.signed($0) })
+                b.put("addressFrom", a.json)
+            }
+            return b.json
+        }
+    }
+
     /// One site. The keys of a proven row are written when `state` is `proven`.
     /// A row with the state `jumpTable` has its table and the addresses of its cases.
     public struct Call: Equatable, Sendable {
@@ -95,6 +149,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var pair: String?
         public var call: String?
         public var context: String?
+        /// Of a loaded pair: the function also uses the word in x20 otherwise.
+        public var contextAlsoRead = false
         public var contextBy: String?
         public var contextFrom: String?
         /// Of a loaded pair (§5.4): where x20 was loaded from, or why that is not said.
@@ -132,6 +188,13 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var errorCleared = false
         public var errorTested = false
         public var discriminator: Int?
+        /// §8.2: of a row whose branch authenticates, whatever its state. Held in a list of one or none, so that
+        /// the many rows without it do not grow by its size.
+        public var signed: Signed? {
+            get { signatures.first }
+            set { signatures = newValue.map { [$0] } ?? [] }
+        }
+        private var signatures: [Signed] = []
         public var symbol: String?
         public var target: UInt64?
         /// §5.5: of a row that is proven way by way, what differs on each way, ascending by `at`.
@@ -144,7 +207,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             b.address("address", address); b.address("function", function); b.put("form", .string(form))
             b.put("state", .string(state)); b.flag("tailCall", tailCall); b.text("reason", reason)
             if let refusal { b.put("refusal", refusal.json) }
-            b.text("pair", pair); b.text("call", call); b.text("context", context); b.text("contextBy", contextBy); b.text("contextFrom", contextFrom)
+            b.text("pair", pair); b.text("call", call); b.text("context", context)
+            b.flag("contextAlsoRead", contextAlsoRead); b.text("contextBy", contextBy); b.text("contextFrom", contextFrom)
             if let contextSource { b.put("contextSource", contextSource.json) }
             b.text("contextSourceReason", contextSourceReason); b.text("role", role)
             if let metadataFrom { b.put("metadataFrom", metadataFrom.json(at: metadataAt)) }
@@ -170,7 +234,9 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             if let convention { b.put("convention", convention.json) }
             b.text("conventionReason", conventionReason); b.text("record", record); b.flag("self", isSelf)
             b.flag("errorCleared", errorCleared); b.flag("errorTested", errorTested)
-            b.number("discriminator", discriminator); b.text("symbol", symbol); b.address("target", target)
+            b.number("discriminator", discriminator)
+            if let signed { b.put("signed", signed.json) }
+            b.text("symbol", symbol); b.address("target", target)
             b.list("ways", ways) { $0.json }
             if let likely { b.put("likely", likely.json) }
             return b.json
@@ -266,6 +332,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var ways = 0
         /// §8.1: the rows with a `likely`; in the counts above they are unknown.
         public var likely = 0
+        /// §8.2: the rows with `signed`, by `key` and then by `form`.
+        public var signed: [String: [String: Int]] = [:]
 
         var json: SMJSON {
             func map(_ values: [String: Int]) -> SMJSON { .object(values.mapValues { .integer(UInt64($0)) }) }
@@ -277,6 +345,7 @@ public struct SwiftSlotCalls: Equatable, Sendable {
                             "functionComplete": .integer(UInt64(functionComplete))]
             if ways > 0 { values["ways"] = .integer(UInt64(ways)) }
             if likely > 0 { values["likely"] = .integer(UInt64(likely)) }
+            if !signed.isEmpty { values["signed"] = .object(signed.mapValues(map)) }
             return .object(values)
         }
     }

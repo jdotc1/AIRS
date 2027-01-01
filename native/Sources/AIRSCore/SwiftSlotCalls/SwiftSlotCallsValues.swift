@@ -206,11 +206,15 @@ struct SCSite {
     var inAsync = false
     /// The words of an async return (§3) but for what the term of the target says.
     var asyncReturn = false
+    /// §8.2: what a branch that authenticates checks its target against.
+    var signed: SCSignature?
     /// The function of the record of a direct async call.
     var direct: UInt64?
     /// `v` and x20 are siblings and x20 is set for this call (§5.4).
     var pair = false
     var pairName: String?
+    /// A loaded pair whose x20 is not set for this call.
+    var contextAlsoRead = false
 
     var isJump: Bool { form.hasPrefix("br") }
 

@@ -246,10 +246,30 @@ def build(G):
     loop = [cbnz(1, "jumper", 8), b("sh.site"), b("jumper")]
     made("cycle-with-an-answer", "5.2", "jumper calls itself and hands on",
          {"sh.site": table_callee(TABLE), "jumper": loop, "probe": calls("jumper", full)}, rows=rows_table(TABLE))
-    made("cycle-without-an-answer-adds-nothing", "5.2", "no path from outside leads to the cycle",
-         {"sh.site": table_callee(TABLE), "jumper": loop, "probe": calls("sh.site", full)}, rows=rows_table(TABLE))
-    made("only-a-cycle-without-an-answer", "5.2", "what has no answer at the end is nothing known",
+    made("a-caller-that-nothing-enters", "5.2 internal", "jumper only calls itself: what it passes proves nothing",
+         {"sh.site": table_callee(NOTHING_8), "jumper": loop, "probe": calls("sh.site", full)},
+         rows=rows_table(NOTHING_8))
+    made("only-a-cycle-without-an-answer", "5.2 internal", "nothing leads into jumper, so nothing into the callee",
          {"sh.site": table_callee(NOTHING_8), "jumper": loop}, rows=rows_table(NOTHING_8))
+    def open_branch(**refusal):
+        return {"state": "unknown", "reason": "noTable", "tailCall": True, "refusal": refusal}
+
+    UNFED = open_branch(by="callerUnknown", at=("jumper", 8))
+    made("branch-on-what-a-self-caller-hands-on", "5.2 internal",
+         "the one address that is passed does not close it: jumper, which nothing enters, calls as well",
+         {"sh.site": [site(br(0), "br", UNFED)], "probe": [adr(0, "fn.x0"), b("sh.site")],
+          "jumper": [ldr(1, 1), cbz(1, "jumper"), b("sh.site")]}, rows={"sh.site": UNFED})
+    UNLED = open_branch(by="notInternal", condition=6)
+    made("branch-that-only-a-self-caller-reaches", "5.2 internal", "nothing leads into jumper, so nothing into here",
+         {"sh.site": [site(br(0), "br", UNLED)], "jumper": [ldr(1, 1), cbz(1, "jumper"), b("sh.site")]},
+         rows={"sh.site": UNLED})
+    circle = {"jumper": [cbz(1, "sh.move"), b("sh.site")], "sh.move": [b("jumper")]}
+    made("circle-that-nothing-enters", "5.2 internal", "two functions that only each other call are not internal",
+         {"sh.site": table_callee(NOTHING_8), **circle, "probe": calls("sh.site", full)}, rows=rows_table(NOTHING_8))
+    made("circle-that-an-export-enters", "5.2 internal", "probe is exported and calls into the circle: all internal",
+         {"sh.site": table_callee(TABLE), **circle, "probe": calls("jumper", full)},
+         a.trie(trie([("_$s4Demo4OpenCMn", export(a.offset("Open"))), ("_e", export(a.offset("probe")))])),
+         rows_table(TABLE))
 
     # -------------------------------------------------------------- each condition of `internal`
 

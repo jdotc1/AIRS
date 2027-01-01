@@ -425,7 +425,12 @@ struct SwiftFunctionDetail: Equatable, Sendable {
                             lead: isProven ? "Its type comes from" : "Its type would come from", names: names)
         }
         if call.pair == "loaded" {
-            lines.append(SwiftCallLine(text: "The function and its context are loaded side by side from memory."))
+            var text = "The function and its context are loaded side by side from memory."
+            if call.contextAlsoRead {
+                text += " The function also uses the context value otherwise, "
+                    + "so the pair rests on how the two words lie in memory."
+            }
+            lines.append(SwiftCallLine(text: text))
             if let base = call.contextSource?.base {
                 lines += source(base, at: nil, lead: "They are read through", names: names)
             }
@@ -475,6 +480,11 @@ struct SwiftFunctionDetail: Equatable, Sendable {
         if !why.isEmpty { lines.append(SwiftCallLine(text: "Why: " + sentence(why))) }
         if call.errorTested { lines.append(SwiftCallLine(text: "The caller tests for a thrown error here.")) }
         if call.errorCleared { lines.append(SwiftCallLine(text: "The caller clears the error register here.")) }
+        if let signed = call.signed {
+            lines.append(SwiftCallLine(text: SwiftCallWords.signed(form: call.form, key: signed.key, constant: signed.constant,
+                                                                   address: signed.address,
+                                                                   reason: signed.constantReason)))
+        }
 
         var block = SwiftCallBlock(id: call.address, address: SwiftFunctionAddress.text(call.address),
                                    state: state(call.state, table: call.table, offset: call.offset), lines: lines)

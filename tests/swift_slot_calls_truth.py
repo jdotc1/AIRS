@@ -35,6 +35,8 @@ FUNCTION_COLUMNS = {'closed': 'Function, closed: right', 'context': 'Context row
                     'wider': 'Wider', 'wrong': 'Wrong', 'untied': 'Untied', 'unknown': 'Unknown',
                     'notFound': 'Not found'}
 COLUMNS = ('right', 'wrong', 'unknown', 'notFound', 'closedRight', 'closedWrong', 'untied')
+# `signed` (§8.2) is counted apart; `gap` is a branch of which the truth does not state the signing.
+SIGNED_COLUMNS = ('right', 'wrong', 'unknown', 'notFound', 'gap')
 
 def _load(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -204,6 +206,29 @@ def function_columns(document: dict, truth: dict, functions: dict, contexts: dic
     return {**found, **{key: total[key] for key in ('wider', 'wrong', 'untied', 'unknown', 'notFound')}}
 
 
+def score_signed(document: dict, truth: dict) -> tuple:
+    """(counts, wrong) of `signed` at the authenticating branches whose signing the truth states."""
+    rows = {row['address']: row for row in document['calls']}
+    counts, wrong = dict.fromkeys(SIGNED_COLUMNS, 0), []
+    for item in truth.get('signing', ()):
+        address, said = item['address'], rows.get(item['address'], {}).get('signed')
+        if said is None:
+            counts['notFound'] += 1
+            wrong.append((address, 'no `signed` at an authenticating branch'))
+            continue
+        differs = [key for key, stated, held in (('key', said['key'], item['key']),
+                                                 ('constant', said['constant'], item['constant']),
+                                                 ('address', said['address'], item['byAddress']))
+                   if stated is not None and stated != held]
+        if differs:
+            counts['wrong'] += 1
+            wrong.append((address, 'signed: ' + ' and '.join(differs)))
+        else:
+            counts['unknown' if None in (said['constant'], said['address']) else 'right'] += 1
+    counts['gap'] = len(truth.get('signingGaps', ()))
+    return counts, wrong
+
+
 def score(document: dict, truth: dict) -> dict:
     name = truth['image']
     names = type_names(name)
@@ -268,8 +293,9 @@ def score(document: dict, truth: dict) -> dict:
                 counts['indicated']['untied'] += 1
     functions = FUNCTIONS.score_functions(document, truth)
     contexts, faulty = score_contexts(document, truth, functions)
-    wrong += [(name, address, text) for address, text in functions['wrong'] + faulty]
-    return {'image': name, 'counts': counts, 'wrong': wrong, 'twice': twice, 'contexts': contexts,
+    signed, unsigned = score_signed(document, truth)
+    wrong += [(name, address, text) for address, text in functions['wrong'] + faulty + unsigned]
+    return {'image': name, 'counts': counts, 'wrong': wrong, 'twice': twice, 'contexts': contexts, 'signed': signed,
             'functions': function_columns(document, truth, functions, contexts, faulty)}
 
 
@@ -312,6 +338,18 @@ def context_table(names: list, results: dict) -> str:
     return '\n'.join(lines) + '\n'
 
 
+def signed_table(names: list, results: dict) -> str:
+    """The score of `signed` of each image whose truth states a signing."""
+    lines = ['| Image | Right | Wrong | Unknown | Not found | Gap |', '| --- | ---: | ---: | ---: | ---: | ---: |']
+    for name in names:
+        counts = results[name]['signed']
+        if any(counts.values()):
+            lines.append('| %s | %s |' % (name, ' | '.join(str(counts[column]) for column in SIGNED_COLUMNS)))
+    total = [sum(results[name]['signed'][column] for name in names) for column in SIGNED_COLUMNS]
+    lines.append('| all | %s |' % ' | '.join(map(str, total)))
+    return '\n'.join(lines) + '\n'
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description='Score slot call rows against the compiler.')
     parser.add_argument('images', nargs='*', help='image names; all of them by default')
@@ -322,6 +360,7 @@ def main(argv=None) -> int:
     print(table(names, results), end='')
     print('\nFunction rows\n\n' + function_table(names, results), end='')
     print('\nContext rows\n\n' + context_table(names, results), end='')
+    print('\nSigned\n\n' + signed_table(names, results), end='')
     bad = [entry for name in names for entry in results[name]['wrong']]
     for entry in bad:
         print('WRONG', *entry)

@@ -19,7 +19,7 @@ struct SPParameter {
 /// The lines of the table of `openReason`, in its order.
 private enum SPLine: Int {
     case addressTaken, exported, entriesNotListed, pointersNotRead, callerNotRead, noCaller, unknownCaller,
-         notFollowed, noSource, limit
+         notFollowed, limit
 
     var text: String {
         switch self {
@@ -31,7 +31,6 @@ private enum SPLine: Int {
         case .noCaller: "noCaller"
         case .unknownCaller: "unknownCaller"
         case .notFollowed: "notFollowed"
-        case .noSource: "noSource"
         case .limit: "limit"
         }
     }
@@ -45,8 +44,6 @@ private struct SPLocal {
     var functions = Set<UInt64>()
     var symbols = Set<SMBytes>()
     var null = false
-    /// Whether a value arrives that is no `parameter`.
-    var plain = false
     /// Whether a caller passes `unknown` or the function is not internal.
     var open = false
     var lines: UInt16 = 0
@@ -58,7 +55,6 @@ private struct SPLocal {
 private struct SPWalk {
     var over = false
     var open = false
-    var plain = false
     var lines: UInt16 = 0
     var functions: [UInt64] = []
     var symbols: [SMBytes] = []
@@ -266,7 +262,7 @@ struct SPTable {
     private func failure(_ function: Int) -> (condition: Int, at: UInt64?, line: SPLine)? {
         let building = reading.building, start = reading.start(function)
         if building.internalStarts.contains(start) { return nil }
-        let condition = building.notInternal[start] ?? 5
+        let condition = building.notInternal[start] ?? (building.unledStarts.contains(start) ? 6 : 5)
         switch condition {
         case 1: return (1, building.waysIn[start], .addressTaken)
         case 2:
@@ -274,6 +270,7 @@ struct SPTable {
             return (2, nil, exported ? .exported : .entriesNotListed)
         case 3: return (3, building.failingWords[start], .addressTaken)
         case 4: return (4, nil, .pointersNotRead)
+        case 6: return (6, nil, .noCaller)
         default:
             let unread = building.branchesTo[start]?.filter { item in
                 item.holder.map(reading.entered.contains) ?? true
@@ -306,16 +303,12 @@ struct SPTable {
                 for pass in passes {
                     switch pass.value {
                     case .function(let address):
-                        local.plain = true
                         if local.functions.count <= spRowLimit { local.functions.insert(address) }
                     case .symbol(let symbol):
-                        local.plain = true
                         if local.symbols.count <= spRowLimit { local.symbols.insert(symbol) }
                     case .null:
-                        local.plain = true
                         local.null = true
                     case .unknown(let reason):
-                        local.plain = true
                         local.open = true
                         local.lines |= (reason.isNotFollowed ? SPLine.notFollowed : .unknownCaller).bit
                     case .parameter(let register):
@@ -350,7 +343,6 @@ struct SPTable {
                 functions.formUnion(local.functions)
                 symbols.formUnion(local.symbols)
                 found.null = found.null || local.null
-                found.plain = found.plain || local.plain
                 found.open = found.open || local.open
                 found.lines |= local.lines
                 if functions.count + symbols.count > spRowLimit { found.over = true; break }
@@ -560,11 +552,9 @@ struct SPTable {
             row.state = "notInternal"; row.openReason = failed.text
         } else if arrived.over {
             row.state = "overLimit"; row.openReason = SPLine.limit.text
-        } else if arrived.open || !arrived.plain {
-            var lines = arrived.lines
-            if !arrived.plain { lines |= SPLine.noSource.bit }
+        } else if arrived.open {
             row.state = "unknownCaller"
-            row.openReason = SPLine(rawValue: lines.trailingZeroBitCount)?.text
+            row.openReason = SPLine(rawValue: arrived.lines.trailingZeroBitCount)?.text
         } else {
             row.state = arrived.symbols.isEmpty ? "closed" : "closedButForImports"
             row.complete = true

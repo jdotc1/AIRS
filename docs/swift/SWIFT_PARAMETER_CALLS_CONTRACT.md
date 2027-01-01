@@ -6,7 +6,7 @@ parameters, where the function calls it, who calls the function, what each of th
 and whether that is all. It covers arm64 and arm64e.
 
 - Document kind `airs.swift-parameter-calls`, schema 1, model `swift-parameter-calls-v1`, command `swift-parameter-calls`.
-- It rests on `swift-slot-calls-v24` with its flow `swift-slot-flow-v14`, and through P on the models that P names.
+- It rests on `swift-slot-calls-v26` with its flow `swift-slot-flow-v14`, and through P on the models that P names.
   The image, its refusals, limits, pointers and the form of a document are those of P. **Sites**, **terms**, **marks**,
   **other entries**, **internal**, what is **passed**, **results** and the rows of P are used as P states them and are not
   repeated here. This model changes none of them, and P's document is what it was.

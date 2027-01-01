@@ -47,6 +47,14 @@ SLOT_CALL_IMAGES = (
     "synthetic-functions", "synthetic-functions-arm64e",
 )
 
+
+class Full(list):
+    """Words that fill the room of a function: no `RET` is added behind them."""
+    full = True
+
+
+TRAP = 0xD4200000  # brk #0
+
 # STP and LDP of x29, x30 and of x20, x30 around a call.
 SAVE, LOAD, SAVE20, LOAD20 = 0xA9BF7BFD, 0xA8C17BFD, 0xA9BF7BF4, 0xA8C17BF4
 
@@ -296,7 +304,7 @@ def document(stated, places, not_covered=(), elsewhere=()):
         functions.append(made)
     counts["sites"] = counts["calls"] + sum(counts["notCovered"].values()) + sum(counts["elsewhere"].values())
     return {"kind": "airs.swift-parameter-calls", "schemaVersion": 1, "model": "swift-parameter-calls-v1",
-            "slotCallModel": "swift-slot-calls-v24", "flowModel": "swift-slot-flow-v14",
+            "slotCallModel": "swift-slot-calls-v26", "flowModel": "swift-slot-flow-v14",
             "slotModel": "swift-dispatch-slots-v4", "metadataModel": "swift-runtime-metadata-v2",
             "functionModel": "swift-function-map-v1", "counts": counts, "functions": functions}
 
@@ -515,12 +523,36 @@ case("a-circle-with-an-entry", "5 the walk", "two functions hand x0 to each othe
                       callers=[caller("h.j", "b", PAR(0)), caller("m.j", "b", F("t1"))])),
       function("h", P(0, handed=[("h.j", "g", 0)], functions=["t1"], callers=[caller("g.j", "b", PAR(0))]))])
 
-case("a-circle-that-nothing-enters", "5 noSource", "the two only call each other: nothing is stated as a proof",
+case("a-circle-that-nothing-enters", "5 condition 6", "the two only call each other: neither is internal",
      CIRCLE,
-     [function("g", P(0, "unknownCaller", "noSource", calls=[plain_call("g.s")], handed=[("g.j", "h", 0)],
-                      callers=[caller("h.j", "b", PAR(0))])),
-      function("h", P(0, "unknownCaller", "noSource", handed=[("h.j", "g", 0)],
-                      callers=[caller("g.j", "b", PAR(0))]))])
+     [function("g", P(0, "notInternal", "noCaller", calls=[plain_call("g.s")], handed=[("g.j", "h", 0)],
+                      callers=[caller("h.j", "b", PAR(0))], unknown_at=["h.j"]), condition=6),
+      function("h", P(0, "notInternal", "noCaller", handed=[("h.j", "g", 0)],
+                      callers=[caller("g.j", "b", PAR(0))], unknown_at=["g.j"]), condition=6)])
+
+case("a-loop-to-its-own-start", "5 condition 6", "only its own conditional branch leads to `g`",
+     {"f": CALLS_X0, "m": passes_to("f", adr(0, "t1")),
+      "g": [ldr(1, 1), At("l", cbz(1, "g")), At("j", b("f"))]},
+     [function("f", P(0, "unknownCaller", "noCaller", calls=[plain_call()], functions=["t1"], unknown_at=["g.j"],
+                      callers=[caller("m.j", "b", F("t1")), caller("g.j", "b", PAR(0))])),
+      function("g", P(0, "notInternal", "noCaller", handed=[("g.l", "g", 0), ("g.j", "f", 0)], unknown_at=["g.l"],
+                      callers=[caller("g.l", "conditional", PAR(0))]), condition=6)])
+
+case("a-loop-that-passes-null", "5 condition 6", "what `g` passes to itself is listed, and it does not close the row",
+     {"f": CALLS_X0, "m": passes_to("f", adr(0, "t1")),
+      "g": [cbz(2, "x"), movz(0), At("s", b("g")), At("x", b("f"))]},
+     [function("f", P(0, "unknownCaller", "noCaller", calls=[plain_call()], functions=["t1"], null=True,
+                      unknown_at=["g.x"], callers=[caller("m.j", "b", F("t1")), caller("g.x", "b", PAR(0))])),
+      function("g", P(0, "notInternal", "noCaller", handed=[("g.x", "f", 0)], null=True,
+                      callers=[caller("g.s", "b", NULL())]), condition=6)])
+
+case("a-return-or-an-address", "3", "x0 is what `g` returns on one way and an address on the other, then called and passed",
+     {"f": CALLS_X0, "g": Full([adr(0, "t1"), RET, *[TRAP] * 14]),
+      "m": [SAVE20, cbz(1, "e"), bl("g"), b("j"), At("e", adr(0, "t2")), At("j", mov(20, 0)), blr(0),
+            mov(0, 20), LOAD20, At("k", b("f"))]},
+     [function("f", P(0, calls=[plain_call()], functions=["t1", "t2"],
+                      callers=[caller("m.k", "b", F("t1"), F("t2"))]))],
+     not_covered={"lost": 1})
 
 case("a-recursion-that-permutes", "2 5", "`f` calls itself with x0 and x1 swapped: each holds both",
      {"f": [SAVE, cbz(2, "s"), mov(8, 0), mov(0, 1), mov(1, 8), At("r", bl("f")), LOAD, RET,

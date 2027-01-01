@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v24`, flow `swift-slot-flow-v14`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v26`, flow `swift-slot-flow-v14`.
 - Model v14 follows the stack pointer of a callee to tell whether it writes its caller's frame (§3), and adds `likely`
   under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1). Model v16 keeps an address of the frame without its number where paths differ (D §4.2).
   In the images of this folder it gave rows to `passing` at arm64e (8 rows) and at arm64 `-O` (5), and two
@@ -28,8 +28,13 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
 - Model v23 finds an async return behind a place where paths meet (§3, *stretches*), and takes fewer words of the data for an address inside a function
   (§3, *Words that lead behind a start*). So fewer functions have another entry, and §5.5 reads more of them. The flow is that of v21. A row that v22 proves stays proven, with the same table, offset and targets;
   one whose `v` is joined can gain `ways`, and then has no `also`. A joined row that had a `convention` as it stood keeps it where v22 said `waysDiffer`.
+- Model v25 corrects wrong `function` rows of v17 to v24. In memory where a function keeps its own values from one of its parts to
+  the next, unrelated words stand side by side, so a loaded pair counts there only when `x20` is set for this call (§5.4). Other loaded
+  pairs say with `contextAlsoRead` that it is not.
 - Model v24 (flow `swift-slot-flow-v14`) takes the page of an `ADRP` everywhere only to the `ADD`s that it reaches (§3, *Where a page goes*), so more functions are internal (§5.2); knows `swift_getOpaqueTypeMetadata` and `…2` as functions that give metadata (§3);
   and has the row `notSlot` with the reason `accessorResume` for the call that ends an access through the coroutine accessor of another image (§3, §4).
+- Model v26 says how every authenticated call is signed: the key `signed` and `counts.signed` (§8.2). The flow is that of v25. And a function that only
+  itself or a circle of such functions calls is no longer internal (§5.2, condition 6): what such a circle passes is open.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -65,6 +70,9 @@ and `RETAB` are no sites. A *term* is what the flow of §3 knows about a registe
    A closed set of such a row never lacks a function that the site can reach, but it may hold one that no path really passes. Nobody may infer a signature from one member.
 7. A wrong answer is worse than none. What is not certain is `unknown`, or open, with a reason. A `likely` beside it (§8.1)
    is no answer: it says what one assumption would give.
+8. `signed` (§8.2) says with which key and modifier the branch checks the pointer that it takes, as far as the words
+   of the function say it. It stands beside every `state` and proves none: it says nothing of the target, and no type is
+   inferred from its constant.
 
 ## 2. Instructions
 
@@ -89,7 +97,7 @@ Each `PAC`, `AUT` and `XPAC` word writes `Xd` only. A `BLR` form is a call, a `B
 in the flow, for the short functions and for the words of a callee (D §4.3), and for the ends of blocks (D §4.4). `AUTIA` and the other words without `Z` and the `BLRA` and
 `BRA` forms take the modifier from the register named; register 31 there is the stack pointer.
 
-## 3. Flow (`swift-slot-flow-v13`)
+## 3. Flow (`swift-slot-flow-v14`)
 
 The blocks, their order, the meet, the stack slots, `low`, stores and calls are those of D §4.2 to §4.4, with
 two differences. One is stated under *Addresses that move*. The other: a block that nothing reaches starts with nothing known and then passes its state on like any
@@ -281,6 +289,7 @@ does not read the registers that it stores: that is how a callee saves them. A r
 
 An `ADD` is here a 64-bit one of an immediate without a shift; any other word that reads the page loses sight of it. A page that is lost sight of reaches every such `ADD` of its function, in any order, as if each could have it as its source. The same holds wherever this contract asks for an `ADRP` with an `ADD` of one function.
 The sums are those of one function: an address whose `ADD` is in another function than its `ADRP` is not seen. Where the code takes the register as it is, the function's own `ADD`s stand in for it, which is no proof.
+A store of general registers into the frame counts as a save and not as a read, so a callee that stores the register into an object of its frame and hands that object's address to a function that loads it is not seen to take it.
 
 | Term | Meaning |
 | --- | --- |
@@ -663,6 +672,9 @@ A function `f` is **internal** when the image shows every way into it, so that a
    The sections `__unwind_info` and `__eh_frame` of `__TEXT` are left out: they say where functions start and end for the unwinder, which calls none of these starts, and the linker gives them to every image.
 4. D's `pointers` are not declined, and no fixup chain has a format or a start that M §4.1 declines; the pointer slots of this section are those that D reads, as in §3.
 5. At least one `B`, `BL` or conditional branch in a code word leads to `f`, and each of them is in a function without another entry (§3). These are its **calls**.
+6. Something leads in: one of its calls is in a function that fails one of the conditions 1 to 5, or in one that is internal.
+   The internal functions are the least set with this, so functions that only each other call, or one that only itself
+   calls, are not internal. Nothing in the image shows how they are entered, and what they pass proves nothing.
 
 **Words of proven records.** In a proven record the meaning of every word is known, and none counts from `imageBase` or from
 a stated address. So such a word is read from its own address only, whatever that word is, wherever this contract
@@ -949,13 +961,42 @@ The condition holds when there is at least one write of the site and every user 
 a transparent call.
 
 **Row.** `block` (below) comes first. When §4 proves no table kind, `v` does not have the form of §5.3 (a) and (b), `v` and `x` are siblings
-and `x20` is set for this call or `pair` is `loaded`: `state` `function`, `call` `swift`, `context` `x20`, `pair`. It says:
-the branch passes in `x20` the word that stands beside its target; for another `pair` than `loaded` it says as well that
-nothing else in the function uses that value. It does not say that the callee reads it. A loaded pair needs no more: `x20`
+and `x20` is set for this call, or `pair` is `loaded` and the pair is not out of *kept memory* (below): `state` `function`, `call` `swift`, `context` `x20`, `pair`, and
+`contextAlsoRead` true when `pair` is `loaded` and `x20` is not set for this call. It says:
+the branch passes in `x20` the word that stands beside its target; without `contextAlsoRead` it says as well that
+nothing else in the function uses that value. It does not say that the callee reads it. A loaded pair out of other memory needs no more: `x20`
 is where a context belongs, and the word beside the code in memory is that context, also when the function retains it
-before the call or releases it behind. The two words are the same values as at their loads, followed as all values are: a
+before the call or releases it behind. This is how compilers lay out a stored function value, and no proof (§10). The two words are the same values as at their loads, followed as all values are: a
 first word that was held over a call in a register that the call does not keep is nothing known, and the row stays as it was. A function with another entry has `otherEntry` rows as before; a `BR` form
 that is no tail call by §3 gives its function another entry, so P applies to `BLR` forms and tail calls.
+
+**Kept memory.** A compiler keeps unrelated values side by side only where it keeps the values of a function itself: in its
+stack frame, in the context of an async function and in the frame of a coroutine. Words in the stack frame make no pair by the
+lines above. A pair is *out of kept memory* when one of these holds for the function `g` that holds the site:
+
+1. `g` *keeps an async context*: it is async (§3, *Async returns*); or a 64-bit `LDR` with an unsigned offset in it reads a pointer
+   slot that binds `_swift_async_extendedFramePointerFlags`, as images for systems before macOS 12 do in place of the word of
+   §3; or a `B` in a function that keeps an async context leads to its start. Any base counts, since such a function also loads
+   the address of its context, or of its parent's, out of memory and out of its frame.
+2. The innermost term of the base of a load of the pair is `arg(x22)`.
+3. `g` *can be the rest of a coroutine*: a code word gives its address, as in the last part of condition 1 of §5.2; or a `B` leads to its start from a function that can be one, with `arg(x0)` in `x0` before the branch. And the
+   innermost term of the base of a load of the pair is `arg(x0)` or a `word`, or nothing is known of the base, as of a joined
+   one. The rest of a coroutine gets the buffer in `x0`, and its frame is that buffer or what the first word of it leads to.
+   The first part of the coroutine hands out the address of the rest, so a code word gives it; a table or a record names the first part and never the rest, and
+   an address that only data gives is none of a rest;
+   the linker and the compiler fold equal rests into one body that others branch to.
+4. The base of a load of the pair is an address in the frame of `g` of which the flow has lost the number (D §4.2), or nothing is
+   known of it and some way leads to the load from a word that is no load, writes the base register and reads `SP` or `x29`, with no other
+   write of that register between. A `word` is not nothing known here.
+5. Some way from the start of `g` leads to a load of the pair without a word that writes its base register, and that register
+   is none of `x0` to `x8`, `x20` and `x22`. Such a function was cut out of others and works on their registers, so nothing is
+   known of the memory.
+
+`B` stands for conditional branches too. The functions of 1 and 3 are the least sets that these lines give. The *base* is the
+term that the base register of the load holds in front of it; for an `either` a line holds when it holds for one of its arms, at any
+depth. And *a load of the pair* is a load of any arm that is a pair by a
+line with `loaded`. The rule asks what is known of the memory and never what the words look like: a pair out of kept memory can be a stored function value that lives over a suspension, and its row
+is then as open as it was before v17.
 
 **`block`.** `v` is `load(returned(p, 0), 16, q)`, `p` a `BL` to a stub of `__Block_copy`, and `x0` holds
 `returned(p, 0)` at the site. Row: `state` `function`, `call` `block`, `context` `x0`. It needs no other
@@ -1059,14 +1100,14 @@ decided and changes no other key.
 | `by` | When | `at` |
 | --- | --- | --- |
 | `targetUnknown` | the target register holds nothing known | none |
-| `contextNotSet` | `v` and `x` are siblings by another line than `loaded`, `v` does not have the form of §5.3 (a) and (b), but `x20` is not set for this call | the lowest write of the site, a write of `x20`, that has a user which is neither a pair call for the same `v` and `x` nor a transparent call, or from which a way reaches a data word; none when a way from the start of the function has no write |
+| `contextNotSet` | `v` and `x` are siblings, by the line `loaded` only in a pair out of kept memory; `v` does not have the form of §5.3 (a) and (b), but `x20` is not set for this call | the lowest write of the site, a write of `x20`, that has a user which is neither a pair call for the same `v` and `x` nor a transparent call, or from which a way reaches a data word; none when a way from the start of the function has no write |
 | as `openReason` | `v` is `arg`, `returned` or `either`, with at most an `IA` mark: why its set is not closed, by the table above. That there is no pair is not said here | below |
 | `noSibling` | `v` is a `load`, a `word` or a `stackArg`, and `v` and `x` are no siblings by the table of this section. It does not say what `x20` holds: two words that are loaded side by side from the frame are no siblings by that table either | the load of `v`, `p`; none for a `stackArg` |
 | `noRule` | any other `v`, for which this section has no rule, such as a `code`; and siblings where `v` has the form of §5.3 (a) and (b) | none |
 
 With `notInternal`, `condition` is the number that `openDetail` gives, and `at` is, for condition 1, the lowest pointer slot that leads to the function or to a
 record of it, else the lowest `ADR` that does, and none when it is only declared or given in another way; for condition 3, the lowest word outside the code that leads to it;
-for condition 5, the lowest branch to it that is in no function or in one with another entry, and none when nothing branches to it. Conditions 2 and 4 have no
+for condition 5, the lowest branch to it that is in no function or in one with another entry, and none when nothing branches to it. Conditions 2, 4 and 6 have no
 place. With `callerUnknown` and `resultUnknown`, `at` is what `openDetail` gives, and is left out with it. In a row with
 `openReason`, `by` is the same or `contextNotSet`.
 
@@ -1120,8 +1161,8 @@ count together, at most 16. Where one place is refused, or one way is in the end
 | `convention`, `conventionReason` | one `convention` that is the same for every way; else, when the row had a joined `v` and a `convention` as it stood, that one; else one `conventionReason` that is the same for every way; else neither, when no way has one of the two; else `conventionReason` `waysDiffer` |
 | `role` | when `conventionReason` is `waysDiffer` and every way has a `convention` with this one `role` |
 | `loads` | when they are the same for every way, else left out |
-| `self`, `errorCleared`, `errorTested`, `tailCall` | what the row had |
-| `ways` | one object for each way, ascending by `at`, the address of the last word of its block. It has each key of this table but `role`, `self`, `errorCleared`, `errorTested` and `tailCall` that is not the same for every way, with its value there. The base keys count as one here: where one of them differs, each way has all that it has. So do `convention` and `conventionReason`, and `closed` and `openReason`. A way that stands behind others has `then`: the address of the last word of each way that it took the place of, and of no other block, in the order in which they run. Ways with one `at` stand in the order of `then`, compared word by word as numbers; only where one list is the beginning of the other does the shorter stand first, and none counts as the empty list |
+| `self`, `errorCleared`, `errorTested`, `tailCall`, `signed` | what the row had |
+| `ways` | one object for each way, ascending by `at`, the address of the last word of its block. It has each key of this table but `role`, `self`, `errorCleared`, `errorTested`, `tailCall` and `signed` that is not the same for every way, with its value there. The base keys count as one here: where one of them differs, each way has all that it has. So do `convention` and `conventionReason`, and `closed` and `openReason`. A way that stands behind others has `then`: the address of the last word of each way that it took the place of, and of no other block, in the order in which they run. Ways with one `at` stand in the order of `then`, compared word by word as numbers; only where one list is the beginning of the other does the shorter stand first, and none counts as the empty list |
 
 **Limits.** This section counts its work by itself, from 0. When it meets a limit, or the document with its rows and the `likely` of
 `calleeKeepsFrame` and `brIsTailCall` is over one, every row stays as it was, its `likely` included.
@@ -1186,9 +1227,11 @@ Neither error key says that the callee throws.
 
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
-call      address! function! form! state! tailCall reason refusal pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
-          jumpTable targets symbols closed complete openReason openDetail convention conventionReason role metadataFrom metadataFromReason contextSource contextSourceReason record self errorCleared errorTested discriminator symbol target ways likely
+call      address! function! form! state! tailCall reason refusal pair call context contextAlsoRead contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
+          jumpTable targets symbols closed complete openReason openDetail convention conventionReason role metadataFrom metadataFromReason contextSource contextSourceReason record self errorCleared errorTested discriminator signed symbol target ways likely
 ways      at! and keys of a call (§5.5)
+signed    key! constant! address! constantReason addressFrom
+addressFrom  offset! root! register slot address index loads!
 likely    assumption! and keys of a call and at asyncContext importedAccessor (§8.1)
 asyncContext  slot! load! value!
 convention  role! origin! stackSize register! metadataFrom! kept!
@@ -1197,7 +1240,7 @@ contextSource  at! offset root register slot symbol function address index loads
 kept      value! slot! stores! load!
 refusal   by! condition at
 load      address! also kind! offset!
-counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete! ways likely
+counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete! ways likely signed
 ```
 
 | Key | Value |
@@ -1211,6 +1254,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `jumpTable` | the address of the table, of a row with the `state` `jumpTable`, which is that of a table jump. Such a row has only `address`, `function`, `form`, `state`, `jumpTable` and `targets`, and no error keys. `targets` are here the addresses that the cases lead to, ascending and each once |
 | `openReason` | when `closed` is false |
 | `refusal` | of a row with the `reason` `untracked` or `noTable` and of a `function` row with `closed` false (§5.4) |
+| `contextAlsoRead` | true in a `function` row of a loaded pair in which `x20` is not set for this call (§5.4): the function also uses the word in `x20` otherwise. Else left out |
 | `pair`, `call`, `context`, `openDetail` | of a `function` row, §5.4. `pair` is `arguments`, `stackArguments`, `loaded` or `returned`, and is left out of a context row; `call` is `swift`, `block` or `unstated`; `context` is `x20` for `swift`, `x0` for `block`, and for `unstated` `none` when no target takes a context, else left out. `openDetail` is a number for `notInternal` and an address otherwise |
 | `contextBy`, `contextFrom` | of a context row, §5.4: `targets`; and, when known, `argument`, `ownContext`, `loaded` or `new` |
 | `convention`, `conventionReason` | §5.3, one of the two in each row whose target has the form of (a) and (b) there, whatever proves it. A row with the `state` `convention` has `table`, `offset` and `loads` too, and no `basis`, `targets`, `closed` or base keys |
@@ -1222,6 +1266,8 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `image` | as S writes it, `pointers` included: with `declined` there, no pointer of the image was read |
 | `reason` | of a row that is neither `proven`, `convention`, `function`, `indicated` nor `jumpTable`. In an image whose `pointers` have `declined` it is `pointersNotRead` in every such row, whatever it would be otherwise: the call was not looked at with the tables of the image |
 | `discriminator` | of a row whose branch takes its modifier from a register: the constant `k` of a modifier `blend(a, k)` of the branch |
+| `signed` | of every row whose branch authenticates, in every `state`, §8.2 |
+| `counts.signed` | from each `key` that occurs in `signed` to an object from each `form` that occurs with it to its number of rows; left out when no row has `signed` (§8.2) |
 | `counts.sites` | the number of rows |
 | `counts.outsideFunctions` | indirect branches among the code words (§5) that are in no function |
 | `counts.state`, `counts.reason`, `counts.table` | objects from each value that occurs to its number of rows, `counts.table` of the `proven` rows only |
@@ -1232,7 +1278,7 @@ counts    sites! outsideFunctions! state! reason! table! closed! open! function!
 | `counts.functionComplete` | `function` rows with `complete`, which are in neither of the two |
 
 A row has the error keys in every state but `jumpTable`, and a row with `otherEntry` has only `address`, `function`, `form`,
-`state` and `reason`. Lines are as in S §7, with `row` `image` and `call`.
+`state`, `reason` and, for an authenticating word, `signed`. Lines are as in S §7, with `row` `image` and `call`.
 Limits are those of M §3.1, an item being an element of any list.
 
 ### 8.1 Likely
@@ -1410,6 +1456,144 @@ The `loads` of the row can lie in other parts.
 The assumption is not checked, and it can be false. An outlined function that the flow does not walk through can store into the context of its caller. A callee can write through an address that it got earlier, or beyond 40 bytes in a large object that it was given. Metadata, class pointers, objects and witness tables are no slots here, because a
 value that is passed `inout` over a wait can hold them, and the callee can put others there. The argument above for why such a slot is rarely written holds for the context as for the frame.
 
+### 8.2 How a call is signed
+
+An authenticated branch checks the pointer that it takes against a key and a 64-bit modifier, and the same pointer
+under another key or modifier ends the program. `signed` states both, on every row whose branch authenticates, whatever
+its `state`, `unknown` included.
+
+**Which branches.** A `BLRAA`, `BLRABZ`, `BRAA` or any other of the eight authenticating words of §2 authenticates itself: the
+`key` is `IA` for the `A` words and `IB` for the `B` words. A `BLR` or `BR` authenticates when its target register has a
+*signature* (below) at the branch, that is when an `AUT` word with an instruction key did it in front. A `BLR` or `BR` without one states nothing: no
+`signed`, on `arm64e` as in any other image. That is no claim that its target was never checked. The rule goes by the words, so an arm64 image that holds
+such words has the key too.
+
+**The modifier** is 16 bits of a constant, an address, or both: the ABI blends them by writing the constant into bits 48
+to 63 of the address. `constant` is the constant and `address` says whether an address is part of the modifier, as a
+signed pointer of a chain states its diversity and its address diversity. The five cases that a row can state are
+apart, and none stands for another:
+
+| The modifier | `constant` | `address` |
+| --- | --- | --- |
+| zero: the `Z` words, and a register that holds 0 | 0 | false |
+| a constant alone | k | false |
+| an address alone | 0 | true |
+| an address with a constant blended into it | k | true |
+| not known | `null` | `null` |
+
+Where one half is known and the other not, `constant` is `null` and `address` says what is known. `constant` and
+`address` are always written, and `constantReason` is written exactly when `constant` is `null`.
+
+**Stamps.** The terms of §3 drop constants, and keep no `blend` where the address under it is not known. So a second
+reading follows, for `signed` alone, what a register was made of. It runs over the blocks and edges of the flow of a
+function **after that flow has ended**, and it changes nothing in it: the terms and marks at every word are those
+that the flow has there at its end. A *stamp* stands beside a register or a frame slot, also beside one of which no term is known. It is
+`number(c)`, `stamped(c)` or `wide`, where `c` is a constant of 16 bits or `differs`. `number` says that the register holds
+that constant, `stamped` that a blend wrote it into bits 48 to 63, and `wide` that it holds something that is neither
+a constant of 16 bits nor an address with such a constant.
+
+| Word | Stamp of the register that it writes |
+| --- | --- |
+| `MOVZ` `Xd` or `Wd` with no shift, of `k` | `number(k)` |
+| 64-bit move from `XZR` | `number(0)` |
+| `MOVK Xd, #k, LSL #48` | `wide` when the stamp of `Xd` in front is a `number` or `wide`, else `stamped(k)` |
+| any other `MOVK`; `ADD` or `SUB` of an immediate, of either width and with or without flags | `wide` when the stamp of its source (`Xd` for a `MOVK`) is a `number` or `wide`, else none |
+| a shifted `MOVZ`, `MOVN`, `ORR` of an immediate with `XZR` or `WZR`, a `PAC` word of §2, `PACGA` | `wide` |
+| 64-bit register move | that of the source |
+| any other, an `AUT` and an `XPAC` word included | none |
+
+**Only whole words go through the frame.** An 8-byte store of a general register gives its slot the stamp of that
+register, and an 8-byte load of a general register from a slot takes it, one register of a pair like a single one; the
+zero register has no stamp, so a store of `XZR` gives the slot none, unlike a move from it. A store
+of another size or of another kind of register leaves the slot without a stamp, and a load of another size gives none.
+A stamp is kept and lost as a term is: by calls, by the walk through a callee and the registers that it restores, by
+stores that cannot be placed and by refused words, but that `PACGA` gives its own `Xd` its stamp. A `number` in `x21` is
+lost at a call, as `zero` is. A stamp is no term: nothing that forgets terms built on a load or on a result forgets it,
+since the bits stay what they are.
+
+A function starts with no stamps, and so does every block that the flow of §3 started with nothing known. Where paths
+meet, the first line that holds gives the stamp: `wide` with anything is `wide`; two `number` are a `number` and two `stamped`
+are `stamped`, with `c` when both have the same and else with `differs`; a `number` with anything else is `wide`; any
+other two give none. So equal constants stay, and different ones are said to differ. This meet has one result
+in whatever order the paths are taken: the stamps form a tree under it, with `wide` at the top, below it `number(differs)`
+with every `number(k)` under it, and none with `stamped(differs)` and every `stamped(k)` under it, and the meet of two is
+the lowest stamp that stands above both. No word gives a higher stamp a lower result, so the reading has one end for
+every order of the walk, loops included.
+
+**The reading of a modifier.** For a modifier register with the term `m` (without its mark) and a target `v`, the first
+line that holds:
+
+| When | `constant` | `address` | `constantReason` |
+| --- | --- | --- | --- |
+| stamp `wide` | `null` | `null` | `untracked` |
+| stamp `number(c)` | `c` | false | `differs` when `c` is |
+| stamp `stamped(c)` | `c` | true | `differs` when `c` is |
+| `m` is `zero` | 0 | false | |
+| `m` is an address by its form | 0 | true | |
+| else | `null` | `null` | `untracked` |
+
+`m` is an **address by its form** when it is `address(a)`, `stack(d)` or `block`, when it is `plus(t, a)` with `t` an
+`import`, `metadata`, `object` or `witness`, or when it is the **place that the target was loaded from**. That is so when
+all of this holds:
+
+- `v` is `load(t, o, p)` or `code` of it, and `m` is `t` with `o` 0, or `plus(t, o)`;
+- no `blend` is among the terms that `t` is built on;
+- `m` carries the marks of `t` (§3), at every step of the term: a register that was authenticated after it was copied
+  holds another value than its copy, and the two terms are equal;
+- where neither has a mark, the function and the callees that the flow walks through for it have no `XPAC` word,
+  which takes a signature away and leaves no mark.
+
+No other sum says anything: `ADD x17, x1, #1` makes no address that is seen here. Any other word that a register holds, an
+argument or a loaded one included, may be an address or a finished modifier, so nothing is said of it. A joined `m` (§3) is
+nothing known here. Register 31 as the modifier is the stack pointer (§2). A `BLRA` or `BRA` word with `Z` needs no reading:
+`constant` is 0 and `address` false.
+
+**Signatures.** `AUTIA`, `AUTIB` and their `Z` forms give `Xd` a signature beside its term, also when no term is known:
+the key and the reading of the modifier at that word (`v` is then the term of `Xd` in front of the word). A 64-bit
+register move, a store into the frame and a load from it keep it, and it is kept and lost by calls, walks and stores as a
+stamp is. Every other word that writes the register drops it, `PAC`, `XPAC`, `AUTDA` and `AUTDB` included. Where paths
+meet, signatures of one key and one `address` give both, with `constant` when both have the same and else `null`; where
+`address` differs, it and `constant` are `null`. The `constantReason` of a `null` constant is then `untracked` when either
+side has that, else `differs`. Where the keys differ, or one side has none, there is no signature. The stamp reading and the signatures count no work of their own.
+
+**The address.** `addressFrom` is written only with `address` true, and only when the flow has a term for the address
+that has a source. The term is `a` when the modifier term is `blend(a, k)`; the modifier term itself when it is an
+address by its form; and no other. For a `BLR` or `BR` the modifier term is that of the mark `IA` or `IB` on the target
+term, when it has one. The source is written as `contextSource` writes one (§8), without `at`: `root` with its keys and
+`loads` give a value as for `metadataFrom` (§5.3), and `offset` is what is added to it. For `plus(t, o)` it is the
+source of `t` with `offset` `o`; for any other term its source with `offset` 0. The loads of a term lead back to its root,
+and only these roots are written:
+
+| The root of the term | `root` and its keys |
+| --- | --- |
+| `arg(r)` | `argument`, `register` |
+| `stackArg(d)` | `stackArgument`, `slot` |
+| `word(p, i)` | `word`, `address`, `index` |
+| `address(a)`, and a `metadata` that began as an address | `address`, `address` |
+
+Every other term has no source: a `stack`, a `block`, an `import`, an `object`, a `witness`, a result, a select, any
+other `metadata`, and a term that is or is built on a joined one (§3). Then the key is left out, and `address` stays true.
+`loads` is written also when empty.
+
+**Rows without a reading.** In a function with another entry (§3) the flow says nothing of a register at any site. So
+every row of such a function, whatever its `reason`, `pointersNotRead` included, states what the word alone says: an
+authenticating word has `signed` with its `key`, for a `Z` word `constant` 0 and `address` false, else `null`, `null` and
+the `constantReason` `otherEntry`; a `BLR` or `BR` has none.
+
+**`discriminator`** stays as it is, for the readers of the document and for §4, §5.3 and §5.5, which go on asking the
+terms and marks. Where a row states both constants, they are the same. `signed` also has the constant where the flow has no term for the
+modifier, as with an address that is joined or lost. No `likely` has `signed`: an assumption of §8.1 changes no word.
+
+**No other row moves.** No term, mark, edge, set of callers or check reads a stamp or a signature, and the reading
+starts when the flow has ended. So `signed` and `counts.signed` are all that this section adds to a document.
+
+**Cost.** The reading can be left out for a function that has none of the eight authenticating words and that has no
+plain `BLR` or `BR` together with an `AUT` word of an instruction key, in it or in a callee that the flow walks through;
+the output is the same. So it costs nothing in the code that compilers write for arm64.
+
+**Counts.** `counts.signed` counts the rows with `signed` by `key` and then by `form`. Its numbers add up to the number of
+rows with `signed`; the other rows of `counts.sites` are branches of which no authentication is stated.
+
 ## 9. Checks
 
 1. **Owned fixtures.** Sources of this contract's own are compiled at `-Onone`, `-O` and `-Osize`, and once for
@@ -1435,6 +1619,13 @@ value that is passed `inout` over a wait can hold them, and the callee can put o
    A `convention` is right when the truth's value witness call at its branch has the same role, register and source of the metadata; any other is a wrong row.
    A row proven by a joined load alone (§3) has `also` in an element of its `loads`, and §5.5 gives no proof of it. In `joined-o` and `joined-arm64e` §5.5 proves each call of that kind. In `meeting-o` and `meeting-arm64e` two 32-bit words of the data lead into the functions, so that §5.5 does not read them, and three calls are proven by a joined load alone: one is held by the record of the compiler, two were read in the machine code. In the AIRS app such a word was the reason in 55 of 58 rows up to v22, and 12 of the 58 were read in its machine code; with v23 three rows are proven by a joined load alone.
    A row can also rest on a joined load without `also`: a jump through a joined word gives its function no other entry (§3), so that the rows of the function are read. Nothing in the document marks them. In the AIRS app there are 21, in 11 functions, and in each of these §5.5 proves the jump itself on every way; three of these jumps were read in the machine code.
+   `signed` is scored by itself, in the arm64e images. The truth is the `ptrauth` operand bundle of the IR call of the
+   branch: the key, and the modifier as a number (zero, or a constant alone), as `llvm.ptrauth.blend` of an address and a
+   number (both), or as the address of a value (an address alone). A modifier that the IR takes from elsewhere is a gap.
+   The call is tied to its branch as above; where neither the call nor a line ties it, it is tied when every bundle of its
+   function says the same, and else is a gap, as is a stack probe, which the IR does not call. A `signed` is *wrong* when its `key` differs, or a `constant` or `address` that is not `null`
+   differs; a `null` is *unknown*. A wrong one fails the tests. The truth states no term for the address, so `addressFrom`
+   is held by the cases alone.
 4. **Two readers** give the same bytes for every fixture, every case and a table of changed copies.
 5. **Cases.** Hand-made changes of small images break each condition of §5, each reason of §6 and each kind of other entry of §3 once.
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
@@ -1463,7 +1654,10 @@ value that is passed `inout` over a wait can hold them, and the callee can put o
   loaded pointer, a witness jump, an async return or a direct async call: compilers load `x30` again before these.
 - An own metadata rests on the ABI of the value witness table and the checks of §5.1, not on a proof of every caller.
 - A pair of loads says that two adjacent words were read and passed as a target and `x20`. Two adjacent fields of different
-  things that a function happens to pass so look the same.
+  things that a function happens to pass so look the same. Kept memory (§5.4) is the one place where a compiler does so as a
+  rule. `contextAlsoRead` marks the rows that rest on the layout alone. Without it a row
+  out of kept memory can still be wrong, when a function calls a pointer that it kept and hands its neighbour over in `x20` for it
+  alone, as with a kept witness beside `self`.
 - A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
 - An open set says nothing about how large the true set is.
 - That a callee stays above an address in the middle of an array that it is given is what compilers write; it is not shown.
@@ -1488,6 +1682,12 @@ value that is passed `inout` over a wait can hold them, and the callee can put o
   nothing there.
 - `contextFrom` says where the word came from in this function, not what the source called it.
 - A jump of an async function through the word at +8 of its context is its return.
+- That the value under a `MOVK` of the high 16 bits is an address (§8.2) is what compilers write; it is not shown. A
+  constant that a word outside the table of stamps made, a 32-bit move or a select included, is not seen to be one.
+- `signed` is what the words ask of the pointer. It does not say how the pointer was signed, and a constant says nothing of the
+  type of a function: no rule of this contract derives one from the other.
+- A store of general registers into the frame counts as a save and not as a read (§3), so an address that a function behind
+  that store finishes is not seen.
 - A direct `BL` inside an image is not rebound.
 - No computed entry into a function, no patched code, no forged signed pointer (as before).
 - That a symbol with one of the names of imported metadata (§5.3) is bound to what the name says is the mangling of
