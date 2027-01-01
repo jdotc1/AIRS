@@ -770,7 +770,7 @@ def document(rows, outside=1):
     if likely:
         counts["likely"] = likely
     return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v15",
-            "flowModel": "swift-slot-flow-v10", "slotModel": "swift-dispatch-slots-v3",
+            "flowModel": "swift-slot-flow-v10", "slotModel": "swift-dispatch-slots-v4",
             "metadataModel": "swift-runtime-metadata-v2", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
 

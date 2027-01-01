@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftDispatchSlots: Equatable, Sendable {
     public static let kind = "airs.swift-dispatch-slots"
     public static let schemaVersion = 1
-    public static let model = "swift-dispatch-slots-v3"
+    public static let model = "swift-dispatch-slots-v4"
 
     /// One object of M's `types`.
     public struct NominalType: Equatable, Sendable {
@@ -16,6 +16,12 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
         public var valueWitnessTable: UInt64?
         public var valueWitnessSymbol: String?
         public var valueWitnessReason: String?
+        public var runtimeName: String?
+        public var runtimeNameReason: String?
+        public var runtimeNameDetailReason: String?
+        public var privateDiscriminator: String?
+        public var enclosingPrivateDiscriminator: String?
+        public var enclosing: String?
 
         var json: SMJSON {
             var b = SMBuilder()
@@ -23,6 +29,33 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
             b.list("metadata", metadata) { .string("0x" + String($0, radix: 16)) }
             b.text("reason", reason); b.address("valueWitnessTable", valueWitnessTable)
             b.text("valueWitnessSymbol", valueWitnessSymbol); b.text("valueWitnessReason", valueWitnessReason)
+            b.text("runtimeName", runtimeName); b.text("runtimeNameReason", runtimeNameReason)
+            b.text("runtimeNameDetailReason", runtimeNameDetailReason)
+            b.text("privateDiscriminator", privateDiscriminator)
+            b.text("enclosingPrivateDiscriminator", enclosingPrivateDiscriminator); b.text("enclosing", enclosing)
+            return b.json
+        }
+    }
+
+    /// One word of a witness table pattern whose protocol is in another image (§4). It has no role.
+    public struct PatternWord: Equatable, Sendable {
+        public var index: Int
+        public var address: UInt64
+        public var content = "unknown"
+        public var reason: String?
+        public var function: UInt64?
+        public var symbol: String?
+        public var target: UInt64?
+        public var value: UInt64?
+        public var empty = false
+
+        var json: SMJSON {
+            var b = SMBuilder()
+            b.put("index", .integer(UInt64(index))); b.address("address", address); b.put("content", .string(content))
+            b.text("reason", reason); b.address("function", function); b.text("symbol", symbol)
+            b.address("target", target)
+            if let value { b.put("value", .integer(value)) }
+            b.flag("empty", empty)
             return b.json
         }
     }
@@ -53,6 +86,8 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
         public var stride: UInt64?
         public var flags: UInt32?
         public var extraInhabitants: UInt32?
+        public var words: [PatternWord] = []
+        public var wordsReason: String?
 
         var json: SMJSON {
             let hex: @Sendable (UInt64) -> SMJSON = { .string("0x" + String($0, radix: 16)) }
@@ -68,6 +103,7 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
             if let size { b.put("size", .integer(size)) }
             if let stride { b.put("stride", .integer(stride)) }
             b.number("flags", flags.map(Int.init)); b.number("extraInhabitants", extraInhabitants.map(Int.init))
+            b.list("words", words) { $0.json }; b.text("wordsReason", wordsReason)
             return b.json
         }
     }
