@@ -1002,6 +1002,10 @@ def build_cases():
                     site(blr(23), "blr", unknown("untypedTable", [("t", "load", 0), ("u", "slot", 32)])),
                     site(blr(24), "blr", untyped("w", 8)),
                     site(blr(25), "blr", unknown("noTable", [("t", "load", 0)])), RET]})
+    case("function-value-of-a-loaded-word", "3 5.4",
+         "a pointer and its context loaded side by side from a word: a function row, and a word lists no load",
+         {"probe": [ldr(9, 8), ldp(10, 20, 9, 16), site(blr(10), "blr", {"state": "function", "call": "swift",
+                                                                        "context": "x20", "pair": "loaded"}), ldr(20, SP, 0), RET]})
     case("load-of-two-registers", "3", "a load per register",
          {"probe": [At("p", ldp(19, 23, 0, 16)), site(blr(19), "blr", untyped("p", 16)),
                     site(blr(23), "blr", untyped("p", 24)), RET]})

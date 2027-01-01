@@ -106,6 +106,7 @@
 "stack-block":"69ba6f645133cf71eca20a76ad93eb9cd0c89008c7b1f2f8ad23828ed43b9a2c",
 "sub-that-is-no-block":"ac88e72acf350012baab1dd048f93b665ff83aeab2f54a6f3ce838109aed5402",
 "add-and-sub-of-an-immediate":"a1cbecfb68691a97444503b51f3f39ed48b486118edefa1a1a1e1afc8cf2f7b0",
+"function-value-of-a-loaded-word":"88fbc3246362dfec0f88be76cde51061b2c18a4de4857615b7e01dc9015e0607",
 "load-of-two-registers":"6ece5132d69e58949c80f833ff65cae4bcbf6a9cc383eb566a85e42a62f1d559",
 "pre-and-post-indexed":"6281891b13940a4ab0605f90696c96f3beeda892b0b7e537cc5b6f531437fa76",
 "loads-that-give-nothing":"ba40911db5ca695947b89ae94b3a3204ccd141fefe3a5ccbbf81a8e6604f78fb",
