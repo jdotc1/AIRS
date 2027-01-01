@@ -1111,7 +1111,8 @@ struct SCFlow {
         if terms.isJoined(source.term) { return SCValue() }
         let signed = Int64(bitPattern: change)
         switch terms[source.term] {
-        case .unknown, .aligned, .calledContext, .signedContext: return SCValue()
+        // §3: a sum on `resume(s)` is nothing known, by zero too.
+        case .unknown, .aligned, .calledContext, .signedContext, .resume: return SCValue()
         case .block, .inContext: return SCValue(term: source.term)
         case .context(let value): return SCValue(term: terms.number(.context(value &+ signed)))
         case .constant(let value): return SCValue(term: terms.number(.constant(value &+ change)))

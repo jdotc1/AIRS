@@ -227,6 +227,10 @@ def build(G):
     made("sum-on-a-resume-function", "an ADD on it is nothing known, and so is one of zero",
          [bl("stub.modify"), addi(8, 0, 8), site(blr(8), "blr", nothing), bl("stub.read"), addi(8, 0, 0),
           site(blr(8), "blr", nothing)])
+    made("signed-resume-function", "PACIZA, AUTIZA and XPACI leave the term",
+         [bl("stub.modify"), 0xDAC123E0, site(blr(0), "blr", resumed("modify")), bl("stub.modify"), 0xDAC133E0,
+          site(blr(0), "blr", resumed("modify")), bl("stub.read"), 0xDAC143E0,
+          site(blr(0), "blr", resumed("read"))])
     made("load-from-a-resume-function", "a load from it is nothing known",
          [bl("stub.modify"), At("from", ldr(8, 0)),
           site(blr(8), "blr", unknown("untracked", refusal={"by": "noSibling", "at": "from"}))])

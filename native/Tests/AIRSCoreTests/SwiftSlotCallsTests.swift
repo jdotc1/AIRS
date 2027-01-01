@@ -57,6 +57,7 @@ final class SwiftSlotCallsTests: XCTestCase {
         var terms = SCTerms()
         let resume = terms.number(.resume(SMBytes("$s4main1PV1xSivM")))
         XCTAssertNotEqual(resume, 0)
+        XCTAssertTrue(terms.canBeSigned(resume))
         XCTAssertEqual(terms.number(.plus(resume, 8)), 0)
         XCTAssertEqual(terms.number(.load(base: resume, set: 0, offset: 0, at: 0x1000)), 0)
     }

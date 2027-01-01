@@ -165,7 +165,11 @@ struct SCTerms {
 
     /// Whether a `PAC`, `AUT` or `XPAC` word leaves this term: not one that nothing is built on, and not a
     /// joined one (§3).
-    func canBeSigned(_ term: Int32) -> Bool { term != 0 && !self[term].isLeafOnly && !isJoined(term) }
+    func canBeSigned(_ term: Int32) -> Bool {
+        // §3: these words leave the term of Xd, and `resume(s)` is no sum or load for them.
+        if case .resume = self[term] { return true }
+        return term != 0 && !self[term].isLeafOnly && !isJoined(term)
+    }
 
     /// More addresses than this make a load nothing known.
     static let joinedAddresses = 8
