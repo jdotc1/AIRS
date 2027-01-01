@@ -392,6 +392,9 @@ final class SwiftFunctionsPageTests: XCTestCase {
             .map(\.function).min())
 
         let operation = try XCTUnwrap(library.calls.calls.first { $0.convention != nil }).function
+        let receivers = try self.read("receivers-o"), stacks = try self.read("stacks-onone")
+        let shared = try XCTUnwrap(receivers.calls.calls.first { !$0.ways.isEmpty }).function
+        let spilled = try XCTUnwrap(stacks.calls.calls.first { $0.likely?.by == SwiftLikely.spillAssumption }).function
 
         func session(_ read: Read?, _ calls: SwiftLoad<SwiftSlotCalls> = .notRead, _ route: UInt64? = nil,
                      _ change: (SwiftSession) -> Void = { _ in }) -> SwiftSession {
@@ -412,6 +415,8 @@ final class SwiftFunctionsPageTests: XCTestCase {
             ("calls-read-function-value", session(read, .read(read.calls), indicated)),
             ("calls-read-proven", session(library, .read(library.calls), proven)),
             ("calls-read-value-table", session(library, .read(library.calls), operation)),
+            ("calls-read-ways", session(receivers, .read(receivers.calls), shared)),
+            ("calls-read-kept-table", session(stacks, .read(stacks.calls), spilled)),
             ("calls-not-read", session(read, .notRead, likely)),
             ("calls-reading", session(read, .reading(.init(step: "following the functions", done: 300, total: 900)),
                                       likely)),
