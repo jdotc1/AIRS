@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v18`, flow `swift-slot-flow-v12`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v19`, flow `swift-slot-flow-v12`.
 - Model v14 follows the stack pointer of a callee to tell whether it writes its caller's frame (§3), and adds `likely`
   under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1). Model v16 keeps an address of the frame without its number where paths differ (D §4.2).
   In the images of this folder it gave rows to `passing` at arm64e (8 rows) and at arm64 `-O` (5), and two
@@ -17,6 +17,8 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
 - Model v18 reads a call behind a place where paths meet once for each way into it (§5.5), and adds `likely` under
   `calleeKeepsSpills` (§8.1). The flow is that of v17. A row that §5.5 proves has no `likely` any more; every other
   statement of v17 stays.
+- Model v19 goes back behind a way that is not proven by itself (§5.5, *ways behind a way*), and adds `likely` under
+  `storesKeepSpills` (§8.1). The flow is that of v18. A row that §5.5 proves has no `likely` any more; every other statement of v18 stays.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -1025,6 +1027,13 @@ blocks with an edge to `M` are its *ways*; two edges from one block are one way.
 the site by the rules of §3. The row is then worked out by §4 to §7 as if the site had been reached with that state.
 Whoever reaches the site came into `M` last by one of its ways and then ran these words, so a statement that holds for every way holds.
 
+**Ways behind a way.** A way whose row is `unknown` with the reason `untracked` is looked at once more from further back. From its block,
+which counts itself, go back as above to the first block `M'` with more than one block with an edge to it. The blocks from `M'` to that of the way stand in front of the chain,
+and the ways into `M'` take the place of the way: the state that passes from each of them to `M'` runs through the longer chain up to the site.
+This repeats for each of them that is again `unknown` with that reason. Whoever passed from the way to `M` came into `M'` last by one of its ways, so the statement above holds for them too.
+What is said above of a chain, its first block and the blocks that are not reached holds for each longer chain: at most 12 blocks, none twice. All ways that remain
+count together, at most 16. Where one place is refused, or one way is in the end not `proven`, the row stays as it was.
+
 **The row.** It becomes `proven` when it is `proven` for every way, with one `table`, one `offset`, one `discriminator`, and
 `record` in all ways the same or in none. Otherwise it stays as it was. It then has:
 
@@ -1039,7 +1048,7 @@ Whoever reaches the site came into `M` last by one of its ways and then ran thes
 | `role` | when `conventionReason` is `waysDiffer` and every way has a `convention` with this one `role` |
 | `loads` | when they are the same for every way, else left out |
 | `self`, `errorCleared`, `errorTested`, `tailCall` | what the row had |
-| `ways` | one object for each way, ascending by `at`, the address of the last word of its block. It has each key of this table but `role`, `self`, `errorCleared`, `errorTested` and `tailCall` that is not the same for every way, with its value there. The base keys count as one here: where one of them differs, each way has all that it has. So do `convention` and `conventionReason`, and `closed` and `openReason` |
+| `ways` | one object for each way, ascending by `at`, the address of the last word of its block. It has each key of this table but `role`, `self`, `errorCleared`, `errorTested` and `tailCall` that is not the same for every way, with its value there. The base keys count as one here: where one of them differs, each way has all that it has. So do `convention` and `conventionReason`, and `closed` and `openReason`. A way that stands behind others has `then`, the addresses of the last words of the blocks of those, in the order in which they run; ways with one `at` stand in the order of `then`, compared word by word as numbers, a shorter one first |
 
 **Limits.** This section counts its work by itself, from 0. When it meets a limit, or the document with its rows and the `likely` of
 `calleeKeepsFrame` and `brIsTailCall` is over one, every row stays as it was, its `likely` included.
@@ -1155,21 +1164,21 @@ Limits are those of M §3.1, an item being an element of any list.
 ### 8.1 Likely
 
 Some rows are `unknown` only because one thing is not proven that compiled code nearly always keeps. What they would say is
-given apart, in the key `likely`, under a named assumption: `calleeKeepsFrame`, `brIsTailCall` or `calleeKeepsSpills`. A `likely` is no proof. No statement outside a `likely` rests on
+given apart, in the key `likely`, under a named assumption: `calleeKeepsFrame`, `brIsTailCall`, `calleeKeepsSpills` or `storesKeepSpills`. A `likely` is no proof. No statement outside a `likely` rests on
 one: the document without the keys of the name `likely` is the document of a reader that does not know them, byte for byte. It
 is never evidence for another row, in this document or in another, and a consumer that learns that an assumption does not hold
-withdraws every `likely` of that assumption at once; whoever withdraws those of `calleeKeepsFrame` withdraws those of
-`calleeKeepsSpills` too, which contains it.
+withdraws every `likely` of that assumption at once. `storesKeepSpills` contains `calleeKeepsSpills`, and that contains `calleeKeepsFrame`: whoever
+withdraws those of one withdraws those of each that contains it.
 
 **They never meet.** A row has at most one `likely`: `calleeKeepsFrame` gives none to a row with the reason `otherEntry`,
-`brIsTailCall` gives one to such rows only, and `calleeKeepsSpills` gives one only where the first gives none and §5.5 proves nothing.
+`brIsTailCall` gives one to such rows only, `calleeKeepsSpills` gives one only where the first gives none and §5.5 proves nothing, and `storesKeepSpills` only where all of these give none.
 
 `counts.likely` is the number of rows with a `likely`, of all assumptions, left out when it is 0; in every other count they
 are what their row states.
 
 **Limits.** Each assumption is by itself. When its own reading meets a limit, which counts from 0 for it, none of its rows has a
 `likely`, and those of the others are not touched. The keys are then put on the rows one assumption at a time, `calleeKeepsFrame`
-first, then `brIsTailCall`, then the rows of §5.5, then `calleeKeepsSpills`: when the document with them is over a limit, that assumption's keys are taken off again. So the only way in which one
+first, then `brIsTailCall`, then the rows of §5.5, then `calleeKeepsSpills`, then `storesKeepSpills`: when the document with them is over a limit, that assumption's keys are taken off again. So the only way in which one
 bears on another is that a later one is left out when the document holds its keys alone but not those of all.
 
 **`calleeKeepsFrame`.** A call can lose more than version 11 of the static data saw: a function on its way writes its caller's frame, or replaces a
@@ -1271,6 +1280,21 @@ can use the slot of a value that is no longer needed for something that a callee
 put a value of another type into it, and with it other metadata at offset 24 and another witness table at offset 32. Metadata and witness tables are
 therefore no spilled tables. But a function that loads a value table through the metadata of the container, keeps the table in its frame and uses it again after the call
 has a slot that the callee does not write and that no longer belongs to the value: the row then names the table of the old type, which is the table that the code calls through.
+
+**`storesKeepSpills`.** A store through an address of which nothing is known makes every slot above the lowest address that went out unknown (D §4.2): it could
+point into the frame. In compiled code it is nearly always an address in the heap, or in an object that the function was given.
+
+> What `calleeKeepsSpills` says holds; and a store whose base register holds nothing that the flow knows to be an address of the frame writes no spilled table.
+
+The flow is that of `calleeKeepsSpills`, and with it, where such a store of the function whose flow is walked, or of a callee that it walks through, makes the slots above
+the lowest address that went out unknown, the spilled tables stay. The base is the register that the word names. It counts as known to be of the frame when it is `SP` or `x29`,
+or holds `stack(d)` or an address of the frame without its number: a store through one of these forgets what it did, whatever its offset is. An exclusive store, a store
+of a vector register and a store that writes its base back are stores like any other.
+The functions read again are those of `calleeKeepsSpills` and those whose flow asks for a store that loses a spilled table otherwise. A row gets its `likely` as there, and none where the reading of
+`calleeKeepsFrame` or of `calleeKeepsSpills` gave one, also when those keys were taken off for a limit. When one of these readings met a limit itself, this one gives nothing.
+
+The assumption is not checked, and it can be false. The function can have put an address of its frame into memory and have read it back, or got it back from a call: the flow then knows nothing of it, and a store
+through it can reach the slot. An `inout` value or a buffer whose address goes through an object is such a case. The row then names the table that was in the slot before.
 
 ## 9. Checks
 
