@@ -213,7 +213,7 @@ struct SwiftViewTreeReceives {
                     }
                     break
                 }
-                if kind == .branchIf {
+                if kind == .branchIf {  // a test gives no address away: the register is not read
                     if let inner = effect?.target.flatMap({ body.index(of: $0) }) {
                         successors.append(inner)
                     } else {
@@ -430,8 +430,10 @@ struct SwiftViewTreeReceives {
             let moved = word & 0x7f3f_fc00 == 0x1e27_0000 || word & 0x7f3e_fc00 == 0x1e22_0000
                 || word & 0xbfe0_fc00 == 0x0e00_0c00 || word & 0xffe0_fc00 == 0x4e00_1c00
                 || word & 0xffff_fc00 == 0x9eaf_0000
+                || word & 0x7f3e_0000 == 0x1e02_0000  // SCVTF and UCVTF with a number of fraction bits
             return moved ? general(rn) : 0
         }
+        if word & 0xfff0_0000 == 0xd510_0000 { return general(rd) }  // MSR of a register
         let group = word >> 25 & 15
         if group == 8 || group == 9 {
             switch word >> 23 & 7 {

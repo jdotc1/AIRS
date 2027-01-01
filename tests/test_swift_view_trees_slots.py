@@ -888,6 +888,27 @@ class NothingIsForgottenAboutACall(unittest.TestCase):
         self.assertIn(1, found[0])
         self.assertTrue(found[1])
 
+    # msr tpidr_el0, x0 ; scvtf and ucvtf with one fraction bit, from x0 and w0, to d0, s0 and h0
+    INTO_ELSEWHERE = (0xD51BD040, 0x9E42FC00, 0x9E43FC00, 0x1E42FC00, 0x1E43FC00, 0x9E02FC00, 0x1E03FC00, 0x9EC2FC00,
+                      0x1EC3FC00)
+
+    def test_a_register_that_goes_into_a_system_or_a_vector_register_is_read(self):
+        for word in self.INTO_ELSEWHERE:
+            self.assertEqual(self.received([word, RET]), (frozenset({0}), 0), hex(word))
+            self.assertEqual(self.received([mov(0, 1), word, RET]), (frozenset({1}), 0), hex(word))
+            self.assertEqual(self.received([mov(0, 31), word, RET])[0], frozenset(), hex(word))
+            # add x0, sp, #0: an address of the frame is given away with the cells.
+            self.assertTrue(self.received([0x910003E0, word, RET])[1], hex(word))
+        # mrs x0, tpidr_el0 ; fcvtzs x0, d0, #1 ; msr tpidr_el0, xzr ; cbz x0 read none.
+        for word in (0xD53BD040, 0x9E58FC00, 0xD51BD05F, cbz(0, 1)):
+            self.assertEqual(self.received([word, RET]), (frozenset(), 0))
+
+    def test_an_address_that_goes_into_a_system_or_a_vector_register_makes_its_region_unsafe(self):
+        for word in self.INTO_ELSEWHERE:
+            word |= 21 if word >> 20 == 0xD51 else 21 << 5
+            body = PAIR + SECOND + built(19) + built(21) + [word]
+            self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'], hex(word))
+
     def test_a_64_bit_store_release_is_a_store(self):
         # stlr x0, [x19] reads both and the walk goes on; the 32-bit form ends the path.
         stlr, narrow = 0xC89FFE60, 0x889FFE60
