@@ -52,11 +52,13 @@ enum SCTerm: Hashable {
     case context(Int64)
     case inContext
     case calledContext
+    /// On arm64e, the context of the called function's parent as it is loaded: nothing known, until an `AUT`.
+    case signedContext
 
     /// Whether no other term than a `blend` can be built on this one.
     var isLeafOnly: Bool {
         switch self {
-        case .block, .constant, .aligned, .frame, .context, .inContext, .calledContext: true
+        case .block, .constant, .aligned, .frame, .context, .inContext, .calledContext, .signedContext: true
         default: false
         }
     }

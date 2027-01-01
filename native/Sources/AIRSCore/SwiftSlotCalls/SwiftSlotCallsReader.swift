@@ -142,8 +142,8 @@ struct SCBuilding {
     /// target through a register enters behind their start.
     private(set) var enteredFunctions = Set<Int>()
     private var middledFunctions = Set<Int>()
-    /// §8.1, `contextKeepsTables`: the uses that give the address of the start of an async part.
-    private(set) var partUses: [SDCode.Use] = []
+    /// §8.1, `contextKeepsTables`: the uses of the address of the start of an async part.
+    private(set) var partWords: [SCPartWord] = []
     var possible: [UInt64: (key: SCCaseKey, cases: Set<UInt64>)] = [:]
     /// The functions that are internal but for the other entries of their callers, with those callers.
     private var callers: [UInt64: Set<Int>] = [:]
@@ -311,7 +311,7 @@ struct SCBuilding {
         // The facts of the static data contract, with the larger table. Pointer slots are not given: a slot that
         // leads into a function would make the flow drop the uses that state addresses here.
         let code = try reader.read(&resolver)
-        partUses = try usesOfParts(code.uses)
+        partWords = try usesOfParts(code.uses)
         ownWords = try provenWords(pointers, symbols, pointerSlots)
         try findReceivers(program, end: end, data: data, uses: Array(code.uses), pointers: pointers,
                           pointerSlots: pointerSlots)
@@ -354,12 +354,16 @@ struct SCBuilding {
     /// Adds the sums of an `ADRP` and an `ADD` that its page reaches (§3, *closed inside*) to what is stated,
     /// and gives all of it to the flow.
     private mutating func stateSums(_ program: SDProgram, _ flow: inout SCFlow) throws {
+        let partsAt = Set(partStarts().joined())
         for index in program.starts.indices {
             let body = program.body(index)
             try resolver.work.add(body.instructions.count)
             var pages: [Int] = [], adds: [Int] = []
             for (position, instruction) in body.instructions.enumerated() where !instruction.isData {
                 let word = instruction.word
+                if word & 0x9f00_0000 == 0x1000_0000, let value = instruction.effect?.value, partsAt.contains(value) {
+                    partWords.append(SCPartWord(address: value, from: body.address(position)))
+                }
                 if word & 0x9f00_0000 == 0x9000_0000, instruction.effect?.value != nil { pages.append(position) }
                 if word & 0xffc0_0000 == 0x9100_0000 { adds.append(position) }
             }
@@ -376,7 +380,10 @@ struct SCBuilding {
                     sums[sum, default: []].insert(body.address(add))
                 }
             }
-            for (sum, words) in sums { stated.append(SCStated(address: sum, words: words.sorted())) }
+            for (sum, words) in sums {
+                stated.append(SCStated(address: sum, words: words.sorted()))
+                if partsAt.contains(sum) { partWords += words.map { SCPartWord(address: sum, from: $0) } }
+            }
         }
         try resolver.work.add(values: stated.count)
         stated.sort { $0.address < $1.address }
@@ -1042,7 +1049,7 @@ struct SCBuilding {
 
     /// Every word at a multiple of 4 of the code sections, stubs and data words left out, once, with its address
     /// and whether a function holds it.
-    private mutating func codeWords(_ program: SDProgram, _ end: UInt64, _ data: [(start: UInt64, end: UInt64)],
+    mutating func codeWords(_ program: SDProgram, _ end: UInt64, _ data: [(start: UInt64, end: UInt64)],
                                     _ body: (UInt32, UInt64, Bool) -> Void) throws {
         var seen: [(low: UInt64, high: UInt64)] = []  // ascending ranges that do not touch
         for section in image.sections where section.flags & 0x8000_0400 != 0 && section.flags & 0xff != 8 {

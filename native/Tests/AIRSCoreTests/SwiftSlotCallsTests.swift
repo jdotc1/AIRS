@@ -22,7 +22,7 @@ final class SwiftSlotCallsTests: XCTestCase {
     }
 
     /// §8.1, `contextKeepsTables`: where two parts lead to one, a slot stays when both have it, with the term
-    /// that joins theirs; addresses of the context that differ have no number.
+    /// that joins theirs; an address of the context that only some paths have has no number.
     func testSlotsOfTheContextAreMetAsWherePathsMeet() {
         var terms = SCTerms(), reloads = SCReloads()
         let metadata = terms.number(.metadata(.local(0x10)))
@@ -49,10 +49,25 @@ final class SwiftSlotCallsTests: XCTestCase {
         XCTAssertEqual(terms.merge(here, here), here)
         let either = terms.merge(here, there)
         XCTAssertEqual(terms[either], .inContext)
-        XCTAssertEqual(terms.merge(here, metadata), 0)
+        let some = terms.merge(here, metadata), none = terms.merge(0, there)
+        XCTAssertEqual(terms[some], .inContext)
+        XCTAssertEqual(terms[none], .inContext)
+        XCTAssertEqual(terms.merge(metadata, table(0x300)), 0)
     }
 
     /// §8.1: a context address that a call is handed bans 40 bytes from it, one that is stored its slot alone.
+    /// §8.1: the x22 that a call leaves is not kept through what runs again.
+    func testTheKeptRegisterOfACallForgetsWhatRunsAgain() {
+        var terms = SCTerms()
+        let old = terms.number(.returned(at: 0x100, index: 0)), other = terms.number(.arg(22))
+        var kept = SCKeptRegisters()
+        kept.push(SCValue(term: other))
+        kept.push(SCValue(term: old))
+        kept.forget { $0.term == old }
+        XCTAssertEqual(kept.pop().term, 0)
+        XCTAssertEqual(kept.pop().term, other)
+    }
+
     func testSlotsThatGoOutAreNeverSet() {
         var reading = SCContextReading()
         reading.handed = [48]
@@ -78,6 +93,9 @@ final class SwiftSlotCallsTests: XCTestCase {
         XCTAssertEqual(loads(0x44b4), #"{"load":"0x4454","slot":152,"value":"table"},"#
             + #"{"load":"0x44a4","slot":152,"value":"table"}"#)
         XCTAssertEqual(loads(0x3a7c), #"{"load":"0x3a5c","slot":96,"value":"table"}"#)
+        // A row that no load from a slot gave has no `likely` of this assumption.
+        let context = document.calls.filter { $0.likely?.by == SwiftLikely.contextAssumption }
+        XCTAssertFalse(context.contains { loads($0.address)?.isEmpty != false })
     }
 
     /// §3, joined loads: which two terms are one, and what is nothing known.

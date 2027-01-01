@@ -37,7 +37,7 @@ class SlotCallTruthTests(unittest.TestCase):
                         self.assertEqual([kind for kind, _ in stated if kind in ('noSlot', 'table', 'offset', 'base')], [],
                                          (name, row['address'], stated))
         self.assertEqual(found, {'calleeKeepsFrame': 13, 'calleeKeepsSpills': 5, 'storesKeepSpills': 9,
-                                 'contextKeepsTables': 68})
+                                 'contextKeepsTables': 123})
 
     def test_the_readme_states_the_answers(self):
         names, readme = T.image_names(), (T.FIXTURES / 'README.md').read_text()

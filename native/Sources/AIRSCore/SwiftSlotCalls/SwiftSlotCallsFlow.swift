@@ -82,6 +82,9 @@ struct SCFlow {
             for register in 0..<32 {
                 if framed(registers[register].term, other.registers[register].term) {
                     if registers[register] != unnumbered { registers[register] = unnumbered; changed = true }
+                } else if terms.isContextMix(registers[register].term, other.registers[register].term) {
+                    let some = SCValue(term: terms.number(.inContext))
+                    if registers[register] != some { registers[register] = some; changed = true }
                 } else if registers[register].term != 0, registers[register] != other.registers[register] {
                     let mine = registers[register].term, theirs = other.registers[register].term
                     let term = mine == theirs ? mine : terms.merge(mine, theirs)
@@ -95,8 +98,16 @@ struct SCFlow {
                 }
             }
             var mixed: [Int64] = []
-            for slot in slots where framed(slot.value.term, other.slot(slot.offset)?.value.term ?? 0) {
-                mixed.append(slot.offset)
+            /// The slots that only some paths give an address of the context (§8.1), but none of the frame.
+            var some: [Int64] = []
+            for slot in slots {
+                let theirs = other.slot(slot.offset)?.value.term ?? 0
+                if framed(slot.value.term, theirs) { mixed.append(slot.offset) }
+                else if terms.isContextMix(slot.value.term, theirs) { some.append(slot.offset) }
+            }
+            for slot in other.slots where !slots.contains(where: { $0.offset == slot.offset }) {
+                let mine = self.slot(slot.offset)?.value.term ?? 0
+                if terms.isContextMix(mine, slot.value.term) && !framed(mine, slot.value.term) { some.append(slot.offset) }
             }
             for slot in other.slots where !slots.contains(where: { $0.offset == slot.offset })
                 && framed(self.slot(slot.offset)?.value.term ?? 0, slot.value.term) {
@@ -115,11 +126,28 @@ struct SCFlow {
                 }
                 arguments &= ~Self.argument(offset)
             }
+            for offset in some {
+                let value = SCValue(term: terms.number(.inContext))
+                if let position = slots.firstIndex(where: { $0.offset == offset }) {
+                    if slots[position].value != value {
+                        slots[position] = Slot(offset: offset, value: value, stores: [])
+                        changed = true
+                    }
+                } else {
+                    let position = slots.firstIndex { $0.offset > offset } ?? slots.count
+                    slots.insert(Slot(offset: offset, value: value, stores: []), at: position)
+                    changed = true
+                }
+                arguments &= ~Self.argument(offset)
+            }
             if !slots.isEmpty {
                 var kept: [Slot] = []
                 var theirs = 0
                 for var slot in slots {
-                    if slot.value.term == SCTerms.frame { kept.append(slot); continue }
+                    if slot.value.term == SCTerms.frame || terms[slot.value.term] == .inContext {
+                        kept.append(slot)
+                        continue
+                    }
                     while theirs < other.slots.count, other.slots[theirs].offset < slot.offset { theirs += 1 }
                     var match: Slot?
                     if theirs < other.slots.count, other.slots[theirs].offset == slot.offset {
@@ -289,6 +317,7 @@ struct SCFlow {
     private let helpers: Set<UInt64>
     private let arm64e: Bool
     private var isAsync = false
+    private var kept = SCKeptRegisters()
     private var quiet = Set<UInt64>()
     /// The `SUB` words whose result is written to SP (`SCStack.isBlockWord`).
     private var blockWords = Set<UInt64>()
@@ -487,8 +516,20 @@ struct SCFlow {
         if count == 0 { return sites }
 
         let found = try blocks(body, &resolver)
-        let leader = found.leader, plain = found.plain, block = found.block, opened = found.opened
-        var starts = found.starts, listed = found.listed
+        try noteWords(body, found.leader, found.plain, found.listed, found.opened, &resolver)
+        let starts = try layGraph(body, found.starts, found.block, found.listed, found.opened, &resolver)
+        try settle(body, found.leader, starts, found.block, found.listed.mapValues { $0.map { found.block[$0] } },
+                   found.opened, &resolver)
+        return sites
+    }
+
+    // A frame of this file is large without optimisation, and a walk into callees stands on all of them that lead
+    // to it. So each step of a run is its own function.
+
+    @inline(never)
+    private mutating func noteWords(_ body: SDBody, _ leader: [Bool], _ plain: [Bool], _ listed: [SCCaseKey: [Int]],
+                                    _ opened: Set<UInt64>, _ resolver: inout SMResolver) throws {
+        let count = body.instructions.count
         openSwitches.formUnion(opened)
         var targets = Self.branchTargets(body)
         targets.formUnion(listed.values.joined())
@@ -517,6 +558,14 @@ struct SCFlow {
         quiet.formUnion(bases.quiet)
         spared = bases.spared.filter { !reading.contains($0.value.call)
             && !(everyCallReadsX8 && $0.value.register == 8) }
+    }
+
+    /// Builds `graph` and gives the starts of the blocks with the end of the last.
+    @inline(never)
+    private mutating func layGraph(_ body: SDBody, _ found: [Int], _ block: [Int], _ cases: [SCCaseKey: [Int]],
+                                   _ opened: Set<UInt64>, _ resolver: inout SMResolver) throws -> [Int] {
+        let count = body.instructions.count
+        var starts = found, listed = cases
         let blocks = starts.count
         if blocks > 1 << 20 { try resolver.work.add(1 << 31) }
         starts.append(count)
@@ -538,14 +587,11 @@ struct SCFlow {
         graph = SCGraph(start: body.address(0), starts: Array(starts.dropLast()), count: count, successors: edges,
                         ends: ends, calls: transfers)
 
-        var states = [State?](repeating: nil, count: blocks)
-        var pending = [UInt64](repeating: 0, count: (blocks + 63) / 64)
-        var first = 0
-        func mark(_ at: Int) {
-            pending[at / 64] |= 1 << UInt64(at % 64)
-            first = min(first, at / 64)
-        }
-        records = false
+        return starts
+    }
+
+    @inline(never)
+    private mutating func entryState() -> State {
         var entry = State()
         for register in [0, 1, 2, 3, 4, 5, 6, 7, 20, 22] { entry.registers[register].term = terms.number(.arg(register)) }
         entry.registers[31].term = terms.number(.stack(0))
@@ -555,54 +601,113 @@ struct SCFlow {
             entry.context = reading.start
             context?.ways = []
         }
-        states[0] = entry
-        mark(0)
+        return entry
+    }
+
+    /// The flow to its end over the blocks, and one more pass that records.
+    @inline(never)
+    private mutating func settle(_ body: SDBody, _ leader: [Bool], _ starts: [Int], _ block: [Int],
+                                 _ listed: [SCCaseKey: [Int]], _ opened: Set<UInt64>,
+                                 _ resolver: inout SMResolver) throws {
+        let blocks = starts.count - 1
+        var states = [State?](repeating: nil, count: blocks)
+        var pending = Pending(blocks)
+        // The state of the block that is walked, off the stack.
+        let box = Box()
+        records = false
+        start(&states, &pending)
         var unreached = 1
         var falls = [Int: Int]()
         while true {
-            while first < pending.count {
-                if pending[first] == 0 { first += 1; continue }
-                let at = first * 64 + pending[first].trailingZeroBitCount
-                pending[first] &= pending[first] - 1
-                var state = states[at]!
-                try walk(body, starts[at]..<starts[at + 1], &state, leader, &resolver)
+            while let at = pending.next() {
+                box.take(states, at)
+                try walk(body, starts[at]..<starts[at + 1], &box.state, leader, &resolver)
                 let last = starts[at + 1] - 1
                 let shared = caseList(body, last, opened).map { listed[$0.key]! }
                 // Each case costs a meet of the whole state, and one table can have many branches.
                 if let shared {
-                    try resolver.work.add(values: shared.count * (32 + state.slots.count + state.context.slots.count))
+                    try resolver.work.add(values: shared.count * box.weight)
                 }
                 for to in shared ?? successors(body, last).map({ block[$0] }) {
-                    try resolver.work.add(32 + state.slots.count + state.context.slots.count)
-                    if states[to] == nil {
-                        states[to] = state
-                        mark(to)
-                    } else {
-                        let before = states[to]!.low
-                        if states[to]!.meet(state, &reloads, &terms) {
-                            // An edge leads back; `low` that falls there a third time goes below every slot.
-                            if to <= at, before != .max, states[to]!.low < before, states[to]!.low != State.below {
-                                falls[to, default: 0] += 1
-                                if falls[to]! >= 3 { states[to]!.low = State.below }
-                            }
-                            mark(to)
-                        }
-                    }
-                    try resolver.work.add(values: reloads.taken())
+                    try pass(box, from: at, to: to, &states, &pending, &falls, &resolver)
                 }
             }
             while unreached < blocks, states[unreached] != nil { unreached += 1 }
             if unreached == blocks { break }
-            states[unreached] = State()
-            mark(unreached)
+            reach(&states, unreached)
+            pending.mark(unreached)
         }
-        if keepsStates { held = (body, states, leader) }
+        if keepsStates { keep(body, states, leader) }
         records = true
         for at in 0..<blocks {
-            var state = states[at]!
-            try walk(body, starts[at]..<starts[at + 1], &state, leader, &resolver)
+            box.take(states, at)
+            try walk(body, starts[at]..<starts[at + 1], &box.state, leader, &resolver)
         }
-        return sites
+    }
+
+    /// The blocks that are still to walk, taken lowest first.
+    private struct Pending {
+        private var bits: [UInt64]
+        private var first = 0
+        init(_ blocks: Int) { bits = [UInt64](repeating: 0, count: (blocks + 63) / 64) }
+
+        mutating func mark(_ at: Int) {
+            bits[at / 64] |= 1 << UInt64(at % 64)
+            first = min(first, at / 64)
+        }
+
+        mutating func next() -> Int? {
+            while first < bits.count {
+                if bits[first] == 0 { first += 1; continue }
+                let at = first * 64 + bits[first].trailingZeroBitCount
+                bits[first] &= bits[first] - 1
+                return at
+            }
+            return nil
+        }
+    }
+
+    private final class Box {
+        var state = State()
+
+        @inline(never)
+        func take(_ states: [State?], _ at: Int) { state = states[at]! }
+
+        var weight: Int { 32 + state.slots.count + state.context.slots.count }
+    }
+
+    @inline(never)
+    private mutating func start(_ states: inout [State?], _ pending: inout Pending) {
+        states[0] = entryState()
+        pending.mark(0)
+    }
+
+    @inline(never)
+    private func reach(_ states: inout [State?], _ at: Int) { states[at] = State() }
+
+    @inline(never)
+    private mutating func keep(_ body: SDBody, _ states: [State?], _ leader: [Bool]) { held = (body, states, leader) }
+
+    /// What the block `at` passes on to the block `to`.
+    @inline(never)
+    private mutating func pass(_ box: Box, from at: Int, to: Int, _ states: inout [State?], _ pending: inout Pending,
+                               _ falls: inout [Int: Int], _ resolver: inout SMResolver) throws {
+        try resolver.work.add(box.weight)
+        if states[to] == nil {
+            states[to] = box.state
+            pending.mark(to)
+        } else {
+            let before = states[to]!.low
+            if states[to]!.meet(box.state, &reloads, &terms) {
+                // An edge leads back; `low` that falls there a third time goes below every slot.
+                if to <= at, before != .max, states[to]!.low < before, states[to]!.low != State.below {
+                    falls[to, default: 0] += 1
+                    if falls[to]! >= 3 { states[to]!.low = State.below }
+                }
+                pending.mark(to)
+            }
+        }
+        try resolver.work.add(values: reloads.taken())
     }
 
     /// §5.5: the site at `address` as it is reached with what the block `way` of the last run passes on, through
@@ -788,45 +893,18 @@ struct SCFlow {
             if instruction.isData { continue }
             let address = body.address(position)
             if records, let form = SCSite.form(instruction.word) {
-                try resolver.work.add(values: 1)
-                var site = SCSite(address: address, form: form)
-                let register = Int(instruction.word >> 5 & 31)
-                if register != 31 { site.target = asked(state.registers[register]) }
-                if form == "blraa" || form == "blrab" || form == "braa" || form == "brab" {
-                    let modifier = asked(state.registers[Int(instruction.word & 31)]).term
-                    site.modifier = terms.isJoined(modifier) ? 0 : modifier
-                }
-                site.last = [asked(state.registers[1]), asked(state.registers[2]), asked(state.registers[3])]
-                site.x0 = asked(state.registers[0]).term
-                site.x20 = asked(state.registers[20]).term
-                site.x20Marked = state.registers[20].marks != SIMD8<Int32>()
-                site.x21 = asked(state.registers[21]).term
-                if site.isJump { site.pointerLoad = try pointerJump(body, position, behind, &resolver) }
-                if site.isJump {
-                    try resolver.work.add(range.count)
-                    site.released = SCStack.released(body, position, checks, &resolver)
-                    if case .stack(0) = terms[state.registers[31].term] { site.stackAtStart = true }
-                    site.inAsync = returnsAsync
-                    site.asyncReturn = returnsAsync && site.released
-                        && SCStack.asyncReturn(body, position, stretches, checks, arm64e: arm64e)
-                }
-                if !site.isJump { site.errorTested = try tested(body, position, leader, &resolver) }
-                sites.append(site)
+                try noteSite(form, body, position, range.count, leader, &state, &resolver)
             }
             // §5.2: the state before the branch.
             if records, let effect = instruction.effect,
                effect.kind == .branch || effect.kind == .branchIf || effect.kind == .call,
                let target = effect.target, watched.contains(target) {
-                try resolver.work.add(values: 1 + SCCall.registers.count)
-                calls.append(SCCall(at: address, target: target, terms: SCCall.registers.map { register in
-                    let value = asked(state.registers[register])
-                    return value.marks == SIMD8<Int32>() && !terms.hasWord(value.term) ? value.term : 0
-                }))
+                try noteCall(target, address, &state, &resolver)
             }
-            if records, let effect = instruction.effect { leaves(body, position, effect, state) }
-            if records, context != nil, let effect = instruction.effect { noteContextWay(body, position, effect, state) }
-            let symbol = imported(instruction, state)
-            if records { uses(instruction, symbol, position, state) }
+            if records, let effect = instruction.effect { leaves(body, position, effect, &state) }
+            if records, context != nil, let effect = instruction.effect { noteContextWay(body, position, effect, &state) }
+            let symbol = imported(instruction, &state)
+            if records { uses(instruction, symbol, position, &state) }
             try step(instruction, address, &state, &resolver)
             if state.slots.count > 16 { try resolver.work.add(state.slots.count) }
             guard let effect = instruction.effect else { flagPlace = nil; continue }
@@ -842,8 +920,49 @@ struct SCFlow {
         }
     }
 
+    @inline(never)
+    private mutating func noteSite(_ form: String, _ body: SDBody, _ position: Int, _ words: Int, _ leader: [Bool],
+                                   _ state: inout State, _ resolver: inout SMResolver) throws {
+        let instruction = body.instructions[position]
+        let address = body.address(position)
+                try resolver.work.add(values: 1)
+                var site = SCSite(address: address, form: form)
+                let register = Int(instruction.word >> 5 & 31)
+                if register != 31 { site.target = asked(state.registers[register]) }
+                if form == "blraa" || form == "blrab" || form == "braa" || form == "brab" {
+                    let modifier = asked(state.registers[Int(instruction.word & 31)]).term
+                    site.modifier = terms.isJoined(modifier) ? 0 : modifier
+                }
+                site.last = [asked(state.registers[1]), asked(state.registers[2]), asked(state.registers[3])]
+                site.x0 = asked(state.registers[0]).term
+                site.x20 = asked(state.registers[20]).term
+                site.x20Marked = state.registers[20].marks != SIMD8<Int32>()
+                site.x21 = asked(state.registers[21]).term
+                if site.isJump { site.pointerLoad = try pointerJump(body, position, behind, &resolver) }
+                if site.isJump {
+                    try resolver.work.add(words)
+                    site.released = SCStack.released(body, position, checks, &resolver)
+                    if case .stack(0) = terms[state.registers[31].term] { site.stackAtStart = true }
+                    site.inAsync = returnsAsync
+                    site.asyncReturn = returnsAsync && site.released
+                        && SCStack.asyncReturn(body, position, stretches, checks, arm64e: arm64e)
+                }
+                if !site.isJump { site.errorTested = try tested(body, position, leader, &resolver) }
+                sites.append(site)
+                }
+
+    @inline(never)
+    private mutating func noteCall(_ target: UInt64, _ address: UInt64, _ state: inout State,
+                                   _ resolver: inout SMResolver) throws {
+                try resolver.work.add(values: 1 + SCCall.registers.count)
+                calls.append(SCCall(at: address, target: target, terms: SCCall.registers.map { register in
+                    let value = asked(state.registers[register])
+                    return value.marks == SIMD8<Int32>() && !terms.hasWord(value.term) ? value.term : 0
+                }))
+                }
+
     /// §5.4: a `RET` form, or a branch that leaves the function.
-    private mutating func leaves(_ body: SDBody, _ position: Int, _ effect: ARM64Effect, _ state: State) {
+    private mutating func leaves(_ body: SDBody, _ position: Int, _ effect: ARM64Effect, _ state: inout State) {
         switch effect.kind {
         case .return:
             exits.append(.returns(state.registers[0].marks == SIMD8<Int32>() ? asked(state.registers[0]).term : 0,
@@ -860,7 +979,7 @@ struct SCFlow {
     }
 
     /// §8.1, `contextKeepsTables`: a way out of the part, with the slots there.
-    private mutating func noteContextWay(_ body: SDBody, _ position: Int, _ effect: ARM64Effect, _ state: State) {
+    private mutating func noteContextWay(_ body: SDBody, _ position: Int, _ effect: ARM64Effect, _ state: inout State) {
         var jump = false
         switch effect.kind {
         case .return: break
@@ -899,7 +1018,7 @@ struct SCFlow {
     }
 
     /// The imported symbol that a call or a branch leads to, read before the word.
-    private func imported(_ instruction: SDBody.Instruction, _ state: State) -> String? {
+    private func imported(_ instruction: SDBody.Instruction, _ state: inout State) -> String? {
         guard let effect = instruction.effect else { return nil }
         if let target = effect.target { return stubs[target] }
         let register = Int(instruction.word >> 5 & 31)
@@ -921,7 +1040,7 @@ struct SCFlow {
     ]
 
     /// §5.3, `typeParameter`: what a call of the function takes as metadata.
-    private mutating func uses(_ instruction: SDBody.Instruction, _ symbol: String?, _ position: Int, _ state: State) {
+    private mutating func uses(_ instruction: SDBody.Instruction, _ symbol: String?, _ position: Int, _ state: inout State) {
         guard let effect = instruction.effect, effect.kind == .call || effect.kind == .callRegister else { return }
         var registers: [Int] = []
         if let symbol { registers = Self.metadataArguments[symbol] ?? [] }
@@ -957,7 +1076,7 @@ struct SCFlow {
         if terms.isJoined(source.term) { return SCValue() }
         let signed = Int64(bitPattern: change)
         switch terms[source.term] {
-        case .unknown, .aligned, .calledContext: return SCValue()
+        case .unknown, .aligned, .calledContext, .signedContext: return SCValue()
         case .block, .inContext: return SCValue(term: source.term)
         case .context(let value): return SCValue(term: terms.number(.context(value &+ signed)))
         case .constant(let value): return SCValue(term: terms.number(.constant(value &+ change)))
@@ -1005,7 +1124,8 @@ struct SCFlow {
     }
 
     /// Makes nothing known what is built, itself or in the modifier of a mark, on a term that `test` takes.
-    private func forget(_ state: inout State, _ resolver: inout SMResolver, _ test: (SCTerm) -> Bool) throws {
+    private mutating func forget(_ state: inout State, _ resolver: inout SMResolver,
+                                 _ test: (SCTerm) -> Bool) throws {
         try resolver.work.add(32 + state.slots.count)
         func isOld(_ value: SCValue) -> Bool {
             if value.term == 0 { return false }
@@ -1016,6 +1136,7 @@ struct SCFlow {
             }
         }
         for register in 0..<32 where isOld(state.registers[register]) { state.registers[register] = SCValue() }
+        kept.forget(isOld)
         state.slots.removeAll { isOld($0.value) }
         state.context.slots.removeAll { isOld($0.value) }
     }
@@ -1171,7 +1292,49 @@ struct SCFlow {
             }
         }
 
-        if rd != 31 {
+        if rd != 31 { patterns(word, state, &results) }
+
+        if context != nil { contextWords(word, state, &results) }
+
+        // A register of the load of which nothing else is known holds a word of it.
+        if loadsWords {
+            for index in 0..<Int(effect.registerCount) {
+                let register = effect.register(index)
+                if register == 31 || results.values.contains(where: { $0.register == register }) { continue }
+                if effect.registerCount == 2 && effect.register(1 - index) == register { continue }
+                if Self.writesBase(instruction.word) && effect.rn.map(Int.init) == register { continue }
+                give(register, terms.number(.word(at: address, index: index)))
+            }
+        }
+
+        var written = effect.writes
+        while written != 0 {
+            state.registers[written.trailingZeroBitCount] = SCValue()
+            written &= written - 1
+        }
+        if effect.writesSP { state.registers[31] = SCValue() }
+        let silent = quiet.contains(address) || spared[address] != nil
+        for result in results.values {
+            let once = results.values.filter { $0.register == result.register }.count == 1
+            let value = once ? result.value : SCValue()
+            state.registers[result.register] = value
+            if records, spared[address] != nil, case .stack = terms[value.term] { served.insert(address) }
+            if case .stack(let offset) = terms[value.term], result.register < 31, result.register != 29, !silent {
+                state.low = min(state.low, offset)
+            }
+        }
+        // §8.1: the context of the called function gives its parent only before x22 is written.
+        if context != nil && effect.writes & (1 << 22) != 0 { forgetCalledContext(&state) }
+    }
+
+    /// The words whose result has a form of its own; `Rd` is not 31.
+    @inline(never)
+    private mutating func patterns(_ word: UInt32, _ state: State, _ results: inout Results) {
+        let rd = Int(word & 31), rn = Int(word >> 5 & 31), rm = Int(word >> 16 & 31)
+        func general(_ register: Int) -> Int32 { register == 31 ? 0 : asked(state.registers[register]).term }
+        func add(_ register: Int, _ value: SCValue) {
+            if value.term != 0 { results.add(register, value) }
+        }
             // AND Xd, Xn, #~15 of the size word of a table with 15 added.
             if word & 0xffff_fc00 == 0x927c_ec00, case .plus(let inner, 15) = terms[general(rn)],
                !terms.isJoined(inner), case .load(let table, _, 64, _) = terms[inner] {
@@ -1228,40 +1391,7 @@ struct SCFlow {
                 }
                 results.add(rd, value)
             }
-        }
-
-        if context != nil { contextWords(word, state, &results) }
-
-        // A register of the load of which nothing else is known holds a word of it.
-        if loadsWords {
-            for index in 0..<Int(effect.registerCount) {
-                let register = effect.register(index)
-                if register == 31 || results.values.contains(where: { $0.register == register }) { continue }
-                if effect.registerCount == 2 && effect.register(1 - index) == register { continue }
-                if Self.writesBase(instruction.word) && effect.rn.map(Int.init) == register { continue }
-                give(register, terms.number(.word(at: address, index: index)))
             }
-        }
-
-        var written = effect.writes
-        while written != 0 {
-            state.registers[written.trailingZeroBitCount] = SCValue()
-            written &= written - 1
-        }
-        if effect.writesSP { state.registers[31] = SCValue() }
-        let silent = quiet.contains(address) || spared[address] != nil
-        for result in results.values {
-            let once = results.values.filter { $0.register == result.register }.count == 1
-            let value = once ? result.value : SCValue()
-            state.registers[result.register] = value
-            if records, spared[address] != nil, case .stack = terms[value.term] { served.insert(address) }
-            if case .stack(let offset) = terms[value.term], result.register < 31, result.register != 29, !silent {
-                state.low = min(state.low, offset)
-            }
-        }
-        // §8.1: the context of the called function gives its parent only before x22 is written.
-        if context != nil && effect.writes & (1 << 22) != 0 { forgetCalledContext(&state) }
-    }
 
     private func forgetCalledContext(_ state: inout State) {
         for register in 0..<31 where terms[state.registers[register].term] == .calledContext {
@@ -1276,9 +1406,14 @@ struct SCFlow {
         let rd = Int(word & 31)
         guard rd != 31, !results.values.contains(where: { $0.register == rd }) else { return }
         if word >> 16 == 0xdac1 {
-            guard terms.isContextAddress(state.registers[rd].term) else { return }
             let operation = word >> 10 & 63
-            if operation < 16 && operation & 7 >= 4 { results.add(rd, state.registers[rd]) }
+            let authenticates = operation < 16 && operation & 7 >= 4
+            if authenticates && terms[state.registers[rd].term] == .signedContext {
+                results.add(rd, SCValue(term: terms.number(.context(0))))
+                return
+            }
+            guard terms.isContextAddress(state.registers[rd].term) else { return }
+            if authenticates { results.add(rd, state.registers[rd]) }
             else { results.add(rd, SCValue(term: terms.number(.inContext))) }
             return
         }
@@ -1309,7 +1444,9 @@ struct SCFlow {
                     try resolver.work.add(values: reloads.taken())
                     results.add(effect.register(index), value)
                 } else if base == .calledContext, Int64(displacement) &+ Int64(index * 8) == 0 {
-                    results.add(effect.register(index), SCValue(term: terms.number(.context(0))))
+                    // On arm64e only the `AUT` behind the load gives the address.
+                    let term = terms.number(arm64e ? .signedContext : .context(0))
+                    results.add(effect.register(index), SCValue(term: term))
                 }
             }
             return
@@ -1323,7 +1460,7 @@ struct SCFlow {
                 }
             }
         }
-        if effect.offset == nil && terms.isContextAddress(state.registers[Int(word >> 16 & 31)].term) {
+        if effect.offset == nil && terms[state.registers[Int(word >> 16 & 31)].term] == .inContext {
             state.context = SCContextSlots()
         }
         switch base {
@@ -1377,7 +1514,7 @@ struct SCFlow {
         if !block && terms.contains(term, { if case .returned = $0 { true } else if case .either = $0 { true }
                                             else { false } }) { return SCValue() }
         switch terms[term] {
-        case .unknown, .block, .constant, .aligned, .context, .inContext, .calledContext:
+        case .unknown, .block, .constant, .aligned, .context, .inContext, .calledContext, .signedContext:
             return SCValue()
         case .address(let value):
             if let symbol = try bound(value &+ UInt64(bitPattern: offset), &resolver) {
@@ -1676,8 +1813,8 @@ struct SCFlow {
             let handed = handedContext(state)
             context?.handed.formUnion(handed)
         }
-        let own = context == nil ? SCValue() : state.registers[22]
-        defer { if context != nil { state.registers[22] = own } }
+        if context != nil { kept.push(state.registers[22]) }
+        defer { if context != nil { state.registers[22] = kept.pop() } }
         // The stack probe keeps everything but these registers.
         if symbol == "__chkstk_darwin" {
             for register in [9, 16, 17, 30] { state.registers[register] = SCValue() }
@@ -1685,62 +1822,105 @@ struct SCFlow {
         }
         let index = target.flatMap { program.function(at: $0) }
         var place = word
-        if !chain.isEmpty {
-            let number = walkedPlaces[chain + [word]] ?? UInt64(walkedPlaces.count)
-            walkedPlaces[chain + [word]] = number
-            place = 1 << 63 | number
-        }
+        if !chain.isEmpty { place = walkedPlace(chain, word) }
         let row = target.map { returned($0, asked(state.registers[0]).term, place) }
         var known: Callee?
         if let index { known = try callee(index, &resolver) }
         if row?.listed != true, depth < 4, let body = known?.short {
-            try resolver.work.add(body.instructions.count)
-            let straight = [Bool](repeating: false, count: body.instructions.count)
-            for position in body.instructions.indices where SCStack.isBlockWord(body, position, straight) {
-                blockWords.insert(body.address(position))
-            }
-            // Where the callee's instruction blocks begin, for the selects of §3.
-            var leads: Set<Int> = [0]
-            for (position, instruction) in body.instructions.enumerated() {
-                guard let effect = instruction.effect, !instruction.isData else { leads.insert(position + 1); continue }
-                switch effect.kind {
-                case .branch, .branchIf, .branchRegister, .return, .trap:
-                    leads.insert(position + 1)
-                    if let at = effect.target.flatMap({ body.index(of: $0) }) { leads.insert(at) }
-                default: break
-                }
-            }
-            let outer = inCallee
-            if !outer { walkedCall = false; walked = [] }
-            // The words of this function and of those that its walk goes through.
-            let since = walked.count
-            walked.append(body.address(0)..<body.address(body.instructions.count))
-            let restores = known?.restores ?? 0
-            let held = restores == 0 ? [] : (19...29).map { state.registers[$0] }
-            inCallee = true
-            defer { inCallee = outer }
-            for (position, instruction) in body.instructions.enumerated() {
-                let symbol = imported(instruction, state)
-                if records { uses(instruction, symbol, self.position(of: callPlace), state) }
-                // The words of the callee have blocks of their own, for the selects of §3.
-                if leads.contains(position) { flagPlace = nil }
-                try step(instruction, body.address(position), &state, &resolver)
-                guard let effect = instruction.effect else { continue }
-                if effect.kind == .call || effect.kind == .callRegister { walkedCall = true; flagPlace = nil }
-                else if SCStack.writesFlags(instruction.word) { flagPlace = body.address(position) }
-                if effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch {
-                    // A `B` on the way is no `BL`.
-                    try call(effect.target, symbol: symbol, depth: depth + 1, word: body.address(position),
-                             linked: effect.kind != .branch, chain: linked ? chain + [word] : chain, &state,
-                             &resolver)
-                }
-            }
-            // §3: what the callee restores holds what it held, after all that the walk made unknown.
-            for register in 19...29 where restores & (1 << UInt32(register)) != 0 {
-                let value = held[register - 19]
-                if !isFromWalk(value, walked[since...]) { state.registers[register] = value }
-            }
+            try walkThrough(body, restores: known?.restores ?? 0, depth: depth, word: word, linked: linked,
+                            chain: chain, &state, &resolver)
         } else {
+            try lose(target, index, row?.value, depth: depth, &state, &resolver)
+        }
+    }
+
+    @inline(never)
+    private mutating func walkedPlace(_ chain: [UInt64], _ word: UInt64) -> UInt64 {
+        let number = walkedPlaces[chain + [word]] ?? UInt64(walkedPlaces.count)
+        walkedPlaces[chain + [word]] = number
+        return 1 << 63 | number
+    }
+
+    /// The walk of a callee, which can call this again: it holds as little as it can.
+    private mutating func walkThrough(_ body: SDBody, restores: UInt32, depth: Int, word: UInt64, linked: Bool,
+                                      chain: [UInt64], _ state: inout State, _ resolver: inout SMResolver) throws {
+        let leads = try calleeLeads(body, &resolver)
+        let outer = inCallee
+        if !outer { walkedCall = false; walked = [] }
+        // The words of this function and of those that its walk goes through.
+        let since = walked.count
+        walked.append(body.address(0)..<body.address(body.instructions.count))
+        let held = restores == 0 ? [] : restorable(state)
+        inCallee = true
+        defer { inCallee = outer }
+        let next = linked ? chain + [word] : chain
+        for position in body.instructions.indices {
+            guard let call = try calleeWord(body, position, leads.contains(position), &state, &resolver) else {
+                continue
+            }
+            // A `B` on the way is no `BL`.
+            try self.call(call.target, symbol: call.symbol, depth: depth + 1, word: body.address(position),
+                          linked: call.linked, chain: next, &state, &resolver)
+        }
+        restore(restores, held, walked[since...], &state)
+    }
+
+    /// Where the callee's instruction blocks begin, for the selects of §3; notes its block words.
+    @inline(never)
+    private mutating func calleeLeads(_ body: SDBody, _ resolver: inout SMResolver) throws -> Set<Int> {
+        try resolver.work.add(body.instructions.count)
+        let straight = [Bool](repeating: false, count: body.instructions.count)
+        for position in body.instructions.indices where SCStack.isBlockWord(body, position, straight) {
+            blockWords.insert(body.address(position))
+        }
+        var leads: Set<Int> = [0]
+        for (position, instruction) in body.instructions.enumerated() {
+            guard let effect = instruction.effect, !instruction.isData else { leads.insert(position + 1); continue }
+            switch effect.kind {
+            case .branch, .branchIf, .branchRegister, .return, .trap:
+                leads.insert(position + 1)
+                if let at = effect.target.flatMap({ body.index(of: $0) }) { leads.insert(at) }
+            default: break
+            }
+        }
+        return leads
+    }
+
+    /// The flow over one word of a callee, and what it calls or branches to there.
+    @inline(never)
+    private mutating func calleeWord(_ body: SDBody, _ position: Int, _ leads: Bool, _ state: inout State,
+                                     _ resolver: inout SMResolver)
+        throws -> (target: UInt64?, symbol: String?, linked: Bool)? {
+        let instruction = body.instructions[position]
+        let symbol = imported(instruction, &state)
+        if records { uses(instruction, symbol, self.position(of: callPlace), &state) }
+        // The words of the callee have blocks of their own, for the selects of §3.
+        if leads { flagPlace = nil }
+        try step(instruction, body.address(position), &state, &resolver)
+        guard let effect = instruction.effect else { return nil }
+        if effect.kind == .call || effect.kind == .callRegister { walkedCall = true; flagPlace = nil }
+        else if SCStack.writesFlags(instruction.word) { flagPlace = body.address(position) }
+        guard effect.kind == .call || effect.kind == .callRegister || effect.kind == .branch else { return nil }
+        return (effect.target, symbol, effect.kind != .branch)
+    }
+
+    @inline(never)
+    private func restorable(_ state: State) -> [SCValue] { (19...29).map { state.registers[$0] } }
+
+    /// §3: what the callee restores holds what it held, after all that the walk made unknown.
+    @inline(never)
+    private mutating func restore(_ restores: UInt32, _ held: [SCValue], _ walked: ArraySlice<Range<UInt64>>,
+                                  _ state: inout State) {
+        for register in 19...29 where restores & (1 << UInt32(register)) != 0 {
+            let value = held[register - 19]
+            if !isFromWalk(value, walked) { state.registers[register] = value }
+        }
+    }
+
+    /// A call that the flow does not walk through.
+    @inline(never)
+    private mutating func lose(_ target: UInt64?, _ index: Int?, _ value: SCValue?, depth: Int,
+                               _ state: inout State, _ resolver: inout SMResolver) throws {
             let passed = state.registers
             for register in 0...18 { state.registers[register] = SCValue() }
             state.registers[30] = SCValue()
@@ -1765,7 +1945,7 @@ struct SCFlow {
                 }
                 if loss.frame { state.forgetSlots() }
             }
-            if let row { state.registers[0] = row.value }
+            if let value { state.registers[0] = value }
             if depth == 0, !inCallee, let target { try results(target, index, &state, &resolver) }
             switch terms[state.registers[21].term] {
             case .zero, .constant: state.registers[21] = SCValue()
@@ -1773,5 +1953,4 @@ struct SCFlow {
             }
             if isAsync { state.registers[22] = SCValue() }
         }
-    }
 }
