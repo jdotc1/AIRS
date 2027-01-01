@@ -10,6 +10,8 @@ struct SSRuntimeName {
     private var depth = 0
     private(set) var path: [String] = []
     private(set) var discriminator: String?
+    /// The last `declared` of the path is private.
+    private(set) var own = false
     private(set) var enclosing: String?
 
     init(_ name: String) { text = Array(name.utf8) }
@@ -61,6 +63,7 @@ struct SSRuntimeName {
     }
 
     private mutating func declared(onPath: Bool) throws -> String {
+        if onPath { own = peek == UInt8(ascii: "P") }
         if take("P") {
             let found = try identifier()
             if onPath {
@@ -215,7 +218,8 @@ extension SSBuilding {
             guard parser.path.joined(separator: ".").utf8.elementsEqual(metadata.types[index].name.utf8) else {
                 throw SMDeclined("nameDisagrees")
             }
-            row.privateDiscriminator = parser.discriminator
+            if parser.own { row.privateDiscriminator = parser.discriminator }
+            else { row.enclosingPrivateDiscriminator = parser.discriminator }
             row.enclosing = parser.enclosing
         } catch let failure as SMDeclined {
             row.runtimeNameDetailReason = failure.reason

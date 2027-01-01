@@ -36,7 +36,9 @@ final class SwiftClassNameTests: XCTestCase {
             let row = try XCTUnwrap(document.types.first { "0x" + String($0.address, radix: 16) == entry.type })
             let stated = [("runtimeName", row.runtimeName), ("runtimeNameReason", row.runtimeNameReason),
                           ("runtimeNameDetailReason", row.runtimeNameDetailReason),
-                          ("privateDiscriminator", row.privateDiscriminator), ("enclosing", row.enclosing)]
+                          ("privateDiscriminator", row.privateDiscriminator),
+                          ("enclosingPrivateDiscriminator", row.enclosingPrivateDiscriminator),
+                          ("enclosing", row.enclosing)]
             XCTAssertEqual(Dictionary(uniqueKeysWithValues: stated.compactMap { key, value in value.map { (key, $0) } }),
                            entry.keys, entry.name)
         }

@@ -237,12 +237,17 @@ excepted. Then:
 1. A name that the grammar does not read is `nameGrammar`.
 2. The modules (`s` is `Swift`) and the names of the classes, structs and enums of the path, outermost first and
    joined with `.`, must be the `name` of the type in M's `types`. Otherwise `nameDisagrees`.
-3. `privateDiscriminator` is the first identifier of the innermost `P` of the path, which must be `_` and 32
-   characters `0`–`9`, `A`–`F` (else `nameGrammar`). It is left out when the path has no `P`.
+3. The first identifier of each `P` of the path must be `_` and 32 characters `0`–`9`, `A`–`F` (else
+   `nameGrammar`). When the class's own `declared`, the last one of the path, is a `P`, its identifier is
+   `privateDiscriminator`: the class itself is declared private. Otherwise that of the innermost `P` of the path,
+   if any, is `enclosingPrivateDiscriminator`: a type or function around the class is private, and the key says
+   nothing about how the class itself is declared: the compiler marks only the outermost private declaration of a
+   nest, so a private class in a private type is named like a public one there. A class has at most one of the two
+   keys.
 4. `enclosing` is the text of the innermost `F` entity of the path, from its `Z` or `F`, as it stands. It is left
    out when the path has none. Nothing is demangled from it.
 
-When 1 or 2 fails, `runtimeNameDetailReason` says so, `runtimeName` stands, and neither key is stated.
+When 1 or 2 fails, `runtimeNameDetailReason` says so, `runtimeName` stands, and none of these keys is stated.
 
 ## 4. Witness tables
 
@@ -401,7 +406,7 @@ document  kind! schemaVersion! model! metadataModel! functionModel! pointerModel
           tables! slots!
 counts    types! tables! slots!
 type      address! kind! metadata reason valueWitnessTable valueWitnessSymbol valueWitnessReason runtimeName
-          runtimeNameReason runtimeNameDetailReason privateDiscriminator enclosing
+          runtimeNameReason runtimeNameDetailReason privateDiscriminator enclosingPrivateDiscriminator enclosing
 table     address! kind! state! reason provisional dynamic unread start end type typeSymbol typeName chain chainBroken
           outside conformance protocol protocolSymbol privateWords types size stride flags extraInhabitants words wordsReason
 word      index! address! content! reason function symbol target value empty
@@ -416,7 +421,7 @@ slot      table! tableKind! state! reason provisional offset role index declarin
 | `pointerModel` | `swift-metadata-pointer-v2`, also for an image with chained fixups; `functionModel` stays `swift-function-map-v1` |
 | `pointers` of `image` | as the static data contract ([SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md) §7) writes them: the `encoding` can be `opcodes`, and `declined` says that no slot of the image was read, and why |
 | `sections` | M's objects for `__swift5_types`, `__swift5_types2`, `__swift5_protos` and `__swift5_proto`, so that a record which M declined is seen |
-| `types` | one object for each object of M's `types`, in its order; `metadata` lists the address points, ascending; the last five keys are of classes only (§3.5) |
+| `types` | one object for each object of M's `types`, in its order; `metadata` lists the address points, ascending; the last six keys are of classes only (§3.5) |
 | `state` of a table | `proven`, or `unknown` with `reason`. An `unknown` table has no other keys than `address`, `kind`, `state`, `reason`, and those of its identity: `type`, `chain`, `chainBroken` and `outside` of a class table; `conformance` and those of the protocol and the type of a witness table, and `privateWords`, `words` and `wordsReason` of a pattern of §4 |
 | `start` | of a table of the kind `class`, where the metadata begins. Any other table begins at `address` |
 | `end` | of the kinds `class`, `protocolWitness` and `valueWitness` |

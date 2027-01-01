@@ -49,3 +49,9 @@ extension Holder { private class InExt {}; public func mk() -> AnyObject { InExt
 public func lazyg() -> AnyObject { let c = { () -> AnyObject in let d = { () -> AnyObject in class Deep {}; return Deep() }; return d() }; return c() }
 private func secret() -> AnyObject { class InSecret {}; return InSecret() }
 public func useSecret() -> AnyObject { secret() }
+private struct Shell {
+    public class Shown { func run() -> Int { 11 } }
+    private class Kept { func run() -> Int { 12 } }
+    var held: [AnyObject] { [Shown(), Kept()] }
+}
+public func shelled() -> [AnyObject] { Shell().held }

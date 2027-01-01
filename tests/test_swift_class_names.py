@@ -11,7 +11,8 @@ spec = importlib.util.spec_from_file_location('swift_class_names_under_test',
                                               ROOT / 'scripts/swift_dispatch_slots_reference.py')
 R = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(R)
-KEYS = ('runtimeName', 'runtimeNameReason', 'runtimeNameDetailReason', 'privateDiscriminator', 'enclosing')
+KEYS = ('runtimeName', 'runtimeNameReason', 'runtimeNameDetailReason', 'privateDiscriminator',
+        'enclosingPrivateDiscriminator', 'enclosing')
 NAMES = ('names-arm64e', 'names-o', 'names-o-macos11', 'names-onone')
 
 
@@ -39,15 +40,25 @@ class ClassNameTests(unittest.TestCase):
                     self.assertIn(row['runtimeName'], truth['classData'])
                     if not row['runtimeName'].startswith('_Tt') or '(extension in ' in text:
                         self.assertNotIn('privateDiscriminator', row)
+                        self.assertNotIn('enclosingPrivateDiscriminator', row)
                         self.assertNotIn('enclosing', row)
                         continue
                     self.assertNotIn('runtimeNameDetailReason', row, text)
                     found = re.findall(r' in (_[0-9A-F]{32})\)', text)
-                    self.assertEqual(row.get('privateDiscriminator'), found[-1] if found else None, text)
+                    own = re.search(r'\(\w+ in (_[0-9A-F]{32})\)$', text)
+                    self.assertEqual(row.get('privateDiscriminator'), own[1] if own else None, text)
+                    self.assertEqual(row.get('enclosingPrivateDiscriminator'),
+                                     found[-1] if found and not own else None, text)
                     self.assertEqual('enclosing' in row, re.search(r' #\d+ in ', text) is not None, text)
                     if 'enclosing' in row:
                         self.assertIn('_TtC', row['runtimeName'])
                         self.assertIn(row['enclosing'], row['runtimeName'])
+                by_name = {truth['classes'][a].split('.')[-1]: r for a, r in rows.items()}
+                # A public and a private class in one private struct: the names mark the struct only, in both.
+                shown, kept = by_name['Shown'], by_name['Kept']
+                self.assertNotIn('privateDiscriminator', shown)
+                self.assertNotIn('privateDiscriminator', kept)
+                self.assertEqual(shown['enclosingPrivateDiscriminator'], kept['enclosingPrivateDiscriminator'])
                 twins = {r['privateDiscriminator'] for r in rows.values() if r['runtimeName'].endswith('4Twin')}
                 self.assertEqual(len(twins), 2)
                 generic = [t for t in document['types'] if t.get('runtimeNameReason') == 'generic']
@@ -71,7 +82,7 @@ class ClassNameTests(unittest.TestCase):
                 self.assertEqual(R.name_detail(name, 'Names.InFunction'), {'runtimeNameDetailReason': 'nameGrammar'})
         self.assertEqual(R.name_detail('ChosenName', 'Names.Renamed'), {})
         self.assertEqual(R.name_detail('_TtGC5Names3BoxSi_', 'Names.Box'),
-                         {'privateDiscriminator': None, 'enclosing': None})
+                         {'enclosingPrivateDiscriminator': None, 'enclosing': None})
 
 
 if __name__ == '__main__':

@@ -199,7 +199,7 @@ struct SSBuilding {
             if type.kind != "class" { try valueKeys(&row, index, generic: generic) }
             else { try runtimeKeys(&row, index) }
             try count(1 + row.metadata.count, row.valueWitnessSymbol, row.runtimeName, row.privateDiscriminator,
-                      row.enclosing)
+                      row.enclosingPrivateDiscriminator, row.enclosing)
             result.counts.types[row.reason ?? "metadata", default: 0] += 1
             result.types.append(row)
         }

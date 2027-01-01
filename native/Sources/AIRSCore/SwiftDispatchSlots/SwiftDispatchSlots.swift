@@ -20,6 +20,7 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
         public var runtimeNameReason: String?
         public var runtimeNameDetailReason: String?
         public var privateDiscriminator: String?
+        public var enclosingPrivateDiscriminator: String?
         public var enclosing: String?
 
         var json: SMJSON {
@@ -30,7 +31,8 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
             b.text("valueWitnessSymbol", valueWitnessSymbol); b.text("valueWitnessReason", valueWitnessReason)
             b.text("runtimeName", runtimeName); b.text("runtimeNameReason", runtimeNameReason)
             b.text("runtimeNameDetailReason", runtimeNameDetailReason)
-            b.text("privateDiscriminator", privateDiscriminator); b.text("enclosing", enclosing)
+            b.text("privateDiscriminator", privateDiscriminator)
+            b.text("enclosingPrivateDiscriminator", enclosingPrivateDiscriminator); b.text("enclosing", enclosing)
             return b.json
         }
     }

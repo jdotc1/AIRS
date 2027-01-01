@@ -1,7 +1,7 @@
 # Class runtime name fixtures
 
 Owned Swift images for §3.5 of the dispatch slots contract: two private classes of one name in two files,
-nested and local classes, `@objc(Name)`, a subclass of `NSObject` and a generic class, at `-Onone` and `-O`,
+nested and local classes, a public and a private class in a private struct, `@objc(Name)`, a subclass of `NSObject` and a generic class, at `-Onone` and `-O`,
 for arm64, arm64e and a target whose pointers are rebase opcodes. The images are never loaded or run.
 
     python3 -B build.py --output BUILD --install

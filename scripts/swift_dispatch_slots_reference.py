@@ -79,6 +79,7 @@ class NameParser:
         self.text, self.at, self.depth = text, 0, 0
         self.path: list = []
         self.discriminator = self.enclosing = None
+        self.own = False  # the last `declared` of the path is private
 
     def parse(self):
         if not self.text.isascii() or not self.text.startswith('_Tt'):
@@ -127,6 +128,8 @@ class NameParser:
         return self.text[start:self.at]
 
     def declared(self, on_path: bool) -> str:
+        if on_path:
+            self.own = self.peek() == 'P'
         if self.take('P'):
             discriminator = self.identifier()
             if on_path:
@@ -237,7 +240,8 @@ def name_detail(name: str, stated) -> dict:
             raise Declined('nameDisagrees')
     except Declined as error:
         return {'runtimeNameDetailReason': error.reason}
-    return {'privateDiscriminator': parser.discriminator, 'enclosing': parser.enclosing}
+    return {'privateDiscriminator' if parser.own else 'enclosingPrivateDiscriminator': parser.discriminator,
+            'enclosing': parser.enclosing}
 
 
 class Reader:
