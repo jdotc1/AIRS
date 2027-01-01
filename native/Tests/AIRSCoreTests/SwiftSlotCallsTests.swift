@@ -21,6 +21,46 @@ final class SwiftSlotCallsTests: XCTestCase {
         XCTAssertEqual(SMBytes.ascii("\u{212a}"), "")
     }
 
+    /// §3: the letters of a coroutine accessor belong to no identifier, suffix or run of substitutions, and a
+    /// run of digits of any length is read without a number that overflows.
+    func testTheLettersOfACoroutineAccessorBelongToNothingElse() {
+        for name in ["$s4main1PV1xSivM", "$s4main1PV1xSivr", "$s4main1PVyS2iciMZ", "$s4main1CC1xSivMTj",
+                     "$s4main1CCyS2icirZTj"] {
+            XCTAssertTrue(SCFlow.isCoroutineAccessor(name), name)
+        }
+        let digits = String(repeating: "9", count: 100_000)
+        XCTAssertTrue(SCFlow.isCoroutineAccessor("$s" + digits + "SivM"))
+        for name in ["$s4main3ivM", "$s4main5ivMTj", "$s4main1PV1xSivM.resume.0", "$s4main1PV1xSivg",
+                     "$s4main1PVA2ivM", "$s4main13ivM", "$s" + digits + "3ivM", "s4main1PV1xSivM"] {
+            XCTAssertFalse(SCFlow.isCoroutineAccessor(name), name)
+        }
+    }
+
+    /// §3, "Where a page goes": what follows a function that falls through its end can take x30 too.
+    func testAPageThatFallsOutOfItsFunctionIsAskedAbout() {
+        for register in [9, 30] {
+            // ADRP Xn, then a NOP, which is the last word.
+            let words: [UInt32] = [0x9000_0000 | UInt32(register), 0xd503_201f]
+            let body = SDBody(start: 0x1000, count: 2, word: { words[$0] }, isData: { _ in false })
+            for takes in [true, false] {
+                var visited = 0
+                let found = SCPages.reached(body, 0, [:], handled: false, &visited) {
+                    takes && $0 == 0x1008 && $1 == register
+                }
+                XCTAssertEqual(found, takes ? nil : [])
+            }
+        }
+    }
+
+    /// §3: a load or a sum on `resume(s)` is nothing known.
+    func testNothingIsBuiltOnAResumedAccessor() {
+        var terms = SCTerms()
+        let resume = terms.number(.resume(SMBytes("$s4main1PV1xSivM")))
+        XCTAssertNotEqual(resume, 0)
+        XCTAssertEqual(terms.number(.plus(resume, 8)), 0)
+        XCTAssertEqual(terms.number(.load(base: resume, set: 0, offset: 0, at: 0x1000)), 0)
+    }
+
     /// §8.1, `contextKeepsTables`: where two parts lead to one, a slot stays when both have it, with the term
     /// that joins theirs; an address of the context that only some paths have has no number.
     func testSlotsOfTheContextAreMetAsWherePathsMeet() {

@@ -220,9 +220,9 @@ the form of a value witness call; they are scored by themselves, never as proven
 | o | indicated | 95 | 0 | 0 | 0 | 0 | 0 | 4 |
 | osize | class | 7 | 0 | 12 | 0 | 6 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 16 | 0 | 5 | 0 | 0 |
-| osize | valueWitness | 62 | 0 | 110 | 0 | 0 | 0 | 2 |
+| osize | valueWitness | 62 | 0 | 111 | 0 | 0 | 0 | 2 |
 | osize | jumpTable | 1 | 0 | 29 | 0 | 0 | 0 | 0 |
-| osize | indicated | 62 | 0 | 0 | 0 | 0 | 0 | 6 |
+| osize | indicated | 61 | 0 | 0 | 0 | 0 | 0 | 6 |
 | arm64e | class | 34 | 0 | 6 | 0 | 13 | 0 | 3 |
 | arm64e | protocolWitness | 20 | 0 | 30 | 0 | 19 | 0 | 0 |
 | arm64e | valueWitness | 1025 | 0 | 90 | 0 | 0 | 0 | 6 |
@@ -252,21 +252,21 @@ open row of a slot has only `openReason`, which stands under `by` here.
 | `by` | Condition | `untracked` | `noTable` | Open `function` | Open slot | With `at` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `baseUnknown` |  | 0 | 0 | 0 | 1203 | 0 |
-| `callerUnknown` |  | 0 | 38 | 29 | 0 | 61 |
+| `callerUnknown` |  | 0 | 38 | 28 | 0 | 60 |
 | `candidateUnknown` |  | 5 | 0 | 0 | 63 | 0 |
-| `contextNotSet` |  | 14 | 87 | 0 | 0 | 94 |
+| `contextNotSet` |  | 14 | 86 | 0 | 0 | 93 |
 | `exportedClass` |  | 0 | 0 | 0 | 14 | 0 |
 | `noRule` |  | 0 | 42 | 0 | 0 | 0 |
-| `noSibling` |  | 286 | 3 | 0 | 0 | 286 |
-| `notInternal` | 1 | 0 | 29 | 11 | 0 | 31 |
-| `notInternal` | 2 | 0 | 50 | 76 | 0 | 0 |
+| `noSibling` |  | 284 | 3 | 0 | 0 | 284 |
+| `notInternal` | 1 | 0 | 28 | 3 | 0 | 31 |
+| `notInternal` | 2 | 0 | 51 | 81 | 0 | 0 |
 | `notInternal` | 5 | 0 | 0 | 3 | 0 | 0 |
 | `outsideImage` |  | 0 | 0 | 0 | 902 | 0 |
 | `resultUnknown` |  | 12 | 0 | 0 | 0 | 12 |
 | `runtimeTable` |  | 0 | 0 | 0 | 88 | 0 |
 | `targetUnknown` |  | 70 | 0 | 0 | 0 | 0 |
 | `waysDiffer` |  | 0 | 0 | 0 | 8 | 0 |
-| all | | 387 | 249 | 119 | 2278 | 484 |
+| all | | 385 | 248 | 115 | 2278 | 480 |
 <!--/refusals-->
 
 ## Words of proven records
@@ -296,11 +296,13 @@ state their context by what their targets read, with `cases_v8.py` also `synthet
 the context of a box destroyer, with `cases_v12.py` to `cases_v14.py` also `synthetic-records`, for words of proven records and for
 `refusal`, with `cases_v22.py` also `synthetic-parts` and
 `synthetic-parts-arm64e`, for value tables that the async context keeps, with `cases_v23.py` also `synthetic-words`,
-for the words of the data that lead behind the start of a function, and `cases.json`. Each of the <!--cases-->1134<!--/--> cases changes bytes of one of
+for the words of the data that lead behind the start of a function, with `cases_v24.py` also
+`synthetic-accessors`, for the end of an access through an imported coroutine accessor and the metadata of an opaque
+type (that file also holds the cases of where the page of an `ADRP` goes), and `cases.json`. Each of the <!--cases-->1173<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->97<!--/--> images and each case, and for <!--copies-->2328<!--/--> copies of the images with a few bytes
+for each of the <!--images-->98<!--/--> images and each case, and for <!--copies-->2352<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph and the table of the refusals from the files. A second reader must give the same.
 
 ## Closures images
@@ -333,9 +335,9 @@ are neither closed nor open), function rows that are open, the jumps of async fu
 
 | Image | Function, closed: right | Context rows: right | Function, complete: right | Function, open: right | Jumps: right | Constant | Wider | Wrong | Untied | Unknown | Not found |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| closures-arm64e | 14 | 6 | 0 | 27 | 13 | 1 | 0 | 0 | 0 | 29 | 0 |
-| closures-o | 14 | 5 | 0 | 26 | 13 | 1 | 0 | 0 | 0 | 28 | 0 |
-| closures-o-macos11 | 13 | 6 | 0 | 27 | 13 | 1 | 0 | 0 | 0 | 27 | 0 |
+| closures-arm64e | 15 | 6 | 0 | 26 | 13 | 1 | 0 | 0 | 0 | 29 | 0 |
+| closures-o | 15 | 6 | 0 | 25 | 13 | 1 | 0 | 0 | 0 | 27 | 0 |
+| closures-o-macos11 | 15 | 6 | 0 | 25 | 13 | 1 | 0 | 0 | 0 | 27 | 0 |
 | closures-o-nowmo | 15 | 4 | 0 | 28 | 13 | 0 | 0 | 0 | 1 | 29 | 0 |
 | closures-onone | 4 | 2 | 1 | 8 | 11 | 0 | 0 | 0 | 0 | 84 | 0 |
 | closures-osize | 3 | 0 | 0 | 11 | 4 | 0 | 0 | 0 | 0 | 29 | 0 |
@@ -354,7 +356,7 @@ those at a branch that the truth has in `gaps`; these are not in the table above
 | Image | Right | Wider | Wrong | Untied |
 | --- | ---: | ---: | ---: | ---: |
 | closures-arm64e | 6 | 0 | 0 | 0 |
-| closures-o | 5 | 0 | 0 | 0 |
+| closures-o | 6 | 0 | 0 | 0 |
 | closures-o-macos11 | 6 | 0 | 0 | 0 |
 | closures-o-nowmo | 4 | 0 | 0 | 0 |
 | closures-onone | 2 | 0 | 0 | 0 |

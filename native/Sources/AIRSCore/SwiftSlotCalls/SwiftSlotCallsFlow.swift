@@ -1,4 +1,4 @@
-/// Slot flow `swift-slot-flow-v13` (contract §3): the blocks, order, meet, stack slots and calls of the
+/// Slot flow `swift-slot-flow-v14` (contract §3): the blocks, order, meet, stack slots and calls of the
 /// static data flow with other values.
 
 struct SCFlow {
@@ -250,6 +250,8 @@ struct SCFlow {
     /// The metadata accessors of the descriptors, the symbols of the stubs and the metadata addresses.
     private let accessors: [UInt64: SCType?]
     private let stubs: [UInt64: String]
+    /// The stubs of the coroutine accessors of other images (§3).
+    private let resumes: Set<UInt64>
     private let metadata: [UInt64: SCType]
     /// The descriptors of the classes of this image.
     private let classes: Set<UInt64>
@@ -260,7 +262,8 @@ struct SCFlow {
     /// The possible cases of each plain `BR` that can be an open switch.
     private let possible: [UInt64: (key: SCCaseKey, targets: [UInt64])]
     /// The functions whose calls are kept.
-    private let watched: Set<UInt64>
+    /// The functions whose calls are noted (§5.2), set once they are known.
+    var watched: Set<UInt64> = []
     /// The open switches of the functions read so far.
     private(set) var openSwitches = Set<UInt64>()
     private(set) var calls: [SCCall] = []
@@ -345,7 +348,7 @@ struct SCFlow {
 
     init(program: SDProgram, accessors: [UInt64: SCType?], stubs: [UInt64: String], metadata: [UInt64: SCType],
          classes: Set<UInt64>, witnesses: [(start: UInt64, end: UInt64)],
-         tableJumps: [UInt64: SCTableJump], possible: [UInt64: (key: SCCaseKey, targets: [UInt64])], watched: Set<UInt64>,
+         tableJumps: [UInt64: SCTableJump], possible: [UInt64: (key: SCCaseKey, targets: [UInt64])],
          asynchronous: Set<UInt64>, generics: [UInt64: Int], helpers: Set<UInt64>, arm64e: Bool) {
         self.arm64e = arm64e
         self.helpers = helpers
@@ -354,12 +357,13 @@ struct SCFlow {
         self.program = program
         self.accessors = accessors
         self.stubs = stubs
+        // Each name is read once.
+        resumes = Set(stubs.filter { Self.isCoroutineAccessor($0.value) }.keys)
         self.metadata = metadata
         self.classes = classes
         self.witnesses = witnesses
         self.tableJumps = tableJumps
         self.possible = possible
-        self.watched = watched
     }
 
     /// The body of the function that starts at `start`.
@@ -1756,6 +1760,41 @@ struct SCFlow {
         paired.merge(Self.pairedLoads(body, targets)) { _, new in new }
     }
 
+    /// §3: the modify or the read accessor of a variable or a subscript, static or behind a dispatch thunk too,
+    /// whose letters belong to nothing else. Linear in the symbol.
+    static func isCoroutineAccessor(_ symbol: String) -> Bool {
+        let bytes = Array(symbol.utf8)
+        guard bytes.starts(with: "$s".utf8), !bytes.contains(UInt8(ascii: ".")) else { return false }
+        var end = bytes.count
+        if end >= 2 && bytes[end - 2] == UInt8(ascii: "T") && bytes[end - 1] == UInt8(ascii: "j") { end -= 2 }
+        if end >= 1 && bytes[end - 1] == UInt8(ascii: "Z") { end -= 1 }
+        guard end >= 4, ["vM", "vr", "iM", "ir"].contains(where: { bytes[(end - 2)..<end].elementsEqual($0.utf8) })
+        else { return false }
+        // No identifier: no number, every end of a run of digits included, counts up to the letters or behind.
+        let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
+        var behind = end - 2
+        while behind > 0 {
+            guard digits.contains(bytes[behind - 1]) else { behind -= 1; continue }
+            var at = behind, number = 0, power = 1
+            while at > 0 && digits.contains(bytes[at - 1]) {
+                at -= 1
+                // A longer end of the run gives no smaller number, so one beyond the symbol stays beyond it.
+                if number <= bytes.count {
+                    number += Int(bytes[at] - digits.lowerBound) * power
+                    if number >= end - behind && number <= bytes.count - behind { return false }
+                    power = min(power * 10, bytes.count + 1)
+                }
+            }
+            behind = at
+        }
+        // No run of substitutions: an `A` with only digits and lowercase letters between it and the letters.
+        var at = end - 2
+        while at > 0 && (digits.contains(bytes[at - 1]) || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(bytes[at - 1])) {
+            at -= 1
+        }
+        return at == 0 || bytes[at - 1] != UInt8(ascii: "A")
+    }
+
     /// Whether `target` is in the callee table, and the term that it leaves in x0 with x0 as it is.
     private mutating func returned(_ target: UInt64, _ x0: Int32, _ place: UInt64) -> (listed: Bool, value: SCValue) {
         func given(_ term: SCTerm, _ source: SCSource) -> (listed: Bool, value: SCValue) {
@@ -1777,7 +1816,8 @@ struct SCFlow {
                  "swift_getFunctionTypeMetadata2", "swift_getFunctionTypeMetadata3", "swift_getMetatypeMetadata",
                  "swift_getExistentialMetatypeMetadata", "swift_getExistentialTypeMetadata",
                  "swift_getGenericMetadata", "swift_getSingletonMetadata", "swift_checkMetadataState",
-                 "swift_getDynamicType", "swift_getForeignTypeMetadata", "swift_getTypeByMangledNameInContext",
+                 "swift_getDynamicType", "swift_getForeignTypeMetadata", "swift_getOpaqueTypeMetadata",
+                 "swift_getOpaqueTypeMetadata2", "swift_getTypeByMangledNameInContext",
                  "swift_getTypeByMangledNameInContext2",
                  "swift_getTypeByMangledNameInContextInMetadataState2":
                 return given(.metadata(.unnamed), .symbol(SMBytes(symbol), at: place))
@@ -1786,6 +1826,10 @@ struct SCFlow {
             default:
                 if symbol.utf8.starts(with: "$s".utf8), symbol.utf8.suffix(2).elementsEqual("Ma".utf8) {
                     return given(.metadata(.symbol(SMBytes(symbol))), .symbol(SMBytes(symbol), at: place))
+                }
+                // §3: what a coroutine accessor returns ends the access that it began.
+                if resumes.contains(target) {
+                    return (true, SCValue(term: terms.number(.resume(SMBytes(symbol)))))
                 }
                 return (false, SCValue())
             }

@@ -1,4 +1,4 @@
-/// The terms of `swift-slot-flow-v13` (contract §3), each known by its number so that a state holds numbers.
+/// The terms of `swift-slot-flow-v14` (contract §3), each known by its number so that a state holds numbers.
 /// Number 0 is nothing known.
 
 /// The type of a `metadata` or `object` term.
@@ -30,6 +30,8 @@ enum SCTerm: Hashable {
     /// The first term when `condition` holds for the flags of the word at `flags`, else the second.
     case either(flags: UInt64, condition: UInt8, Int32, Int32)
     case imported(SMBytes)
+    /// The function that ends the access which the coroutine accessor of another image began.
+    case resume(SMBytes)
     case mask
     case isa(Int32, at: UInt64)
     case zero
@@ -59,6 +61,8 @@ enum SCTerm: Hashable {
     var isLeafOnly: Bool {
         switch self {
         case .block, .constant, .aligned, .frame, .context, .inContext, .calledContext, .signedContext: true
+        // §3: only the row of §4 says anything of `resume(s)`: a load or a sum on it is nothing known.
+        case .resume: true
         default: false
         }
     }

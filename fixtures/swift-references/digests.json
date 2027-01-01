@@ -202,6 +202,7 @@
  "swift-slot-calls/images/stacks-osize.macho": "ff3eec7525789d8c887da36baf97d06553a78697ea8bf8be26b3447dc5de8a39",
  "swift-slot-calls/images/suspended-arm64e.macho": "afc3d9b68b0dab7b7d355a7978fde210b40001135302acc182eb703d078ce654",
  "swift-slot-calls/images/suspended-o.macho": "55da8516312df7bee2e0cada152293e388e4619418f460a29c126183451d6d6b",
+ "swift-slot-calls/images/synthetic-accessors.macho": "efc4a3fb8036e59354443d027eba3244c38270efff7d40771945a419fadee494",
  "swift-slot-calls/images/synthetic-calls-arm64e.macho": "157ffab1a8a33772bfd5be73b09cd102953528538481569dbb859a7f4524b0bf",
  "swift-slot-calls/images/synthetic-calls.macho": "2f9e8414c45a8aaca664d6ba715c662548e5537f62c07aaa4ebb97b592186570",
  "swift-slot-calls/images/synthetic-contexts-arm64e.macho": "1199fd60933935f57db2ef9226c2eb1a86fe3280833600635b44611836f36cc8",
