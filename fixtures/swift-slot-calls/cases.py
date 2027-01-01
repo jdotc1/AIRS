@@ -983,6 +983,14 @@ def build_cases():
               addi(19, SP, 0), str_(0, 1, 152), kept=True)
     kept_slot("frame-base-as-the-index-of-a-store", "STR x0, [x1, x19] reads x19 as its index: it is no base register",
               addi(19, SP, 0), 0xF8206800 | 19 << 16 | 1 << 5)
+    kept_slot("frame-base-added-by-a-multiply-before", "MADD X0, X1, X2, X19 reads x19: it is no base register",
+              0x9B024C20, addi(19, SP, 0))
+    kept_slot("frame-base-branched-through-before", "BLR X19 reads x19: it is no base register",
+              site(blr(19), "blr", unknown("untracked")), addi(19, SP, 0))
+    kept_slot("frame-base-as-a-modifier-before", "BLRAA X3, X19 reads x19 as its modifier: it is no base register",
+              site(blraa(3, 19), "blraa", unknown("noTable")), addi(19, SP, 0))
+    kept_slot("frame-base-as-a-step-before", "LD1 {v3}, [x5], x19 reads x19: it is no base register",
+              0x4CD370A3, addi(19, SP, 0))
     kept_slot("stack-block", "a SUB that is written to SP makes a block below the frame: the slot stays",
               addi(9, SP, 0), sub_register(9, 9, 10), addi(SP, 9, 0), kept=True, reload=29,
               stated=(addi(29, SP, 0),))
