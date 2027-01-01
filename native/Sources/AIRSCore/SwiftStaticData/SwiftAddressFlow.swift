@@ -113,6 +113,17 @@ struct SDBody {
     }
 }
 
+/// §7.1: the functions whose flow asked for a call that loses less with the assumption.
+final class SDAsked {
+    var functions = Set<Int>()
+    /// The function whose flow runs.
+    var running = 0
+    /// A limit was met in what is made for the assumption alone.
+    var limited = false
+
+    var differs: Bool { !functions.isEmpty && !limited }
+}
+
 /// What the flow reads: the functions and the lookup stubs.
 struct SDProgram {
     /// Function starts, ascending.
@@ -141,6 +152,11 @@ struct SDProgram {
     let returnGivers = SDReturnGivers()
     let outsideEntries = SDOutsideEntries()
     private let callLosses = SDCallLosses()
+    /// §7.1: whether a call loses only what it loses with the assumption, and what the flow asked for.
+    var assuming = false
+    var asked = SDAsked()
+    /// The tables that a flow before this one read: they end one another here, too (§4.4).
+    var knownTables = Set<UInt64>()
     /// Where the last function ends, when that is known.
     var end: UInt64?
     /// The little-endian number of so many bytes at an address, nil where nothing is mapped (§4.4).
@@ -154,7 +170,14 @@ struct SDProgram {
 
     /// What a call of the function `index` does not keep (§4.3, rule 2), remembered for every flow of the image.
     func losses(_ index: Int, _ work: inout SMWork) throws -> SDCallLosses.Loss {
-        try callLosses.of(index, self, &work)
+        let found = try callLosses.of(index, self, &work)
+        guard let assumed = found.assumed else {
+            if assuming { throw SwiftMetadataRefusal(code: "workLimit") }
+            asked.limited = true
+            return found.strict
+        }
+        if assumed != found.strict { asked.functions.insert(asked.running) }
+        return assuming ? assumed : found.strict
     }
 
     /// The same for the view trees (their 8.5), where a refused word loses also what its function stores, and a
@@ -402,7 +425,7 @@ struct SDAddressFlow {
     private init(_ program: SDProgram) { self.program = program }
 
     static func read(_ program: SDProgram, _ work: inout SMWork) throws -> SDCode {
-        var known = Set<UInt64>()
+        var known = program.knownTables
         while true {
             var flow = SDAddressFlow(program)
             flow.readTables = known.sorted()
@@ -417,6 +440,8 @@ struct SDAddressFlow {
             try work.add(flow.ends.count)
             if flow.ends.allSatisfy({ Self.next(addresses, after: $0.key) == $0.value }) {
                 try flow.spreadRoles(&work)
+                flow.code.knownTables = known
+                flow.code.differs = program.asked.differs
                 return flow.code
             }
         }
@@ -437,6 +462,7 @@ struct SDAddressFlow {
     private mutating func function(_ index: Int, _ work: inout SMWork) throws {
         let body = program.body(index)
         current = index
+        program.asked.running = index
         targets = nil
         code.functions += 1
         code.words += body.instructions.count

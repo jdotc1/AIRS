@@ -149,7 +149,8 @@ struct SCFlow {
         let restores: UInt32
     }
 
-    let program: SDProgram
+    /// `var` for the switch of §8.1.
+    var program: SDProgram
     /// The metadata accessors of the descriptors, the symbols of the stubs and the metadata addresses.
     private let accessors: [UInt64: SCType?]
     private let stubs: [UInt64: String]
@@ -260,6 +261,7 @@ struct SCFlow {
 
     /// The sites of one function. With `strict` every call reads x8.
     mutating func function(_ index: Int, strict: Bool, _ resolver: inout SMResolver) throws -> [SCSite] {
+        program.asked.running = index
         everyCallReadsX8 = strict
         reading = []
         while true {

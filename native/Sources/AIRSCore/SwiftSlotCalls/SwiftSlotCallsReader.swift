@@ -65,6 +65,29 @@ struct SCTables {
     }
 }
 
+/// What every reading of the functions starts from.
+private struct SCGround {
+    let program: SDProgram
+    let end: UInt64
+    let data: [(start: UInt64, end: UInt64)]
+    let asyncPointers: [UInt64: UInt64]
+    let others: Set<Int>
+    let stubSymbols: [UInt64: String]
+}
+
+/// What one reading of a function gave.
+private struct SCRead {
+    var sites: [SCSite] = []
+    var uses = SCUses()
+    var calls: [SCCall] = []
+    var tails = Set<UInt64>()
+    var entered = false
+    var spared: [UInt64] = []
+    var exits: [SCExit] = []
+    /// Whether the function can give no function value: it has a `BR` form or can run past its end.
+    var opaque = false
+}
+
 struct SCBuilding {
     var resolver: SMResolver
     let metadata: SwiftMetadataDocument
@@ -290,22 +313,27 @@ struct SCBuilding {
         let asyncPointers = asynchronousRecords(program)
 
         let others = try otherEntries(program, end: end, data: data)
-        var entered = others
-        /// What one reading of a function gave.
-        struct Read {
-            var sites: [SCSite] = []
-            var uses = SCUses()
-            var calls: [SCCall] = []
-            var tails = Set<UInt64>()
-            var entered = false
-            var spared: [UInt64] = []
-            var exits: [SCExit] = []
-            /// Whether the function can give no function value: it has a `BR` form or can run past its end.
-            var opaque = false
-        }
-        func read(_ index: Int, strict: Bool) throws -> Read {
+        let ground = SCGround(program: program, end: end, data: data, asyncPointers: asyncPointers, others: others,
+                              stubSymbols: reader.stubSymbols)
+        var reads: [SCRead] = []
+        for index in program.starts.indices { reads.append(try read(index, strict: false, ground, &flow)) }
+        var strict = Set<Int>()
+        result.calls = try settle(&reads, &strict, ground, &flow, wanted: nil)
+        try countOutside(program, end: end, data: data)
+        finish()
+        var strings = 0, items = 0
+        result.json.measure(items: &items, strings: &strings)
+        try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
+        try addLikely(reads, strict, ground, flow)
+        return result
+    }
+
+    /// What the functions give in one reading, for the rows. `strict` holds those where every call reads x8.
+    private mutating func read(_ index: Int, strict: Bool, _ ground: SCGround,
+                               _ flow: inout SCFlow) throws -> SCRead {
+        let program = ground.program, end = ground.end, data = ground.data, asyncPointers = ground.asyncPointers
             try Task.checkCancellation()
-            var result = Read()
+            var result = SCRead()
             result.sites = try flow.function(index, strict: strict, &resolver)
             result.uses = SCUses(used: flow.used, sized: flow.sized, graph: flow.graph)
             result.calls = flow.calls
@@ -383,15 +411,18 @@ struct SCBuilding {
                 if leaves { result.tails.insert(site.address) } else { result.entered = true }
             }
             return result
-        }
-        var reads: [Read] = []
-        for index in program.starts.indices { reads.append(try read(index, strict: false)) }
+    }
 
+    /// The rows from the readings of all functions: other entries, §5.2 to §5.4. With `wanted`, only those of
+    /// these sites.
+    private mutating func settle(_ reads: inout [SCRead], _ strict: inout Set<Int>, _ ground: SCGround,
+                                 _ flow: inout SCFlow, wanted: Set<UInt64>?) throws -> [SwiftSlotCalls.Call] {
+        let program = ground.program, end = ground.end, data = ground.data
         // §3: each witness call by which an address did not lower `low` has to be one by its row. A function
         // where one is not is read again, and with it what callers pass.
-        var strict = Set<Int>()
+        var entered = ground.others
         while true {
-            entered = others.union(reads.indices.filter { reads[$0].entered })
+            entered = ground.others.union(reads.indices.filter { reads[$0].entered })
             // §3: a call or jump through a register to an address behind the start of a function enters it there.
             for read in reads {
                 try resolver.work.add(values: read.sites.count)
@@ -427,11 +458,12 @@ struct SCBuilding {
             if again.isEmpty { break }
             for index in again {
                 strict.insert(index)
-                reads[index] = try read(index, strict: true)
+                reads[index] = try read(index, strict: true, ground, &flow)
             }
         }
 
-                var items = 0
+        var items = 0
+        var rows: [SwiftSlotCalls.Call] = []
         // §5.4: which functions take a context. A start that is an async return or continuation can hold an error
         // in x20.
         var errors = Set<UInt64>()
@@ -444,7 +476,7 @@ struct SCBuilding {
         var takes: [Int] = []
         for index in program.starts.indices where followed.contains(program.starts[index]) {
             let ways = try contextWays(index, followed, program.body(index), reads[index].uses.graph,
-                                       reads[index].sites, program, flow, stubs: reader.stubSymbols)
+                                       reads[index].sites, program, flow, stubs: ground.stubSymbols)
             if ways.use { takes.append(index) }
             for other in ways.goes { comes[other, default: []].append(index) }
         }
@@ -458,7 +490,7 @@ struct SCBuilding {
             let start = program.starts[index]
             let needs = try contextNeeds(program.body(index), start, reads[index].sites, reads[index].uses,
                                          entered: entered.contains(index), &flow,
-                                         stubs: reader.stubSymbols)
+                                         stubs: ground.stubSymbols)
             if needs.read { direct.insert(start) }
             for target in needs.calls { callers[target, default: []].append(start) }
         }
@@ -470,23 +502,25 @@ struct SCBuilding {
         for index in program.starts.indices {
             let start = program.starts[index]
             var sites = reads[index].sites
+            if let wanted, !sites.contains(where: { wanted.contains($0.address) }) { continue }
             // §5.4, after the fixed points: what a call through a witness leaves in x20 can hang on what is passed.
             if !entered.contains(index) {
                 try findPairs(&sites, reads[index].tails, program.body(index), start, reads[index].uses, &flow,
-                              program: program, stubs: reader.stubSymbols)
+                              program: program, stubs: ground.stubSymbols)
             }
             for site in sites {
+                if let wanted, !wanted.contains(site.address) { continue }
                 try resolver.work.add(values: 1)
                 if entered.contains(index) {
                     var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
                     call.reason = "otherEntry"
-                    result.calls.append(call)
+                    rows.append(call)
                 } else if site.form == "br", let jump = tableJumps[site.address] {
                     var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
                     call.state = "jumpTable"
                     call.jumpTable = jump.table
                     call.targets = jump.text
-                    result.calls.append(call)
+                    rows.append(call)
                 } else {
                     var call = try row(site, start, open: flow.openSwitches.contains(site.address),
                                        reads[index].uses, &flow)
@@ -500,24 +534,69 @@ struct SCBuilding {
                             }
                         }
                         call.refusal = try refusal(site, start, program.body(index), reads[index].uses,
-                                                   entered, program, &flow, stubs: reader.stubSymbols)
+                                                   entered, program, &flow, stubs: ground.stubSymbols)
                     }
-                    result.calls.append(call)
+                    rows.append(call)
                 }
                 // Ends a document that is too large before its rows are all made.
-                items += 1 + result.calls[result.calls.count - 1].loads.count
-                    + result.calls[result.calls.count - 1].targets.count
-                    + result.calls[result.calls.count - 1].symbols.count
+                items += 1 + rows[rows.count - 1].loads.count
+                    + rows[rows.count - 1].targets.count
+                    + rows[rows.count - 1].symbols.count
                 try SMBudget.require(items <= SMBudget.items)
             }
         }
-        try countOutside(program, end: end, data: data)
-        finish()
-        var strings = 0
-        items = 0
-        result.json.measure(items: &items, strings: &strings)
-        try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
-        return result
+        return rows
+    }
+
+    /// §8.1: beside each unknown row, what it states under the assumption of the static data contract §7.1. Only
+    /// the functions are read again that asked for a call to which it matters, in copies of the reader and its flow.
+    /// A limit met there leaves every `likely` out.
+    private mutating func addLikely(_ reads: [SCRead], _ strict: Set<Int>, _ ground: SCGround,
+                                    _ flow: SCFlow) throws {
+        guard flow.program.asked.differs else { return }
+        // A row of an unread image or of another entry gets none.
+        let without: Set<String> = ["pointersNotRead", "otherEntry"]
+        let wanted = Set(result.calls.filter { $0.state == "unknown" && !without.contains($0.reason ?? "") }
+            .map(\.address))
+        if wanted.isEmpty { return }
+        let differing = flow.program.asked.functions.sorted()
+        var other = self, again = flow, readings = reads, strictly = strict
+        again.program.assuming = true
+        again.program.asked = SDAsked()
+        other.resolver.work = SMWork()
+        other.passed = [:]
+        other.returnedValues = [:]
+        other.internalStarts = []
+        other.passingCalls = [:]
+        other.transparentSites = [:]
+        other.contextTaking = []
+        other.refused = SCRefusalContext()
+        other.bases = nil
+        let given: [SwiftSlotCalls.Call]
+        do {
+            for index in differing {
+                strictly.remove(index)
+                readings[index] = try other.read(index, strict: false, ground, &again)
+            }
+            given = try other.settle(&readings, &strictly, ground, &again, wanted: wanted)
+        } catch is SwiftMetadataRefusal {
+            return
+        }
+        var rows: [UInt64: SwiftSlotCalls.Call] = [:]
+        for call in given where call.state != "unknown" { rows[call.address] = call }
+        var found = result, count = 0
+        for position in found.calls.indices where wanted.contains(found.calls[position].address) {
+            guard let row = rows[found.calls[position].address],
+                  let more = SwiftLikely(beside: found.calls[position].json, row.json,
+                                         apart: ["state", "reason", "refusal", "conventionReason"]) else { continue }
+            found.calls[position].likely = more
+            count += 1
+        }
+        if count == 0 { return }
+        found.counts.likely = count
+        var items = 0, strings = 0
+        found.json.measure(items: &items, strings: &strings)
+        if items <= SMBudget.items && strings <= SMBudget.strings { result = found }
     }
 
     /// §3: the async function pointer records that F or D proves, each with its function in this image.

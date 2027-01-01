@@ -64,6 +64,9 @@ struct SDCode: Equatable, Sendable {
     }
 
     var tables = Set<TableBranch>()
+    /// The tables that the flow read, and whether it asked for a call that loses less under the assumption of §7.1.
+    var knownTables = Set<UInt64>()
+    var differs = false
     /// The starts of the functions, ascending; and one for each word of the code from `codeAddress`, empty
     /// without data-in-code entries.
     var starts: [UInt64] = []
@@ -88,11 +91,13 @@ struct SDCode: Equatable, Sendable {
     var declined: String?
 
     /// Reads every function of the image. The resolver gives the image, its pointer slots and the work limit.
+    /// With `assuming`, the flow of §7.1: the tables that the first flow read.
     static func read(_ resolver: inout SMResolver, symbols: [UInt64: String],
-                     slotTargets: [UInt64: UInt64]) throws -> SDCode {
+                     slotTargets: [UInt64: UInt64], assuming: Set<UInt64>? = nil) throws -> SDCode {
         var reader = try SDCodeReader(&resolver)
         reader.symbols = symbols
         reader.slotTargets = slotTargets
+        reader.assuming = assuming
         return try reader.read(&resolver)
     }
 }

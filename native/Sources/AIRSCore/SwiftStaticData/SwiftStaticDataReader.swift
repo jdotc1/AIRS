@@ -6,13 +6,62 @@ public struct SwiftStaticDataReader: Sendable {
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
     public func read(_ image: [UInt8]) throws -> SwiftStaticData {
-        try readWithBranches(image, functions: nil).document
+        let first = try reading(image, functions: nil, assuming: nil)
+        guard let known = first.assumable else { return first.document }
+        // §7.1: when the second flow or its document meets a limit, there is no `likely` at all.
+        let second: SwiftStaticData
+        do {
+            second = try reading(image, functions: nil, assuming: known).document
+        } catch is SwiftMetadataRefusal {
+            return first.document
+        }
+        return Self.withLikely(first.document, second)
+    }
+
+    /// The first document with what the second one states under the assumption (§7.1).
+    private static func withLikely(_ first: SwiftStaticData, _ second: SwiftStaticData) -> SwiftStaticData {
+        var result = first
+        var rows: [UInt64: Int] = [:]
+        for (position, record) in first.records.enumerated() { rows[record.address] = position }
+        var count = 0
+        for var record in second.records where record.state == "proven" {
+            guard let position = rows[record.address] else {
+                result.likely.append(SwiftLikely(whole: record.json))
+                count += 1
+                continue
+            }
+            let here = first.records[position]
+            guard here.state == "unknown" else { continue }
+            let stated = Set(here.uses)
+            record.uses = record.uses.filter { !stated.contains($0) }
+            var given = record.json
+            if record.uses.isEmpty, case .fields(let fields) = given {
+                given = .fields(fields.filter { $0.key != "uses" })
+            }
+            if let more = SwiftLikely(beside: here.json, given, apart: ["state", "reason", "uses"]) {
+                result.records[position].likely = more
+                count += 1
+            }
+        }
+        if count == 0 { return first }
+        result.counts.likely = count
+        var items = 0, strings = 0
+        result.json.measure(items: &items, strings: &strings)
+        return items <= SMBudget.items && strings <= SMBudget.strings ? result : first
     }
 
     /// The same document, for a caller that already has the function map of the image.
     /// Also the table branches of §4.6, those of no record included.
     func readWithBranches(_ image: [UInt8], functions known: SwiftFunctionMap?) throws
         -> (document: SwiftStaticData, branches: Set<SDCode.TableBranch>) {
+        let found = try reading(image, functions: known, assuming: nil)
+        return (found.document, found.branches)
+    }
+
+    /// One flow and its document. `assumable` holds the tables of the flow when it asked for a call that loses
+    /// less under the assumption of §7.1.
+    private func reading(_ image: [UInt8], functions known: SwiftFunctionMap?, assuming: Set<UInt64>?) throws
+        -> (document: SwiftStaticData, branches: Set<SDCode.TableBranch>, assumable: Set<UInt64>?) {
         var reading = SMReading(try SMImage(image), pointerVersion: 2)
         let metadata = try reading.document()
         let info = metadata.image
@@ -23,7 +72,8 @@ public struct SwiftStaticDataReader: Sendable {
             if case .symbol(let name)? = slot.target { symbols[slot.address] = name }
             if case .local(let target)? = slot.target { targets[slot.address] = target }
         }
-        let code = try SDCode.read(&reading.resolver, symbols: symbols, slotTargets: targets)
+        let code = try SDCode.read(&reading.resolver, symbols: symbols, slotTargets: targets,
+                                   assuming: assuming)
         // The function map is read by itself, with its own limits and its own pointers.
         var functions = known
         var refused: String?
@@ -37,7 +87,7 @@ public struct SwiftStaticDataReader: Sendable {
         let document = try building.document(code, placed: SDMetadata.placed(metadata),
                                              conformances: metadata.conformances,
                                              asyncRecords: functions.map(SDAsyncRecord.all) ?? [])
-        return (document, code.tables)
+        return (document, code.tables, code.differs ? code.knownTables : nil)
     }
 }
 
