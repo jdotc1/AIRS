@@ -243,23 +243,27 @@ extension SCBuilding {
         return true
     }
 
-    /// Condition (2) but for the function being closed inside: whether no signed 32-bit word outside the code
-    /// and the pointer slots leads into the function behind its start.
+    /// What the signed 32-bit words outside the code words, those of the pointer slots included, lead to behind
+    /// the start of the first function, each taken from its own address alone; ascending, made once.
+    mutating func ledByWords(_ program: SDProgram, _ last: UInt64,
+                             _ data: [(start: UInt64, end: UInt64)]) throws -> [UInt64] {
+        if let known = wordTargets { return known }
+        var found = Set<UInt64>()
+        let first = program.starts.first ?? last
+        try signedWords(data, but: [], fromBase: false) { _, target in
+            if target > first && target < last { found.insert(target) }
+        }
+        try resolver.work.add(values: found.count)
+        let targets = found.sorted()
+        wordTargets = targets
+        return targets
+    }
+
+    /// Condition (2) but for the function being closed inside: whether no such word leads into the function
+    /// behind its start.
     mutating func noWordLeadsInside(_ start: UInt64, _ end: UInt64, _ program: SDProgram, _ last: UInt64,
                                     _ data: [(start: UInt64, end: UInt64)]) throws -> Bool {
-        let targets: [UInt64]
-        if let known = wordTargets {
-            targets = known
-        } else {
-            var found = Set<UInt64>()
-            let first = program.starts.first ?? last
-            try signedWords(data, but: sortedSlots) { _, target in
-                if target > first && target < last { found.insert(target) }
-            }
-            try resolver.work.add(values: found.count)
-            targets = found.sorted()
-            wordTargets = targets
-        }
+        let targets = try ledByWords(program, last, data)
         var low = 0, high = targets.count
         while low < high {
             let middle = (low + high) / 2

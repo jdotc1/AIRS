@@ -163,8 +163,7 @@ struct SCBuilding {
     var passingCalls: [UInt64: [(caller: UInt64, call: SCCall)]] = [:]
     /// Every address that a pointer slot, a use, an ADR or an ADRP and ADD states, ascending.
     private var stated: [SCStated] = []
-    /// The pointer slots, ascending, and what signed words outside the code lead to in the functions, once asked.
-    var sortedSlots: [UInt64] = []
+    /// What signed words outside the code words lead to in the functions, each from its own address, once asked.
     var wordTargets: [UInt64]?
     /// §5.2: the words of proven records, which count from their own address alone.
     var ownWords = Set<UInt64>()
@@ -281,7 +280,6 @@ struct SCBuilding {
         var pointers: [(slot: UInt64, target: UInt64)] = []
         let pointerSlots = try resolver.pointers.slots(&resolver.work)
         try resolver.work.add(values: pointerSlots.count)
-        sortedSlots = pointerSlots.sorted()
         for slot in pointerSlots {
             try resolver.work.add(values: 1)
             do {
@@ -327,7 +325,7 @@ struct SCBuilding {
         let witnessRanges = tables.protocolWitness.keys.sorted().compactMap { address in
             tables.protocolWitness[address]!.compactMap { tables.all[$0].end }.min().map { (start: address, end: $0) }
         }
-        let flow = SCFlow(program: program, accessors: accessors, stubs: reader.stubSymbols, metadata: points,
+        var flow = SCFlow(program: program, accessors: accessors, stubs: reader.stubSymbols, metadata: points,
                           classes: Set(metadata.types.filter { $0.kind == "class" }.map(\.address)),
                           witnesses: witnessRanges, tableJumps: tableJumps,
                           possible: possible.mapValues { (key: $0.key, targets: $0.cases.sorted()) },
@@ -335,6 +333,7 @@ struct SCBuilding {
                           generics: genericAccessors(accessors),
                           helpers: try mangledNameHelpers(program, stubs: reader.stubSymbols),
                           arm64e: metadata.image.architecture == "arm64e")
+        try stateSums(program, &flow)
         functionAddresses = Set(program.starts.indices.filter {
             reader.stubSymbols[program.starts[$0]] == nil
                 && program.body($0).instructions.first?.isData != true
@@ -344,6 +343,39 @@ struct SCBuilding {
         let others = try otherEntries(program, end: end, data: data)
         return (SCGround(program: program, end: end, data: data, asyncPointers: asyncPointers, others: others,
                          stubSymbols: reader.stubSymbols), flow, pointers)
+    }
+
+    /// Adds the sums of an `ADRP` and an `ADD` that its page reaches (§3, *closed inside*) to what is stated,
+    /// and gives all of it to the flow.
+    private mutating func stateSums(_ program: SDProgram, _ flow: inout SCFlow) throws {
+        for index in program.starts.indices {
+            let body = program.body(index)
+            try resolver.work.add(body.instructions.count)
+            var pages: [Int] = [], adds: [Int] = []
+            for (position, instruction) in body.instructions.enumerated() where !instruction.isData {
+                let word = instruction.word
+                if word & 0x9f00_0000 == 0x9000_0000, instruction.effect?.value != nil { pages.append(position) }
+                if word & 0xffc0_0000 == 0x9100_0000 { adds.append(position) }
+            }
+            if pages.isEmpty || adds.isEmpty { continue }
+            let cases = try flow.switches(body, &resolver)
+            var sums: [UInt64: Set<UInt64>] = [:]
+            for page in pages {
+                var visited = 0
+                let reached = SCPages.reached(body, page, cases, &visited)
+                try resolver.work.add(values: visited + (reached?.count ?? adds.count))
+                let value = body.instructions[page].effect!.value!
+                for add in reached.map(Array.init) ?? adds {
+                    let sum = value &+ UInt64(body.instructions[add].word >> 10 & 0xfff)
+                    sums[sum, default: []].insert(body.address(add))
+                }
+            }
+            for (sum, words) in sums { stated.append(SCStated(address: sum, words: words.sorted())) }
+        }
+        try resolver.work.add(values: stated.count)
+        stated.sort { $0.address < $1.address }
+        flow.stated = stated
+        flow.entriesReadable = entriesReadable
     }
 
     mutating func document() throws -> SwiftSlotCalls {
@@ -1117,6 +1149,8 @@ struct SCBuilding {
         /// Every address that a pointer slot or the code gives, for §5.2.
         var reached = Set<UInt64>()
         var named: [SCStated] = []
+        /// The sums of every `ADRP` with every `ADD` of one function, which §5.1 to §5.3 take.
+        var summed = Set<UInt64>()
         for pointer in pointers {
             try resolver.work.add(values: 1)
             named.append(SCStated(address: pointer.target, words: []))
@@ -1139,19 +1173,19 @@ struct SCBuilding {
         for index in program.starts.indices {
             let body = program.body(index)
             try resolver.work.add(body.instructions.count)
-            var pages = Set<UInt64>(), immediates: [UInt64: [UInt64]] = [:]
-            for (position, instruction) in body.instructions.enumerated() where !instruction.isData {
+            var pages = Set<UInt64>(), immediates = Set<UInt64>()
+            for instruction in body.instructions where !instruction.isData {
                 let word = instruction.word
                 if word & 0x1f00_0000 == 0x1000_0000, let value = instruction.effect?.value {
                     if word >> 31 != 0 { pages.insert(value) } else { taken.formUnion(led(value)) }
                 }
-                if word & 0xffc0_0000 == 0x9100_0000 { immediates[UInt64(word >> 10 & 0xfff), default: []].append(body.address(position)) }
+                if word & 0xffc0_0000 == 0x9100_0000 { immediates.insert(UInt64(word >> 10 & 0xfff)) }
             }
             let (pairs, overflow) = pages.count.multipliedReportingOverflow(by: immediates.count)
             try resolver.work.add(values: overflow ? 1 << 30 : pairs)
             for page in pages {
-                for (immediate, adds) in immediates {
-                    named.append(SCStated(address: page &+ immediate, words: adds))
+                for immediate in immediates {
+                    summed.insert(page &+ immediate)
                     taken.formUnion(led(page &+ immediate))
                 }
             }
@@ -1194,7 +1228,7 @@ struct SCBuilding {
         }
 
         try resolver.work.add(values: named.count)
-        stated = named.sorted { $0.address < $1.address }
+        stated = named
 
         // The async functions of F are declared as well.
         var recorded = Set<UInt64>()
@@ -1219,7 +1253,7 @@ struct SCBuilding {
             }
         }
         // Condition 3 also counts a word from the last address that the image states before it.
-        var relative = Set(stated.map(\.address))
+        var relative = Set(named.map(\.address)).union(summed)
         if let exports { relative.formUnion(exports.keys) }
         relative.formUnion(try symbolValues())
         try resolver.work.add(values: relative.count)
