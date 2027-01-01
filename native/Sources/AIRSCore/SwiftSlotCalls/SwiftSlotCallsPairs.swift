@@ -8,6 +8,32 @@ struct SCPairedLoad {
     let secondOffset: Int64
 }
 
+/// §5.4, kept memory: what the term in the base register of a load says to its clauses.
+struct SCBaseKinds: OptionSet {
+    let rawValue: UInt8
+    /// Clause 2: its innermost term is `arg(x22)`.
+    static let context = SCBaseKinds(rawValue: 1)
+    /// Clause 3: its innermost term is `arg(x0)` or a `word`, or nothing is known of it.
+    static let buffer = SCBaseKinds(rawValue: 2)
+    /// Clause 4: an address in the frame without its number.
+    static let lostFrame = SCBaseKinds(rawValue: 4)
+    /// Nothing is known of it, which clause 4 looks into further.
+    static let unknown = SCBaseKinds(rawValue: 8)
+}
+
+/// §5.4, kept memory: what the recording pass of one function notes for it.
+struct SCKeptNotes {
+    /// By a word of the function, then by the address of a load that it performs: its own, or one of the
+    /// callees that the walk of its `BL` goes through. One that says nothing is left out.
+    var bases: [UInt64: [UInt64: SCBaseKinds]] = [:]
+    /// By a `BL` of the function, the words of the callees that its walk goes through.
+    var walks: [UInt64: [Range<UInt64>]] = [:]
+    /// The places outside the function that its branches lead to, true where one has `arg(x0)` in x0.
+    var branches: [UInt64: Bool] = [:]
+    /// Clause 1: a load of its own reads the pointer slot of `_swift_async_extendedFramePointerFlags`.
+    var readsAsyncFlags = false
+}
+
 /// A 64-bit `LDR` with an unsigned offset, or an `LDUR`.
 struct SCOneLoad {
     let rt: Int
@@ -74,6 +100,28 @@ extension SCFlow {
         return (one == low ? pair.secondOffset - pair.firstOffset : pair.firstOffset - pair.secondOffset) == 8
     }
 
+    /// §5.4, kept memory: what the term in a base register says.
+    func baseKinds(_ term: Int32) -> SCBaseKinds {
+        if term == SCTerms.frame { return .lostFrame }
+        if term == 0 || terms.isJoined(term) || context != nil && terms.isOfContext(term) {
+            return [.buffer, .unknown]
+        }
+        var current = term
+        while let child = terms[current].child {
+            // A rounded size is nothing known, whatever it was rounded from.
+            if case .aligned = terms[current] { break }
+            current = child
+        }
+        return switch terms[current] {
+        case .arg(22): .context
+        case .arg(0), .word: .buffer
+        case .zero, .constant, .aligned: [.buffer, .unknown]
+        // A line holds when it holds for one of the arms.
+        case .either(_, _, let first, let second): baseKinds(first).union(baseKinds(second))
+        default: []
+        }
+    }
+
     /// §8: the root of a term and the offsets of the loads from it, or nil when it has no root.
     func source(of number: Int32) -> SwiftSlotCalls.Convention.Source? {
         var current = number
@@ -101,6 +149,25 @@ extension SCFlow {
         default: return nil
         }
         return source
+    }
+
+    /// §8.2: what the row says of a reading. The address is written where its term has a source.
+    func signed(_ reading: SCSignature) -> SwiftSlotCalls.Signed {
+        var result = SwiftSlotCalls.Signed(key: reading.key == 0 ? "IA" : "IB",
+                                           constant: reading.constant.map(Int.init), address: reading.address)
+        switch reading.reason {
+        case .none: break
+        case .untracked: result.constantReason = "untracked"
+        case .differs: result.constantReason = "differs"
+        case .otherEntry: result.constantReason = "otherEntry"
+        }
+        var term = reading.term
+        var offset: Int64 = 0
+        if reading.address == true && term != 0 && !terms.isJoined(term) {
+            if case .plus(let of, let added) = terms[term] { term = of; offset = added }
+            if let base = source(of: term) { result.addressFrom = .init(offset: offset, base: base) }
+        }
+        return result
     }
 
     /// §5.4: where the second word of a loaded pair comes from.

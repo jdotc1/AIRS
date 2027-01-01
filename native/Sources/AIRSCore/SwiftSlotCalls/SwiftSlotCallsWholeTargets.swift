@@ -23,7 +23,7 @@ extension SCBuilding {
             }
         }
         var before = [[Int]](repeating: [], count: graph.starts.count)
-        for (from, successors) in graph.successors.enumerated() {
+        for (from, successors) in ways(body, graph).enumerated() {
             try resolver.work.add(values: 1 + successors.count)
             for to in successors { before[to].append(from) }
         }
@@ -52,6 +52,19 @@ extension SCBuilding {
         return true
     }
 
+    /// The direct branches and falls of the function: those of the flow, and each `B` to its own start, which
+    /// the flow does not follow.
+    private func ways(_ body: SDBody, _ graph: SCGraph) -> [[Int]] {
+        var found = graph.successors
+        for block in graph.starts.indices {
+            let last = body.instructions[graph.end(of: block) - 1]
+            if !last.isData, last.effect?.kind == .branch, last.effect?.target == body.address(0) {
+                found[block].append(0)
+            }
+        }
+        return found
+    }
+
     /// §3, a base that holds a frame address: before each word, the registers that can hold one. A word of
     /// the frame can hold one too, named by its base and offset.
     private mutating func frameBases(_ body: SDBody, _ graph: SCGraph) throws -> [UInt32] {
@@ -63,7 +76,8 @@ extension SCBuilding {
         // A word that no path leads to from the start or from a word that nothing leads to may have any.
         var masks = [UInt32](repeating: .max, count: body.instructions.count)
         var led = [Bool](repeating: false, count: graph.starts.count)
-        for successors in graph.successors {
+        let ways = ways(body, graph)
+        for successors in ways {
             try resolver.work.add(values: 1 + successors.count)
             for to in successors { led[to] = true }
         }
@@ -120,7 +134,7 @@ extension SCBuilding {
                 }
                 if ofStack || computes { held.registers |= writes } else { held.registers &= ~writes }
             }
-            for to in graph.successors[block] {
+            for to in ways[block] {
                 try resolver.work.add(values: 1 + held.words.count)
                 var joined = at[to] ?? held
                 joined.registers |= held.registers

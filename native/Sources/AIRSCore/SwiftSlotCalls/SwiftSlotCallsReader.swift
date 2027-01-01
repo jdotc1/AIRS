@@ -9,6 +9,13 @@ public struct SwiftSlotCallsReader: Sendable {
     /// `progress` says where the read stands, and `part` hands out each document that is finished on the way.
     public func read(_ image: [UInt8], progress: ((SwiftReadProgress) -> Void)? = nil,
                      part: ((SwiftReadPart) -> Void)? = nil) throws -> SwiftSlotCalls {
+        var building = try readyBuilding(image, progress: progress, part: part)
+        return try building.document()
+    }
+
+    /// What reading the functions starts from.
+    func readyBuilding(_ image: [UInt8], progress: ((SwiftReadProgress) -> Void)?,
+                  part: ((SwiftReadPart) -> Void)?) throws -> SCBuilding {
         progress?(.init(step: "function tables", done: 0))
         let parts = try SwiftFunctionMapReader().readResolving(image)
         if let part {
@@ -39,7 +46,7 @@ public struct SwiftSlotCallsReader: Sendable {
             $0.state == "proven" && $0.kind == "captureDescriptor"
         }.map(\.address))
         building.progress = progress
-        return try building.document()
+        return building
     }
 }
 
@@ -121,7 +128,7 @@ struct SCBuilding {
     var types: [UInt64: SwiftDispatchSlots.NominalType] = [:]
     var generic = Set<UInt64>()
     private var accessorOfType: [UInt64: UInt64] = [:]
-    private var exports: [UInt64: Int]?
+    private(set) var exports: [UInt64: Int]?
     private var imports = Set<[UInt8]>()
     var hierarchyKnown = true
     var receivers: [UInt64: SCReceiver] = [:]
@@ -151,7 +158,15 @@ struct SCBuilding {
     /// §5.4: what the functions give back in x0 and x1, the internal functions, and why others are not.
     var returnedValues: [SCResult: SCPassed] = [:]
     var internalStarts = Set<UInt64>()
+    /// §5.2: the functions that fail condition 6 alone: nothing leads into them.
+    var unledStarts = Set<UInt64>()
     var notInternal: [UInt64: Int] = [:]
+    /// §5.4, kept memory: the functions that keep an async context (clause 1), and those that can be the rest of
+    /// a coroutine (clause 3).
+    var contextKeepers = Set<UInt64>()
+    var coroutineRests = Set<UInt64>()
+    /// The functions whose address a code word gives, or that of a record of them (§5.2, condition 1).
+    private(set) var codeGiven = Set<UInt64>()
     /// The functions that D gives for each of its async function pointer records.
     var staticRecords: [UInt64: Set<UInt64>] = [:]
     /// The starts of functions that are no stub and no data word, and for each the leaf test of §5.4.
@@ -277,7 +292,7 @@ struct SCBuilding {
 
     /// What the readings of the functions start from, made before the first of them: in a method of its own, so
     /// that what it needs on the stack is free again when they run. A thread that reads can have a small stack.
-    private mutating func prepare() throws
+    mutating func prepare() throws
         -> (ground: SCGround, flow: SCFlow, pointers: [(slot: UInt64, target: UInt64)]) {
         try index()
         var symbols: [UInt64: String] = [:]
@@ -446,7 +461,7 @@ struct SCBuilding {
     }
 
     /// What the functions give in one reading, for the rows. `strict` holds those where every call reads x8.
-    private mutating func read(_ index: Int, strict: Bool, _ ground: SCGround,
+    mutating func read(_ index: Int, strict: Bool, _ ground: SCGround,
                                _ flow: inout SCFlow) throws -> SCRead {
         let program = ground.program, end = ground.end, data = ground.data, asyncPointers = ground.asyncPointers
             try Task.checkCancellation()
@@ -546,7 +561,7 @@ struct SCBuilding {
 
     /// The rows from the readings of all functions: other entries, §5.2 to §5.4. With `wanted`, only those of
     /// these sites.
-    private mutating func settle(_ reads: inout [SCRead], _ strict: inout Set<Int>, _ ground: SCGround,
+    mutating func settle(_ reads: inout [SCRead], _ strict: inout Set<Int>, _ ground: SCGround,
                                  _ flow: inout SCFlow, wanted: Set<UInt64>?) throws -> [SwiftSlotCalls.Call] {
         let program = ground.program, end = ground.end, data = ground.data
         // §3: each witness call by which an address did not lower `low` has to be one by its row. A function
@@ -570,8 +585,11 @@ struct SCBuilding {
                     }
                 }
             }
-            // §5.2: a function is internal when no call of it is in a function with another entry.
-            internalStarts = Set(callers.filter { $0.value.isDisjoint(with: entered) }.keys)
+            // §5.2: a function is internal when no call of it is in a function with another entry, and something
+            // leads in.
+            let called = callers.filter { $0.value.isDisjoint(with: entered) }
+            internalStarts = try ledInto(called, program.starts)
+            unledStarts = Set(called.keys).subtracting(internalStarts)
             var calls: [(caller: UInt64, call: SCCall)] = []
             for index in reads.indices { calls += reads[index].calls.map { (program.starts[index], $0) } }
             let exits = reads.indices.map {
@@ -596,6 +614,7 @@ struct SCBuilding {
                 reads[index] = try read(index, strict: true, ground, &flow)
             }
         }
+        findKeptMemory(program, flow)
 
         var items = 0
         var rows: [SwiftSlotCalls.Call] = []
@@ -649,10 +668,13 @@ struct SCBuilding {
                 if entered.contains(index) {
                     var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
                     call.reason = "otherEntry"
+                    if flow.readsSigned { call.signed = SwiftSlotCalls.Signed(wordAlone: site.form) }
                     rows.append(call)
                 } else {
-                    rows.append(try call(site, start, sites, reads[index].tails, program.body(index),
-                                         reads[index].uses, entered, program, &flow, stubs: ground.stubSymbols))
+                    var row = try call(site, start, sites, reads[index].tails, program.body(index),
+                                       reads[index].uses, entered, program, &flow, stubs: ground.stubSymbols)
+                    row.signed = site.signed.map { flow.signed($0) }
+                    rows.append(row)
                 }
                 // Ends a document that is too large before its rows are all made.
                 items += 1 + rows[rows.count - 1].loads.reduce(0) { $0 + 1 + $1.also.count }
@@ -690,6 +712,7 @@ struct SCBuilding {
         var other = self, again = flow, readings = reads, strictly = strict
         again.program.assuming = true
         again.program.asked = SDAsked()
+        again.readsSigned = false
         again.keepsSpills = spills
         again.keepsStores = stores
         other.resolver.work = SMWork()
@@ -1099,7 +1122,7 @@ struct SCBuilding {
         }
     }
 
-    private mutating func countOutside(_ program: SDProgram, end: UInt64,
+    mutating func countOutside(_ program: SDProgram, end: UInt64,
                                        data: [(start: UInt64, end: UInt64)]) throws {
         var count = 0
         try codeWords(program, end, data) { word, _, inside in
@@ -1256,6 +1279,7 @@ struct SCBuilding {
             coded.formUnion(led(value))
         }
 
+        codeGiven = coded
         try resolver.work.add(values: named.count)
         stated = named
 
@@ -1346,6 +1370,25 @@ struct SCBuilding {
         }
     }
 
+    /// §5.2, condition 6: of the functions that meet the first five, each with the functions that hold its calls,
+    /// those with a call in a function that is none of these or in one that is found here: the least set.
+    private mutating func ledInto(_ called: [UInt64: Set<Int>], _ starts: [UInt64]) throws -> Set<UInt64> {
+        var found = Set<UInt64>()
+        var goes: [UInt64: [UInt64]] = [:]
+        for (function, holders) in called {
+            try resolver.work.add(values: 1 + holders.count)
+            for index in holders {
+                if called[starts[index]] == nil { found.insert(function) }
+                else { goes[starts[index], default: []].append(function) }
+            }
+        }
+        var waiting = Array(found)
+        while let caller = waiting.popLast() {
+            for function in goes[caller] ?? [] where found.insert(function).inserted { waiting.append(function) }
+        }
+        return found
+    }
+
     /// The values of the symbols of `LC_SYMTAB` that are in a section.
     private mutating func symbolValues() throws -> [UInt64] {
         var offset = 32
@@ -1370,7 +1413,7 @@ struct SCBuilding {
 
     /// The addresses of the entries that the `LC_MAIN`s state; nil with an `LC_UNIXTHREAD`, an
     /// `LC_ROUTINES_64` or a table of function variants, which names entries that no export says.
-    private func entryPoints() -> Set<UInt64>? {
+    func entryPoints() -> Set<UInt64>? {
         var offset = 32
         var entries = Set<UInt64>()
         for _ in 0..<Int(image.u32(file: 16)) {
@@ -1487,7 +1530,7 @@ struct SCBuilding {
 
     // MARK: Order and counts
 
-    private mutating func finish() {
+    mutating func finish() {
         result.calls.sort { $0.address < $1.address }
         result.counts.sites = result.calls.count
         // §8: in an image whose pointers were not read, no call was looked at with its tables.
@@ -1503,6 +1546,7 @@ struct SCBuilding {
     /// Adds what the rows say to the counts, which have none of it yet.
     mutating func count() {
         for call in result.calls {
+            if let signed = call.signed { result.counts.signed[signed.key, default: [:]][call.form, default: 0] += 1 }
             result.counts.state[call.state, default: 0] += 1
             if let reason = call.reason { result.counts.reason[reason, default: 0] += 1 }
             if call.state == "proven", let table = call.table { result.counts.table[table, default: 0] += 1 }

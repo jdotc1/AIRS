@@ -256,6 +256,7 @@ extension SCBuilding {
         if positions.isEmpty { return [] }
         let wanted = Set(positions.keys)
         var other = self, again = flow
+        again.readsSigned = false
         other.resolver.work = SMWork()
         other.transparentSites = [:]
         var found: [SCLikely] = []

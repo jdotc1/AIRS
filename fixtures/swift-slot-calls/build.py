@@ -173,6 +173,13 @@ IMAGES += tuple(
     Image(f"passing-{suffix}", "Passing.swift", "Passing", options, target)
     for suffix, options, target in (("o", OPTIMIZED, TARGET), ("osize", SIZE, TARGET), ("arm64e", OPTIMIZED, ARM64E))
 )
+# Value witnesses that the async context keeps beside an object, in the shape of a function value. The older target
+# reads the async flags, with which §5.4 knows an async context without the word of §3.
+IMAGES += tuple(
+    Image(f"passing-beside-{suffix}", "Beside.swift", "Beside", options, target)
+    for suffix, options, target in (("o", OPTIMIZED, TARGET), ("arm64e", OPTIMIZED, ARM64E),
+        ("o-macos11", (*OPTIMIZED, "-Xfrontend", "-disable-availability-checking"), OLDER))
+)
 # Calls behind functions that restore the context register.
 IMAGES += tuple(
     Image(f"restored-{suffix}", "Restored.swift", "Restored", OPTIMIZED, target)

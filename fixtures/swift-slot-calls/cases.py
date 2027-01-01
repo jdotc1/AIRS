@@ -774,7 +774,14 @@ def document(rows, outside=1):
     ways = sum("ways" in call for call in calls)
     if ways:
         counts["ways"] = ways
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v24",
+    signed: dict = {}
+    for call in calls:
+        if "signed" in call:
+            forms = signed.setdefault(call["signed"]["key"], {})
+            forms[call["form"]] = forms.get(call["form"], 0) + 1
+    if signed:
+        counts["signed"] = signed
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v26",
             "flowModel": "swift-slot-flow-v14", "slotModel": "swift-dispatch-slots-v4",
             "metadataModel": "swift-runtime-metadata-v2", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
@@ -817,6 +824,84 @@ ARGUMENT_SITES = (0x100000960, 0x100000970, 0x10000097c, 0x10000098c, 0x10000099
 # the image before a case changes it: {image: {address: keys}}. The cases of version 12 state it beside the row.
 REFUSALS = load("swift_slot_calls_cases_refusals", HERE / "cases_refusals.py").REFUSALS
 FACTS = load("swift_slot_calls_cases_facts", HERE / "cases_facts.py").FACTS
+
+
+# §8.2: the `signed` of the authenticating branches in the cases before v26: {case: {address: signed}}.
+def how(key, constant, address, why=None, source=None):
+    found = {"key": key, "constant": constant, "address": address}
+    if constant is None:
+        found["constantReason"] = why
+    if source:
+        found["addressFrom"] = source
+    return found
+
+
+SIGNED_CALLS = {
+    'branch-forms': {
+        0x1000009cc: how("IA", 0x1234, True, source={"offset": 0, "root": "argument", "register": 0, "loads": []}),
+        0x1000009d0: how("IB", 0x1234, True, source={"offset": 0, "root": "argument", "register": 0, "loads": []}),
+        0x1000009d4: how("IA", 0, False), 0x1000009d8: how("IB", 0, False),
+        0x1000009ec: how("IA", 0x1234, True, source={"offset": 0, "root": "argument", "register": 0, "loads": []}),
+        0x1000009f8: how("IB", 0x1234, True, source={"offset": 0, "root": "argument", "register": 0, "loads": []}),
+        0x100000a04: how("IA", 0, False), 0x100000a10: how("IB", 0, False)},
+    'authentication-words': {0x100000a08: how("IA", None, None, "untracked"), 0x100000a10: how("IA", 0, False),
+        0x100000a18: how("IB", None, None, "untracked"), 0x100000a20: how("IB", 0, False)},
+    'authenticated-blr-is-a-call': {0x1000009c0: how("IA", 0, False)},
+    'authenticated-br-ends-its-block': {0x1000009c0: how("IA", None, None, "untracked")},
+    'frame-base-as-a-modifier-before': {0x1000009c8: how("IA", None, None, "untracked")},
+    'discriminator-agrees': {0x1000009cc: how("IA", 0x1111, True)},
+    'discriminator-other': {0x1000009cc: how("IA", 0x1111, True)},
+    'discriminator-without-address-diversity': {0x1000009cc: how("IA", 0x1111, True)},
+    'discriminator-of-an-unsigned-pointer': {0x1000009cc: how("IA", 0x1111, True)},
+    'discriminator-on-arm64': {0x1000009cc: how("IA", 0x1111, True)},
+    'discriminator-of-a-runtime-table': {
+        0x100000c4c: how("IA", 0x3333, True, source={"offset": 0, "root": "argument", "register": 0, "loads": []})},
+    'error-tested': {0x100000a08: how("IA", 0, False)},
+    'discriminator-in-a-chain-of-another-format': {0x1000009cc: how("IA", 0x1111, True)},
+    'discriminator-bits-in-a-chain-of-another-format': {0x1000009cc: how("IA", 0x1111, True)},
+    'every-tail-call': {0x1000004a8: how("IA", 0, False)},
+    'async-return-in-arm64e': {0x10000042c: how("IA", 0xd707, True)},
+    'no-async-return-with-another-constant': {0x10000042c: how("IA", 0xd708, True)},
+    'check-before-an-async-return': {
+        0x100000440: how("IA", 0xd707, True, source={"offset": 0, "root": "argument", "register": 0, "loads": []})},
+    'check-with-another-word': {
+        0x100000440: how("IA", 0xd707, True, source={"offset": 0, "root": "argument", "register": 0, "loads": []})},
+    'check-with-a-second-way-in': {
+        0x100000444: how("IA", 0xd707, True, source={"offset": 0, "root": "argument", "register": 0, "loads": []})},
+    'check-and-a-target-in-x16': {0x100000438: how("IA", None, None, "otherEntry")},
+    'check-before-a-witness-jump': {0x10000045c: how("IA", 0x4f8, True)},
+    'no-witness-jump-behind-another-word': {0x10000045c: how("IA", None, None, "otherEntry")},
+    'v7-blraaz-at-a-reader': {0x100000478: how("IA", 0, False)},
+    'v7-blraa-at-a-reader': {0x100000478: how("IA", None, None, "untracked")},
+    'v7-c-function-that-reads-x20-by-blraaz': {0x100000478: how("IA", 0, False)},
+    'v7-autiaz-before-the-call-of-a-result': {0x10000047c: how("IA", 0, False)},
+    'v7-modifier-out-of-a-block': {0x100000488: how("IA", 0x1234, True)},
+    'v9-full-record-arm64e': {0x100000448: how("IA", 0x4f8, True)},
+    'v12-witness-table-in-the-place-of-a-type': {0x1000009e0: how("IA", 0x4f8, True)},
+    'v12-witness-tables-of-two-calls': {0x1000009e8: how("IA", 0x4f8, True)},
+    'v12-modifier-built-on-the-function': {
+        0x1000009d8: how("IA", 0x4f8, True, source={"offset": 8, "root": "argument", "register": 1, "loads": [-8, 8]})},
+    'v12-modifier-of-another-witness': {
+        0x1000009d8: how("IA", 0xe3ba, True, source={"offset": 8, "root": "argument", "register": 1, "loads": [-8]})},
+    'v12-modifier-of-the-slot': {
+        0x1000009d8: how("IA", 0x4f8, True, source={"offset": 8, "root": "argument", "register": 1, "loads": [-8]})},
+    'v12-authenticated-before-the-call-on-the-function': {
+        0x1000009dc: how("IA", 0x4f8, True, source={"offset": 8, "root": "argument", "register": 1, "loads": [-8, 8]})},
+    'v12-authenticated-before-the-call': {
+        0x1000009dc: how("IA", 0x4f8, True, source={"offset": 8, "root": "argument", "register": 1, "loads": [-8]})},
+    'v12-type-loaded-out-of-a-word-of-a-walked-callee': {
+        0x1000003a8: how("IA", 0x4f8, True, source={"offset": 8, "root": "word", "address": "0x100000400", "index": 0, "loads": [24, -8]})},
+    'v12-type-loaded-out-of-a-load-of-a-walked-callee': {
+        0x1000003a8: how("IA", 0x4f8, True, source={"offset": 8, "root": "argument", "register": 0, "loads": [0, 24, -8]})},
+    'v15-signed-jump-after-the-frame': {0x1000009d4: how("IA", None, None, "otherEntry")},
+    'v15-signed-jump-with-its-frame': {0x1000009cc: how("IA", None, None, "otherEntry")},
+    'v20-async-return-in-arm64e-signed-in-front-of-the-test': {0x1000009d4: how("IA", 0xd707, True)},
+    'v21-marks-on-both-paths-in-arm64e': {0x100000a00: how("IA", 0x60f0, True)},
+    'v21-a-mark-on-one-path-in-arm64e': {0x1000009f4: how("IA", 0x60f0, True)},
+    'v23-a-modifier-on-each-way': {0x1000009dc: how("IA", 0xd707, True)},
+    'v23-another-modifier-on-one-way': {0x1000009dc: how("IA", None, None, "otherEntry")},
+    'v24-signed-resume-function': {0x100000394: how("IA", 0, False)},
+}
 
 
 def said(image, rows):
@@ -888,6 +973,8 @@ def case(name: str, rule: str, why: str, bodies=None, edits=(), rows=None, outsi
         index, found = sites[0] if isinstance(key, str) else next(s for s in sites if s[0] == key[1])
         assert not isinstance(key, str) or len(sites) == 1, key
         after[a.at[function] + 4 * index] = row_of(a, function, index, found.form, stated, items)
+    for address, signed in SIGNED_CALLS.get(name, {}).items():
+        after[address] = {**after[address], "signed": signed}
     made = {"name": name, "image": image, "rule": rule, "why": why, "edits": flat}
     if refusal:
         made["refusal"] = refusal
@@ -1683,6 +1770,8 @@ load("swift_slot_calls_cases_v21", HERE / "cases_v21.py").build(globals())
 load("swift_slot_calls_cases_v22", HERE / "cases_v22.py").build(globals())
 load("swift_slot_calls_cases_v23", HERE / "cases_v23.py").build(globals())
 load("swift_slot_calls_cases_v24", HERE / "cases_v24.py").build(globals())
+load("swift_slot_calls_cases_loaded_pairs", HERE / "cases_loaded_pairs.py").build(globals())
+load("swift_slot_calls_cases_v26", HERE / "cases_v26.py").build(globals())
 
 
 def files():

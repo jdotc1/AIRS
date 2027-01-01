@@ -37,5 +37,37 @@
   {"address": "0x1e64", "async": false, "baseType": "Box", "branch": "blraa", "chain": [["load", 0], ["load", 136]], "closed": false, "declaration": "Box.put", "demangled": "Classes.callPut<A>(Classes.Box<A>, A) -> ()", "error": false, "exactType": false, "function": "$s7Classes7callPutyyAA3BoxCyxG_xtlF", "line": ["Classes.swift", 127, 7], "offsetInTables": true, "self": true, "slotOffset": 136, "start": "0x1e34", "table": "classMetadata", "targets": [["0x1318", "$s7Classes3BoxC3putyyxF"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
   {"address": "0x1e9c", "async": false, "baseType": "Widget", "branch": "blraa", "chain": [["load", 88]], "closed": false, "declaration": "Widget.init!allocator", "demangled": "Classes.construct(Classes.Widget.Type) -> Classes.Widget", "error": false, "exactType": false, "function": "$s7Classes9constructyAA6WidgetCADmF", "line": ["Classes.swift", 130, 7], "offsetInTables": true, "self": true, "slotOffset": 88, "start": "0x1e74", "table": "classMetadata", "targets": [["0x15a0", "$s7Classes6GadgetC1nACSi_tcfC"], ["0x21f0", "$s7Classes6WidgetC1nACSi_tcfC"]], "throughSlot": true, "throws": false, "tiedBy": "call"},
   {"address": "0x1ed4", "async": false, "baseType": "Widget", "branch": "blraa", "chain": [["load", 96]], "closed": false, "declaration": "Widget.make", "demangled": "Classes.factory(Classes.Widget.Type) -> Classes.Widget", "error": false, "exactType": false, "function": "$s7Classes7factoryyAA6WidgetCADmF", "line": ["Classes.swift", 133, 7], "offsetInTables": true, "self": true, "slotOffset": 96, "start": "0x1eac", "table": "classMetadata", "targets": [["0x156c", "$s7Classes6WidgetC4makeyACSiFZ"], ["0x15e8", "$s7Classes6GadgetC4makeyAA6WidgetCSiFZ"]], "throughSlot": true, "throws": false, "tiedBy": "call"}
- ]
+ ],
+ "signing": [
+  {"address": "0xd50", "byAddress": true, "constant": 55047, "key": "IA"},
+  {"address": "0xddc", "byAddress": true, "constant": 55047, "key": "IA"},
+  {"address": "0xe38", "byAddress": true, "constant": 55047, "key": "IA"},
+  {"address": "0xf04", "byAddress": true, "constant": 55047, "key": "IA"},
+  {"address": "0x10f0", "byAddress": true, "constant": 58298, "key": "IA"},
+  {"address": "0x118c", "byAddress": true, "constant": 61402, "key": "IA"},
+  {"address": "0x1298", "byAddress": true, "constant": 18648, "key": "IA"},
+  {"address": "0x1308", "byAddress": true, "constant": 18648, "key": "IA"},
+  {"address": "0x139c", "byAddress": true, "constant": 34641, "key": "IA"},
+  {"address": "0x1414", "byAddress": true, "constant": 1272, "key": "IA"},
+  {"address": "0x147c", "byAddress": true, "constant": 1272, "key": "IA"},
+  {"address": "0x164c", "byAddress": true, "constant": 33393, "key": "IA"},
+  {"address": "0x168c", "byAddress": true, "constant": 3151, "key": "IA"},
+  {"address": "0x16f8", "byAddress": true, "constant": 54711, "key": "IA"},
+  {"address": "0x181c", "byAddress": true, "constant": 65100, "key": "IA"},
+  {"address": "0x1900", "byAddress": true, "constant": 55047, "key": "IA"},
+  {"address": "0x1a18", "byAddress": true, "constant": 7796, "key": "IA"},
+  {"address": "0x1b20", "byAddress": true, "constant": 55047, "key": "IA"},
+  {"address": "0x1b50", "byAddress": true, "constant": 55967, "key": "IA"},
+  {"address": "0x1b90", "byAddress": true, "constant": 43172, "key": "IA"},
+  {"address": "0x1bec", "byAddress": true, "constant": 58731, "key": "IA"},
+  {"address": "0x1c0c", "byAddress": true, "constant": 3909, "key": "IA"},
+  {"address": "0x1c48", "byAddress": true, "constant": 62152, "key": "IA"},
+  {"address": "0x1cac", "byAddress": true, "constant": 62152, "key": "IA"},
+  {"address": "0x1d30", "byAddress": true, "constant": 12568, "key": "IA"},
+  {"address": "0x1e1c", "byAddress": true, "constant": 61808, "key": "IA"},
+  {"address": "0x1e64", "byAddress": true, "constant": 1032, "key": "IA"},
+  {"address": "0x1e9c", "byAddress": true, "constant": 30532, "key": "IA"},
+  {"address": "0x1ed4", "byAddress": true, "constant": 34710, "key": "IA"}
+ ],
+ "signingGaps": []
 }

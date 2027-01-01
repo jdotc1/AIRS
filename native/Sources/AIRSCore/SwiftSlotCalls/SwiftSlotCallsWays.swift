@@ -3,7 +3,7 @@
 
 /// The place in front of a block: the blocks with an edge to the block `M` where paths meet, and the chain of
 /// blocks from `M` through that block, which each have one block with an edge to them, to the end of `tail`.
-private struct SCMeeting {
+struct SCMeeting {
     let ways: [Int]
     let chain: [Int]
 
@@ -49,6 +49,7 @@ extension SCBuilding {
         var other = self, again = flow
         again.program.asked = SDAsked()
         again.keepsStates = true
+        again.readsSigned = false
         other.resolver.work = SMWork()
         other.transparentSites = [:]
         other.refused = SCRefusalContext()
@@ -150,7 +151,7 @@ extension SCBuilding {
 
     /// The addresses of the functions that a pointer slot, or a signed word outside the code words taken from its
     /// own address, leads to, ascending.
-    private mutating func wordsInto(_ program: SDProgram, _ ground: SCGround,
+    mutating func wordsInto(_ program: SDProgram, _ ground: SCGround,
                                     _ pointers: [(slot: UInt64, target: UInt64)]) throws -> [UInt64] {
         guard let first = program.starts.first else { return [] }
         var targets = Set<UInt64>()
@@ -183,6 +184,7 @@ extension SCBuilding {
         call.isSelf = old.isSelf
         call.errorCleared = old.errorCleared
         call.errorTested = old.errorTested
+        call.signed = old.signed
         call.table = first.table
         call.offset = first.offset
         call.discriminator = first.discriminator

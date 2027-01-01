@@ -11,6 +11,10 @@ RxSwift 6.10.2, Nuke 13.2.0, swift-collections 1.7.8 and swift-async-algorithms 
 with Swift 6.4.4 for macOS 27: all for arm64 with `-O`, RevenueCat and GRDB also for arm64e, and RevenueCat also with
 `-Osize`. Both sets were read with model `swift-slot-calls-v25`.
 
+All numbers on this page are those of `v25`. `v26` adds to each authenticated call how it is signed, and counts
+functions that only call each other as not internal. On AIRS's own app, stripped, its document differs from that of
+`v25` in the model name only. The comparison itself was not repeated with `v26`, on the app or on the packages.
+
 The reader saw only the stripped copy of a program. The compiler's answer for each indirect branch came from the IR and
 SIL of the same modules, without looking at the reader's rows. A branch was tied to a call of the compiler by compiling
 again with a line number of its own for each call (or for each kind of dispatch), counted only where the code came out

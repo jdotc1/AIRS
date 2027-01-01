@@ -1,7 +1,7 @@
 # Swift calls through slots
 
 [Contract](../SWIFT_SLOT_CALLS_CONTRACT.md) · document `airs.swift-slot-calls` · model
-`swift-slot-calls-v24`, flow `swift-slot-flow-v14` · app page **Functions & Calls** (with **Read
+`swift-slot-calls-v26`, flow `swift-slot-flow-v14` · app page **Functions & Calls** (with **Read
 Function Calls**)
 
 ## What it answers
@@ -29,6 +29,9 @@ The first line counts 67 sites: 39 `proven`, 7 `function`, 2 `indicated`, 4 `not
 
 - Every site has one row. `proven`: the target was loaded from a table of that kind at that offset.
   It does not say that the site is reached.
+- `signed`, on each branch that authenticates: the key, and the modifier as a `constant` and whether an
+  `address` is part of it. Where the constant is `null`, `constantReason` says why: `untracked` (nothing
+  is said of it), `differs` (paths disagree) or `otherEntry` (the function has another entry).
 - `closed` true: `targets` holds every function the site can reach inside the image, as long as the
   program changes no table, isa or signed pointer at run time. Without it the list can be incomplete,
   unless the row says `complete` and also names functions of other images (`symbols`).
@@ -50,9 +53,9 @@ The first line counts 67 sites: 39 `proven`, 7 `function`, 2 `indicated`, 4 `not
   row fails the tests.
 - On AIRS's own app, 33,879 `proven` rows agree with the compiler and none disagrees; 5,878 more could
   not be tied to it.
-- **Known fault:** 3 of 1,419 `function` rows checked there are wrong. Each has `pair` `loaded`, and its
-  two words are neighbours in the context of an async function, where unrelated values lie side by
-  side. Do not rely on such a row.
+- A `function` row with `contextAlsoRead` true rests on the two words standing side by side in memory, as a
+  stored function value does: this is no proof. Models v17 to v24 also gave such rows in the context of
+  async functions, where a few were wrong; v25 does not.
 
 ## What it declines, and how it says so
 
