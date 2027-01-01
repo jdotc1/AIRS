@@ -855,9 +855,10 @@ the ways to the returns do not store the same there. Without `filled` and `fille
 that function and one level deep, every way to a `RET` returns either the content of one 8-byte writable word C
 where it is not zero, or the result of `swift_getWitnessTable` that the way has stored to C (`STLR` or `STR`).
 C is tested by `CBZ` or `CBNZ`, loaded and stored at the same address, and there is no other store outside the
-frame and no other branch out. Before `swift_getWitnessTable` there is at most one other call, by `BL` to a
-function or stub, or by `BLR` through an argument that the instantiator passed as the address of one; its
-result is then `x1` of `swift_getWitnessTable`. Arguments of the helper are replaced by what the instantiator
+frame and no other branch out. Before `swift_getWitnessTable` there can be other calls, each by `BL` to a
+function or stub, or by `BLR` through an argument that the instantiator passed as the address of one; none gets
+an address of the frame, and when there are calls `x1` of `swift_getWitnessTable` is the result of one. Which
+call gives the metadata follows from that and from nothing else, and no called function is read. Arguments of the helper are replaced by what the instantiator
 passes at this call. A `PAC` signing instruction keeps the address it signs. The word's row has `form`
 `cachedWitnessTable` and states, and only states:
 
@@ -866,8 +867,14 @@ passes at this call. A `PAC` signing instruction keeps the address it signs. The
 | `helper`, `call`, `getter` | the helper, the call of it, and the `BL` of `swift_getWitnessTable` in it |
 | `cache`, `cacheZero` | C, and whether the file holds zero there |
 | `conformance`, `conditions` | the descriptor in `x0`, and how many conditional requirements its flags state; or `conformanceSymbol`; neither when not proven |
-| `metadata` | what is in `x1`: `from` `entry(x1)`, or `accessor` with `address` or `symbol` and, when `x0` of that call is a constant, `request` |
-| `arguments`, `argumentsReason` | what is in `x2`: `none` (zero) or `entry(x2)`; else the reason `leftByCall` (what the accessor left there) or `notStated` |
+| `metadata` | what is in `x1`: `from` `entry(x1)`, or `accessor` with the description of that call and, when `x0` of it is a constant, `request` (the same number as `arguments.x0`) |
+| `calls` | with two calls or more, the description of each, in order |
+| `arguments`, `argumentsReason` | what is in `x2`: `none` (zero), `entry(x2)` or `stackArray`; else the reason `leftByCall` (what a call left there) or `notStated` |
+| `argumentWords` | of a `stackArray`, as many words as the descriptor states conditions: each a proven value or null |
+
+A call is described by `call` (its address), `address` or `symbol` of its target, and `arguments`: what is proven
+in `x0` to `x3`, by register. How many of these the target takes is not known. A value is a number, an address,
+`entry(xN)`, or `{resultOf: call}`, the result of the call at that address.
 
 The word is the content of C or the result of that call. The document does not say that the content of C is
 this table: that depends on who else writes C.
@@ -875,7 +882,7 @@ this table: that depends on who else writes C.
 The reasons are `helperResult` (a way returns something else), `helperNoTest`, `helperNoGetter`,
 `helperGetterPlace`, `helperGetterDiffers`, `helperCacheAddress`, `helperCacheDiffers`, `helperLoad`,
 `helperStore`, `helperBranch`, `helperLeaves`, `helperIndirectBranch`, `helperIndirectCall`, `helperOtherCall`,
-`helperMetadata`, `helperTablePassed`, `helperUnreadWord` and `helperTooLong`.
+`helperMetadata`, `helperTablePassed`, `helperFrameGiven`, `helperUnreadWord` and `helperTooLong`.
 
 Where the runtime reads the instantiation arguments (`stdlib/public/runtime/Metadata.cpp` at
 `swift-6.4.4-RELEASE`): `swift_getWitnessTable` returns the pattern without reading them when there is no

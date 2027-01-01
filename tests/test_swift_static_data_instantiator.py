@@ -40,6 +40,7 @@ def follow(name):
 
 
 CACHE = 0x8000
+ROWS = {'cached-o': 7, 'cached-onone': 7, 'cached-o-arm64e': 7, 'cached-onone-arm64e': 7}
 
 
 def branch(opcode, place, target):
@@ -51,13 +52,30 @@ def adr(register, place, target):
     return 0x10000000 | (offset & 3) << 29 | (offset >> 2 & 0x7FFFF) << 5 | register
 
 
-def helper_case(body, instantiator=()):
+# The two results of two calls: which goes to x1 of the getter and which into the array in the frame.
+KEEP_FIRST, KEEP_SECOND = (21, 22), (22, 21)
+
+
+def two_calls(order, extra=(), before_second=()):
+    """SUB SP; a call, MOV X21, X0; a call, MOV X22, X0; the one into [SP, #8], the other into X1."""
+    metadata, stored = order
+    head = [0xD10083FF, 0xAA0003F3, 0xF9400000]
+    body = [0x52801FE0, 'meta', 0xAA0003F5, *before_second, 'meta', 0xAA0003F6, *extra,
+            0xF90007E0 | stored, 0x910023E2, 0xAA0003E1 | metadata << 16, 0x10000000, 'get', 0xC89FFE60]
+    tail = [0x910083FF, 0xD65F03C0]
+    # CBNZ X0 to the ADD SP that ends both ways.
+    return head + [0xB5000000 | (len(body) + 1) << 5] + body + tail
+
+
+def helper_case(body, instantiator=(), conditions=0):
     """An instantiator that stores what `body` returns. In `body`, 'get' and 'meta' are calls of the getter
     and of the accessor."""
     accessor, helper = BASE + 4, BASE + 8
     words = [0xD65F03C0, 0xD65F03C0]
     for item in body:
         place = BASE + 4 * len(words)
+        if item == 0x10000000:  # ADR X0 of the descriptor
+            item = adr(0, place, 0x100)
         words.append(branch(0x94000000, place, {'get': BASE, 'meta': accessor}[item]) if item in ('get', 'meta')
                      else item)
     start = BASE + 4 * len(words)
@@ -69,7 +87,7 @@ def helper_case(body, instantiator=()):
                      {'save': 0xAA0003F3, 'store': 0xF9000660, 'ret': 0xD65F03C0}.get(item, item))
     flow = D.Flow(BASE, words, [BASE, accessor, helper, start],
                   symbol_of=lambda target: GETTER if target == BASE else None)
-    return D.filled_words(flow, start, 2, {0x100}, lambda slot: None, conditions_of=lambda address: 0,
+    return D.filled_words(flow, start, 2, {0x100}, lambda slot: None, conditions_of=lambda address: conditions,
                           cache_zero=lambda address: True)
 
 
@@ -87,21 +105,36 @@ class HelperTests(unittest.TestCase):
         self.assertEqual((row['form'], row['cache'], row['conformance'], row['conditions'], row['metadata'],
                           row['argumentsReason']),
                          ('cachedWitnessTable', '0x8000', '0x100', 0,
-                          {'from': 'accessor', 'address': hex(BASE + 4), 'request': 255}, 'leftByCall'))
+                          {'from': 'accessor', 'call': row['metadata']['call'], 'address': hex(BASE + 4),
+                           'arguments': {'x0': 255, 'x1': hex(BASE + 4), 'x2': '0x100'}, 'request': 255}, 'leftByCall'))
 
     def test_an_argument_that_is_not_proven_leaves_its_key_out(self):
         reason, [row] = helper_case(merged(), ('save', 'x0', 'x1', 'call', 'store', 'ret'))
         self.assertIsNone(reason)
         self.assertNotIn('conformance', row)
 
+    def test_two_calls_are_named_by_what_they_give(self):
+        for order, metadata in ((KEEP_FIRST, 0), (KEEP_SECOND, 1)):
+            with self.subTest(metadata=metadata):
+                reason, [row] = helper_case(two_calls(order), conditions=1)
+                self.assertIsNone(reason)
+                one, two = row['calls']
+                self.assertEqual(row['metadata']['call'], row['calls'][metadata]['call'])
+                self.assertEqual((row['arguments'], row['argumentWords']),
+                                 ('stackArray', [{'resultOf': row['calls'][1 - metadata]['call']}]))
+
+    def test_three_calls_are_all_described(self):
+        reason, [row] = helper_case(two_calls(KEEP_FIRST, extra=('meta',)), conditions=1)
+        self.assertIsNone(reason)
+        self.assertEqual(len(row['calls']), 3)
+
     def test_helpers_that_are_not_summarized(self):
-        twice = merged(call=('meta', 'meta'))
-        twice[2] = 0xB5000120
         moved = merged(after=(0xAA1403F3,))  # MOV X19, X20
         moved[2] = 0xB5000120
         for reason, case in (('helperCacheDiffers', helper_case(moved)),
                              ('helperNoTest', helper_case(merged(test=None))),
-                             ('helperOtherCall', helper_case(twice)),
+                             ('helperFrameGiven', helper_case(two_calls(KEEP_FIRST, before_second=(0x910023E0,)),
+                                                              conditions=1)),
                              ('helperIndirectCall', helper_case(merged(call=(0xD63F0060,)))),
                              ('helperIndirectCall', helper_case(merged(), ('save', 'x0', 'x2', 'call', 'store', 'ret'))),
                              ('helperCacheAddress', helper_case(merged(), ('save', 0xF9400A60, 'x1', 'x2', 'call', 'store', 'ret')))):
@@ -115,12 +148,18 @@ class HelperTests(unittest.TestCase):
                 truth = json.loads((FIXTURES / 'truth' / (name + '.json')).read_text())
                 descriptors = {v for k, v in truth.items() if k.endswith('Mc')}
                 rows = [row for r in document['records'] for row in r.get('instantiation', {}).get('filled', ())]
-                self.assertEqual(len(rows), 6)
-                for row in rows:
-                    self.assertEqual(row['form'], 'cachedWitnessTable')
+                # Six of the resilient conformances; one of the generic type, whose helper makes two calls.
+                self.assertEqual(len([r for r in rows if r.get('form') == 'cachedWitnessTable']), ROWS[name])
+                for row in (r for r in rows if r.get('form') == 'cachedWitnessTable'):
                     self.assertIn(row['cache'], [v for k, v in truth.items() if k.endswith('WL')])
                     self.assertIn(row['conformance'], descriptors)
-                    self.assertIn(row['metadata']['address'], [v for k, v in truth.items() if k.endswith('VMa')])
+                    if 'calls' not in row:
+                        self.assertIn(row['metadata']['address'], [v for k, v in truth.items() if k.endswith('VMa')])
+                # The generic type: the helper asks for its metadata and then for the condition's table.
+                [row] = [r for r in rows if 'calls' in r]
+                metadata, condition = (call['call'] for call in row['calls'])
+                self.assertEqual((row['metadata']['call'], row['conditions'], row['arguments'], row['argumentWords']),
+                                 (metadata, 1, 'stackArray', [{'resultOf': condition}]))
 
 
 class InstantiatorTests(unittest.TestCase):

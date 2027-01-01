@@ -1840,8 +1840,8 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
     first, end = flow.starts[number], flow.ends[number]
     entry = State({**dict(enumerate(ENTRY)), 31: ('s', 0)})
     # (word index, state, whether C was found zero, what the getter was given, whether its result is in C,
-    # whether the metadata was asked for)
-    pending, steps = [(first, entry, None, None, False, False)], 0
+    # the calls made before the getter, each described)
+    pending, steps = [(first, entry, None, None, False, ())], 0
     caches, getters = set(), []
 
     def passed(value):
@@ -1850,6 +1850,21 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
             return caller.get(value[1])
         return value
 
+    def stated(value):
+        """A value as a description states it, or None when it is not proven."""
+        value = passed(value)
+        if value is None:
+            return None
+        if value[0] == 'c':
+            return value[1]
+        if value[0] in ('a', 'g', 'z'):
+            return hexadecimal(value[1])
+        if value[0] == 'R':
+            return ('resultOf', dict(value[1])['call'])
+        if value[0] == 'e' and value[1] < 3:
+            return 'entry(x%d)' % value[1]
+        return None
+
     def address_of(base, offset):
         value = passed(base)
         if value is None or value[0] not in ('a', 'p', 'g'):
@@ -1857,7 +1872,7 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
         return (value[1] + offset) & MASK
 
     while pending:
-        index, state, tested, given, stored, called = pending.pop()
+        index, state, tested, given, stored, calls = pending.pop()
         while True:
             steps += 1
             if steps > HELPER_STEPS:
@@ -1896,17 +1911,25 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
                 zero = index if word >> 24 & 1 else target
                 empty = state.copy()
                 del empty.regs[rt]
-                pending.append((zero, empty, True, given, stored, called))
+                pending.append((zero, empty, True, given, stored, calls))
                 index, tested = nonzero, False
             elif what in (BL, BLR):
                 if what == BL and flow.symbol_of(op[3]) == WITNESS_TABLE_GETTER:
                     if tested is not True or given is not None:
                         return 'helperNoTest' if tested is None else 'helperGetterPlace', None
-                    if called and (regs.get(1) or ('',))[0] != 'R':
+                    if calls and (regs.get(1) or ('',))[0] != 'R':
                         return 'helperMetadata', None
                     if ('T',) in (passed(regs.get(0)), passed(regs.get(1))):
                         return 'helperTablePassed', None
-                    given = (passed(regs.get(0)), regs.get(1), regs.get(2), place)
+                    array, stack = regs.get(2), []
+                    if array is not None and array[0] == 's':
+                        # As many words as the descriptor states conditions, as far as the frame holds them.
+                        known = passed(regs.get(0))
+                        if known and known[0] in ('a', 'g', 'z') and known[1] in getter_conformances:
+                            for i in range(conditions_of(known[1])):
+                                word_ = state.slots.get(array[1] + 8 * i)
+                                stack.append(None if word_ == ('T',) else stated(word_))
+                    given = (passed(regs.get(0)), regs.get(1), array, place, calls, tuple(stack))
                     result = ('W',)
                 else:
                     if what == BL:
@@ -1916,15 +1939,20 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
                     symbol = flow.symbol_of(target[1]) if target else None
                     if target is None or target[0] not in ('a', 'g', 'z') or not (symbol or target[1] in flow.function):
                         return 'helperIndirectCall' if what == BLR else 'helperOtherCall', None
-                    if tested is not True or given is not None or called:
+                    if tested is not True or given is not None:
                         return 'helperNoTest' if tested is None else 'helperOtherCall', None
                     if passed(regs.get(0)) == ('T',):
                         return 'helperTablePassed', None
-                    called = True
-                    call = [('from', 'accessor'), ('symbol', symbol) if symbol else ('address', hexadecimal(target[1]))]
-                    request = passed(regs.get(0))
-                    if request is not None and request[0] == 'c':
-                        call.append(('request', request[1]))
+                    # No call gets an address of the frame: nothing may write the array before it is filled,
+                    # and no call is known to fill it.
+                    if any((regs.get(r) or ('',))[0] == 's' for r in range(8)):
+                        return 'helperFrameGiven', None
+                    call = [('call', hexadecimal(place)),
+                            ('symbol', symbol) if symbol else ('address', hexadecimal(target[1]))]
+                    proven = tuple((name, value) for name, value in
+                                   (('x%d' % r, stated(regs.get(r))) for r in range(4)) if value is not None)
+                    call.append(('arguments', proven))
+                    calls += (tuple(call),)
                     result = ('R', tuple(call))
                 for register in [r for r in regs if r <= 18 or r == 30]:
                     del regs[register]
@@ -1960,7 +1988,7 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
         return 'helperNoGetter', None
     if len(set(getters)) != 1:
         return 'helperGetterDiffers', None
-    conformance, metadata, arguments, getter = getters[0]
+    conformance, metadata, arguments, getter, calls, stack = getters[0]
     cache = caches.pop()
     keys = [('form', 'cachedWitnessTable'), ('helper', hexadecimal(start)), ('cache', hexadecimal(cache))]
     zero = cache_zero(cache)
@@ -1973,8 +2001,24 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
         symbol = bound_of(conformance[1])
         if symbol and symbol.endswith('Mc'):
             keys.append(('conformanceSymbol', symbol))
+    def spelled_out(value):
+        if isinstance(value, tuple) and value[0] == 'resultOf':
+            return {'resultOf': value[1]}
+        return value
+
+    def described(call):
+        found = dict(call)
+        found['arguments'] = {name: spelled_out(value) for name, value in found['arguments']}
+        return found
+
+    if len(calls) > 1:
+        keys.append(('calls', [described(call) for call in calls]))
     if metadata is not None and metadata[0] == 'R':
-        keys.append(('metadata', dict(metadata[1])))
+        found = {'from': 'accessor', **described(metadata[1])}
+        request = found['arguments'].get('x0')
+        if isinstance(request, int):
+            found['request'] = request
+        keys.append(('metadata', found))
     elif passed(metadata) == ENTRY[1]:
         keys.append(('metadata', {'from': 'entry(x1)'}))
     else:
@@ -1985,6 +2029,9 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
         keys.append(('arguments', 'none'))
     elif given_arguments == ENTRY[2]:
         keys.append(('arguments', 'entry(x2)'))
+    elif stack:
+        keys.append(('arguments', 'stackArray'))
+        keys.append(('argumentWords', [spelled_out(value) for value in stack]))
     else:
         keys.append(('argumentsReason', 'leftByCall' if arguments is None and after_call else 'notStated'))
     return None, tuple(keys)
