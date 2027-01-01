@@ -3,11 +3,15 @@
 /// without a distance. The assumption is not checked, and nothing outside a `likely` rests on it.
 public struct SwiftLikely: Equatable, Sendable {
     public static let assumption = "calleeKeepsFrame"
+    /// The other assumption that a slot call can name.
+    public static let tailAssumption = "brIsTailCall"
 
+    /// The assumption under which the keys stand.
+    public let by: String
     /// The keys beside `assumption`.
     private let fields: [(key: String, value: SMJSON)]
 
-    var json: SMJSON { .fields([("assumption", .string(Self.assumption))] + fields) }
+    var json: SMJSON { .fields([("assumption", .string(by))] + fields) }
 
     public static func == (left: SwiftLikely, right: SwiftLikely) -> Bool {
         written(left.json) == written(right.json)
@@ -15,6 +19,7 @@ public struct SwiftLikely: Equatable, Sendable {
 
     /// A row that the document does not have.
     init(whole row: SMJSON) {
+        by = Self.assumption
         if case .fields(let found) = row { fields = found } else { fields = [] }
     }
 
@@ -31,7 +36,21 @@ public struct SwiftLikely: Equatable, Sendable {
             }
             kept.append(field)
         }
+        by = Self.assumption
         fields = kept
+    }
+
+    /// Slot calls contract §8.1: what an `otherEntry` row would say when the `BR`s at `at` leave the function; nil
+    /// when it then states nothing of the call.
+    init?(tailCall given: SMJSON, at: [UInt64]) {
+        guard case .fields(let all) = given else { return nil }
+        let kept = all.filter { !["address", "function", "form"].contains($0.key) }
+        let stated = kept.contains { $0.key == "state" && Self.written($0.value) != Self.written(.string("unknown")) }
+        if !stated && kept.allSatisfy({ ["state", "reason", "refusal", "conventionReason"].contains($0.key) }) {
+            return nil
+        }
+        by = Self.tailAssumption
+        fields = kept + [("at", .list(at) { .string("0x" + String($0, radix: 16)) })]
     }
 
     private static func written(_ value: SMJSON) -> [UInt8] {

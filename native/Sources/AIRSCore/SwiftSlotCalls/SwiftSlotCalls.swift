@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v14"
+    public static let model = "swift-slot-calls-v15"
     public static let flowModel = "swift-slot-flow-v10"
 
     public struct Load: Equatable, Sendable {
@@ -118,7 +118,7 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var discriminator: Int?
         public var symbol: String?
         public var target: UInt64?
-        /// §8.1: of an unknown row, what it states under the assumption.
+        /// §8.1: of an unknown row, what it states under an assumption.
         public var likely: SwiftLikely?
 
         var json: SMJSON {

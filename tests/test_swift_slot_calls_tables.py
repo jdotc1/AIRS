@@ -84,16 +84,23 @@ class TableTests(unittest.TestCase):
                 self.assertEqual(result, self.digests['cases'][case['name']])
 
     def test_likely_counts_apart(self):
-        """§8.1: a case says whether what is likely in it is right; no compiled image has any."""
+        """§8.1: a case says whether what is likely in it is right; no compiled image has one of `calleeKeepsFrame`."""
         found = {}
         for case in CASES['cases']:
             counts = case.get('differs', {}).get('counts', {})
             self.assertEqual('likely' in case, 'likely' in counts, case['name'])
             if 'likely' in case:
-                found[case['likely']] = found.get(case['likely'], 0) + counts['likely']
-        self.assertEqual(found, {'right': 1, 'wrong': 3})
+                assumptions = {row['likely']['assumption'] for row in case['differs']['calls'].values()
+                               if row and 'likely' in row}
+                # The two assumptions meet in no row, and each case is about one of them.
+                self.assertEqual(len(assumptions), 1, case['name'])
+                key = assumptions.pop(), case['likely']
+                found[key] = found.get(key, 0) + counts['likely']
+        self.assertEqual(found, {('calleeKeepsFrame', 'right'): 1, ('calleeKeepsFrame', 'wrong'): 3,
+                                 ('brIsTailCall', 'right'): 8, ('brIsTailCall', 'wrong'): 1})
         for path in (FIXTURES / 'expected').glob('*.json'):
-            self.assertNotIn('likely', json.loads(path.read_text(encoding='utf-8'))['counts'], path.name)
+            for row in json.loads(path.read_text(encoding='utf-8'))['calls']:
+                self.assertNotEqual(row.get('likely', {}).get('assumption'), 'calleeKeepsFrame', path.name)
 
     def test_changed_copies(self):
         self.assertGreaterEqual(len(self.digests['changed']), 400)

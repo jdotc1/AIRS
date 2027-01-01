@@ -4,7 +4,9 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v14`, flow `swift-slot-flow-v10`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v15`, flow `swift-slot-flow-v10`.
+- Model v14 follows the stack pointer of a callee to tell whether it writes its caller's frame (§3), and adds `likely`
+  under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1).
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -1000,7 +1002,7 @@ Neither error key says that the callee throws.
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
 call      address! function! form! state! tailCall reason refusal pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
           jumpTable targets symbols closed complete openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target likely
-likely    assumption! and keys of a call (§8.1)
+likely    assumption! and keys of a call and at (§8.1)
 convention  role! origin! stackSize register! metadataFrom! kept!
 metadataFrom  root! register slot symbol function address loads!
 kept      value! slot! stores! load!
@@ -1042,17 +1044,32 @@ Limits are those of M §3.1, an item being an element of any list.
 
 ### 8.1 Likely
 
-A call can lose more than version 11 of the static data saw: a function on its way writes its caller's frame, or replaces a
-register of `x19` to `x28`, without the signs that version 11 looked for. That can be only because the distance of a store
-is not known, where the store stays in the function's own frame. What is lost so is given apart, under one assumption:
+Some rows are `unknown` only because one thing is not proven that compiled code nearly always keeps. What they would say is
+given apart, in the key `likely`, under a named assumption: `calleeKeepsFrame` or `brIsTailCall`. A `likely` is no proof. No statement outside a `likely` rests on
+one: the document without the keys of the name `likely` is the document of a reader that does not know them, byte for byte. It
+is never evidence for another row, in this document or in another, and a consumer that learns that an assumption does not hold
+withdraws every `likely` of that assumption at once.
 
-> **`calleeKeepsFrame`**: no function on the way of a call writes its caller's frame or replaces `x19` to `x28`, except where
+**The two never meet.** A row has at most one `likely`: `calleeKeepsFrame` gives none to a row with the reason `otherEntry`,
+and `brIsTailCall` gives one to such rows only.
+
+`counts.likely` is the number of rows with a `likely`, of both assumptions, left out when it is 0; in every other count they
+are what their row states.
+
+**Limits.** Each assumption is by itself. When its own reading meets a limit, which counts from 0 for it, none of its rows has a
+`likely`, and those of the other are not touched. The keys are then put on the rows one assumption at a time, `calleeKeepsFrame`
+first: when the document with them is over a limit, that assumption's keys are taken off again. So the only way in which one
+bears on the other is that `brIsTailCall` is left out when the document holds its keys alone but not those of both.
+
+**`calleeKeepsFrame`.** A call can lose more than version 11 of the static data saw: a function on its way writes its caller's frame, or replaces a
+register of `x19` to `x28`, without the signs that version 11 looked for. That can be only because the distance of a store
+is not known, where the store stays in the function's own frame. What is lost so is given apart, under the assumption:
+
+> no function on the way of a call writes its caller's frame or replaces `x19` to `x28`, except where
 > the rule of version 11 already sees it.
 
 The assumption is not checked, and it can be false: code written by hand, a nested function that leaves `sp` where it was, and an
-outlined function break it. So a `likely` is no proof. No statement outside a `likely` rests on one: the document without the keys
-of the name `likely` is the document of a reader that does not know them, byte for byte. It is never evidence for another row,
-in this document or in another, and a consumer that learns that the assumption does not hold withdraws every `likely` at once.
+outlined function break it.
 
 **The second flow.** With the assumption a call loses every slot when a word is refused, as before, or when it loses every slot
 without the assumption and one of the functions that rule 2 of D §4.3 has for the registers (the target and those that it goes on
@@ -1069,8 +1086,39 @@ key of the new row that the unknown one does not have, with its value. When both
 values, there is no `likely`. A row in any other state has none: not an `indicated` one that would be `proven`, and not
 a `proven` one that would state more.
 
-`counts.likely` is the number of these rows, left out when it is 0; in every other count they are `unknown`.
-When the second flow or its rows meet a limit, which count from 0 for them, or the document with the keys would be over one, there is no `likely` at all.
+**`brIsTailCall`.** A `BR` that no rule of §3 takes makes every row of its function `otherEntry`, since it could go back
+into the function.
+
+> A `BR` that stands after the function gave its frame back leaves the function.
+
+The assumption is not checked, and it can be false: a jump through an address that is loaded from memory or passed by the
+caller can lead back into the function, as code written by hand may do. It is asked of a function of F whose other entries are all such
+`BR`s: none by a branch or a constant target behind its start, and none by an exception handler. Every one of those `BR`s must
+meet all of the following, or no row of the function has a `likely`:
+
+1. On every way from the first word to the `BR`, `x29` and `x30` were each stored while they held what they held at the start,
+   and were then loaded by 8-byte loads from the place where they were stored. A function that stores them nowhere has no
+   frame, and does not qualify.
+2. On every way, `SP` at the `BR` holds what it held at the start.
+3. Every word of the function has a way from its first word, but padding (`NOP`), traps and data words: what nothing else
+   reaches, a `BR` may go to.
+4. The function did not compute the address in the register of the `BR`. On every way, the last word that wrote the register
+   is an 8-byte load, a `MOV` from a register for which the same holds, or an authentication of the register itself; or no word
+   wrote it and it is an argument or context register (`x0` to `x8`, `x20`, `x22`). A call replaces `x0` to `x18` and `x30`. A
+   sum, a difference, an `ADR`, `ADRP`, `CSEL` or anything else as the origin disqualifies: the target of a switch is such a
+   sum, and a case that is reached both by the `BR` and by a branch meets condition 3.
+
+The ways are those of fall-through, direct branches and the cases of table jumps and open switches. `SP` and `x29` are
+followed by `ADD` and `SUB` with a constant and by the write-back of loads and stores; any other write makes them unknown. A
+store to the place of a saved word forgets it. `PACIBSP` and its like and the two words that set and take out the mark of an
+async frame in `x29` leave the value what it was. A word that the table of effects refuses makes all unknown.
+
+**The row.** Each function is read by itself: its `BR`s are taken as tail calls and its number is no other entry, and what the
+rest of the image says, of callers and targets too, is what it was. A row that is `unknown` with the reason `otherEntry`
+stays as it is and has one more key, `likely`, an object of `assumption`, of `state`, `reason`, `refusal` and
+`conventionReason` as the row so read has them, of each other key of that row that the unknown one does not have, and of `at`,
+the addresses of the `BR`s taken so, ascending. A row that stays `unknown` has a `likely` only where it then states a key of
+the call besides `state`, `reason`, `refusal` and `conventionReason`, as `tailCall` of the `BR` itself.
 
 ## 9. Checks
 
