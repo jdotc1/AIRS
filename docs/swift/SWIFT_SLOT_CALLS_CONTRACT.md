@@ -175,9 +175,10 @@ comes before the lines of §4, whatever the term is):
    register in the stretch is `MOVK Xm, #0xD707, LSL #48`.
 
 The **stretches** are the ways back from the branch. An *edge* goes to the first word of a block from a direct branch, a conditional branch, a fall-through, or a case of a table jump or of an open switch.
-A stretch is at first the instruction block of the branch. Where 1 to 4 ask for a word that it does not have, it goes back over each edge that comes to its first word, and there is one stretch for each of them. Nothing may state the
-address of that first word, as *closed inside* below asks of an address. 1 to 4 hold for every stretch, each by itself: the registers, the moves and the form of the load can be others in each. There is no async return when a stretch would go back from the start of the function, from a word without an edge,
-over a block that it has already or over more than 12 blocks, or when there are more than 16 stretches. Whoever comes to the branch then ran one of the stretches, every word of it in order. The check of the
+A stretch is at first the instruction block of the branch, and it goes back into each block that has an edge to its first word; there is one stretch for each such block, and two edges from one block are one way.
+It goes back only while, with the words that it has, 2 has not found its load, or none of a, b and c of 3 holds and one of them could with more words, or 1 or 4 has not found its word. A stretch that meets 1 to 4 goes no further. It goes back from a first word only when the pointers of the image were all read and nothing
+states the address of that word, as *closed inside* below asks of an address. 1 to 4 hold for every stretch, each by itself: the registers, the moves and the form of the load can be others in each. There is no async return when a stretch would go back from the start of the function or from a first word to which no edge comes, would hold a block twice or
+more than 12 blocks, that of the branch included, or when there would be more than 16 stretches. Whoever comes to the branch then ran one of the stretches, every word of it in order. The check of the
 stack that compilers write between the load and the jump ends in a conditional branch, and a part that can end in two ways often shares its last words. In 2 and 3 a conditional branch is no call and writes no register.
 
 Row: `state` `notSlot`, `reason` `asyncReturn`, `tailCall` true, and `loads` as for any row, also when the context is a `word`. The jump gives its function no other entry.
@@ -1098,7 +1099,7 @@ count together, at most 16. Where one place is refused, or one way is in the end
 | `openReason` | when `closed` is false: that of the ways that are open when they have the same one, else `waysDiffer` |
 | `basis` | that of the ways when they have the same one, else `ways` |
 | `base`, `bases`, `baseSymbol`, `baseReason`, `exact` | when all of these are the same for every way, as there; else only `baseReason` `waysDiffer` |
-| `convention`, `conventionReason` | the same; else, when the row had a joined `v` and a `convention` as it stood, that one; else `conventionReason` `waysDiffer` |
+| `convention`, `conventionReason` | one `convention` that is the same for every way; else, when the row had a joined `v` and a `convention` as it stood, that one; else one `conventionReason` that is the same for every way; else `conventionReason` `waysDiffer` |
 | `role` | when `conventionReason` is `waysDiffer` and every way has a `convention` with this one `role` |
 | `loads` | when they are the same for every way, else left out |
 | `self`, `errorCleared`, `errorTested`, `tailCall` | what the row had |
