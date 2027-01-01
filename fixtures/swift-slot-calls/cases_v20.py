@@ -117,15 +117,15 @@ def build(G):
 
     unrelated = sum_of(12, 11)  # x11 belongs to nothing here
 
-    def page(name, why, words, stated, tail=(), base=2):
+    def page(name, why, words, stated, tail=(), base=2, call=NOT_READ):
         """`words`: in front of a jump through the word at 8 of x`base`. It is a tail call only in a function that is
         closed inside. `stated`: the sum is an address, so no row is read; else version 19 gave `other_entry`, which
-        paired any ADRP with any ADD. `tail`: words behind the BLR's block."""
+        paired any ADRP with any ADD. `tail`: words behind the BLR's block. `call`: the row of the BLR."""
         opened = other_entry()
         all_words = [cbz(7, "call"), *words, At("l", ldr(1, base, 8)),
                      site(br(1), "br", opened if stated else JUMP),
                      At("call", tail[0] if tail and not isinstance(tail[0], At) else 0xD503201F),
-                     site(blr(0), "blr", opened if stated else NOT_READ), RET, *tail[1:]]
+                     site(blr(0), "blr", opened if stated else call), RET, *tail[1:]]
         case(name, "3 closed inside", why, all_words, was=None if stated else every_open(all_words))
 
     # Runs: x9 holds the page and is not used; x12 is the sum of x11 and a number.
@@ -180,9 +180,24 @@ def build(G):
     # Runs: x10 is the address of the function itself, which a computed jump can add to.
     page("v20-add-gives-the-own-start", "the page reaches an ADD that gives the start: not closed inside",
          [adrp(9, "probe"), sum_of(10, 9, START)], True)
-    # Runs: x9 holds the page and is not used; x12 is a sum of x11.
+    # Runs: x9 holds the page and is not used; x12 is a sum of x11. The conditions of §5.2 still take every ADRP with
+    # every ADD, so a place of `probe` is kept there (condition 1).
     page("v20-unrelated-add-whose-sum-is-the-start", "the page does not reach the ADD: no value of the start",
-         [adrp(9, "probe"), sum_of(12, 11, START)], False)
+         [adrp(9, "probe"), sum_of(12, 11, START)], False,
+         call={**NOT_READ, "refusal": {"by": "notInternal", "condition": 1}})
+
+    # Runs: a hint to the cache, which changes no register; it is no load.
+    page("v20-page-under-a-prefetch", "PRFM PLDL1KEEP, [X9] is no load: the page is lost sight of",
+         [adrp(9, "probe"), 0xF9800120, unrelated], True)
+    # Runs: x17 is signed with x16 and holds the page no more.
+    page("v20-page-in-x17-at-a-signing-hint", "PACIA1716 reads x17: the page is lost sight of",
+         [adrp(17, "probe"), 0xD503211F, unrelated], True)
+    # Runs: x10 is the word at the page, loaded in order.
+    page("v20-page-under-an-ordered-load", "LDAR X10, [X9] has the page only as its base, with the offset 0",
+         [adrp(9, "probe"), 0xC8DFFD2A, unrelated], False)
+    # Runs: the cache line of the page is cleaned.
+    page("v20-page-in-a-cache-word", "DC CVAU, X9 reads the page: it is lost sight of",
+         [adrp(9, "probe"), 0xD50B7B29, unrelated], True)
 
     # -------------------------------------------------------------- §3, words that lead in
 

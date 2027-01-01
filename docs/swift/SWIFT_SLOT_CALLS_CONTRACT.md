@@ -253,7 +253,8 @@ a callee can leave any other register as it was, and outlined functions do.
 The page reaches an `ADD` whose source register holds it there. The page is *lost sight of* when
 
 - a register that holds it is read by any other word than such an `ADD`, a 64-bit register move, or a load or store that has it only as its base, with a constant offset and without writeback
-  (a word also reads a register of which it keeps bits, as `MOVK` and `BFM` do);
+  (a word also reads a register of which it keeps bits, as `MOVK` and `BFM` do; the PAC and AUT hints and `XPACLRI` read those of `x16`, `x17` and `x30` that they work on;
+  an atomic, an exclusive or an ordered load or store without an offset has the offset 0; a prefetch is no load, and a word of the system group reads its register);
 - `x0`-`x8`, `x20` or `x22` holds it at a `BL` or `BLR`, or one of these or `x19`-`x29` at a `RET`, at a `BR` form that is neither a table jump nor an open switch, or where the path leaves the function;
 - or the path comes to a refused or a data word while a register holds it.
 
