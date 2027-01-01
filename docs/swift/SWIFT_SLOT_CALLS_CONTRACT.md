@@ -1119,6 +1119,12 @@ followed by `ADD` and `SUB` with a constant and by the write-back of loads and s
 store to the place of a saved word forgets it. `PACIBSP` and its like and the two words that set and take out the mark of an
 async frame in `x29` leave the value what it was. A word that the table of effects refuses makes all unknown.
 
+**Compiled truth.** `sources/TailCalls.swift` of the fixtures gives seven rows with this `likely`, at `-O` for arm64 and
+arm64e, which the tables test holds against the unstripped twins: three name a target or a value witness's role, one more a
+slot of an open class set, none is wrong, and three name nothing (a C function pointer, and an arm64 receiver that is not
+proven). Compiled code rarely needs the assumption in an image as small as a fixture: the jump is refused there only when a
+word could be an address inside its function, which that source brings about on purpose, without linker hints.
+
 **The row.** Each function is read by itself: its `BR`s are taken as tail calls and its number is no other entry, and what the
 rest of the image says, of callers and targets too, is what it was. A row that is `unknown` with the reason `otherEntry`
 stays as it is and has one more key, `likely`, an object of `assumption`, of `state`, `reason`, `refusal` and
@@ -1152,7 +1158,8 @@ the call besides `state`, `reason`, `refusal` and `conventionReason`, as `tailCa
 5. **Cases.** Hand-made changes of small images break each condition of §5, each reason of §6 and each kind of other entry of §3 once.
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
    finds outside data; every one has one row.
-7. **Likely** (§8.1). No compiled image of the fixtures has one, so the toolchain truth says nothing about them. Each case that has one
+7. **Likely** (§8.1). No compiled image of the fixtures has one under `calleeKeepsFrame`, so the toolchain truth says nothing
+   about those; the seven under `brIsTailCall` are held against it (§8.1). Each case that has one
    says whether it is right, and these are counted apart, by assumption: under `calleeKeepsFrame` six wrong and one right,
    under `brIsTailCall` one wrong and eight right. That shows what an assumption does when it is false, and not how often
    it is.

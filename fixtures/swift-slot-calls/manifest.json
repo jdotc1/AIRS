@@ -1599,6 +1599,70 @@
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   },
   {
+   "bytes": 51488,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "TailCalls",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-Xllvm",
+    "-aarch64-enable-collect-loh=false",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-executable",
+    "-Xlinker",
+    "-reproducible"
+   ],
+   "name": "tails-o",
+   "sdk": "27.3",
+   "sha256": "23974019531f1a6e045af2ec4793397d76aece08f1f13a791a9a6be92f5cbb0f",
+   "sources": [
+    "sources/TailCalls.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 51488,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "TailCalls",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-Xllvm",
+    "-aarch64-enable-collect-loh=false",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-executable",
+    "-Xlinker",
+    "-reproducible"
+   ],
+   "name": "tails-arm64e",
+   "sdk": "27.3",
+   "sha256": "d8261df5cb40a1554d5a7d1e59544950f4184f015051f7689af4eee930b3ee23",
+   "sources": [
+    "sources/TailCalls.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
    "bytes": 77312,
    "flags": [
     "swiftc",

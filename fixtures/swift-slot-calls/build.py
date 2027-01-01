@@ -136,6 +136,13 @@ IMAGES += tuple(
         ("osize", SIZE, TARGET),
     )
 )
+# Tail calls that only an assumption states. The compiler is told to emit no linker hints, by which ld would join the
+# page and the offset of an address into one word.
+IMAGES += tuple(
+    Image(f"tails-{suffix}", "TailCalls.swift", "TailCalls", (*OPTIMIZED, "-Xllvm", "-aarch64-enable-collect-loh=false"),
+          target, executable=True)
+    for suffix, target in (("o", TARGET), ("arm64e", ARM64E))
+)
 # Calls through function values, async returns and direct async calls. `nowmo` keeps the functions that
 # were specialized away.
 IMAGES += tuple(
