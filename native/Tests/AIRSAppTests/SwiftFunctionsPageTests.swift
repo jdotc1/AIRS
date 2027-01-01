@@ -222,6 +222,36 @@ final class SwiftFunctionsPageTests: XCTestCase {
         }, "A code without a sentence is shown as the code")
     }
 
+    func testAnOperationAndItsTypeAreClaimedOnlyWhereTheyAreProven() throws {
+        let names = try read("closures-o").names
+        func lines(_ call: SwiftSlotCalls.Call) -> [String] {
+            SwiftFunctionDetail.block(call, names: names).lines.map(\.text)
+        }
+        var indicated = SwiftSlotCalls.Call(address: 0x100, function: 0x80, form: "blr")
+        indicated.state = "indicated"
+        indicated.table = "valueWitness"
+        indicated.role = "destroy"
+        indicated.metadataFrom = .init(root: "result")
+        indicated.metadataAt = 0xf0
+        XCTAssertEqual(lines(indicated), ["If it is one, it destroys a value.",
+                                          "Its type would come from the result of the call at 0xf0."])
+
+        var proven = indicated
+        proven.state = "convention"
+        proven.role = nil
+        proven.metadataFrom = nil
+        proven.metadataAt = nil
+        proven.convention = .init(role: "initializeWithCopy", origin: "typeParameter", register: 2,
+                                  metadataFrom: .init(root: "argument", register: 20, loads: [16]), kept: [])
+        XCTAssertEqual(lines(proven), ["It copies a value into new memory.",
+                                       "Its type comes from data behind the value in x20 when the function starts."])
+
+        var pair = SwiftSlotCalls.Call(address: 0x100, function: 0x80, form: "blr")
+        pair.state = "function"
+        pair.pair = "loaded"
+        XCTAssertEqual(lines(pair), ["The function and its context are loaded side by side from memory."])
+    }
+
     /// The codes of every committed call document of the repository.
     func testEveryCodeOfTheFixturesHasASentence() throws {
         var missing: Set<String> = []
@@ -238,6 +268,10 @@ final class SwiftFunctionsPageTests: XCTestCase {
                 if code == "notInternal", let number = row["openDetail"] as? NSNumber {
                     need(SwiftCallWords.condition(number.uint64Value), "condition \(number)")
                 }
+            }
+            let convention = row["convention"] as? [String: Any]
+            for code in [row["role"], convention?["role"]].compactMap({ $0 as? String }) {
+                need(SwiftCallWords.operation(code), "role \(code)")
             }
             if let code = row["table"] as? String { need(SwiftCallWords.table(code), "table \(code)") }
             if let refusal = row["refusal"] as? [String: Any], let code = refusal["by"] as? String {
