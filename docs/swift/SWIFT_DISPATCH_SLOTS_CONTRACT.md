@@ -5,8 +5,9 @@ through a table: it loads a function from a fixed offset in the class metadata, 
 value witness table. A stripped image keeps these tables and loses their names. This contract says how
 AIRS finds the tables that the image holds and what stands in every word of them.
 
-- Document kind `airs.swift-dispatch-slots`, schema 1, model `swift-dispatch-slots-v3`. Version 3 reads the
+- Document kind `airs.swift-dispatch-slots`, schema 1, model `swift-dispatch-slots-v4`. Version 3 reads the
   tables of an image that states its pointers as opcodes, as a linker writes for older systems; for an image with chained fixups only the names of the models change.
+  Version 4 lists the words of the generic witness table patterns whose protocol is in another image (§4).
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M here, and
   on [SWIFT_FUNCTION_MAP_CONTRACT.md](SWIFT_FUNCTION_MAP_CONTRACT.md), called F. The image and its
   refusals, limits, pointers and the form of a document are those of M. What an entry of a table holds,
@@ -225,6 +226,28 @@ The table has a slot for each of its `w` words. The one at 0 has the role `confo
 For the last three an *empty* slot is settled first, and a slot that does not resolve by M §4.2 has that
 reason. A requirement that M declines gives a slot without `role`, `unknown` with M's reason.
 
+**Patterns of imported protocols.** A table that is `unknown` with `importedProtocol`, of a conformance with
+`genericWitnessTable`, stays `unknown` and has no slots: which requirement a word is for stands in the image of the
+protocol. Its descriptor still states how many words the pattern has. With `w` that u16 at `q` and
+`privateWords` as above, the table has `privateWords` and, when every check holds, `words`: one row for each word
+`index` from 1 to `w` − 1, with its `address`, `t` + 8 × `index`, and `content` with the keys of §6 (`reason` when
+the word cannot be read). A row has no `role`, and its `index` is the number of the word, not that of a
+requirement. `null` says that the pattern holds nothing there and nothing else: the instantiator can fill the word.
+Word 0 has no row. The private words are not in the image and have no rows. With `w` = 1 there is no `words`.
+
+`w` cannot be compared with the number of requirements, so the first of these that holds leaves `words` out and
+stands in `wordsReason`:
+
+| `wordsReason` | When |
+| --- | --- |
+| `extent` | the descriptor does not state `w` as above, or `w` is 0; no `privateWords` either |
+| `misalignedAddress` | `t` is not a multiple of 8 |
+| `unmappedAddress` | the 8 × `w` bytes at `t` are not mapped as one range |
+| `outsideSection` | no one section of a segment other than `__TEXT` holds them |
+| `tableOverlap` | another table of the document starts behind `t` and before `t` + 8 × `w`, or the extent of a proven table meets that range |
+
+A stated size that passes these checks is still only stated. A table without `genericWitnessTable` states none.
+
 **At run time.** A conformance with the trait `resilientWitnesses` has a table of the kind `runtimeWitness`;
 `address` is that of the conformance. It is `unknown` when F has `resilientWitnesses:` in `declined`, with F's
 reason, and else with `repeatedRequirement` when the `requirement` of two elements has the same `index` or the
@@ -311,7 +334,8 @@ document  kind! schemaVersion! model! metadataModel! functionModel! pointerModel
 counts    types! tables! slots!
 type      address! kind! metadata reason valueWitnessTable valueWitnessSymbol valueWitnessReason
 table     address! kind! state! reason provisional dynamic unread start end type typeSymbol typeName chain chainBroken
-          outside conformance protocol protocolSymbol privateWords types size stride flags extraInhabitants
+          outside conformance protocol protocolSymbol privateWords types size stride flags extraInhabitants words wordsReason
+word      index! address! content! reason function symbol target value empty
 slot      table! tableKind! state! reason provisional offset role index declaring declaration declaringSymbol declarationSymbol
           implementing instance async calleeAllocated from! content! function asyncRecord contextSize symbol target value
           empty witnessTable typeName accessor
@@ -324,7 +348,7 @@ slot      table! tableKind! state! reason provisional offset role index declarin
 | `pointers` of `image` | as the static data contract ([SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md) §7) writes them: the `encoding` can be `opcodes`, and `declined` says that no slot of the image was read, and why |
 | `sections` | M's objects for `__swift5_types`, `__swift5_types2`, `__swift5_protos` and `__swift5_proto`, so that a record which M declined is seen |
 | `types` | one object for each object of M's `types`, in its order; `metadata` lists the address points, ascending |
-| `state` of a table | `proven`, or `unknown` with `reason`. An `unknown` table has no other keys than `address`, `kind`, `state`, `reason`, and those of its identity: `type`, `chain`, `chainBroken` and `outside` of a class table; `conformance` and those of the protocol and the type of a witness table |
+| `state` of a table | `proven`, or `unknown` with `reason`. An `unknown` table has no other keys than `address`, `kind`, `state`, `reason`, and those of its identity: `type`, `chain`, `chainBroken` and `outside` of a class table; `conformance` and those of the protocol and the type of a witness table, and `privateWords`, `words` and `wordsReason` of a pattern of §4 |
 | `start` | of a table of the kind `class`, where the metadata begins. Any other table begins at `address` |
 | `end` | of the kinds `class`, `protocolWitness` and `valueWitness` |
 | `provisional` | of a table: true, or left out; of a slot: as of its table |

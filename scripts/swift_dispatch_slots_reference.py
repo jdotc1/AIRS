@@ -10,6 +10,7 @@ bytes are data: nothing is loaded or executed.
 from __future__ import annotations
 
 import argparse
+import bisect
 import importlib.util
 from pathlib import Path
 import struct
@@ -31,7 +32,7 @@ Refusal, Declined = M.Refusal, M.Declined
 compact, hexadecimal = M.compact, M.hexadecimal
 
 KIND = 'airs.swift-dispatch-slots'
-MODEL = 'swift-dispatch-slots-v3'
+MODEL = 'swift-dispatch-slots-v4'
 
 # §7
 SECTIONS = ('__swift5_types', '__swift5_types2', '__swift5_protos', '__swift5_proto')
@@ -82,6 +83,7 @@ class Reader:
         self.witness_tables: dict = {}  # address of a value witness table: (reason, flags)
         self.users: dict = {}  # address of a value witness table: descriptors
         self.provisional: set = set()  # address, kind of each provisional table
+        self.imported_patterns: list = []  # (table entry, conformance) that may list its words
         self.items = 0
 
     def add_items(self, count: int) -> None:
@@ -497,20 +499,26 @@ class Reader:
         resilient = 'resilientWitnesses' in traits
         if 'genericWitnessTable' not in traits:
             return None if resilient else (1 + r, None)
+        stated = self.stated_words(known)
+        if stated is None or not stated[0] or stated[0] > 1 + r:
+            return None
+        return stated
+
+    def stated_words(self, known: dict):
+        """(words, privateWords) as the descriptor of a generic pattern states them, or None."""
+        image = self.image
+        address, flags, traits = int(known['address'], 16), known['flags'], known.get('traits', ())
         if any(item.startswith(('trailing:', 'conditions:', 'witnesses:')) for item in known.get('declined', ())):
             return None
         q = address + 16 + (4 if 'retroactive' in traits else 0)
         q += 12 * (flags >> 8 & 0xFF) + 8 * (flags >> 24)
-        if resilient:
+        if 'resilientWitnesses' in traits:
             if not image.mapped(q, 4):
                 return None
             q += 4 + 8 * image.u32(q)
         if not image.mapped(q, 4):
             return None
-        words = image.u16(q)
-        if not words or words > 1 + r:
-            return None
-        return words, image.u16(q + 2) >> 1
+        return image.u16(q), image.u16(q + 2) >> 1
 
     def witness_table(self, known: dict) -> None:
         address, t = int(known['address'], 16), int(known['witnessTable'], 16)
@@ -527,6 +535,8 @@ class Reader:
             reason = 'extent'
         if reason:
             self.table(t, 'protocolWitness', reason, address, **identity)
+            if reason == 'importedProtocol' and 'genericWitnessTable' in known.get('traits', ()):
+                self.imported_patterns.append((self.tables[-1][1], known))
             return
         words, private = size
         traits = known.get('traits', ())
@@ -552,6 +562,57 @@ class Reader:
         else:
             content, held_keys, reason = self.data_requirement(at, requirement['kind'])
         self.slot(table, 'protocolWitness', at, content, held_keys, 8 * (index + 1), reason, **keys)
+
+    # §4 Patterns of imported protocols
+
+    def in_data_section(self, address: int, size: int) -> bool:
+        """Whether one section of a segment other than __TEXT holds the range."""
+        segment = self.image.segment_of(address, size)
+        return segment is not None and segment.name != b'__TEXT' and any(
+            start <= address and address + size <= start + length for _, start, length in segment.sections)
+
+    def imported_words(self) -> None:
+        """The words of each generic pattern whose protocol is in another image. Runs after every
+        table is listed: another table shows where a stated size is wrong."""
+        if not self.imported_patterns:
+            return
+        starts, spans = [], []
+        for (address, _, _), entry in self.tables:
+            starts.append(address)
+            if entry['state'] == 'proven' and 'end' in entry:
+                spans.append((int(entry.get('start', entry['address']), 16), int(entry['end'], 16)))
+        starts.sort()
+        spans.sort()
+        firsts, reach = [first for first, _ in spans], []
+        for _, end in spans:
+            reach.append(max(end, reach[-1] if reach else end))
+        for entry, known in self.imported_patterns:
+            stated = self.stated_words(known)
+            if stated is None or not stated[0]:
+                entry['wordsReason'] = 'extent'
+                continue
+            words, private = stated
+            entry['privateWords'] = private
+            t = int(entry['address'], 16)
+            end = t + 8 * words
+            after, before = bisect.bisect_right(starts, t), bisect.bisect_left(firsts, end)
+            if t % 8:
+                entry['wordsReason'] = 'misalignedAddress'
+            elif not self.image.mapped(t, 8 * words):
+                entry['wordsReason'] = 'unmappedAddress'
+            elif not self.in_data_section(t, 8 * words):
+                entry['wordsReason'] = 'outsideSection'
+            elif after < len(starts) and starts[after] < end or before and reach[before - 1] > t:
+                entry['wordsReason'] = 'tableOverlap'
+            elif words > 1:
+                entry['words'] = [self.imported_word(index, t + 8 * index) for index in range(1, words)]
+
+    def imported_word(self, index: int, at: int) -> dict:
+        self.add_items(1)
+        self.m.work(8)
+        content, keys, reason = self.word(at)
+        return compact({'index': index, 'address': hexadecimal(at), 'content': content, 'reason': reason, **keys},
+                       ('index', 'address', 'content'))
 
     def data_requirement(self, at: int, kind: str):
         image = self.image
@@ -749,6 +810,7 @@ class Reader:
             if 'resilientWitnesses' in known.get('traits', ()):
                 self.runtime_witness(known)
         self.value_witness_tables()
+        self.imported_words()
 
         self.tables.sort(key=lambda item: item[0])
         self.slots.sort(key=lambda item: item[0])

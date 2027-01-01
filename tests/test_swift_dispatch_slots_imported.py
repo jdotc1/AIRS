@@ -1,0 +1,75 @@
+"""Words of witness table patterns whose protocol is in another image (dispatch slots contract §4).
+
+The truth beside the images was taken from the unstripped twins: nm, dyld_info and the compiler's IR.
+"""
+import importlib.util
+import json
+from pathlib import Path
+import struct
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / 'fixtures/swift-dispatch-slots-imported'
+spec = importlib.util.spec_from_file_location('swift_dispatch_slots_imported_under_test',
+                                              ROOT / 'scripts/swift_dispatch_slots_reference.py')
+R = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(R)
+NAMES = ('o', 'onone', 'o-arm64e', 'onone-arm64e')
+
+
+def image(name):
+    return (FIXTURES / 'images' / (name + '.macho')).read_bytes()
+
+
+def patterns(document):
+    return {t['address']: t for t in document['tables'] if t['kind'] == 'protocolWitness'}
+
+
+def restated(name, table, words):
+    """The image with another word count in the descriptor of one pattern."""
+    data = bytearray(image(name))
+    conformance = int(patterns(R.read_dispatch_slots(bytes(data)))[table]['conformance'], 16)
+    reader = R.M.Reader(bytes(data))
+    segment = reader.image.segment_of(conformance, 16)
+    at = segment.offset + conformance - segment.address
+    conditions = data[at + 13]
+    struct.pack_into('<H', data, at + 16 + 12 * conditions, words)
+    return patterns(R.read_dispatch_slots(bytes(data)))
+
+
+class ImportedPatternTests(unittest.TestCase):
+    def test_committed_documents(self):
+        for name in NAMES:
+            with self.subTest(name):
+                committed = (FIXTURES / 'expected' / (name + '.json')).read_bytes()
+                self.assertEqual(R.canonical(R.read_dispatch_slots(image(name))), committed)
+
+    def test_words_against_the_twin(self):
+        for name in NAMES:
+            with self.subTest(name):
+                tables = patterns(R.read_dispatch_slots(image(name)))
+                truth = json.loads((FIXTURES / 'truth' / (name + '.json')).read_text())
+                self.assertEqual(sorted(tables), sorted(p['address'] for p in truth))
+                for pattern in truth:
+                    table = tables[pattern['address']]
+                    self.assertEqual((table['state'], table['reason'], table['privateWords']),
+                                     ('unknown', 'importedProtocol', 1))
+                    found = [[w['index'], w.get('function'), w['content']] for w in table['words']]
+                    self.assertEqual(found, [[index, target, 'null' if target is None else 'function']
+                                             for index, target, _ in pattern['held']])
+                    self.assertFalse(any('role' in w for w in table['words']))
+
+    def test_a_count_that_can_be_proven_wrong(self):
+        for name in NAMES:
+            first, second = sorted(patterns(R.read_dispatch_slots(image(name))))
+            for table, words, reason in ((second, 64, 'outsideSection'), (first, 3, 'tableOverlap'),
+                                         (second, 0, 'extent'), (second, 0xFFFF, 'unmappedAddress')):
+                with self.subTest((name, words)):
+                    found = restated(name, table, words)[table]
+                    self.assertNotIn('words', found)
+                    self.assertEqual(found['wordsReason'], reason)
+                    self.assertEqual(found['reason'], 'importedProtocol')
+
+
+if __name__ == '__main__':
+    unittest.main()

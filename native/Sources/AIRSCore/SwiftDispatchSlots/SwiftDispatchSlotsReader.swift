@@ -52,6 +52,8 @@ struct SSBuilding {
     private var witnesses: [UInt64: String?] = [:]
     /// The descriptors that lead to each value witness table.
     private var values: [UInt64: Set<UInt64>] = [:]
+    /// The tables that may list the words of a pattern, as positions in the tables and the conformances.
+    private var importedPatterns: [(table: Int, conformance: Int)] = []
 
     var image: SMImage { resolver.image }
 
@@ -76,10 +78,16 @@ struct SSBuilding {
         }
         for (position, item) in metadata.conformances.enumerated() {
             try Task.checkCancellation()
-            if let table = item.witnessTable { try witnessTable(item, functions.conformances[position], at: table) }
+            if let table = item.witnessTable {
+                try witnessTable(item, functions.conformances[position], at: table)
+                if item.flags & (1 << 17) != 0, result.tables.last?.reason == "importedProtocol" {
+                    importedPatterns.append((result.tables.count - 1, position))
+                }
+            }
             if item.flags & (1 << 16) != 0 { try runtimeWitness(item, functions.conformances[position]) }
         }
         for (address, found) in values { try valueTable(address, types: found.sorted()) }
+        try importedWords()
         finish()
         var total = 0, bytes = 0
         result.json.measure(items: &total, strings: &bytes)
@@ -666,6 +674,12 @@ struct SSBuilding {
     /// M §10: the number of words that the descriptor of a generic table states.
     private func pattern(_ item: SwiftMetadataConformance, requirements: Int) throws
         -> (words: Int, privateWords: Int)? {
+        guard let stated = try statedWords(item), stated.words != 0, stated.words <= 1 + requirements else { return nil }
+        return stated
+    }
+
+    /// The number of words and of private words that the descriptor of a generic pattern states.
+    private func statedWords(_ item: SwiftMetadataConformance) throws -> (words: Int, privateWords: Int)? {
         let parts = ["trailing:", "conditions:", "witnesses:"]
         guard !item.declined.contains(where: { text in parts.contains { text.hasPrefix($0) } }) else { return nil }
         var q = smStep(item.address, 16)
@@ -678,9 +692,7 @@ struct SSBuilding {
             q = smStep(q, 4 + 8 * amount)
         }
         guard q != .max, image.isMapped(q, 4) else { return nil }
-        let words = Int(try image.half(q))
-        guard words != 0, words <= 1 + requirements else { return nil }
-        return (words, Int(try image.half(q + 2) >> 1))
+        return (Int(try image.half(q)), Int(try image.half(q + 2) >> 1))
     }
 
     private mutating func witnessTable(_ item: SwiftMetadataConformance, _ found: SwiftFunctionMap.Conformance,
@@ -889,5 +901,80 @@ struct SSBuilding {
             if slot.state == "proven" { result.counts.slots[slot.tableKind, default: .init()].proven += 1 }
             else { result.counts.slots[slot.tableKind, default: .init()].unknown += 1 }
         }
+    }
+}
+
+// MARK: Patterns of imported protocols
+
+extension SSBuilding {
+    /// Whether one section of a segment other than __TEXT holds the range.
+    private func isInDataSection(_ address: UInt64, _ count: Int) -> Bool {
+        guard isData(address, count), let segment = image.segmentIndex(address) else { return false }
+        return image.sections.contains { section in
+            section.segment == segment && address >= section.address && address - section.address <= section.size
+                && UInt64(count) <= section.size - (address - section.address)
+        }
+    }
+
+    /// The words of each generic pattern whose protocol is in another image. Runs after every table is
+    /// listed: another table shows where a stated size is wrong.
+    private mutating func importedWords() throws {
+        guard !importedPatterns.isEmpty else { return }
+        let starts = result.tables.map(\.address).sorted()
+        var spans: [(first: UInt64, end: UInt64)] = []
+        for table in result.tables where table.state == "proven" {
+            if let end = table.end { spans.append((table.start ?? table.address, end)) }
+        }
+        spans.sort { $0.first < $1.first }
+        var reach: [UInt64] = []
+        for span in spans { reach.append(max(span.end, reach.last ?? 0)) }
+        /// The first position whose element does not satisfy `before`.
+        func boundary(_ count: Int, _ before: (Int) -> Bool) -> Int {
+            var low = 0, high = count
+            while low < high {
+                let middle = (low + high) / 2
+                if before(middle) { low = middle + 1 } else { high = middle }
+            }
+            return low
+        }
+        for (position, conformance) in importedPatterns {
+            try Task.checkCancellation()
+            guard let stated = try statedWords(metadata.conformances[conformance]), stated.words != 0 else {
+                result.tables[position].wordsReason = "extent"
+                continue
+            }
+            result.tables[position].privateWords = stated.privateWords
+            let first = result.tables[position].address
+            let (sum, overflow) = first.addingReportingOverflow(UInt64(stated.words) * 8)
+            let end = overflow ? .max : sum
+            let after = boundary(starts.count) { starts[$0] <= first }
+            let before = boundary(spans.count) { spans[$0].first < end }
+            var reason: String?
+            if first % 8 != 0 { reason = "misalignedAddress" }
+            else if !image.isMapped(first, stated.words * 8) { reason = "unmappedAddress" }
+            else if !isInDataSection(first, stated.words * 8) { reason = "outsideSection" }
+            else if (after < starts.count && starts[after] < end) || (before > 0 && reach[before - 1] > first) {
+                reason = "tableOverlap"
+            }
+            if let reason {
+                result.tables[position].wordsReason = reason
+                continue
+            }
+            for index in 1..<max(stated.words, 1) {
+                if index & 63 == 0 { try Task.checkCancellation() }
+                let row = try patternWord(index, at: first + UInt64(index) * 8)
+                result.tables[position].words.append(row)
+            }
+        }
+    }
+
+    private mutating func patternWord(_ index: Int, at address: UInt64) throws -> SwiftDispatchSlots.PatternWord {
+        var held = SwiftDispatchSlots.Slot(table: address, tableKind: "protocolWitness", from: address)
+        try word(address, into: &held)
+        try count(1, held.symbol)
+        try resolver.work.add(values: 1)
+        return .init(index: index, address: address, content: held.content, reason: held.reason,
+                     function: held.function, symbol: held.symbol, target: held.target, value: held.value,
+                     empty: held.empty)
     }
 }
