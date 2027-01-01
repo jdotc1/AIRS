@@ -33,6 +33,8 @@ struct SMReading {
     var budget = SMBudget()
     var result: SwiftMetadataDocument
     var recordCount = 0
+    /// The item limit that the finished document is counted against; only a test lowers it.
+    var itemLimit = SMBudget.items
     /// Field descriptors that entries of `types` point to.
     var namedDescriptors = Set<UInt64>()
     private var seenTypes = Set<UInt64>()
@@ -85,7 +87,7 @@ struct SMReading {
         for index in result.sections.indices { result.sections[index].declinedAt = [:] }
         var items = recordCount, strings = 0
         result.json.measure(items: &items, strings: &strings)
-        try SMBudget.require(items <= SMBudget.items && strings <= SMBudget.strings)
+        try SMBudget.require(items <= itemLimit && strings <= SMBudget.strings)
         try locations(places, items: items, strings: strings)
         return result
     }

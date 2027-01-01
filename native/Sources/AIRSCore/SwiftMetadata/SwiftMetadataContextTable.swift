@@ -168,10 +168,11 @@ extension SMReading {
     /// `places` holds the addresses of each section, in the order of `sections`.
     mutating func locations(_ places: [[String: [UInt64]]], items: Int, strings: Int) throws {
         var items = items, strings = strings
+        let limit = itemLimit
         func fits(_ values: [SMJSON]) -> Bool {
             var more = items, longer = strings
             for value in values { value.measure(items: &more, strings: &longer) }
-            guard more <= SMBudget.items && longer <= SMBudget.strings else { return false }
+            guard more <= limit && longer <= SMBudget.strings else { return false }
             items = more
             strings = longer
             return true

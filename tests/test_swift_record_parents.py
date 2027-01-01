@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'fixtures/swift-record-parents'
@@ -168,6 +169,19 @@ class ParentTests(unittest.TestCase):
                 types = {t['name']: t for t in R.read_image(image(name))['types']}
                 for full, offset in (('Parents.Sized', 2), ('Parents.SizedGeneric', 3)):
                     self.assertEqual((types[full]['payloadCases'], types[full]['payloadSizeOffset']), (2, offset))
+
+    def test_the_hand_made_contexts(self):
+        cases = json.loads((FIXTURES / 'cases.json').read_text())
+        self.assertEqual(R.read_image(image(cases['image']))['contexts'], cases['contexts'])
+
+    def test_each_later_fact_is_left_out_at_its_item(self):
+        for case in json.loads((FIXTURES / 'cases.json').read_text())['limits']:
+            with self.subTest(case['items']), mock.patch.object(R, 'ITEM_LIMIT', case['items']):
+                document = R.read_image(image('changed'))
+                places = any('declinedAt' in section for section in document['sections'])
+                self.assertEqual((places, bool(document['contexts'])), (case['declinedAt'], case['contexts']))
+                self.assertEqual('declinedAtDeclined' in document, not case['declinedAt'])
+                self.assertEqual('contextsDeclined' in document, not case['contexts'])
 
     def test_the_new_facts_never_refuse_an_image(self):
         data, limit = image('optimized'), R.ITEM_LIMIT

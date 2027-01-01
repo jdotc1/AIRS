@@ -23,6 +23,42 @@ final class SwiftRecordParentsTests: XCTestCase {
         }
     }
 
+    private struct Cases: Decodable {
+        struct Limit: Decodable { let items: Int; let declinedAt: Bool; let contexts: Bool }
+        let image: String
+        let limits: [Limit]
+    }
+
+    private func cases() throws -> (Cases, [[String: Any]]) {
+        let data = try Data(contentsOf: folder.appendingPathComponent("cases.json"))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return (try JSONDecoder().decode(Cases.self, from: data), try XCTUnwrap(object["contexts"] as? [[String: Any]]))
+    }
+
+    private func bytes(_ name: String) throws -> [UInt8] {
+        Array(try Data(contentsOf: folder.appendingPathComponent("images/\(name).macho")))
+    }
+
+    func testTheHandMadeContexts() throws {
+        let (cases, rows) = try cases()
+        let document = try SwiftMetadataReader().read(bytes(cases.image))
+        let written = try XCTUnwrap(JSONSerialization.jsonObject(with: document.canonicalData()) as? [String: Any])
+        XCTAssertEqual(try XCTUnwrap(written["contexts"] as? [[String: Any]]) as NSArray, rows as NSArray)
+        XCTAssertEqual(try SwiftMetadataDocument.decode(document.canonicalData()), document)
+    }
+
+    func testEachLaterFactIsLeftOutAtItsItem() throws {
+        for limit in try cases().0.limits {
+            var reading = SMReading(try SMImage(bytes("changed")))
+            reading.itemLimit = limit.items
+            let document = try reading.document()
+            XCTAssertEqual(document.sections.contains { !$0.declinedAt.isEmpty }, limit.declinedAt, "\(limit.items)")
+            XCTAssertEqual(!document.contexts.isEmpty, limit.contexts, "\(limit.items)")
+            XCTAssertEqual(document.declinedAtDeclined == nil, limit.declinedAt, "\(limit.items)")
+            XCTAssertEqual(document.contextsDeclined == nil, limit.contexts, "\(limit.items)")
+        }
+    }
+
     /// A document of the model before this one opens, and may not hold a later key.
     func testVersionOneDocumentsOpen() throws {
         let url = folder.deletingLastPathComponent()

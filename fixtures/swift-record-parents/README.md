@@ -10,3 +10,8 @@ with the context kind of `Outer.Inner` set to 9, so that two type records are de
 directly under an anonymous context and with a type between, and type strings with several symbolic
 references, and two enums whose descriptors state a payload size offset. `forms-accessor` is `forms` with one of those references turned into a reference to a metadata
 accessor function; no compiled fixture has a nested one, so the case is a copy with one reference changed.
+
+`cases.py` writes `images/synthetic-contexts.macho` and `cases.json`: rows no compiled source here gives (an
+extension on a protocol's `x`, every `parametersReason`, imported parents, the other reasons for no
+discriminator), with expected values written by hand, and the item limits at which the later facts are
+left out.

@@ -1,0 +1,163 @@
+{
+ "contexts": [
+  {
+   "address": "0x100000380",
+   "flags": 0,
+   "kind": "module",
+   "name": "Demo"
+  },
+  {
+   "address": "0x100000394",
+   "flags": 65539,
+   "kind": "protocol",
+   "name": "P",
+   "parent": "0x100000380"
+  },
+  {
+   "address": "0x1000003b0",
+   "constraints": [
+    "A: Demo.P"
+   ],
+   "extends": "Demo.P",
+   "flags": 129,
+   "kind": "extension",
+   "parameters": 1,
+   "parent": "0x100000380",
+   "protocolExtension": true,
+   "requirements": 1
+  },
+  {
+   "address": "0x1000003d8",
+   "flags": 81,
+   "kind": "struct",
+   "name": "Inside",
+   "parent": "0x1000003b0"
+  },
+  {
+   "address": "0x1000003fc",
+   "flags": 209,
+   "kind": "struct",
+   "name": "Outer",
+   "parameters": 2,
+   "parent": "0x100000380"
+  },
+  {
+   "address": "0x100000434",
+   "flags": 209,
+   "kind": "struct",
+   "name": "Fewer",
+   "parametersReason": "genericParameter",
+   "parent": "0x1000003fc"
+  },
+  {
+   "address": "0x10000046c",
+   "flags": 209,
+   "kind": "struct",
+   "name": "Below",
+   "parametersReason": "outerCount",
+   "parent": "0x100000434"
+  },
+  {
+   "address": "0x1000004a4",
+   "flags": 209,
+   "kind": "struct",
+   "name": "Foreign",
+   "parametersReason": "outerCount",
+   "parentSymbol": "$s5Other5OuterVMn"
+  },
+  {
+   "address": "0x1000004dc",
+   "flags": 81,
+   "kind": "struct",
+   "name": "Edge",
+   "parent": "0x10000bff8"
+  },
+  {
+   "address": "0x100000500",
+   "discriminatorReason": "symbolicReference",
+   "flags": 65538,
+   "kind": "anonymous",
+   "parent": "0x100000380"
+  },
+  {
+   "address": "0x10000050c",
+   "flags": 81,
+   "kind": "struct",
+   "name": "Insymbolic",
+   "parent": "0x100000500"
+  },
+  {
+   "address": "0x100000534",
+   "discriminatorReason": "noPrivateName",
+   "flags": 65538,
+   "kind": "anonymous",
+   "mangledName": "Si",
+   "parent": "0x100000380"
+  },
+  {
+   "address": "0x100000540",
+   "flags": 81,
+   "kind": "struct",
+   "name": "Inpublic",
+   "parent": "0x100000534"
+  },
+  {
+   "address": "0x100000568",
+   "discriminatorReason": "unmappedAddress",
+   "flags": 65538,
+   "kind": "anonymous",
+   "parent": "0x100000380"
+  },
+  {
+   "address": "0x100000574",
+   "flags": 81,
+   "kind": "struct",
+   "name": "Ingone",
+   "parent": "0x100000568"
+  },
+  {
+   "address": "0x1000005a0",
+   "discriminatorReason": "importedContext",
+   "flags": 81,
+   "kind": "struct",
+   "name": "Lost",
+   "parentSymbol": "$s5Other6HiddenV33_0123456789ABCDEF0123456789ABCDEFLLVMXX"
+  },
+  {
+   "address": "0x10000bff8",
+   "discriminatorReason": "noMangledName",
+   "flags": 130,
+   "kind": "anonymous",
+   "parametersReason": "unmappedAddress",
+   "parent": "0x100000380"
+  }
+ ],
+ "image": "synthetic-contexts",
+ "limits": [
+  {
+   "contexts": false,
+   "declinedAt": false,
+   "items": 75
+  },
+  {
+   "contexts": false,
+   "declinedAt": false,
+   "items": 76
+  },
+  {
+   "contexts": false,
+   "declinedAt": true,
+   "items": 77
+  },
+  {
+   "contexts": false,
+   "declinedAt": true,
+   "items": 97
+  },
+  {
+   "contexts": true,
+   "declinedAt": true,
+   "items": 98
+  }
+ ]
+}
