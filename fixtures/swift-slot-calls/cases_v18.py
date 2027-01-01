@@ -212,8 +212,8 @@ def build(G):
     # table. The second call is handed nothing of the frame.
     #
     # What runs: the second callee finds the address in the global and stores another table into the slot, so the call
-    # behind it goes through that table. `calleeKeepsSpills` claims the table of Box, which is wrong. The two stubs stand
-    # for these callees: swift_retain itself keeps and writes nothing.
+    # behind it goes through that table. `calleeKeepsSpills` claims the table of Box, which is wrong. The two stubs
+    # stand for these callees: swift_retain itself keeps and writes nothing.
     case("v18-table-written-through-an-address-kept-earlier", "B wrong",
          "an address of the slot went out at an earlier call: the later callee can write the slot through it",
          [down, addi(0, SP, 64), bl("stub.retain"), *table, str_(8, SP, 64), bl("stub.retain"), ldr(8, SP, 64),
