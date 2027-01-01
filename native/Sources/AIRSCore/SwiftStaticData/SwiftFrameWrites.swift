@@ -6,6 +6,8 @@ struct SDFrameWrites {
     static let far: Int64 = 1 << 16
     /// x0 to x8 and x20: the registers in which a callee can be given an address.
     private static let handed: UInt32 = 0x0010_01ff
+    /// x9 to x18: those in which only a function of the image itself can.
+    private static let between: UInt32 = 0x0007_fe00
 
     /// A call of a function of the image, or a way out to its start.
     struct Call: Hashable {
@@ -94,7 +96,7 @@ struct SDFrameWrites {
     init(_ index: Int, _ program: SDProgram, _ work: inout SMWork) throws {
         let body = program.body(index), count = body.instructions.count
         if count == 0 { return }
-        let ways = SDProgram.ways(body, intoCalls: false)
+        let ways = try body.jumpWays(&work)
         // What no path reaches without a loop that moves an address up.
         var limit: Int64 = 0
         for instruction in body.instructions {
@@ -102,15 +104,17 @@ struct SDFrameWrites {
                 limit = min(Self.far, limit + max(0, by))
             }
         }
-        var states = [State?](repeating: nil, count: count)
+        var states = [State?](repeating: nil, count: ways.count)
         states[0] = State()
         var pending = [0]
         while let position = pending.popLast() {
-            try work.add(1)
+            try work.add(1 + ways[position].count)
             guard var state = states[position] else { continue }
-            pass(body.instructions[position], body, program, &state)
-            state.cut(limit)
-            if position + 1 == count { runsOn(body.instructions[position], index, program, state) }
+            if position < count {  // not a place behind the last word, which only passes on
+                pass(body.instructions[position], body, program, &state)
+                state.cut(limit)
+                if position + 1 == count { runsOn(body.instructions[position], index, program, state) }
+            }
             for next in ways[position] {
                 let joined = states[next]?.met(state) ?? state
                 if joined != states[next] {
@@ -139,7 +143,8 @@ struct SDFrameWrites {
             return
         }
         let word = instruction.word
-        guard let effect = instruction.effect else {
+        guard let effect = instruction.effect else {  // it can write anywhere
+            above = Self.far
             state.forget(.max)
             state.set(31, nil)
             return
@@ -152,6 +157,7 @@ struct SDFrameWrites {
             if far & Self.handed != 0 { above = Self.far }
             if let target = effect.target {
                 if let other = program.function(at: target) {
+                    if far & Self.between != 0 { above = Self.far }
                     calls.insert(Call(function: other, at: state.at(31), held: far & SDCallLosses.registers))
                 } else if effect.kind != .call, program.number(holding: target) != nil {
                     above = Self.far  // behind the start of a function
@@ -182,18 +188,27 @@ struct SDFrameWrites {
                 above = Self.far
             }
             // An address that is stored can be read back.
-            if effect.kind == .store, !effect.vector,
-               effect.registers.contains(where: { $0 != 31 && state.far >> UInt32($0) & 1 != 0 }) {
-                above = Self.far
-            }
+            if state.far & 0x7fff_ffff & Self.stored(word, effect) != 0 { above = Self.far }
         }
         state.forget(effect.writes & 0x7fff_ffff)
-        let loaded = effect.kind == .load && !effect.vector && effect.registers.contains(rn)
+        // SP is loaded by none: LDR xzr, [sp], #16 moves it.
+        let loaded = effect.kind == .load && !effect.vector && rn != 31 && effect.registers.contains(rn)
         if framed, effect.step != 0, !loaded {
             if let base, let step = effect.step { state.set(rn, base &+ Int64(step)) } else { state.set(rn, nil) }
         } else if framed, !loaded, effect.writes >> UInt32(rn) & 1 != 0 {
             state.set(rn, base)  // changed by zero
         }
+    }
+
+    /// The general registers that a word puts into memory, one bit each.
+    private static func stored(_ word: UInt32, _ effect: ARM64Effect) -> UInt32 {
+        let d = word & 31, a = word >> 10 & 31, m = word >> 16 & 31
+        if effect.vector { return 0 }
+        if effect.kind == .store { return effect.registers.reduce(0) { $0 | 1 << UInt32($1) } }
+        if effect.kind != .update { return 0 }
+        if word >> 27 & 7 == 7 { return 1 << m }  // an atomic memory operation
+        if word >> 23 & 1 != 0 || word >> 21 & 1 == 0 { return 1 << d }  // CAS, STXR
+        return 1 << d | (word >> 31 == 0 ? 2 << d : 1 << a)  // CASP, STXP
     }
 
     /// A word that computes.
