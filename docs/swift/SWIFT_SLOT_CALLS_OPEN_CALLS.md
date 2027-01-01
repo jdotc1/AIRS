@@ -71,7 +71,7 @@ The sizes here and in the last column above are not counted by the census script
 - **Loaded pairs in kept memory.** Two words loaded side by side were read as a stored function value by v17 to v24. Out of the context of an async function that
   was wrong at 7 calls when two programs were compared with the compiler: unrelated values stand side by side there. Since v25 such a pair counts only when `x20` is set
   for that call alone, also in a function that can be the rest of a coroutine. This gives up 88 rows here. In the comparison it took 89 of 1,069 confirmed rows of
-  an unstripped build of this app and 87 of 93 in async functions of the packages. What the words were stored as, by the part of the function that
+  an unstripped build of this app and 188 of 736 of the packages, among them 87 of 93 in async functions. What the words were stored as, by the part of the function that
   ran before, would tell the two apart: not studied.
 - **Parked targets of async functions** (v23). An async function jumps to a target that it kept in its frame over an earlier call. Of 571 rows (558
   of this cause in 62 functions, and 13 jumps through a witness), a rule that is not built would give 15 proven and 192 likely (`contextKeepsTables`) and leave 364 open:
