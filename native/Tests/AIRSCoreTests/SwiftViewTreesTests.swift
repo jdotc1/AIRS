@@ -15,6 +15,8 @@ final class SwiftViewTreesTests: XCTestCase {
         "kept-o": "84355734777bdfe850549b9b6c5ac2b61d2f738312635d20686465e94c7ea792",
         "kept-onone": "84319d16118ccd62ad9271a926e40546b2bf5159433295600e2ed188c2237b61",
         "kept-osize": "6a1849bfad42b06d0e4adf9de5af65ace60bfef043354354916a40d1a290da3e",
+        "orchard-arm64e": "8f2db69aa00e2986220f3a230afaa06ce3ea10c0f9d281ca5e69685c4c75f397",
+        "orchard-o": "9fd6895642b33ab52e1e27a8650669cea225571403193faf32ce4c2f484de82c",
         "paths-arm64e": "e74e6dc7c6bf935ba382d59b25858713525e749d828bab06e44ec533e416d2ac",
         "paths-o": "60ee7799c3ea73453007ccf7a88b96d2297358b72908e148445096efd04327a5",
         "paths-onone": "1d6720f1631f2c4be6b437318f3c276feaa04c5a5ca4dd4db0bea16542c61067",
