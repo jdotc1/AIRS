@@ -9,7 +9,7 @@ compiler versions and other build options can give a wrong row.
 Two sets of release builds: AIRS's own app, and library images of RevenueCat 5.98.0, GRDB 7.11.1, SwiftSoup 2.14.3,
 RxSwift 6.10.2, Nuke 13.2.0, swift-collections 1.7.8 and swift-async-algorithms 1.1.7. The package images were built
 with Swift 6.4.4 for macOS 27: all for arm64 with `-O`, RevenueCat and GRDB also for arm64e, and RevenueCat also with
-`-Osize`. They were read with model `swift-slot-calls-v24`.
+`-Osize`. Both sets were read with model `swift-slot-calls-v25`.
 
 The reader saw only the stripped copy of a program. The compiler's answer for each indirect branch came from the IR and
 SIL of the same modules, without looking at the reader's rows. A branch was tied to a call of the compiler by compiling
@@ -34,7 +34,7 @@ the same as in the program; or else by exact file, line and column.
 | `proven` | 33,879 | 0 | 5,878 |
 | `convention` | 551 | 0 | 95 |
 | `indicated` | 131 | 0 | 457 |
-| `function` | 1,416 | 3 | 1,808 |
+| `function` | 1,327 | 0 | 1,804 |
 | `notSlot` | 20,972 | 0 | 48 |
 | `likely` | 4,441 | 0 | 613 |
 
@@ -45,9 +45,9 @@ the same as in the program; or else by exact file, line and column.
 | `proven` | 31,531 | 0 | 1,526 |
 | `convention` | 1,791 | 0 | 144 |
 | `indicated` | 1,578 | 0 | 217 |
-| `function` | 1,274 | 4 | 2,147 |
+| `function` | 1,086 | 0 | 2,125 |
 | `notSlot` | 17,724 | 0 | 142 |
-| `likely` | 3,019 | 0 | 322 |
+| `likely` | 3,019 | 0 | 319 |
 
 - Two of the agreeing `proven` rows name a subclass of the compiler's class: the object was made just before the call,
   and the row states its exact type. The script lists such rows (`narrowerExact`).
@@ -55,10 +55,12 @@ the same as in the program; or else by exact file, line and column.
   22 list every implementation. Four (two places in one function, in both GRDB builds) list fewer; the callers of that
   function, read in one build, show that this is right.
 
-## Known fault
+## A corrected fault
 
-A `function` row whose `pair` is `loaded` can be wrong when its two words come from the context of an async function,
-where unrelated values lie side by side; all seven wrong rows above are of this kind, so do not rely on such a row.
+Models `swift-slot-calls-v17` to `v24` had seven wrong rows here, all `function` rows that paired two unrelated words
+out of an async function's context; `v25` gives no such row, at the cost of confirmed `function` rows: 89 in the app and
+188 in the packages. The file does not tell a stored function in an async context from unrelated words: of 93 such pairs that
+the compiler confirms in the packages, `v25` keeps 6.
 
 ## What was not compared
 
