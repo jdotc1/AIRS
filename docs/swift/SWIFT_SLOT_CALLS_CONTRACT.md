@@ -980,7 +980,7 @@ lines above. A pair is *out of kept memory* when one of these holds for the func
 4. The base of a load of the pair is an address in the frame of `g` of which the flow has lost the number (D §4.2), or nothing is
    known of it and some way leads to the load from a word that is no load, writes the base register and reads `SP` or `x29`, with no other
    write of that register between. A `word` is not nothing known here.
-5. Some way from the start of `g` leads to a load of the pair without a word that writes its base register, and that register
+5. Some way from the start of `g` leads to a load of the pair in `g` itself without a word that writes its base register, and that register
    is none of `x0` to `x8`, `x20` and `x22`. Such a function was cut out of others and works on their registers, so nothing is
    known of the memory.
 
@@ -1501,7 +1501,8 @@ value that is passed `inout` over a wait can hold them, and the callee can put o
   things that a function happens to pass so look the same. Kept memory (§5.4) is the one place where a compiler does so as a
   rule. `contextAlsoRead` marks the rows that rest on the layout alone. Without it a row
   out of kept memory can still be wrong, when a function calls a pointer that it kept and hands its neighbour over in `x20` for it
-  alone, as with a kept witness beside `self`.
+  alone, as with a kept witness beside `self`. And line 5 of kept memory asks only for loads in the function itself: a pair that a callee
+  loads, one that is walked through and was cut out of the function too, is not seen to come from a register that nobody wrote.
 - A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
 - An open set says nothing about how large the true set is.
 - That a callee stays above an address in the middle of an array that it is given is what compilers write; it is not shown.
