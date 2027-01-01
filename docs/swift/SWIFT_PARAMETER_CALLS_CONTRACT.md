@@ -147,7 +147,8 @@ the place of that failure as the `refusal` of P §5.4 gives it for `notInternal`
 
 **The walk.** For a parameter `p`, let `R` be `p` and every parameter that a `parameter` value of a caller of a member
 of `R` names. A member is visited once, so the walk ends, on a circle of functions that hand a word on to each other as
-on any other: the circle adds nothing of its own and holds what enters it at any of its members. Nothing of a row is
+on any other: the circle adds nothing of its own and holds what enters it at any of its members. A circle that nothing enters is not
+internal (P §5.2, condition 6), and is open. Nothing of a row is
 stated before the walk has ended, and no value of a walk that is under way is a fact about a member. `summary.functions`
 and `summary.symbols` are the `function` and `import` values of the callers of all members of `R`, ascending and each
 once; `summary.null` is true when one of them is `null`.
@@ -168,7 +169,7 @@ that reach that set; the bytes do not depend on this. The walks count as work.
 | --- | --- | --- |
 | `notInternal` | `f` is not internal: who else calls it is not known | false |
 | `overLimit` | the row is over a limit: what arrives was not worked out to the end | false |
-| `unknownCaller` | a member of `R` has a caller with an `unknown` value, or is a parameter of a function that is not internal; or no caller of a member of `R` passes a value that is not a `parameter` | false |
+| `unknownCaller` | a member of `R` has a caller with an `unknown` value, or is a parameter of a function that is not internal | false |
 | `closedButForImports` | `summary.symbols` is not empty | true: the list is whole, and some of its code is in other images |
 | `closed` | every value that arrives is a function of the image or null | true |
 
@@ -184,10 +185,9 @@ member:
 | `entriesNotListed` | condition 2 otherwise: the trie or a load command leaves the ways in open |
 | `pointersNotRead` | condition 4 |
 | `callerNotRead` | condition 5: a branch to it is in no function or in one that is not read |
-| `noCaller` | condition 5: nothing branches to it |
+| `noCaller` | condition 5: nothing branches to it; or condition 6: only it or a circle that nothing enters does |
 | `unknownCaller` | a caller passes `unknown` with another reason than those of the next line |
 | `notFollowed` | a caller passes `unknown` with `loaded`, `context`, `stackArgument` or `result`: the pointer comes from where this model does not follow it |
-| `noSource` | none of these: no value that is not a `parameter`, as for a circle that nothing enters |
 | `limit` | a limit of a row |
 
 `unknownAt` lists, ascending, the direct
