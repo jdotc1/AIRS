@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v13"
-    public static let flowModel = "swift-slot-flow-v9"
+    public static let model = "swift-slot-calls-v14"
+    public static let flowModel = "swift-slot-flow-v10"
 
     public struct Load: Equatable, Sendable {
         public var address: UInt64

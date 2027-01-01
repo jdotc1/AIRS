@@ -406,6 +406,13 @@ class CalleesThatAreNotReadThrough(unittest.TestCase):
         self.assertEqual(flow_with(body, [cbz(0, 2), to(1), RET], self.WRITES), [0, 'usedByCall'])
         self.assertEqual(flow_with(body, [cbz(0, 2), to(1), RET], self.SAVES), [0, 1])
 
+    def test_a_register_that_a_function_behind_another_branch_replaces_is_lost(self):
+        # Before this rule the second button was stated as element 1 in the first two.
+        body, lost = PAIR + SECOND + built(19) + [mov(0, 31), to(0)] + built(21), [0, 'usedByCall']
+        self.assertEqual(flow_with(body, [cbz(0, 2), RET, to(1, 0x14000000)], [mov(21, 0), RET]), lost)
+        self.assertEqual(flow_with(body, [to(1, 0xB4000000), RET], [mov(21, 0), RET]), lost)
+        self.assertEqual(flow_with(body, [to(1, 0xB4000000), RET], self.SAVES), [0, 1])
+
     def test_a_store_through_x29_writes_the_callers_frame(self):
         # Element 1's address is at sp+32, where the call receives it; the callee puts element 0's there.
         body = PAIR + SECOND + [add_imm(29, 31, 0)] + built(19) + [0xF90013F5, mov(0, 31), mov(1, 31), to(0),
@@ -423,6 +430,12 @@ class CalleesThatAreNotReadThrough(unittest.TestCase):
         self.assertEqual(flow_with(body, self.STORES), ['usedByCall', 1])
         self.assertEqual(flow_with(body, [to(1, 0x14000000)], self.STORES), ['usedByCall', 1])
         self.assertEqual(flow_with(body, self.MOVES), [0, 1])
+        # Two functions that keep x30 in a register, and code that stores above its own push.
+        self.assertEqual(flow_with(body, [cbz(0, 2), to(1), RET], self.STORES), ['usedByCall', 1])
+        self.assertEqual(flow_with(body, [cbz(0, 2), to(1), RET], self.MOVES), [0, 1])
+        push, pop, skip = 0xF81F0FFE, 0xF84107FE, cbz(0, 2)  # str x30, [sp, #-16]!; ldr x30, [sp], #16
+        self.assertEqual(flow_with(body, [push, skip, 0xF90013E0, pop, RET]), ['usedByCall', 1])  # str x0, [sp, #32]
+        self.assertEqual(flow_with(body, [push, skip, 0xF90007E0, pop, RET]), [0, 1])             # str x0, [sp, #8]
 
 
 class TheErrorRegister(unittest.TestCase):

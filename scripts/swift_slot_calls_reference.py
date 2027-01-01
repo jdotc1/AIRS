@@ -40,8 +40,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v13'
-FLOW_MODEL = 'swift-slot-flow-v9'
+MODEL = 'swift-slot-calls-v14'
+FLOW_MODEL = 'swift-slot-flow-v10'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
@@ -443,6 +443,9 @@ class Flow(D.Flow):
         self.restore_memo: dict = {}  # number of a function: the registers of x19-x29 that it restores
         self.taken: set = set()  # (start of the function, p): a load that it takes from such a callee
         super().__init__(base, words, starts, data, reader.stubs.stub_symbol)
+
+    def charge(self, words):
+        self.reader.m.work(words)
 
     def decode(self, index):
         if index not in self.data:

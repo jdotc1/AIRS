@@ -37,8 +37,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v11'
-FLOW_MODEL = 'swift-address-flow-v9'
+MODEL = 'swift-static-data-v12'
+FLOW_MODEL = 'swift-address-flow-v10'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
 CSTRING_LITERALS, SYMBOL_STUBS = 2, 8
@@ -335,6 +335,9 @@ def source_registers(word, effect):
 
 KEPT = 0x3FF80000  # x19 to x29
 LOST = 0x1FF80000 << 32  # x19 to x28 in the upper half of what `Flow.reaches` gives
+REPLACED = LOST << 32  # and above it
+FAR = 1 << 16  # §4.3, rule 2: a frame written this far above SP, or at a distance that is not known
+HANDED = (*range(9), 20)  # the registers in which a callee can be given an address
 NOTHING = (), False, False, (), False  # what the call of no function of the image loses and receives
 
 
@@ -356,6 +359,16 @@ def kept_reads(word, what, effect):
     if 29 in found and not (effect is not None and effect.kind == 'load' and effect.rn == 29 and read.count(29) == 1):
         found.append(30)
     return found
+
+
+def moved_by(word, op):
+    """The constant by which a word moves an address: of ADD and SUB, or the step of a load or store."""
+    what, effect = op[:2]
+    if effect is None:
+        return None
+    if effect.kind == 'add' and effect.value is not None and word >> 31:
+        return A._signed(effect.value & MASK, 64)
+    return effect.step if what == MEMORY else None
 
 
 CHECK_WORD = 0xCA1E07D0  # EOR X16, X30, X30, LSL #1 of a check of the return address
@@ -469,6 +482,8 @@ class Flow:
         self.summaries: dict = {}
         self.losses: dict = {}  # by target
         self.reach_memo: dict = {}  # number: what the function reads and writes, with all that it reaches
+        self.frame_words: dict = {}  # number: what the words write above SP, and the calls with SP's distance
+        self.above_memo: dict = {}  # number: how far the function writes above SP, with all that it reaches
         self.endings: dict = {}  # number: (target of its final `B`, whether it has no other branch)
         self.givers = None  # §4.4: the functions that hand out their return address
         self.entries = None  # §4.4: {number of a function: the words that are entered another way}
@@ -681,15 +696,14 @@ class Flow:
         """Called before so many words are read for a call; a reader with a limit counts them."""
 
     def summary(self, number):
-        """(registers of x19-x28 that are lost, whether every slot is, whether a word is refused, the
-        registers that are stored, those of the lost ones that are only loaded back from the frame, the
-        registers that are read, as `kept_reads` has them, the functions that the words lead to, those of
-        them that are called)."""
+        """(registers of x19-x28 that are lost, whether a word is refused, the registers that are stored,
+        those of the lost ones that are only loaded back from the frame, the registers that are read, as
+        `kept_reads` has them, the functions that `B` and conditional branches lead to, those that `BL` calls)."""
         found = self.summaries.get(number)
         if found is None:
             start, end = self.starts[number], self.ends[number]
             self.charge(end - start)
-            written, saved, stores, moves, refused = set(), set(), False, False, False
+            written, saved, refused = set(), set(), False
             other = set()  # written by another word than such a load
             read, leads, calls = set(), set(), set()
             for index in range(start, end):
@@ -705,50 +719,183 @@ class Flow:
                 if not (effect and effect.kind == 'load' and not effect.vector and effect.width == 8
                         and effect.rn in (29, 31)):
                     other.update(writes)
-                moves = moves or bool(effect and effect.writes_sp)
-                if effect and effect.kind in ('store', 'update'):
-                    stores = stores or effect.rn == 31
-                    if (effect.kind == 'store' and not effect.vector and effect.width == 8
-                            and effect.rn in (29, 31)):
-                        saved.update(effect.registers)
+                if (effect and effect.kind == 'store' and not effect.vector and effect.width == 8
+                        and effect.rn in (29, 31)):
+                    saved.update(effect.registers)
             found = self.summaries[number] = (
                 tuple(r for r in range(19, 29) if r in written and r not in saved),
-                refused or stores and not moves, refused, saved, written - other, read, leads | calls, calls)
+                refused, saved, written - other, read, leads, calls)
         return found
 
     def reaches(self, number):
         """§4.3, rule 2, a bit each: what the function and all that it calls or goes on to read of x19 to
-        x29; bit 30, whether that is x29 and not as the base of a load; and 32 bits higher what the function
-        and those that it calls lose of x19 to x28. What a function before on the way, or the one itself, has
-        stored is left out. The least solution over the functions that are reached."""
+        x29; bit 30, whether that is x29 and not as the base of a load; 32 bits higher what the function
+        and those that it calls lose of x19 to x28; and 32 bits higher what of it is lost by another word than
+        a load from the frame, on any way. What a function before on the way, or the one itself, has stored is
+        left out, but not what one behind a `B` or a conditional branch replaces. The least solution over the
+        functions that are reached."""
         if number in self.reach_memo:
             return self.reach_memo[number]
-        open_, pending = {}, [number]  # number: (its own part, what it lets through, its ways and their bits)
+        open_, pending = {}, [number]  # number: (its own part, its ways: what they let through, whether by a branch)
         while pending:
             one = pending.pop()
             if one in open_ or one in self.reach_memo:
                 continue
-            _, _, _, saved, _, read, leads, calls = self.summary(one)
+            registers, _, saved, loaded, read, leads, calls = self.summary(one)
             stored = sum(1 << r for r in saved if 19 <= r <= 29)
-            through = ~(stored | (stored & 1 << 29) << 1 | stored << 32)
+            through = ~(stored | (stored & 1 << 29) << 1 | stored << 32 | stored << 64)
             lost = self.lost_to_the_end(self.base + 4 * self.starts[one])[0]
             own = (sum(1 << r for r in read) | sum(1 << r + 32 for r in lost)) & (through | LOST)
+            own |= sum(1 << r + 64 for r in registers if r not in loaded)
             final, alone = self.endings[one]
             goes_on = {self.function.get(final)} if alone else set()
-            ways = [(other, -1 if other in calls or other in goes_on else ~LOST) for other in leads]
-            open_[one] = own, through, ways if stored != KEPT else ()
-            pending += [other for other, _ in open_[one][2]]
-        found, changed = {one: own for one, (own, _, _) in open_.items()}, True
+            ways = [(other, through & (-1 if other in goes_on else ~LOST), True) for other in leads]
+            if stored != KEPT:
+                ways += [(other, through, False) for other in calls]
+            open_[one] = own, ways
+            pending += [other for other, _, _ in open_[one][1]]
+        found, changed = {one: own for one, (own, _) in open_.items()}, True
         while changed:
             self.charge(len(open_))
             changed = False
-            for one, (_, through, ways) in reversed(open_.items()):
+            for one, (_, ways) in reversed(open_.items()):
                 value = found[one]
-                for other, bits in ways:
-                    value |= (found[other] if other in found else self.reach_memo[other]) & bits & through
+                for other, bits, branches in ways:
+                    behind = found[other] if other in found else self.reach_memo[other]
+                    value |= behind & bits
+                    if branches:
+                        value |= behind & REPLACED | (behind & REPLACED) >> 32
                 if value != found[one]:
                     found[one], changed = value, True
         self.reach_memo.update(found)
+        return found[number]
+
+    def frame_written(self, number):
+        """§4.3, rule 2: (how far above SP at the start the words of a function write, 0 when they do not,
+        FAR when that is not known, the calls and ways out to functions, each with the distance of SP, None
+        when it is not known, and the registers of x19 to x28 that hold such an address). Each address made
+        from SP is followed path by path: it lies at most so far above SP at the start."""
+        found = self.frame_words.get(number)
+        if found is not None:
+            return found
+        first, end = self.starts[number], self.ends[number]
+        self.charge(end - first)
+        ways, above, calls = self.link_ways(number, False), 0, set()
+        # What no path reaches without a loop that moves an address up.
+        limit = min(FAR, sum(max(0, moved_by(self.words[i], self.ops[i]) or 0) for i in range(first, end)))
+        states, pending = {first: {31: 0}}, [first]  # word: {register: distance at most, None when not known}
+        while pending:
+            index = pending.pop()
+            what, effect, writes, target = self.ops[index]
+            word, held = self.words[index], dict(states[index])
+            far = {r for r, at in held.items() if at is None or at >= 0}  # at the caller's frame, or may be
+            leaves = what in (BL, BLR, BR)
+            if what == DATA:  # a path into words that are no code
+                above = FAR
+            elif what in (B, COND):
+                leaves = not first <= (target - self.base) // 4 < end
+            if leaves:
+                if far.intersection(HANDED):
+                    above = FAR
+                if what not in (BLR, BR):
+                    other = self.function.get(target)
+                    if other is not None:
+                        calls.add((other, held[31], tuple(r for r in range(19, 29) if r in far)))
+                    elif what != BL and self.number_of(target) is not None:  # behind the start of a function
+                        above = FAR
+                if what in (BL, BLR):
+                    held = {r: at for r, at in held.items() if 18 < r != 30}
+            elif what == REFUSED:
+                held = {31: None}
+            elif what == MEMORY and effect.rn is not None:
+                base = held.get(effect.rn, 'none')
+                if effect.kind != 'load':
+                    other = word >> 16 & 31
+                    if base != 'none':
+                        placed = base is not None and effect.offset is not None
+                        above = max(above, min(base + effect.offset + effect.size, FAR) if placed else FAR)
+                    elif effect.offset is None and word & 0x3B200C00 == 0x38200800 and other in held and other != 31:
+                        above = FAR
+                    if effect.kind == 'store' and not effect.vector and far.intersection(set(effect.registers) - {31}):
+                        above = FAR  # the address can be read back
+                for r in writes:
+                    held.pop(r, None)
+                if target and base != 'none' and not (effect.kind == 'load' and not effect.vector
+                                                      and effect.rn in effect.registers):  # the base is changed
+                    held[effect.rn] = None if base is None or effect.step is None else base + effect.step
+            elif effect is not None and writes:
+                value = self.formed(word, effect, held)
+                for r in writes:
+                    held.pop(r, None)
+                    if value != 'none':
+                        held[r] = value
+                held.setdefault(31, None)
+            held = {r: None if at is None or at > limit else at for r, at in held.items()}
+            if index + 1 == end and what not in NO_PASS:  # on into the next function
+                if number + 1 == len(self.starts) or any(at is None or at >= 0 for r, at in held.items() if r != 31):
+                    above = FAR
+                else:
+                    calls.add((number + 1, held[31], ()))
+            for after in ways[index]:
+                before = states.get(after, {})
+                joined = dict(before)
+                for r, at in held.items():
+                    joined[r] = at if r not in before else None if at is None or before[r] is None else max(at, before[r])
+                if joined != before:
+                    states[after] = joined
+                    pending.append(after)
+        found = self.frame_words[number] = max(above, 0), calls
+        return found
+
+    def formed(self, word, effect, held):
+        """What a word that computes makes of the addresses in `held`: at most how far above SP at the start the
+        result lies, None when that is not known, 'none' when it has no such address as a source."""
+        if effect.kind == 'move':
+            return held.get(effect.rm, 'none') if word >> 31 and effect.rm != 31 else 'none'
+        if effect.kind == 'add' and effect.value is not None and word >> 31 and effect.rn in held:
+            at = held[effect.rn]
+            return None if at is None else at + moved_by(word, (OTHER, effect, (), 0))
+        sources = {r for r in computes(word) if r in held}
+        if not sources:
+            return 'none'
+        ats = [held[r] for r in sources]
+        first, second = word >> 5 & 31, word >> 16 & 31
+        shifted = word & 0xDF200000 == 0xCB000000 and word >> 22 & 3 < 2  # SUB, SUBS with LSL or LSR
+        extended = word & 0xDFE00000 == 0xCB200000 and not word >> 15 & 1  # with an extension by zeros
+        down = (shifted or extended) and sources == {first} and first != second
+        if effect.kind == 'logical' and effect.operation == 'and' and word >> 23 & 63 == 0x24:
+            over = ~effect.value & MASK
+            down = not over & over + 1  # the mask clears low bits only
+        if None in ats or not (down or word & 0xFFE00C00 == 0x9A800000):  # CSEL gives one of the two
+            return None
+        return max(ats)
+
+    def written_above(self, number):
+        """§4.3, rule 2: how far above its own SP at the start a function writes, with the functions that it calls
+        or goes on to: the least solution over the functions that are reached."""
+        if number in self.above_memo:
+            return self.above_memo[number]
+        open_, pending = {}, [number]
+        while pending:
+            one = pending.pop()
+            if one not in open_ and one not in self.above_memo:
+                open_[one] = self.frame_written(one)
+                pending += [other for other, _, _ in open_[one][1]]
+        found, changed = {one: above for one, (above, _) in open_.items()}, True
+        while changed:
+            self.charge(len(open_))
+            changed = False
+            for one, (_, calls) in reversed(open_.items()):
+                value = found[one]
+                for other, at, held in calls:
+                    beyond = found[other] if other in found else self.above_memo[other]
+                    if beyond:
+                        value = max(value, FAR if at is None or beyond == FAR else min(at + beyond, FAR))
+                    if held and value < FAR and any(self.reaches(other) >> r & 1 for r in held):
+                        value = FAR
+                if value != found[one]:
+                    found[one], changed = value, True
+        self.above_memo.update(found)
         return found[number]
 
     def ended_into(self, target, straight=False):
@@ -767,18 +914,18 @@ class Flow:
                 break
 
     def lost_to_the_end(self, target):
-        """(registers, whether every slot, whether a word is refused) as `lost_by_call` has them, of the
+        """(registers, whether a word is refused) as `lost_by_call` has them, of the
         function at `target` and its final `B`s alone."""
-        lost, every, refused, stored = set(), False, False, set()
+        lost, refused, stored = set(), False, set()
         straight = set(self.ended_into(target, straight=True))
         for number in self.ended_into(target):
-            registers, slots, unknown, saved, loaded = self.summary(number)[:5]
+            registers, unknown, saved, loaded = self.summary(number)[:4]
             refused = refused or unknown
             if number not in straight and not unknown:
                 continue
             lost.update(r for r in registers if not (r in stored and r in loaded))
-            every, stored = every or slots, stored | saved
-        return lost, every, refused
+            stored = stored | saved
+        return lost, refused
 
     def lost_by_call(self, target):
         """§4.3, rule 2: (registers of x19 to x28 that a call of the function at `target` loses, whether
@@ -788,7 +935,8 @@ class Flow:
         if found is None:
             number = self.function.get(target)
             reached = 0 if number is None else self.reaches(number)
-            _, every, refused = self.lost_to_the_end(target)
+            refused = self.lost_to_the_end(target)[1]
+            every = refused or number is not None and self.written_above(number) > 0
             found = self.losses[target] = (tuple(r for r in range(19, 29) if reached >> r + 32 & 1), every, refused,
                                            tuple(r for r in range(19, 30) if reached >> r & 1), bool(reached >> 30 & 1))
         return found

@@ -1,4 +1,4 @@
-/// Slot flow `swift-slot-flow-v9` (contract §3): the blocks, order, meet, stack slots and calls of the
+/// Slot flow `swift-slot-flow-v10` (contract §3): the blocks, order, meet, stack slots and calls of the
 /// static data flow with other values.
 
 struct SCFlow {

@@ -764,8 +764,8 @@ def document(rows, outside=1):
                 counts["functionComplete"] += 1
         elif "closed" in call and call["state"] == "proven":
             counts["closed" if call["closed"] else "open"] += 1
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v13",
-            "flowModel": "swift-slot-flow-v9", "slotModel": "swift-dispatch-slots-v3",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v14",
+            "flowModel": "swift-slot-flow-v10", "slotModel": "swift-dispatch-slots-v3",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
 

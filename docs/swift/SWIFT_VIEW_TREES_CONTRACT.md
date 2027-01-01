@@ -184,7 +184,7 @@ of a scene's content is not stated.
 
 The values are those of M's address flow (the static data contract's) at the call, the same on every
 path to the call: a register that one path leaves unknown or gives another value has none. This holds
-for actions, closures, captures, titles and ids. Version 3 reads the flow of `swift-static-data-v11`: the
+for actions, closures, captures, titles and ids. Version 3 reads the flow of `swift-static-data-v12`: the
 address of a box or a word of the frame is not kept over a call of a function with a refused word, unless
 the function stores the register that holds the address (its 4.3).
 
@@ -363,9 +363,12 @@ followed across it (§8.6, §8.8), where it also counts as writing memory.
 
 **What a call loses.** Any other call keeps `x19` to `x28` and the frame, except this. A function of
 the image loses what the static data contract says (its 4.3, rule 2): a register that it writes and
-does not store, and every frame word when it stores at `sp` and never moves `sp`. Beside its own
+does not store, and every frame word when it writes its caller's frame, which it, or a function that it
+reaches, does by a store at or above the `sp` that it was given. Beside its own
 losses it has those of the function that it ends into by a final `B`, and so on, as long as each has
-no other branch, return or trap. With a refused word in it, or in any function along its final `B`s,
+no other branch, return or trap. Behind another branch, or a conditional branch out, it loses a register that
+a function there writes by another word than a load from `sp` or `x29` and does not store; that such a load there can bring
+back another value than the register had is a known limit. With a refused word in it, or in any function along its final `B`s,
 straight or not, it loses `x19` to `x28` and the frame. A register that a function before it on this way
 stores is not lost by a function that writes it only by loading it back, 8 bytes from `sp` or `x29`. It also
 loses a register that a function loses that it calls, when none on the way stores it. And it **receives** each

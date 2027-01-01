@@ -626,8 +626,8 @@ def rows(model):
 
 
 def document(model):
-    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v11",
-            "flowModel": "swift-address-flow-v9", "metadataModel": "swift-runtime-metadata-v1",
+    return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v12",
+            "flowModel": "swift-address-flow-v10", "metadataModel": "swift-runtime-metadata-v1",
             "pointerModel": "swift-metadata-pointer-v2", **rows(model)}
 
 
@@ -886,6 +886,31 @@ case("callee-with-a-frame-and-a-refused-word", "4.3 also when a word writes the 
      callee_refuses(no_lookup("cellT", "spill.c")))
 case("callee-that-stores-the-register-and-has-a-refused-word", "4.3 a register that the callee stores is kept",
      outlined_words(0xA9BF4FF4, ADDG, 0xA8C14FF4), callee_refuses(outlined_is_short))
+
+# What a callee with a branch writes: above its own push of x30 or in it, and x19 behind a conditional branch out.
+PUSH = 0xF81F0FFE
+
+
+def outlined_goes_on_at_once(pc, at):
+    return when(0xB4000000, 0, pc + 4, pc)
+
+
+def each(*changes):
+    def change(model):
+        for one in changes:
+            one(model)
+    return change
+
+
+case("callee-that-stores-above-its-own-push", "4.3 the frame of the caller is written",
+     [*outlined_words(PUSH, str_(0, 31, 24), outlined_goes_on_at_once), put("spill.n", bl("outlined"))],
+     each(outlined_is_short, no_lookup("cellT", "spill.c")))
+case("callee-that-stores-in-its-own-push", "4.3 the frame of the caller is not written",
+     [*outlined_words(PUSH, str_(0, 31, 8), outlined_goes_on_at_once), put("spill.n", bl("outlined"))], outlined_is_short)
+case("callee-that-leaves-by-a-conditional-branch-to-one-that-writes-x19", "4.3 on any way out",
+     outlined_words(cbz(0, "useOutlined"), NOP, NOP), lambda model: None)
+case("callee-that-leaves-by-a-conditional-branch-to-one-that-writes-nothing", "4.3 on any way out",
+     outlined_words(cbz(0, "leaf"), NOP, NOP), outlined_is_short)
 
 # §6.1 reasons
 def zero_now(model):

@@ -6,8 +6,8 @@ capture, the metadata of the boxes that hold it, the shapes of existential types
 conformances, the objects that the compiler lays out itself, the layouts of types, the tables of jumps and the pointers to async functions. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v11`, flow model
-  `swift-address-flow-v9`.
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v12`, flow model
+  `swift-address-flow-v10`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
   refer to, and to the flow the calls that allocate (§4.5). Version 3 adds the shapes of existential
@@ -28,6 +28,9 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   function does not store, and no slot (§4.3). Version 10 took such a word to write nothing. A zero in `x21`, the error register, is
   not known after a call either. And a call loses what the functions lose that its target ends into or calls, and after a call that
   can store through the `x29` of its caller no slot is kept.
+  Version 12 recognizes no further kind: after a call no slot is kept when a function that it reaches can write at or above the
+  stack pointer that the call gives it, however it moves its own; version 11 looked at whether one function moves it at all. And a
+  register is lost that a function replaces which the target goes on to behind another branch, or by a conditional one (§4.3).
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -226,13 +229,16 @@ conditional branch that leaves the function. Its target decides, the first that 
 2. Otherwise `x0`–`x18` and `x30` become unknown, and every slot that ends above `low` is forgotten.
    When the target is the start of a function, its words, data words left out, say more: a register of
    `x19`–`x28` becomes unknown, too, when one of them writes it and none stores it, as an 8-byte general
-   register, with `x29` or the stack pointer as the base; and every slot is forgotten when one of them
-   stores with the stack pointer as the base and none writes the stack pointer. An update stores but
+   register, with `x29` or the stack pointer as the base; and every slot is forgotten when the target
+   **writes its caller's frame**, as said below. An update stores but
    keeps no register. A refused word counts as one that writes each of `x19`–`x28`, and it makes every
    slot forgotten, also when a word writes the stack pointer. A function of at most 16 words with a
    refused word is such a target, since 1 wants every word accepted. Beside its own losses the target has
    those of the function that it ends into by a final `B`, and so on, as long as each has no other branch,
-   return or trap; behind one that has another, a function counts only when it holds a refused word.
+   return or trap; behind one that has another, the losses of a function count only when it holds a refused word.
+   But on any way out, behind another branch or by a conditional one, a register is lost that a function there, or one
+   that it calls or goes on to, writes by another word than such a load from the frame and does not store. That a load
+   there can bring back another value than the register had is not noticed: a known limit.
    A register that a function before it on this way stores is not lost
    by a function that writes it only by loading it, as an 8-byte general register, with `x29` or the stack
    pointer as the base: functions share an epilogue that loads back what each of them stored.
@@ -255,6 +261,37 @@ conditional branch that leaves the function. Its target decides, the first that 
    This is a known limit. `x0` then holds
    `result(f, a)`, `f` the target of the call and `a` each `address(v)` of `x0`–`x7` before it; after a
    call without a target it is unknown.
+
+**What writes the caller's frame.** The frame of the caller, with the arguments that it passes on the stack, lies at
+and above the stack pointer that a function starts with, its *entry*. Each address that the function makes from the stack
+pointer, in the stack pointer itself, in `x29` or in another register, is followed through its words path by path as a bound:
+it lies at most so many bytes above the entry. All counts are of 64-bit words.
+
+- `ADD` and `SUB` of an immediate, and a pre- or post-index by a constant, move the bound; `MOV` copies it.
+- `SUB` or `SUBS` of a register that holds no such address, shifted by `LSL` or `LSR` or extended by zeros, keeps it, and so
+  does `AND` with a mask that clears low bits only. A register that is subtracted from an address of the stack is a size, and
+  the subtraction does not wrap: this is an assumption, on which the regions of the view trees contract (its 8.10) rest, too.
+- `CSEL`, and paths that meet, take the higher bound; a register that holds no such address on one side keeps that of the other.
+- After any other word with such an address as a source, one that adds a register too, the bound of its result is not
+  known. Neither is one above 2^16, or above the sum of all constants by which words of the function move an address up: only a
+  loop leads there. The stack pointer after a word that writes it in any other way, and after a refused word, has none that is known.
+- Signing, authenticating and stripping leave an address as it is. After a call `x0`–`x18` and `x30` hold none, and the stack
+  pointer is where it was.
+
+A function writes its caller's frame up to `b + n` when a store or an update of `n` bytes goes through an address with the bound
+`b` and `b + n` is above 0, its constant offset counted in `b`. Up to an end that is not known it writes when
+
+- the bound is not known, or the store has no constant offset;
+- an address whose bound is not below 0, or not known, stands in `x0`–`x8` or `x20` at a call or where it goes to another function or by
+  `BR`, or in a register of `x19`–`x28` that the function at whose start it goes on receives, or is stored from a general register;
+- a path leads to a data word, or by a branch into a function behind its start.
+
+When it calls a function, or goes on to one, that writes its caller's frame up to `w`, it writes its own caller's up to the bound of
+the stack pointer there plus `w`, when that is above 0; up to an unknown end when either is not known. A path that runs over the last
+word of a function goes on to the next function with the stack pointer that it has; when there is none, or when another register
+holds an address with a bound that is not below 0 or not known, the end is not known. Ends above 2^16 are not known either.
+Functions that call each other have the least solution. An address below the entry that is stored and loaded again is not followed, and neither is one that a
+callee gives back. A `BR` inside goes to every word that no other leads to.
 
 A call that the flow goes through is still a call of that function, and so is each call inside it, at
 its own address (§4.5).
