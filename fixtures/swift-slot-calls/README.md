@@ -245,21 +245,22 @@ open row of a slot has only `openReason`, which stands under `by` here.
 <!--refusals-->
 | `by` | Condition | `untracked` | `noTable` | Open `function` | Open slot | With `at` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `baseUnknown` |  | 0 | 0 | 0 | 1069 | 0 |
+| `baseUnknown` |  | 0 | 0 | 0 | 1072 | 0 |
 | `callerUnknown` |  | 0 | 33 | 29 | 0 | 56 |
 | `candidateUnknown` |  | 5 | 0 | 0 | 63 | 0 |
 | `contextNotSet` |  | 14 | 85 | 0 | 0 | 92 |
 | `exportedClass` |  | 0 | 0 | 0 | 14 | 0 |
 | `noRule` |  | 0 | 31 | 0 | 0 | 0 |
-| `noSibling` |  | 273 | 3 | 0 | 0 | 273 |
+| `noSibling` |  | 269 | 3 | 0 | 0 | 269 |
 | `notInternal` | 1 | 0 | 23 | 11 | 0 | 25 |
 | `notInternal` | 2 | 0 | 46 | 76 | 0 | 0 |
 | `notInternal` | 5 | 0 | 0 | 3 | 0 | 0 |
-| `outsideImage` |  | 0 | 0 | 0 | 354 | 0 |
+| `outsideImage` |  | 0 | 0 | 0 | 362 | 0 |
 | `resultUnknown` |  | 12 | 0 | 0 | 0 | 12 |
 | `runtimeTable` |  | 0 | 0 | 0 | 88 | 0 |
-| `targetUnknown` |  | 81 | 0 | 0 | 0 | 0 |
-| all | | 385 | 221 | 119 | 1588 | 458 |
+| `targetUnknown` |  | 62 | 0 | 0 | 0 | 0 |
+| `waysDiffer` |  | 0 | 0 | 0 | 8 | 0 |
+| all | | 362 | 221 | 119 | 1607 | 454 |
 <!--/refusals-->
 
 ## Words of proven records
@@ -287,7 +288,7 @@ state their context by what their targets read, with `cases_v8.py` also `synthet
 `synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
 the context of a box destroyer, with `cases_v12.py` to `cases_v14.py` also `synthetic-records`, for words of proven records and for
-`refusal`, and `cases.json`. Each of the <!--cases-->925<!--/--> cases changes bytes of one of
+`refusal`, and `cases.json`. Each of the <!--cases-->949<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document

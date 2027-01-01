@@ -1018,7 +1018,8 @@ blocks with an edge to `M` are its *ways*; two edges from one block are one way.
 - a block of the chain, or a way, is not reached from the first block along the edges;
 - the function has another entry (§3); or
 - the pointers of the image were not all read, or a pointer slot of the image, or a signed 32-bit word outside the code words
-  taken as a distance from its own address, leads into the function behind its start: something that this flow does not see could enter there.
+  taken as a distance from its own address, leads into the function behind its start: something that this flow does not see could enter there. Which words are read so is said in §5.2 for the
+  functions that are led into.
 
 **Each way.** The state that the flow passes from the way to `M`, when nothing changes any more, runs through the chain up to
 the site by the rules of §3. The row is then worked out by §4 to §7 as if the site had been reached with that state.
@@ -1038,7 +1039,7 @@ Whoever reaches the site came into `M` last by one of its ways and then ran thes
 | `role` | when `conventionReason` is `waysDiffer` and every way has a `convention` with this one `role` |
 | `loads` | when they are the same for every way, else left out |
 | `self`, `errorCleared`, `errorTested`, `tailCall` | what the row had |
-| `ways` | one object for each way, ascending by `at`, the address of the last word of its block. It has each key of this table but `role`, `self`, `errorCleared`, `errorTested` and `tailCall` that is not the same for every way, with its value there |
+| `ways` | one object for each way, ascending by `at`, the address of the last word of its block. It has each key of this table but `role`, `self`, `errorCleared`, `errorTested` and `tailCall` that is not the same for every way, with its value there. The base keys count as one here: where one of them differs, each way has all that it has. So do `convention` and `conventionReason`, and `closed` and `openReason` |
 
 **Limits.** This section counts its work by itself, from 0. When it meets a limit, or the document with its rows and the `likely` of
 `calleeKeepsFrame` and `brIsTailCall` is over one, every row stays as it was, its `likely` included.
@@ -1255,12 +1256,14 @@ that address (D §4.2): the callee could write past the object. Compiled code ke
 
 A spilled table is an 8-byte slot of the frame that holds the term `load(m, −8)` or `load(load(m, −8), o)`, for any `m` and `o`.
 A call is *handed the bytes* of the slot at `d` when `x8` holds a frame address of at most `d`, when one of `x0` to `x7` or `x20` holds one of at most `d`
-and more than `d − 40`, or when one of these registers holds a frame address without its number (D §4.2).
+and more than `d − 40`, or when `x0` to `x8` or `x20` holds a frame address without its number (D §4.2).
 
 The flow is that of `calleeKeepsFrame`, and with it, where a call of the function whose flow is walked, or of a callee that it walks through, makes the slots above the
 lowest address that went out unknown, the spilled tables stay whose bytes that call is not handed. Nothing else changes: a store through an address that is not known forgets them as before,
-and so does a call that loses every slot. A slot with any other term, a metadata address included, is lost as before. The functions read again are those
-of `calleeKeepsFrame` and those whose flow asks for a call that loses a spilled table otherwise. A row gets its `likely` as there.
+and so does a call that loses every slot, one that can write through the `x29` it is given included. Where the lowest address is below every slot because an address moved
+(D §4.2), a later call spares the spilled tables all the same. A slot with any other term, a metadata address included, is lost as before. The functions read again are those
+of `calleeKeepsFrame` and those whose flow asks for a call that loses a spilled table otherwise. A row gets its `likely` as there, and none where the reading of
+`calleeKeepsFrame` gave one, also when those keys were taken off for a limit. When that reading met a limit itself, this one gives nothing.
 
 The assumption is not checked, and it can be false. A callee can write the slot through an address that it got earlier, or that it finds in memory. The compiler
 can use the slot of a value that is no longer needed for something that a callee writes. An existential container that is passed `inout` is the case to know: the callee can
