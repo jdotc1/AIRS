@@ -511,6 +511,9 @@ A requirement is flags u32, a subject (direct, mangled name) and one word. Flags
 | 5 `invertedProtocols` | parameter index u16, protocol set u16 | `protocols` | `S: ~Swift.Copyable`, `S: ~Swift.Escapable`, or both, joined with `, ` |
 | 31 `layout` | u32; 0 is a class, any other `layoutKind` | `layout` | `S: AnyObject` |
 
+**Open case: requirements on Objective-C protocols.** Such a requirement is declined as `objcProtocolReference`, although the image can hold
+the name of the protocol behind the word. A later model can read it; until then the requirement is known to be there, and its protocol is not named.
+
 `S` is the text of the subject, `P` the protocol's full name. A reason in the table is the entry's
 own `declined`; the entry keeps its `kind`, its flags and its `subject`. `text` is left out when one
 of its parts has none. For kind 5 the set names the protocols the subject need not conform to; an

@@ -84,6 +84,8 @@ The sizes here and in the last column above are not counted by the census script
 - **Stored properties.** An object, witness table or function value loaded from a stored property whose type the field records name: 2 rows would
   be proven (counted by a separate script; both are properties of an existential type whose holder is named by its field offset global), at
   most 19 (estimate), none from a property of class type.
+- **Protocol witness calls.** The compiler names a protocol witness call at 36 `unknown` rows of an unstripped build of this app. 21 take the table from the metadata of a
+  generic class and 9 from an existential kept in the async context. With the protocol named, 16 would be proven by cheap rules and 26 at best (simulated), so no rule is built.
 - **Class method calls** with an unknown receiver: about 106 have a value from memory whose holder the image does not name (estimate).
 - **Values from the async context.** 407 `untracked` and `untypedTable` rows take their value from it, and where that value came from was
   not traced: not studied.
