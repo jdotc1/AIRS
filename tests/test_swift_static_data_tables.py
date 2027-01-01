@@ -71,6 +71,18 @@ class TableTests(unittest.TestCase):
                     self.assertEqual(found.get(key), expected.get(key), key)
                 self.assertEqual(result, self.digests['cases'][case['name']])
 
+    def test_likely_counts_apart(self):
+        """§7.1: a case says whether what is likely in it is right; no compiled image has any."""
+        found = {}
+        for case in CASES['cases']:
+            counts = case.get('differs', {}).get('counts', {})
+            self.assertEqual('likely' in case, 'likely' in counts, case['name'])
+            if 'likely' in case:
+                found[case['likely']] = found.get(case['likely'], 0) + counts['likely']
+        self.assertEqual(found, {'right': 1, 'wrong': 4})
+        for path in (FIXTURES / 'expected').glob('*.json'):
+            self.assertNotIn('likely', json.loads(path.read_text(encoding='utf-8'))['counts'], path.name)
+
     def test_changed_copies(self):
         self.assertGreaterEqual(len(self.digests['changed']), 400)
         for name, offset, written, expected in self.digests['changed']:

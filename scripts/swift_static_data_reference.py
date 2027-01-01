@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from bisect import bisect_left, bisect_right, insort
+import copy
 import heapq
 import importlib.util
 from pathlib import Path
@@ -450,6 +451,11 @@ class Facts:
         self.tables, self.literals, self.stubbed = [], [], []
 
 
+def plain(results):
+    """The facts of the blocks of a function as something to compare."""
+    return [[getattr(facts, name) for name in Facts.__slots__] for facts in results]
+
+
 class Flow:
     """The flow over the words of the code. `symbol_of` names what a stub leads to,
     `bound_of` the symbol that a pointer slot resolves to."""
@@ -481,6 +487,10 @@ class Flow:
         self.shorts: dict = {}
         self.summaries: dict = {}
         self.losses: dict = {}  # by target
+        # §7.1: whether calls lose what version 11 says; the targets whose calls lose more without the
+        # assumption; the functions whose flow asked for such a call; the one whose flow runs.
+        self.keeps, self.unlike, self.differing, self.running = False, set(), set(), None
+        self.kept_memo: dict = {}  # as `reach_memo`, with the assumption
         self.reach_memo: dict = {}  # number: what the function reads and writes, with all that it reaches
         self.frame_words: dict = {}  # number: what the words write above SP, and the calls with SP's distance
         self.above_memo: dict = {}  # number: how far the function writes above SP, with all that it reaches
@@ -698,7 +708,8 @@ class Flow:
     def summary(self, number):
         """(registers of x19-x28 that are lost, whether a word is refused, the registers that are stored,
         those of the lost ones that are only loaded back from the frame, the registers that are read, as
-        `kept_reads` has them, the functions that `B` and conditional branches lead to, those that `BL` calls)."""
+        `kept_reads` has them, the functions that `B` and conditional branches lead to, those that `BL` calls, whether it
+        stores with the stack pointer and never writes it)."""
         found = self.summaries.get(number)
         if found is None:
             start, end = self.starts[number], self.ends[number]
@@ -706,6 +717,7 @@ class Flow:
             written, saved, refused = set(), set(), False
             other = set()  # written by another word than such a load
             read, leads, calls = set(), set(), set()
+            stores = moves = False
             for index in range(start, end):
                 what, effect, writes, target = self.ops[index]
                 read.update(kept_reads(self.words[index], what, effect))
@@ -719,34 +731,38 @@ class Flow:
                 if not (effect and effect.kind == 'load' and not effect.vector and effect.width == 8
                         and effect.rn in (29, 31)):
                     other.update(writes)
+                moves = moves or bool(effect and effect.writes_sp)
+                stores = stores or bool(effect and effect.kind in ('store', 'update') and effect.rn == 31)
                 if (effect and effect.kind == 'store' and not effect.vector and effect.width == 8
                         and effect.rn in (29, 31)):
                     saved.update(effect.registers)
             found = self.summaries[number] = (
                 tuple(r for r in range(19, 29) if r in written and r not in saved),
-                refused, saved, written - other, read, leads, calls)
+                refused, saved, written - other, read, leads, calls, stores and not moves)
         return found
 
-    def reaches(self, number):
+    def reaches(self, number, keeps=False):
         """§4.3, rule 2, a bit each: what the function and all that it calls or goes on to read of x19 to
         x29; bit 30, whether that is x29 and not as the base of a load; 32 bits higher what the function
         and those that it calls lose of x19 to x28; and 32 bits higher what of it is lost by another word than
         a load from the frame, on any way. What a function before on the way, or the one itself, has stored is
         left out, but not what one behind a `B` or a conditional branch replaces. The least solution over the
-        functions that are reached."""
-        if number in self.reach_memo:
-            return self.reach_memo[number]
+        functions that are reached. With `keeps`, the assumption of §7.1 leaves the last part out."""
+        memo = self.kept_memo if keeps else self.reach_memo
+        if number in memo:
+            return memo[number]
         open_, pending = {}, [number]  # number: (its own part, its ways: what they let through, whether by a branch)
         while pending:
             one = pending.pop()
-            if one in open_ or one in self.reach_memo:
+            if one in open_ or one in memo:
                 continue
-            registers, _, saved, loaded, read, leads, calls = self.summary(one)
+            registers, _, saved, loaded, read, leads, calls, _ = self.summary(one)
             stored = sum(1 << r for r in saved if 19 <= r <= 29)
             through = ~(stored | (stored & 1 << 29) << 1 | stored << 32 | stored << 64)
             lost = self.lost_to_the_end(self.base + 4 * self.starts[one])[0]
             own = (sum(1 << r for r in read) | sum(1 << r + 32 for r in lost)) & (through | LOST)
-            own |= sum(1 << r + 64 for r in registers if r not in loaded)
+            if not keeps:
+                own |= sum(1 << r + 64 for r in registers if r not in loaded)
             final, alone = self.endings[one]
             goes_on = {self.function.get(final)} if alone else set()
             ways = [(other, through & (-1 if other in goes_on else ~LOST), True) for other in leads]
@@ -761,13 +777,13 @@ class Flow:
             for one, (_, ways) in reversed(open_.items()):
                 value = found[one]
                 for other, bits, branches in ways:
-                    behind = found[other] if other in found else self.reach_memo[other]
+                    behind = found[other] if other in found else memo[other]
                     value |= behind & bits
                     if branches:
                         value |= behind & REPLACED | (behind & REPLACED) >> 32
                 if value != found[one]:
                     found[one], changed = value, True
-        self.reach_memo.update(found)
+        memo.update(found)
         return found[number]
 
     def frame_written(self, number):
@@ -914,18 +930,18 @@ class Flow:
                 break
 
     def lost_to_the_end(self, target):
-        """(registers, whether a word is refused) as `lost_by_call` has them, of the
-        function at `target` and its final `B`s alone."""
-        lost, refused, stored = set(), False, set()
+        """(registers, whether a word is refused) as `lost_by_call` has them, of the function at `target`
+        and its final `B`s alone, and whether one of them stores with the stack pointer and never writes it."""
+        lost, refused, stored, spills = set(), False, set(), False
         straight = set(self.ended_into(target, straight=True))
         for number in self.ended_into(target):
-            registers, unknown, saved, loaded = self.summary(number)[:4]
+            registers, unknown, saved, loaded, *_, spilled = self.summary(number)
             refused = refused or unknown
             if number not in straight and not unknown:
                 continue
             lost.update(r for r in registers if not (r in stored and r in loaded))
-            stored = stored | saved
-        return lost, refused
+            stored, spills = stored | saved, spills or spilled
+        return lost, refused, spills
 
     def lost_by_call(self, target):
         """§4.3, rule 2: (registers of x19 to x28 that a call of the function at `target` loses, whether
@@ -934,11 +950,21 @@ class Flow:
         found = self.losses.get(target)
         if found is None:
             number = self.function.get(target)
-            reached = 0 if number is None else self.reaches(number)
-            refused = self.lost_to_the_end(target)[1]
-            every = refused or number is not None and self.written_above(number) > 0
-            found = self.losses[target] = (tuple(r for r in range(19, 29) if reached >> r + 32 & 1), every, refused,
-                                           tuple(r for r in range(19, 30) if reached >> r & 1), bool(reached >> 30 & 1))
+            _, refused, spills = self.lost_to_the_end(target)
+
+            def losses(reached, every):
+                return (tuple(r for r in range(19, 29) if reached >> r + 32 & 1), refused or every, refused,
+                        tuple(r for r in range(19, 30) if reached >> r & 1), bool(reached >> 30 & 1))
+
+            strict = kept = losses(0, False)
+            if number is not None:
+                above = self.written_above(number) > 0
+                strict, kept = losses(self.reaches(number), above), losses(self.reaches(number, True), above and spills)
+            if strict != kept:
+                self.unlike.add(target)
+            found = self.losses[target] = kept if self.keeps else strict
+        if target in self.unlike:
+            self.differing.add(self.running)
         return found
 
     def is_zero(self, value) -> bool:
@@ -1197,6 +1223,7 @@ class Flow:
     def run(self, number: int) -> list[Facts]:
         """The facts of each block of one function. With a `BR`, a table that is read leads to
         its entries, and a function into which a `BR` can go by another way carries nothing."""
+        self.running = number
         first, end = self.starts[number], self.ends[number]
         if not any(self.ops[index][0] == BR for index in range(first, end)):
             return self.follow(number)
@@ -1584,9 +1611,26 @@ class Flow:
     def facts(self):
         """(uses as a set, {function: roles}, {(cell, reference): calls}, {metadata: calls that
         allocate with it}) of the whole code."""
+        self.results = [self.run(number) for number in range(len(self.starts))]
+        return self.gathered()
+
+    def assuming(self):
+        """§7.1: (this flow with the assumption, its facts), where only the functions are read again that ask for
+        a call to which it matters; None when that changes no fact. This flow stays as it is."""
+        other = copy.copy(self)
+        other.keeps, other.losses, other.differing = True, {}, set()
+        other.known_tables, other.bounded_by, other.lost = set(self.known_tables), dict(self.bounded_by), set(self.lost)
+        other.initializations, other.layouts, other.imported, other.tables = {}, {}, set(), {}
+        other.literals, other.stubbed, other.results = set(), set(), list(self.results)
+        for number in sorted(self.differing):
+            other.results[number] = other.run(number)
+        if all(plain(self.results[number]) == plain(other.results[number]) for number in self.differing):
+            return None
+        return other, other.gathered()
+
+    def gathered(self):
         uses, roles, sites, paths = set(), {}, {}, {}
-        initializations = []
-        results = [self.run(number) for number in range(len(self.starts))]
+        initializations, results = [], self.results
         # A table that a later function reads can end one of an earlier one: read those again.
         while True:
             stale = [number for number, bounds in self.bounded_by.items()
@@ -3448,13 +3492,17 @@ class Reader:
         return self.image.read(address, width) if self.image.mapped(address, width) else None
 
     # §6, §7 Document
-    def document(self) -> dict:
+    def document(self, flow=None, facts=None) -> dict:
+        """The document without §7.1; with a flow and its facts, what these give."""
         declined, words, starts, data = self.functions()
-        flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol, self.bound_symbol)
-        flow.strings = self.strings
-        flow.pointed, flow.read = self.code_pointers(), self.read_mapped
-        flow.selector_stub = self.selector_stub
-        used, roles, lookups, self.allocated = flow.facts()
+        if flow is None:
+            flow = Flow(self.code[0] if self.code else 0, words, starts, data, self.stub_symbol, self.bound_symbol)
+            flow.strings = self.strings
+            flow.pointed, flow.read = self.code_pointers(), self.read_mapped
+            flow.selector_stub = self.selector_stub
+            facts = flow.facts()
+        self.flow = flow
+        used, roles, lookups, self.allocated = facts
         self.initializations, self.layouts = flow.initializations, flow.layouts
         self.tables, self.data_words, self.ops, self.words = flow.tables, data, flow.ops, flow.words
         self.lost_tables = flow.lost
@@ -3640,7 +3688,62 @@ def limits(document) -> None:
 
 def read_static_data(data: bytes) -> dict:
     """The document of one thin image, or Refusal."""
-    return Reader(bytes(data)).document()
+    data = bytes(data)
+    reader = Reader(data)
+    document = reader.document()
+    add_likely(data, document, reader.flow)
+    return document
+
+
+# §7.1 Likely
+ASSUMPTION = 'calleeKeepsFrame'
+
+
+def add_likely(data, document, flow) -> None:
+    """§7.1: beside what the document does not state, what it would state with the assumption."""
+    if not flow.differing:
+        return
+    try:
+        found = flow.assuming()
+        if found is None:
+            return
+        given = Reader(data).document(*found)
+    except Refusal:
+        return
+    rows = {row['address']: row for row in document['records']}
+    beside, alone = [], []  # [(row, its `likely`)], [a row that the document does not have]
+    for row in given['records']:
+        if row['state'] != 'proven':
+            continue
+        here = rows.get(row['address'])
+        if here is None:
+            alone.append({'assumption': ASSUMPTION, **row})
+        elif here['state'] == 'unknown':
+            more = likely(here, {**row, 'uses': [use for use in row['uses'] if use not in here['uses']] or None})
+            if more:
+                beside.append((here, more))
+    if not beside and not alone:
+        return
+    for row, more in beside:
+        row['likely'] = more
+    if alone:
+        document['likely'] = alone
+    document['counts']['likely'] = len(beside) + len(alone)
+    try:
+        limits(document)
+    except Refusal:
+        for row, _ in beside:
+            del row['likely']
+        document.pop('likely', None)
+        del document['counts']['likely']
+
+
+def likely(row, given, apart=('state', 'reason', 'uses')):
+    """§7.1: the keys of `given` that `row`, which is unknown, does not state; None when both state one differently."""
+    if any(key in row and row[key] != value for key, value in given.items() if key not in apart):
+        return None
+    return {'assumption': ASSUMPTION, **{key: value for key, value in given.items()
+                                         if value is not None and (key not in row or key in apart)}}
 
 
 def canonical(document: dict) -> bytes:
@@ -3651,7 +3754,7 @@ def canonical(document: dict) -> bytes:
 def lines(document: dict) -> bytes:
     """§7: the document as JSON lines."""
     tables = (('records', 'record'), ('references', 'reference'), ('unclaimed', 'range'),
-              ('importedLayouts', 'importedLayout'))
+              ('importedLayouts', 'importedLayout'), ('likely', 'likely'))
     listed = {key for key, _ in tables}
     head = {key: value for key, value in document.items() if key not in listed}
     uuid = document['image'].get('uuid')

@@ -285,8 +285,8 @@ landing pads, with `cases_v7.py` also `synthetic-contexts` and `synthetic-contex
 state their context by what their targets read, with `cases_v8.py` also `synthetic-restored` and
 `synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
-the context of a box destroyer, with `cases_v12.py` and `cases_v13.py` also `synthetic-records`, for words of proven records and for
-`refusal`, and `cases.json`. Each of the <!--cases-->827<!--/--> cases changes bytes of one of
+the context of a box destroyer, with `cases_v12.py` to `cases_v14.py` also `synthetic-records`, for words of proven records and for
+`refusal`, and `cases.json`. Each of the <!--cases-->833<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document

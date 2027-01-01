@@ -38,7 +38,8 @@ and `RETAB` are no sites. A *term* is what the flow of §3 knows about a registe
    targets, and counts apart from `proven` everywhere.
 6. `function` says that the call goes through a function value and no table (§5.4): how the call is made, which functions it can reach, or both. It counts apart from `proven`.
    A closed set of such a row never lacks a function that the site can reach, but it may hold one that no path really passes. Nobody may infer a signature from one member.
-7. A wrong answer is worse than none. What is not certain is `unknown`, or open, with a reason.
+7. A wrong answer is worse than none. What is not certain is `unknown`, or open, with a reason. A `likely` beside it (§8.1)
+   is no answer: it says what one assumption would give.
 
 ## 2. Instructions
 
@@ -998,13 +999,14 @@ Neither error key says that the callee throws.
 ```
 document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! functionModel! image! counts! calls!
 call      address! function! form! state! tailCall reason refusal pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
-          jumpTable targets symbols closed complete openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target
+          jumpTable targets symbols closed complete openReason openDetail convention conventionReason record self errorCleared errorTested discriminator symbol target likely
+likely    assumption! and keys of a call (§8.1)
 convention  role! origin! stackSize register! metadataFrom! kept!
 metadataFrom  root! register slot symbol function address loads!
 kept      value! slot! stores! load!
 refusal   by! condition at
 load      address! kind! offset!
-counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete!
+counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete! likely
 ```
 
 | Key | Value |
@@ -1038,6 +1040,38 @@ A row has the error keys in every state but `jumpTable`, and a row with `otherEn
 `state` and `reason`. Lines are as in S §7, with `row` `image` and `call`.
 Limits are those of M §3.1, an item being an element of any list.
 
+### 8.1 Likely
+
+A call can lose more than version 11 of the static data saw: a function on its way writes its caller's frame, or replaces a
+register of `x19` to `x28`, without the signs that version 11 looked for. That can be only because the distance of a store
+is not known, where the store stays in the function's own frame. What is lost so is given apart, under one assumption:
+
+> **`calleeKeepsFrame`**: no function on the way of a call writes its caller's frame or replaces `x19` to `x28`, except where
+> the rule of version 11 already sees it.
+
+The assumption is not checked, and it can be false: code written by hand, a nested function that leaves `sp` where it was, and an
+outlined function break it. So a `likely` is no proof. No statement outside a `likely` rests on one: the document without the keys
+of the name `likely` is the document of a reader that does not know them, byte for byte. It is never evidence for another row,
+in this document or in another, and a consumer that learns that the assumption does not hold withdraws every `likely` at once.
+
+**The second flow.** With the assumption a call loses every slot when a word is refused, as before, or when it loses every slot
+without the assumption and one of the functions that rule 2 of D §4.3 has for the registers (the target and those that it goes on
+to) stores with the stack pointer as the base and none of its words writes the stack pointer; and a register is not lost
+because of what is replaced behind another branch or a conditional one. All else is as before. Only the functions are read a second
+time whose flow asks for a call that loses other registers or slots then, those asked for in a callee that it walks included. They
+start without the second runs of §3, whose condition is asked again with the new rows; what the flow of every other
+function gave stays. Then the other entries of §3, and §5.2 to §5.4, are worked out again with both, and with them each row that is `unknown`
+in the document. A row with the reason `pointersNotRead` or `otherEntry` has no `likely` of this assumption.
+
+A row that is then in another state than `unknown` is given beside the unknown one: that row stays as it is and has one more key,
+`likely`, an object of `assumption`, of `state`, `reason`, `refusal` and `conventionReason` as the new row has them, and of each other
+key of the new row that the unknown one does not have, with its value. When both have another key than these with different
+values, there is no `likely`. A row in any other state has none: not an `indicated` one that would be `proven`, and not
+a `proven` one that would state more.
+
+`counts.likely` is the number of these rows, left out when it is 0; in every other count they are `unknown`.
+When the second flow or its rows meet a limit, which count from 0 for them, or the document with the keys would be over one, there is no `likely` at all.
+
 ## 9. Checks
 
 1. **Owned fixtures.** Sources of this contract's own are compiled at `-Onone`, `-O` and `-Osize`, and once for
@@ -1064,6 +1098,9 @@ Limits are those of M §3.1, an item being an element of any list.
 5. **Cases.** Hand-made changes of small images break each condition of §5, each reason of §6 and each kind of other entry of §3 once.
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
    finds outside data; every one has one row.
+7. **Likely** (§8.1). No compiled image of the fixtures has one, so the toolchain truth says nothing about them. Each case that has one
+   says whether it is right, and these are counted apart: three wrong and one right. That shows what the assumption does
+   when it is false, and not how often it is.
 
 ## 10. What the reader does not claim
 

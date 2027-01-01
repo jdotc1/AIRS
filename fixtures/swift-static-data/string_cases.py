@@ -418,6 +418,24 @@ def slot_word(text_address, high=0x80, form=6):
 
 # ---- the image as built, and texts of 1, 15 and 16 bytes
 use(NAME)
+
+
+def behind_a_call(with_assumption):
+    """The text of `same` stands in x19 over a call of `other`, which goes on to `table` by CBNZ, and that writes x19."""
+    def change(model):
+        expected = model_of(AS_BUILT, [text for text in PROVEN if with_assumption or text != "twin"], [], code_of(NAME))
+        expected["facts"] = [fact for fact in expected["facts"] if fact[2] not in ("other.a", "other.b", "same.a", "same.b", "same.bl")]
+        expected["facts"] += [("twin", "formed", "same.a", 19)] + [("twin", "literalCall", "same.bl", 0)] * with_assumption
+        model.clear()
+        model.update(expected)
+    return change
+
+
+# §7.1: without the assumption there is no record of the text.
+H.case("strings-text-in-a-register-over-a-call", "7.1 a record that the document does not have",
+       [adr_at("same.a", 19, "twin"), word("same.b", H.bl("other")), word("same.csel", H.mov(0, 19)),
+        word("other.a", H.cbnz(0, "table")), word("other.b", NOP), word("table.cmp", H.mov(19, 1))],
+       behind_a_call(False), behind_a_call(True), "wrong")
 case("image-as-built", "all")
 case("call-of-15-bytes", "5.15 at least 1 byte for a literalCall", calls("t15"), ["t15"], gone=["t16"], call="t15")
 case("call-of-1-byte", "5.15 at least 1 byte", calls("one"), ["one"], gone=["t16"], call="one")

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 from bisect import bisect_right
+import copy
 import heapq
 import importlib.util
 import itertools
@@ -1306,6 +1307,7 @@ class Flow(D.Flow):
     def run(self, number):
         """One function, again when a call that an address passed by turns out to be no witness call."""
         first, end = self.base + 4 * self.starts[number], self.base + 4 * self.ends[number]
+        self.running = number
         self.strict_now = number in self.strict
         while True:
             self.home = first
@@ -1573,6 +1575,15 @@ def export_trie(image, work):
     except IndexError:
         return None
     return names
+
+
+def copied(thing):
+    """A copy whose own tables can be changed without changing those of `thing`."""
+    found = copy.copy(thing)
+    for name, held in vars(thing).items():
+        if type(held) in (dict, set, list):
+            setattr(found, name, held.copy())
+    return found
 
 
 class Reader:
@@ -2817,7 +2828,7 @@ class Reader:
         if found is None and not self.records_of_data:
             self.records_of_data = True
             try:
-                document = D.read_static_data(self.data)
+                document = D.Reader(self.data).document()
             except D.Refusal:
                 return None
             for record in document.get('records', ()):
@@ -4975,6 +4986,74 @@ class Reader:
         return sum(1 for address, word in self.code_words()
                    if word >> 25 == 0x6B and not start <= address < end and branch_form(word) is not None)
 
+    def settle(self, flow, sites):
+        """What the rows need of the flow of the whole code: other entries, §5.2 and §5.3."""
+        self.other = self.other_entries(flow, sites)
+        self.passed = {}  # empty while the terms of the calls are read
+        self.passed = self.passes(flow, sites)
+        self.evidence(flow)
+        # §3: a witness call that an address passed by has a row with a convention, or the function's
+        # flow is done once more, in which every call reads x8.
+        while True:
+            # §3: a witness jump whose own row does not prove it is another entry of its function.
+            refused = []
+            for index, number in self.witness_jumps:
+                if number not in self.other:
+                    self.passed_counts = False
+                    if 'convention' not in self.row(flow, index, number, self.other):
+                        refused.append((index, number))
+                    self.passed_counts = True
+            if refused:
+                for index, number in refused:
+                    self.tails.discard(index)
+                    self.other.setdefault(number, []).append(('br', index, 'load'))
+                self.passed = {}
+                self.passed = self.passes(flow, sites)
+                self.evidence(flow)
+                continue
+            again = [number for number, places in sorted(flow.spared_by.items())
+                     if number not in flow.strict and any(
+                         'convention' not in self.row(flow, (place - flow.base) // 4, number, self.other)
+                         for place in places)]
+            if not again:
+                break
+            for number in again:
+                flow.strict.add(number)
+                flow.run(number)
+            self.passed = {}
+            self.passed = self.passes(flow, sites)
+            self.evidence(flow)
+
+    # §8.1 Likely
+    def likely(self, flow, sites, calls):
+        """§8.1: [(row that is unknown, its `likely`)]. Only the functions are read again that ask for a call to
+        which the assumption matters, by copies of this reader and its flow: neither is changed."""
+        if not flow.differing:
+            return []
+        other, again = copied(self), copied(flow)
+        for name in ('context_memo', 'transparent_memo', 'users_memo', 'takes_memo', 'tails', 'predecessors'):
+            setattr(other, name, type(getattr(self, name))())
+        again.reader, again.keeps, again.losses = other, True, {}
+        other.m.worked = 0
+        found = []
+        try:
+            for number in sorted(flow.differing):
+                again.strict.discard(number)
+                again.run(number)
+            other.settle(again, sites)
+            for (index, number), row in zip(sites, calls):
+                if row['state'] != 'unknown' or row['reason'] in ('pointersNotRead', 'otherEntry'):
+                    continue
+                given = other.row(again, index, number, other.other)
+                if given['state'] == 'unknown':
+                    continue
+                more = D.likely(row, given, ('state', 'reason', 'refusal', 'conventionReason'))
+                if more:
+                    found.append((row, more))
+        except Refusal:
+            return []
+        return found
+
     def document(self) -> dict:
         declined, words, starts, data = self.stubs.functions()
         base = self.stubs.code[0] if self.stubs.code else 0
@@ -5008,41 +5087,7 @@ class Reader:
         self.prepare_hierarchy()
         if len(sites) > M.ITEM_LIMIT:
             raise Refusal('documentLimit')
-        self.other = self.other_entries(flow, sites)
-        self.passed = {}  # empty while the terms of the calls are read
-        self.passed = self.passes(flow, sites)
-        self.evidence(flow)
-        # §3: a witness call that an address passed by has a row with a convention, or the function's
-        # flow is done once more, in which every call reads x8.
-        while True:
-            # §3: a witness jump whose own row does not prove it is another entry of its function.
-            refused = []
-            for index, number in self.witness_jumps:
-                if number not in self.other:
-                    self.passed_counts = False
-                    if 'convention' not in self.row(flow, index, number, self.other):
-                        refused.append((index, number))
-                    self.passed_counts = True
-            if refused:
-                for index, number in refused:
-                    self.tails.discard(index)
-                    self.other.setdefault(number, []).append(('br', index, 'load'))
-                self.passed = {}
-                self.passed = self.passes(flow, sites)
-                self.evidence(flow)
-                continue
-            again = [number for number, places in sorted(flow.spared_by.items())
-                     if number not in flow.strict and any(
-                         'convention' not in self.row(flow, (place - base) // 4, number, self.other)
-                         for place in places)]
-            if not again:
-                break
-            for number in again:
-                flow.strict.add(number)
-                flow.run(number)
-            self.passed = {}
-            self.passed = self.passes(flow, sites)
-            self.evidence(flow)
+        self.settle(flow, sites)
         self.second_runs = [base + 4 * flow.starts[number] for number in sorted(flow.strict)]
         calls, items = [], 0
         unread = 'declined' in self.slot_document['image']['pointers']
@@ -5080,6 +5125,17 @@ class Reader:
                     'functionModel': slots['functionModel'], 'image': slots['image'],
                     'counts': counts, 'calls': calls}
         S.limits(document)
+        beside = self.likely(flow, sites, calls)
+        if beside:
+            for call, more in beside:
+                call['likely'] = more
+            counts['likely'] = len(beside)
+            try:
+                S.limits(document)
+            except Refusal:
+                for call, _ in beside:
+                    del call['likely']
+                del counts['likely']
         return document
 
 

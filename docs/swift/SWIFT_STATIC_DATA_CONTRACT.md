@@ -31,6 +31,7 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   Version 12 recognizes no further kind: after a call no slot is kept when a function that it reaches can write at or above the
   stack pointer that the call gives it, however it moves its own; version 11 looked at whether one function moves it at all. And a
   register is lost that a function replaces which the target goes on to behind another branch, or by a conditional one (§4.3).
+  What is lost only so is given beside the document as `likely` (§7.1).
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -54,7 +55,7 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
 1. A `proven` record says: the bytes from `address` to `end` have the layout of this kind, and the
    image refers to them in a way that §5 asks for. Its end is stated by the record or fixed by its
    kind. An end is never estimated. One kind has an end that what follows it confirms, and says when that can be wrong (§5.12).
-2. `unknown` is an answer, with a reason. The address stays in the records and in the counts, has no
+2. `unknown` is an answer, with a reason; a `likely` beside it (§7.1) does not change it. The address stays in the records and in the counts, has no
    kind and no end, and nothing about it is inferred from its neighbours.
 3. An unclaimed range says only that no proven record of this document covers it. `metadata` lists the
    descriptors and witness tables that M's document places in it, by their starts. Other readers may
@@ -1150,15 +1151,16 @@ that binds the table (`slot`), its `symbol` and the `offset`, 64. Without any th
 
 ```
 document   kind! schemaVersion! model! flowModel! metadataModel! pointerModel! image! functionMap code! captures! elsewhere! counts! records!
-           references! unclaimed! importedLayouts
+           references! unclaimed! importedLayouts likely
 code       functions words refused data lookupFunctions declined
 captures   records! proven! stopped
 elsewhere  code! other!
-counts     proven! unknown! references! unclaimed! unclaimedBytes!
+counts     proven! unknown! references! unclaimed! unclaimedBytes! likely
 record     address! state! end kind section! writable reason uses! provenBy lookup captures sources bindings
            addressPoint firstCapture components flags signatures parameters requirements traits packs witnesses
            instantiation count stride element size extraInhabitants anchor shift signed clamped bounded contextSize
-           ascii name text selector
+           ascii name text selector likely
+likely     assumption! and keys of a record
 use        by! from! register offset
 component  offset! kind! header!
 signature  parameters! requirements! keyArguments!
@@ -1207,10 +1209,43 @@ start      address! kind!
 Limits are those of M §3.1, where an item is an element of any list in the document.
 
 **Lines.** The command can also write the document as JSON lines. Each line is one object in the form
-of M §12.1: first one with `table` `image` that holds every key of the document but the four lists,
+of M §12.1: first one with `table` `image` that holds every key of the document but the five lists,
 then one for each element of `records`, `references`, `unclaimed` and `importedLayouts`, in this order, with
 `table` `record`, `reference`, `range` or `importedLayout` and with `image`, the UUID, when there is one. The lines hold nothing
-that the document does not.
+that the document does not. Rows of the list `likely` (§7.1) come last, with `table` `likely`.
+
+### 7.1 Likely
+
+A call can lose more than version 11 of the static data saw: a function on its way writes its caller's frame, or replaces a
+register of `x19` to `x28`, without the signs that version 11 looked for. That can be only because the distance of a store
+is not known, where the store stays in the function's own frame. What is lost so is given apart, under one assumption:
+
+> **`calleeKeepsFrame`**: no function on the way of a call writes its caller's frame or replaces `x19` to `x28`, except where
+> the rule of version 11 already sees it.
+
+The assumption is not checked, and it can be false: code written by hand, a nested function that leaves `sp` where it was, and an
+outlined function break it. So a `likely` is no proof. No statement outside a `likely` rests on one: the document without the keys
+of the name `likely` is the document of a reader that does not know them, byte for byte. It is never evidence for another row,
+in this document or in another, and a consumer that learns that the assumption does not hold withdraws every `likely` at once.
+
+**The second flow.** With the assumption a call loses every slot when a word is refused, as before, or when it loses every slot
+without the assumption and one of the functions that rule 2 of §4.3 has for the registers (the target and those that it goes on
+to) stores with the stack pointer as the base and none of its words writes the stack pointer; and a register is not lost
+because of what is replaced behind another branch or a conditional one. All else is as before. Only the functions are read a second
+time whose flow asks for a call that loses other registers or slots then; of every other one the facts stay. The tables that
+bound one another (§4.4) are those that either flow reads. The document that these facts give, by all of this contract, is
+compared with the one without the assumption, by the address of the records. Only its `proven` records count.
+
+- Where the document has an `unknown` record at the address, that record stays as it is and has one more key, `likely`: an object of
+  `assumption`, `state`, `uses` when there are any that the unknown record does not have, these alone, and each other key of the proven
+  record that the unknown one does not have, with its value. When both have another key than `state`, `reason` and `uses` with
+  different values, there is no `likely`.
+- Where the document has no record at the address, the list `likely` of the document has one: `assumption`, and the whole proven
+  record. Ascending by `address`; the key is left out when there are none. Such an entry is no row and is not counted among the rows.
+- A `proven` record has none, also where the other one says more. References and unclaimed ranges are those without the assumption.
+
+`counts.likely` is the number of both together, left out when it is 0. In every other count such a record is the unknown one, or none.
+When the second flow or its document meets a limit, or the document with the keys would be over one, there is no `likely` at all.
 
 ## 8. Checks
 
@@ -1227,3 +1262,6 @@ that the document does not.
 4. **Symbols are not evidence**, as in M.
 5. **Accounting.** `counts` agrees with the lists, proven records and unclaimed ranges together cover
    every data place exactly once, a table in the code apart, and every reached address is in a record or in `elsewhere`.
+6. **Likely** (§7.1). No compiled image of the fixtures has one, so the toolchain truth says nothing about them. Each case that has one
+   says whether it is right, and these are counted apart: four wrong and one right. That shows what the assumption does
+   when it is false, and not how often it is.
