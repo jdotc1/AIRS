@@ -1452,40 +1452,64 @@ Where one half is known and the other not, `constant` is `null` and `address` sa
 reading follows, for `signed` alone, what a register was made of. It runs over the blocks and edges of the flow of a
 function **after that flow has ended**, and it changes nothing in it: the terms and marks at every word are those
 that the flow has there at its end. A *stamp* stands beside a register or a frame slot, also beside one of which no term is known. It is
-`number(c)` or `stamped(c)`, where `c` is a constant of 16 bits or `differs`.
+`number(c)`, `stamped(c)` or `wide`, where `c` is a constant of 16 bits or `differs`. `number` says that the register holds
+that constant, `stamped` that a blend wrote it into bits 48 to 63, and `wide` that it holds something that is neither
+a constant of 16 bits nor an address with such a constant.
 
 | Word | Stamp of the register that it writes |
 | --- | --- |
 | `MOVZ` `Xd` or `Wd` with no shift, of `k` | `number(k)` |
 | 64-bit move from `XZR` | `number(0)` |
-| `MOVK Xd, #k, LSL #48` | `stamped(k)`, and none when the stamp of `Xd` in front is a `number` |
-| 64-bit register move, load from a frame slot | that of the source |
-| any other, a `MOVK` at another shift, a `PAC`, `AUT` and `XPAC` word and `PACGA` included | none |
+| `MOVK Xd, #k, LSL #48` | `wide` when the stamp of `Xd` in front is a `number` or `wide`, else `stamped(k)` |
+| any other `MOVK`; `ADD` or `SUB` of an immediate, of either width and with or without flags | `wide` when the stamp of its source (`Xd` for a `MOVK`) is a `number` or `wide`, else none |
+| a shifted `MOVZ`, `MOVN`, `ORR` of an immediate with `XZR` or `WZR`, a `PAC` word of §2, `PACGA` | `wide` |
+| 64-bit register move | that of the source |
+| any other, an `AUT` and an `XPAC` word included | none |
 
-A store into the frame gives a slot the stamp of the register that it stores. A stamp is kept and lost as a term is:
-by calls, by the walk through a callee and the registers that it restores, by stores that cannot be placed and by
-refused words. A `number` in `x21` is lost at a call, as `zero` is. A stamp is no term: nothing that forgets terms built on a load or on a result forgets it,
-since the 16 bits stay what they are. A function starts with no stamps, and so does a block that nothing reaches. Where
-paths meet, two `number` or two `stamped` give the same kind, with `c` when both have the same and else with
-`differs`; any other two give none. So equal constants stay, and different ones are said to differ. `MOVK` of lower
-bits is no blend and gives no stamp, and what `PACGA` makes is no modifier of this contract.
+**Only whole words go through the frame.** An 8-byte store of a general register gives its slot the stamp of that
+register, and an 8-byte load of a general register from a slot takes it, one register of a pair like a single one. A store
+of another size or of another kind of register leaves the slot without a stamp, and a load of another size gives none.
+A stamp is kept and lost as a term is: by calls, by the walk through a callee and the registers that it restores, by
+stores that cannot be placed and by refused words, but that `PACGA` gives its own `Xd` its stamp. A `number` in `x21` is
+lost at a call, as `zero` is. A stamp is no term: nothing that forgets terms built on a load or on a result forgets it,
+since the bits stay what they are.
+
+A function starts with no stamps, and so does every block that the flow of §3 started with nothing known. Where paths
+meet, the first line that holds gives the stamp: `wide` with anything is `wide`; two `number` are a `number` and two `stamped`
+are `stamped`, with `c` when both have the same and else with `differs`; a `number` with anything else is `wide`; any
+other two give none. So equal constants stay, and different ones are said to differ. This meet has one result
+in whatever order the paths are taken: the stamps form a tree under it, with `wide` at the top, below it `number(differs)`
+with every `number(k)` under it, and none with `stamped(differs)` and every `stamped(k)` under it, and the meet of two is
+the lowest stamp that stands above both. No word gives a higher stamp a lower result, so the reading has one end for
+every order of the walk, loops included.
 
 **The reading of a modifier.** For a modifier register with the term `m` (without its mark) and a target `v`, the first
 line that holds:
 
 | When | `constant` | `address` | `constantReason` |
 | --- | --- | --- | --- |
+| stamp `wide` | `null` | `null` | `untracked` |
 | stamp `number(c)` | `c` | false | `differs` when `c` is |
 | stamp `stamped(c)` | `c` | true | `differs` when `c` is |
 | `m` is `zero` | 0 | false | |
 | `m` is an address by its form | 0 | true | |
 | else | `null` | `null` | `untracked` |
 
-`m` is an **address by its form** when it is `address(a)`, `stack(d)` or `block`, or `plus(t, a)` with `t` built on no
-number (`zero`, `half`, `offset`, `mask`), or when it is the place that the target was loaded from: `v` is `load(t, o, p)`
-or `code` of it, and `m` is `t` with `o` 0, or `plus(t, o)`. Any other word that a register holds, an argument or a loaded one
-included, may be an address or a finished modifier, so nothing is said of it. A joined `m` (§3) is nothing known here. Register 31 as the modifier is the stack
-pointer (§2). A `BLRA` or `BRA` word with `Z` needs no reading: `constant` is 0 and `address` false.
+`m` is an **address by its form** when it is `address(a)`, `stack(d)` or `block`, when it is `plus(t, a)` with `t` an
+`import`, `metadata`, `object` or `witness`, or when it is the **place that the target was loaded from**. That is so when
+all of this holds:
+
+- `v` is `load(t, o, p)` or `code` of it, and `m` is `t` with `o` 0, or `plus(t, o)`;
+- no `blend` is among the terms that `t` is built on;
+- `m` carries the marks of `t` (§3), at every step of the term: a register that was authenticated after it was copied
+  holds another value than its copy, and the two terms are equal;
+- where neither has a mark, the function and the callees that the flow walks through for it have no `XPAC` word,
+  which takes a signature away and leaves no mark.
+
+No other sum says anything: `ADD x17, x1, #1` makes no address that is seen here. Any other word that a register holds, an
+argument or a loaded one included, may be an address or a finished modifier, so nothing is said of it. A joined `m` (§3) is
+nothing known here. Register 31 as the modifier is the stack pointer (§2). A `BLRA` or `BRA` word with `Z` needs no reading:
+`constant` is 0 and `address` false.
 
 **Signatures.** `AUTIA`, `AUTIB` and their `Z` forms give `Xd` a signature beside its term, also when no term is known:
 the key and the reading of the modifier at that word (`v` is then the term of `Xd` in front of the word). A 64-bit
@@ -1500,13 +1524,24 @@ that has a source. The term is `a` when the modifier term is `blend(a, k)`; the 
 address by its form; and no other. For a `BLR` or `BR` the modifier term is that of the mark `IA` or `IB` on the target
 term, when it has one. The source is written as `contextSource` writes one (§8), without `at`: `root` with its keys and
 `loads` give a value as for `metadataFrom` (§5.3), and `offset` is what is added to it. For `plus(t, o)` it is the
-source of `t` with `offset` `o`; for any other term its source with `offset` 0. A `stack`, a `block`, a result and a
-select have no source, and neither has a term that is or is built on a joined one (§3); then the key is left out, and
-`address` stays true. `loads` is written also when empty.
+source of `t` with `offset` `o`; for any other term its source with `offset` 0. The loads of a term lead back to its root,
+and only these roots are written:
 
-**Rows without a reading.** In a function with another entry (§3) the flow says nothing of a register at any site. A row
-with `otherEntry` has `signed` for an authenticating word only, with the `key` of the word; for a `Z` word `constant` 0 and
-`address` false, else `null`, `null` and the `constantReason` `otherEntry`.
+| The root of the term | `root` and its keys |
+| --- | --- |
+| `arg(r)` | `argument`, `register` |
+| `stackArg(d)` | `stackArgument`, `slot` |
+| `word(p, i)` | `word`, `address`, `index` |
+| `address(a)`, and a `metadata` that began as an address | `address`, `address` |
+
+Every other term has no source: a `stack`, a `block`, an `import`, an `object`, a `witness`, a result, a select, any
+other `metadata`, and a term that is or is built on a joined one (§3). Then the key is left out, and `address` stays true.
+`loads` is written also when empty.
+
+**Rows without a reading.** In a function with another entry (§3) the flow says nothing of a register at any site. So
+every row of such a function, whatever its `reason`, `pointersNotRead` included, states what the word alone says: an
+authenticating word has `signed` with its `key`, for a `Z` word `constant` 0 and `address` false, else `null`, `null` and
+the `constantReason` `otherEntry`; a `BLR` or `BR` has none.
 
 **`discriminator`** stays as it is, for the readers of the document and for §4, §5.3 and §5.5, which go on asking the
 terms and marks. Where a row states both constants, they are the same. `signed` also has the constant where the flow has no term for the
@@ -1515,6 +1550,10 @@ modifier, as with an address that is joined or lost. No `likely` has `signed`: a
 **No other row moves.** No term, mark, edge, set of callers or check reads a stamp or a signature, and the reading
 starts when the flow has ended. So a document of v25 is that of v24 with the model, `signed` on rows and
 `counts.signed`.
+
+**Cost.** The reading can be left out for a function that has none of the eight authenticating words and that has no
+plain `BLR` or `BR` together with an `AUT` word of an instruction key, in it or in a callee that the flow walks through;
+the output is the same. So it costs nothing in the code that compilers write for arm64.
 
 **Counts.** `counts.signed` counts the rows with `signed` by `key` and then by `form`. Its numbers add up to the number of
 rows with `signed`; the other rows of `counts.sites` are branches of which no authentication is stated.
@@ -1604,8 +1643,8 @@ rows with `signed`; the other rows of `counts.sites` are branches of which no au
   nothing there.
 - `contextFrom` says where the word came from in this function, not what the source called it.
 - A jump of an async function through the word at +8 of its context is its return.
-- That the value under a `MOVK` of the high 16 bits is an address (§8.2) is what compilers write; it is not shown, and a
-  path on which it was a constant, met with one on which it was not known, is not told apart.
+- That the value under a `MOVK` of the high 16 bits is an address (§8.2) is what compilers write; it is not shown. A
+  constant that a word outside the table of stamps made, a 32-bit move or a select included, is not seen to be one.
 - `signed` is what the words ask of the pointer. It does not say how the pointer was signed, and a constant says nothing of the
   type of a function: no rule of this contract derives one from the other.
 - A store of general registers into the frame counts as a save and not as a read (§3), so an address that a function behind

@@ -17,9 +17,9 @@ STUBS = {"retain": "_swift_retain"}
 
 def build(G):
     At, site, case, unknown = (G[n] for n in ("At", "site", "case", "unknown"))
-    adrp, lo, mov, movz, movk48, addi, subi, str_, ldr, ldr_pre, ldp, bl, blr, br, b, cbz = (
-        G[n] for n in ("adrp", "lo", "mov", "movz", "movk48", "addi", "subi", "str_", "ldr", "ldr_pre", "ldp", "bl",
-                       "blr", "br", "b", "cbz"))
+    adrp, lo, mov, movz, movk48, addi, subi, str_, ldr, ldr_w, ldr_pre, ldp, bl, blr, br, b, cbz, cbnz = (
+        G[n] for n in ("adrp", "lo", "mov", "movz", "movk48", "addi", "subi", "str_", "ldr", "ldr_w", "ldr_pre", "ldp",
+                       "bl", "blr", "br", "b", "cbz", "cbnz"))
     blraa, blrab, blraaz, blrabz, braa, braaz, signing = (
         G[n] for n in ("blraa", "blrab", "blraaz", "blrabz", "braa", "braaz", "signing"))
     RET, XZR, SP, encoded, uleb, B = (G[n] for n in ("RET", "XZR", "SP", "encoded", "uleb", "B"))
@@ -232,3 +232,84 @@ def build(G):
     made("other-entry", "a jump that nothing proves: only the Z word still states its modifier",
          [movz(17, K), site(braa(9, 17), "braa", entered(said(why="otherEntry"))),
           site(braaz(9), "braaz", entered(zero))], rule="3, 8.2")
+
+    # ------------------------------------------------------------------ a wide value
+
+    def str_w(t, n, offset):
+        return 0xB9000000 | offset // 4 << 10 | n << 5 | t  # STR Wt, [Xn, #offset]
+
+    def movz16(d, k):
+        return 0xD2A00000 | k << 5 | d  # MOVZ Xd, #k, LSL #16
+
+    def movn(d, k):
+        return 0x92800000 | k << 5 | d
+
+    def orr_byte(d):
+        return 0xB2401FE0 | d  # ORR Xd, XZR, #0xff
+
+    made("two-movks-over-a-constant", "a wide value takes no blend: nothing is said of an address",
+         [movz(17, 7), movk16(17, 1), movk48(17, K), call(untracked)])
+    sources = ([movz16(17, 1)], [movn(17, 0)], [orr_byte(17)], [signing(0, 17, 1)], [pacga(17, 1, 2)],
+               [movz(17, 7), addi(17, 17, 8)], [movz(17, 7), subi(17, 17, 1)])
+    made("words-that-make-a-wide-value",
+         "a shifted MOVZ, MOVN, ORR of an immediate, PACIA, PACGA, and an ADD and a SUB of a constant",
+         [word for source in sources for word in (*source, movk48(17, K), call(untracked))])
+    made("wide-value-in-a-loop", "the first turn has a constant, the next has what the MOVK made: one result",
+         [movz(19, 7), At("loop", movk48(19, K)), call(untracked, 19), cbnz(20, "loop")])
+
+    # ------------------------------------------------------------------ sums and places
+
+    made("sum-on-a-blend-and-pac-of-an-address",
+         "neither is an address with no constant, as a modifier or as the place of a load",
+         [mov(17, 0), movk48(17, K), addi(17, 17, 8), call(untracked),
+          adrp(17, "slot.bound"), lo(17, 17, "slot.bound"), signing(0, 17, 3), call(untracked)])
+    made("place-behind-a-blend", "the load is by a sum on a blend: no place of a load",
+         [mov(17, 0), movk48(17, K), addi(17, 17, 8), At("from", ldr(8, 17)),
+          site(blraa(8, 17), "blraa", untyped(untracked, [("from", "slot", 8)]))])
+    made("sums-of-an-argument-and-of-an-import", "only the sum on an import says that it is an address",
+         [addi(17, 1, 1), call(untracked),
+          adrp(17, "slot.bound"), ldr(17, 17, slot & 0xFFF), addi(17, 17, 8), call(said(constant=0, address=True))])
+    made("place-signed-before-the-load", "the copy is the signed value unless it was made behind the AUT",
+         [mov(19, 0), At("isa", ldr(16, 0)), mov(17, 16), signing(6, 16, 3), At("from", ldr(8, 16)),
+          site(blraa(8, 17), "blraa", untyped(untracked, [("isa", "load", 0), ("from", "slot", 0)])),
+          At("again", ldr(16, 19)), signing(6, 16), mov(17, 16), At("next", ldr(8, 16)),
+          site(blraa(8, 17), "blraa", untyped(at_argument(0, [0]), [("again", "load", 0), ("next", "slot", 0)]))])
+    made("place-with-an-xpac-in-the-function", "neither has a mark, and XPACD took one from the other",
+         [At("isa", ldr(16, 0)), mov(17, 16), 0xDAC147E0 | 16, At("from", ldr(8, 16)),
+          site(blraa(8, 17), "blraa", untyped(untracked, [("isa", "load", 0), ("from", "slot", 0)]))])
+
+    # ------------------------------------------------------------------ the roots of `addressFrom`
+
+    def from_root(root, **source):
+        found = said(constant=K, address=True)
+        found["addressFrom"] = {"offset": 0, "root": root, **source, "loads": []}
+        return found
+
+    stacked = from_root("stackArgument", slot=0)
+    start = here["sg"]
+    word_at = start + 4 * 5
+    made("roots-of-an-address", "a stack argument, the stack itself, a word and an address",
+         [ldr(17, SP), movk48(17, K), call(stacked, discriminator=K),
+          addi(17, SP, 8), call(said(constant=0, address=True)),
+          ldr(8, 9), mov(17, 8), movk48(17, K),
+          call(from_root("word", address=hex(word_at), index=0), discriminator=K),
+          adrp(17, "slot.bound"), lo(17, 17, "slot.bound"), movk48(17, K),
+          call({**from_root("address"),
+                "addressFrom": {"offset": 0, "root": "address", "address": hex(slot), "loads": []}},
+               discriminator=K)])
+
+    # ------------------------------------------------------------------ the frame, and a function without readings
+
+    made("frame-carries-whole-words", "a 32-bit store and a 32-bit load carry no stamp",
+         [frame[0], movz(17, K), str_w(17, SP, 8), ldr(17, SP, 8), call(untracked),
+          movz(17, K), str_(17, SP, 8), ldr_w(17, SP, 8), call(untracked), frame[1]])
+    fixups = struct.unpack_from("<I", images[IMAGE].data, images[IMAGE].command(0x80000034) + 8)[0]
+
+    def unread(signed):
+        return {"state": "unknown", "reason": "pointersNotRead", "signed": signed}
+
+    case("v25-other-entry-without-pointers", "3, 8.2", "every row of the function states its word alone",
+         {"sg": [movz(17, K), site(blraa(9, 17), "blraa", unread(said(why="otherEntry"))),
+                 movz(17, K), site(braa(9, 17), "braa", unread(said(why="otherEntry"))),
+                 site(braaz(9), "braaz", unread(zero))]},
+         [images[IMAGE].raw(fixups, struct.pack("<I", 1))], image=IMAGE)
