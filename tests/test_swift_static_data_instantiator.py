@@ -128,6 +128,44 @@ class HelperTests(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual(len(row['calls']), 3)
 
+    def test_a_word_read_at_an_address_is_not_the_address(self):
+        # ADRP X8; LDR W2, [X8, #0x100]; MOV X20, X2: the helper is given the word at the descriptor.
+        reason, [row] = helper_case(merged(), ('save', 'x0', 'x1', 0x90000008, 0xB9410102, 0xAA0203F4, 'call',
+                                               'store', 'ret'))
+        self.assertIsNone(reason)
+        self.assertNotIn('conformance', row)
+
+    def test_what_an_earlier_helper_returned_says_nothing(self):
+        # MOV X2, X0 after the first call: the second helper's getter is given what the first one returned.
+        reason, [row] = helper_case(merged(), ('save', 'x0', 'x1', 'x2', 'call', 0xAA0003E2, 'x0', 'x1', 'call',
+                                               'store', 'ret'))
+        self.assertIsNone(reason)
+        self.assertNotIn('conformance', row)
+        self.assertEqual(row['metadata']['from'], 'accessor')
+
+    def test_no_call_of_a_helper_receives_the_table(self):
+        # x20 reaches the accessor only in a helper that does not move the descriptor there first.
+        kept = [0xAA0003F3, 0xF9400000, 0xB50000C0, 0x52801FE0, 0xD63F0020, 0xAA0003E1, 'get', 0xC89FFE60, 0xD65F03C0]
+        for name, register, helper in (('x3', 0xAA0003E3, merged()), ('x8', 0xAA0003E8, merged()),
+                                       ('x20', 0xAA0003F4, kept)):
+            with self.subTest(name):
+                self.assertEqual(helper_case(helper, ('save', register, 'x0', 'x1', 'x2', 'call', 'store', 'ret')),
+                                 ('helperTablePassed', []))
+        # STR X3, [SP] and MOV X3, XZR before the accessor; ADD X2, SP, #0 for the getter.
+        body = [0xAA0003F3, 0xF9400000, 0xB5000180, 0xAA0203F4, 0xD10043FF, 0xF90003E3, 0xAA1F03E3, 0x52801FE0,
+                0xD63F0020, 0xAA0003E1, 0xAA1403E0, 0x910003E2, 'get', 0xC89FFE60, 0xD65F03C0]
+        self.assertEqual(helper_case(body, ('save', 0xAA0003E3, 'x0', 'x1', 'x2', 'call', 'store', 'ret')),
+                         ('helperTablePassed', []))
+
+    def test_the_work_grows_with_the_rows_that_are_kept(self):
+        # 500 stores of X1, then 1000 times B.EQ to the next word: each one copies the rows.
+        words = [0xD65F03C0] + [0xF9000001 | i + 1 << 10 for i in range(500)] + [0x54000020] * 1000 + [0xD65F03C0]
+        charged = []
+        flow = D.Flow(BASE, words, [BASE, BASE + 4])
+        reason, rows = D.filled_words(flow, BASE + 4, 501, set(), lambda slot: None, work=charged.append)
+        self.assertEqual((reason, len(rows)), (None, 500))
+        self.assertGreater(sum(charged), 500 * 1000)
+
     def test_helpers_that_are_not_summarized(self):
         moved = merged(after=(0xAA1403F3,))  # MOV X19, X20
         moved[2] = 0xB5000120

@@ -855,11 +855,15 @@ the ways to the returns do not store the same there. Without `filled` and `fille
 that function and one level deep, every way to a `RET` returns either the content of one 8-byte writable word C
 where it is not zero, or the result of `swift_getWitnessTable` that the way has stored to C (`STLR` or `STR`).
 C is tested by `CBZ` or `CBNZ`, loaded and stored at the same address, and there is no other store outside the
-frame and no other branch out. Before `swift_getWitnessTable` there can be other calls, each by `BL` to a
+frame and no other branch out. No call of the helper receives the table: where the instantiator holds it in one of
+`x0` to `x8` or `x20` at its call, the helper does not leave it in one of these at a call of its own, and no word
+of the frame at or above `x2` of `swift_getWitnessTable` holds it. What an earlier helper returned says nothing
+where the getter is given it. Before `swift_getWitnessTable` there can be other calls, each by `BL` to a
 function or stub, or by `BLR` through an argument that the instantiator passed as the address of one; none gets
 an address of the frame, and when there are calls `x1` of `swift_getWitnessTable` is the result of one. Which
 call gives the metadata follows from that and from nothing else, and no called function is read. Arguments of the helper are replaced by what the instantiator
-passes at this call. A `PAC` signing instruction keeps the address it signs. The word's row has `form`
+passes at this call. A `PAC` signing instruction keeps the address it signs; the word that was read at an address is
+not that address. The word's row has `form`
 `cachedWitnessTable` and states, and only states:
 
 | Key | What |

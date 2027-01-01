@@ -126,8 +126,11 @@ BRANCHES = frozenset((B, COND, BR, RET, TRAP, BL, BLR))
 # A value is (tag, number): 'p' page, 'a' address, 's' stack, 'e' entry, 'w' word,
 # 'n' name, 'l' length, 't' type, 'c' constant; bound(s, a) is ('b', s, a) and
 # result(f, a) is ('r', f, a); size(v) is ('z', v); signed(v) is ('g', v); large(v) is
-# ('o', v); either(V) is ('u', V). None, or no entry, is nothing known.
+# ('o', v); either(V) is ('u', V). None, or no entry, is nothing known. Only the walk of §5.9 holds
+# ('P', address, key, discriminator), an address that an instruction signed.
 ENTRY = tuple(('e', r) for r in range(8))
+# §5.9: the registers in which a function that a helper calls can receive the table.
+GIVEN = (*range(9), 20)
 KEYS = ('IA', 'IB', 'DA', 'DB')
 HELPER_STEPS = 256  # §5.9: instructions of all ways through a helper
 
@@ -1815,7 +1818,7 @@ WITNESS_TABLE_GETTER = 'swift_getWitnessTable'
 
 def signed_value(state, word: int) -> bool:
     """§5.9: `PACIA` to `PACDB` with a register, and their forms with zero, keep the address that is signed.
-    The value becomes ('z', address, key, discriminator or None)."""
+    The value becomes ('P', address, key, discriminator or None)."""
     if not (word & 0xFFFFF000 == 0xDAC10000 or word & 0xFFFFF3E0 == 0xDAC123E0):
         return False
     register = word & 31
@@ -1828,17 +1831,23 @@ def signed_value(state, word: int) -> bool:
     else:
         known = state.regs.get(modifier)
         discriminator = known[1] if modifier != 31 and known and known[0] == 'c' else None
-    state.regs[register] = ('z', held[1], KEYS[word >> 10 & 3], discriminator)
+    state.regs[register] = ('P', held[1], KEYS[word >> 10 & 3], discriminator)
     return True
+
+
+def address_of(value):
+    """The address that a value of the walk of §5.9 is, signed or not; None for every other value, such as the
+    word that was read at an address."""
+    return value[1] if value is not None and value[0] in ('a', 'g', 'P') else None
 
 
 def helper_summary(flow, start, caller, getter_conformances, bound_of, conditions_of, cache_zero, work):
     """§5.9: what the local helper at `start` returns, when every way to a return gives either the content of
     one word C that is not zero, or the result of `swift_getWitnessTable` which it stored to C. `caller` holds
-    the values of x0 to x7 at the call. (reason or None, keys of the row)."""
+    the values of x0 to x8 and x20 at the call. (reason or None, keys of the row)."""
     number = flow.function[start]
     first, end = flow.starts[number], flow.ends[number]
-    entry = State({**dict(enumerate(ENTRY)), 31: ('s', 0)})
+    entry = State({**dict(enumerate(ENTRY)), 8: ('e', 8), 20: ('e', 20), 31: ('s', 0)})
     # (word index, state, whether C was found zero, what the getter was given, whether its result is in C,
     # the calls made before the getter, each described)
     pending, steps = [(first, entry, None, None, False, ())], 0
@@ -1850,6 +1859,10 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
             return caller.get(value[1])
         return value
 
+    def as_given(value):
+        """A value that the getter is given. What an earlier helper returned says nothing here."""
+        return None if value is not None and value[0] == 'k' else value
+
     def stated(value):
         """A value as a description states it, or None when it is not proven."""
         value = passed(value)
@@ -1857,19 +1870,19 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
             return None
         if value[0] == 'c':
             return value[1]
-        if value[0] in ('a', 'g', 'z'):
-            return hexadecimal(value[1])
+        if address_of(value) is not None:
+            return hexadecimal(address_of(value))
         if value[0] == 'R':
             return ('resultOf', dict(value[1])['call'])
         if value[0] == 'e' and value[1] < 3:
             return 'entry(x%d)' % value[1]
         return None
 
-    def address_of(base, offset):
+    def loaded_from(base, offset):
         value = passed(base)
-        if value is None or value[0] not in ('a', 'p', 'g'):
-            return None
-        return (value[1] + offset) & MASK
+        # A signed address is not one that a load can go through.
+        at = value[1] if value is not None and value[0] == 'p' else address_of(value)
+        return None if at is None or value[0] == 'P' else (at + offset) & MASK
 
     while pending:
         index, state, tested, given, stored, calls = pending.pop()
@@ -1914,41 +1927,44 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
                 pending.append((zero, empty, True, given, stored, calls))
                 index, tested = nonzero, False
             elif what in (BL, BLR):
+                # A function that gets the table is a reason: no call of the helper may receive it.
+                handed = any(passed(regs.get(r)) == ('T',) for r in GIVEN)
                 if what == BL and flow.symbol_of(op[3]) == WITNESS_TABLE_GETTER:
                     if tested is not True or given is not None:
                         return 'helperNoTest' if tested is None else 'helperGetterPlace', None
                     if calls and (regs.get(1) or ('',))[0] != 'R':
                         return 'helperMetadata', None
-                    if ('T',) in (passed(regs.get(0)), passed(regs.get(1))):
+                    array, stack = as_given(regs.get(2)), []
+                    if handed or (array is not None and array[0] == 's' and any(
+                            d >= array[1] and passed(value) == ('T',) for d, value in state.slots.items())):
                         return 'helperTablePassed', None
-                    array, stack = regs.get(2), []
                     if array is not None and array[0] == 's':
                         # As many words as the descriptor states conditions, as far as the frame holds them.
-                        known = passed(regs.get(0))
-                        if known and known[0] in ('a', 'g', 'z') and known[1] in getter_conformances:
-                            for i in range(conditions_of(known[1])):
-                                word_ = state.slots.get(array[1] + 8 * i)
-                                stack.append(None if word_ == ('T',) else stated(word_))
-                    given = (passed(regs.get(0)), regs.get(1), array, place, calls, tuple(stack))
+                        known = address_of(passed(regs.get(0)))
+                        if known in getter_conformances:
+                            for i in range(conditions_of(known)):
+                                stack.append(stated(state.slots.get(array[1] + 8 * i)))
+                    given = (as_given(passed(regs.get(0))), as_given(regs.get(1)), array, place, calls, tuple(stack))
                     result = ('W',)
                 else:
                     if what == BL:
                         target = ('a', op[3])
                     else:
                         target = passed(regs.get(effect.rn))
-                    symbol = flow.symbol_of(target[1]) if target else None
-                    if target is None or target[0] not in ('a', 'g', 'z') or not (symbol or target[1] in flow.function):
+                    at = address_of(target)
+                    symbol = flow.symbol_of(at) if at is not None else None
+                    if at is None or not (symbol or at in flow.function):
                         return 'helperIndirectCall' if what == BLR else 'helperOtherCall', None
                     if tested is not True or given is not None:
                         return 'helperNoTest' if tested is None else 'helperOtherCall', None
-                    if passed(regs.get(0)) == ('T',):
+                    if handed:
                         return 'helperTablePassed', None
                     # No call gets an address of the frame: nothing may write the array before it is filled,
                     # and no call is known to fill it.
                     if any((regs.get(r) or ('',))[0] == 's' for r in range(8)):
                         return 'helperFrameGiven', None
                     call = [('call', hexadecimal(place)),
-                            ('symbol', symbol) if symbol else ('address', hexadecimal(target[1]))]
+                            ('symbol', symbol) if symbol else ('address', hexadecimal(at))]
                     proven = tuple((name, value) for name, value in
                                    (('x%d' % r, stated(regs.get(r))) for r in range(4)) if value is not None)
                     call.append(('arguments', proven))
@@ -1962,7 +1978,7 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
                     word & 0xFFC00000 in (0xF9400000, 0xF9000000) and (regs.get(rn) or ('',))[0] != 's'):
                 load = word & 0x00400000 != 0
                 offset = (word >> 10 & 0xFFF) * 8 if word & 0x01000000 else 0
-                address = address_of(regs.get(rn), offset)
+                address = loaded_from(regs.get(rn), offset)
                 if address is None:
                     return 'helperCacheAddress', None
                 caches.add(address)
@@ -1986,7 +2002,8 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
             getters.append(given)
     if not getters or not caches:
         return 'helperNoGetter', None
-    if len(set(getters)) != 1:
+    # Compared and not hashed: a value can be what an earlier helper returned, which holds lists.
+    if any(other != getters[0] for other in getters):
         return 'helperGetterDiffers', None
     conformance, metadata, arguments, getter, calls, stack = getters[0]
     cache = caches.pop()
@@ -1995,8 +2012,9 @@ def helper_summary(flow, start, caller, getter_conformances, bound_of, condition
     if zero is None:
         return 'helperCacheAddress', None
     keys += [('cacheZero', zero), ('getter', hexadecimal(getter))]
-    if conformance is not None and conformance[0] in ('a', 'g', 'z') and conformance[1] in getter_conformances:
-        keys += [('conformance', hexadecimal(conformance[1])), ('conditions', conditions_of(conformance[1]))]
+    if address_of(conformance) in getter_conformances:
+        at = address_of(conformance)
+        keys += [('conformance', hexadecimal(at)), ('conditions', conditions_of(at))]
     elif conformance is not None and conformance[0] == 'b' and not conformance[2]:
         symbol = bound_of(conformance[1])
         if symbol and symbol.endswith('Mc'):
@@ -2048,8 +2066,18 @@ def filled_words(flow, start, words: int, conformances, bound_of, work=lambda am
         return 'notAFunction', []
     first, end = flow.starts[number], flow.ends[number]
     table, metadata = ENTRY[0], ENTRY[1]
+    # States are kept where a block starts only; inside a block one state runs on.
+    leaders, looped = {first}, False
+    for i in range(first, end):
+        what = flow.ops[i][0]
+        if what in (B, COND):
+            target = (flow.ops[i][3] - flow.base) // 4
+            leaders.add(target)
+            looped = looped or target <= i
+            if what == COND:
+                leaders.add(i + 1)
     incoming = {first: (State({**dict(enumerate(ENTRY)), 31: ('s', 0)}), {})}
-    pending, returned = [first], None
+    pending, queued, returned = [first], {first}, None
     facts = Facts()
 
     def joined(one, other):
@@ -2059,97 +2087,125 @@ def filled_words(flow, start, words: int, conformances, bound_of, work=lambda am
 
     while pending:
         index = heapq.heappop(pending)
-        state, stored = incoming[index]
-        state, stored = state.copy(), dict(stored)
+        queued.discard(index)
         if index >= end:
             return 'leaves', []
-        work(8)
-        op = flow.ops[index]
-        what, effect, place = op[0], op[1], flow.base + 4 * index
-        regs = state.regs
-        successors = [index + 1]
-        if what == RET:
-            returned = stored if returned is None else joined(returned, stored)
-            continue
-        if what == TRAP:
-            continue
-        if what in (DATA, REFUSED):
-            return 'unreadWord', []
-        if what in (BR, BLR):
-            return 'indirectBranch', []
-        if what in (B, COND):
-            target = (op[3] - flow.base) // 4
-            if not first < target < end:
+        if looped:
+            state, stored = incoming[index]
+            work(len(state.slots) + len(stored))
+            state = state.copy()
+        else:  # every block that leads here was read
+            state, stored = incoming.pop(index)
+        owned = False  # `stored` is copied before its first change
+        while True:
+            if index >= end:
                 return 'leaves', []
-            successors = [target] if what == B else [index + 1, target]
-        elif what == BL and flow.symbol_of(op[3]) != WITNESS_TABLE_GETTER:
-            if op[3] not in flow.function:
-                return 'otherCall', []
-            given = [regs.get(r) for r in range(8)]
-            if any(v is not None and v[0] == 's' and any(
-                    d >= v[1] and value == table for d, value in state.slots.items()) for v in given):
-                return 'otherCall', []  # the callee gets the table
-            # A register may still hold the table. The summary refuses a helper that hands it on.
-            caller = {r: ('T',) if regs[r] == table else regs[r] for r in range(8) if r in regs}
-            why, keys = helper_summary(flow, op[3], caller, conformances, bound_of, conditions_of, cache_zero, work)
-            if why:
-                return why, []
-            for register in [r for r in regs if r <= 18 or r == 30]:
-                del regs[register]
-            state.forget_above()
-            regs[0] = ('k', keys + (('call', hexadecimal(place)),))
-        elif what == BL:
-            array = regs.get(2)
-            if table in (regs.get(0), regs.get(1), array) or (array is not None and array[0] == 's' and any(
-                    d >= array[1] and value == table for d, value in state.slots.items())):
-                return 'tableLeaves', []
-            conformance, found = regs.get(0), []
-            if conformance is not None and conformance[0] in ('a', 'g', 'z') and conformance[1] in conformances:
-                found.append(('conformance', hexadecimal(conformance[1])))
-            elif conformance is not None and conformance[0] == 'b' and not conformance[2]:
-                symbol = bound_of(conformance[1])
-                if symbol and symbol.endswith('Mc'):
-                    found.append(('conformanceSymbol', symbol))
-            if found:
-                found += [('form', 'witnessTable'), ('call', hexadecimal(place))]
-                if regs.get(1) == metadata:
-                    found.append(('metadata', 'entry(x1)'))
-            for register in [r for r in regs if r <= 18 or r == 30]:
-                del regs[register]
-            state.forget_above()
-            if found:
-                regs[0] = ('k', tuple(found))
-        elif what == MEMORY and effect.kind != 'load' and (regs.get(effect.rn) or ('',))[0] != 's':
-            # A sum with an entry value is not kept, so the table is reached from `entry(x0)` alone.
-            if (regs.get(effect.rn) != table or effect.kind != 'store' or effect.vector or effect.width != 8
-                    or len(effect.registers) != 1 or effect.step != 0 or effect.offset is None):
-                return 'unknownStore', []
-            offset = effect.offset
-            if offset % 8 or not 8 <= offset < 8 * words:
-                return 'outsidePattern', []
-            value = regs.get(effect.registers[0])
-            if value == table:
-                return 'tableLeaves', []
-            row = {'index': offset // 8, 'from': hexadecimal(place)}
-            if value is not None and value[0] == 'k':
-                row.update(value[1])
-            else:
-                row['reason'] = 'storedValue'
-            stored[offset // 8] = row
-        elif not signed_value(state, flow.words[index]):
-            flow.step(state, op, place, facts)
-        for successor in successors:
+            work(8)
+            op = flow.ops[index]
+            what, effect, place = op[0], op[1], flow.base + 4 * index
+            regs = state.regs
+            successors = None
+            if what == RET:
+                if returned is not None:
+                    work(len(returned) + len(stored))
+                returned = stored if returned is None else joined(returned, stored)
+                successors = []
+                break
+            if what == TRAP:
+                successors = []
+                break
+            if what in (DATA, REFUSED):
+                return 'unreadWord', []
+            if what in (BR, BLR):
+                return 'indirectBranch', []
+            if what in (B, COND):
+                target = (op[3] - flow.base) // 4
+                if not first < target < end:
+                    return 'leaves', []
+                successors = [target] if what == B else [index + 1, target]
+            elif what == BL and flow.symbol_of(op[3]) != WITNESS_TABLE_GETTER:
+                if op[3] not in flow.function:
+                    return 'otherCall', []
+                given = [regs.get(r) for r in range(8)]
+                if any(v is not None and v[0] == 's' and any(
+                        d >= v[1] and value == table for d, value in state.slots.items()) for v in given):
+                    return 'otherCall', []  # the callee gets the table
+                # A register may still hold the table. The summary refuses a helper that hands it on.
+                caller = {r: ('T',) if regs[r] == table else regs[r] for r in GIVEN if r in regs}
+                why, keys = helper_summary(flow, op[3], caller, conformances, bound_of, conditions_of, cache_zero, work)
+                if why:
+                    return why, []
+                for register in [r for r in regs if r <= 18 or r == 30]:
+                    del regs[register]
+                state.forget_above()
+                regs[0] = ('k', keys + (('call', hexadecimal(place)),))
+            elif what == BL:
+                array = regs.get(2)
+                if table in (regs.get(0), regs.get(1), array) or (array is not None and array[0] == 's' and any(
+                        d >= array[1] and value == table for d, value in state.slots.items())):
+                    return 'tableLeaves', []
+                conformance, found = regs.get(0), []
+                if address_of(conformance) in conformances:
+                    found.append(('conformance', hexadecimal(address_of(conformance))))
+                elif conformance is not None and conformance[0] == 'b' and not conformance[2]:
+                    symbol = bound_of(conformance[1])
+                    if symbol and symbol.endswith('Mc'):
+                        found.append(('conformanceSymbol', symbol))
+                if found:
+                    found += [('form', 'witnessTable'), ('call', hexadecimal(place))]
+                    if regs.get(1) == metadata:
+                        found.append(('metadata', 'entry(x1)'))
+                for register in [r for r in regs if r <= 18 or r == 30]:
+                    del regs[register]
+                state.forget_above()
+                if found:
+                    regs[0] = ('k', tuple(found))
+            elif what == MEMORY and effect.kind != 'load' and (regs.get(effect.rn) or ('',))[0] != 's':
+                # A sum with an entry value is not kept, so the table is reached from `entry(x0)` alone.
+                if (regs.get(effect.rn) != table or effect.kind != 'store' or effect.vector or effect.width != 8
+                        or len(effect.registers) != 1 or effect.step != 0 or effect.offset is None):
+                    return 'unknownStore', []
+                offset = effect.offset
+                if offset % 8 or not 8 <= offset < 8 * words:
+                    return 'outsidePattern', []
+                value = regs.get(effect.registers[0])
+                if value == table:
+                    return 'tableLeaves', []
+                row = {'index': offset // 8, 'from': hexadecimal(place)}
+                if value is not None and value[0] == 'k':
+                    row.update(value[1])
+                else:
+                    row['reason'] = 'storedValue'
+                if not owned:
+                    work(len(stored))
+                    stored, owned = dict(stored), True
+                stored[offset // 8] = row
+            elif not signed_value(state, flow.words[index]):
+                flow.step(state, op, place, facts)
+            if successors is not None:
+                break
+            index += 1
+            if index in leaders:
+                successors = [index]
+                break
+        for n, successor in enumerate(successors):
+            passing = state
+            if n + 1 < len(successors):
+                work(len(state.slots) + len(stored))
+                passing = state.copy()
             held = incoming.get(successor)
             if held is None:
-                incoming[successor] = (state.copy(), dict(stored))
+                incoming[successor] = (passing, stored)
             else:
-                merged = joined(held[1], stored)
-                changed = held[0].meet(state)
+                work(len(held[0].slots) + len(held[1]))
+                merged = held[1] if held[1] is stored else joined(held[1], stored)
+                changed = held[0].meet(passing)
                 if not changed and merged == held[1]:
                     continue
                 incoming[successor] = (held[0], merged)
-            if successor not in pending:
+            if successor not in queued:
                 heapq.heappush(pending, successor)
+                queued.add(successor)
     if returned is None:
         return 'noReturn', []
     return None, [returned[key] for key in sorted(returned)]
@@ -2172,6 +2228,7 @@ class Reader:
         self.commands()
         self.uses: dict[int, set] = {}
         self.queue: list[int] = []
+        self.walked: dict = {}  # (instantiator, words): what its walk found (§5.9)
         self.candidates: dict = {}  # (address, kind): entry
         self.tried_environments: set[int] = set()  # tried as one
         self.tries: list = []  # (control byte, target, name) of the symbolic references to try
@@ -3548,9 +3605,14 @@ class Reader:
 
     def filled(self, instantiation: dict, start: int):
         """`filled` or `filledReason` of an instantiation with an instantiator."""
-        known = {int(found['address'], 16) for found in self.metadata['conformances']}
-        reason, rows = filled_words(self.flow, start, instantiation['words'], known, self.bound_symbol, self.m.work,
-                                    lambda address: self.image.u32(address + 12) >> 8 & 0xFF, self.zero_word)
+        # Descriptors can share an instantiator: one walk for each instantiator and number of words.
+        key = (start, instantiation['words'])
+        if key not in self.walked:
+            known = {int(found['address'], 16) for found in self.metadata['conformances']}
+            self.walked[key] = filled_words(
+                self.flow, start, instantiation['words'], known, self.bound_symbol, self.m.work,
+                lambda address: self.image.u32(address + 12) >> 8 & 0xFF, self.zero_word)
+        reason, rows = self.walked[key]
         if reason:
             instantiation['filledReason'] = reason
         elif rows:
