@@ -19,6 +19,7 @@ The images are built in `BUILD/comparison-fixtures/slot-calls`.
 | `Stacks.swift` | unspecialized generic code that keeps values of generic types in stack blocks of run-time size, and a struct and an enum imported from C (`sources/Imported`) passed as metadata (`stacks-*`) |
 | `Origins.swift` | value witness calls in speed- and size-optimized code whose metadata is an argument, a capture of a closure, a global, a returned value or is kept in a context (`origins-*`) |
 | `CallersFromC.swift` | linked as an executable, too (`callers-c-*`), with structs from C through the module map in `sources/Plain`: what callers pass is known, but the runtime may use the metadata record of another image, so these sets are open |
+| `TailCalls.swift` | functions that end in a jump behind their frame and hold a word that could be an address inside them, linked as an executable without linker hints (`tails-*`): a C function pointer, a class method of `self`, a witness of a generic parameter and a value witness, each stated only as `likely` (contract §8.1) |
 
 Every image is a dynamic library whose entry points are public and
 `@inline(never)`, so the optimizer cannot know the arguments. All images are
@@ -244,7 +245,7 @@ open row of a slot has only `openReason`, which stands under `by` here.
 <!--refusals-->
 | `by` | Condition | `untracked` | `noTable` | Open `function` | Open slot | With `at` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `baseUnknown` |  | 0 | 0 | 0 | 1003 | 0 |
+| `baseUnknown` |  | 0 | 0 | 0 | 1004 | 0 |
 | `callerUnknown` |  | 0 | 31 | 29 | 0 | 54 |
 | `candidateUnknown` |  | 5 | 0 | 0 | 63 | 0 |
 | `contextNotSet` |  | 33 | 78 | 0 | 0 | 104 |
@@ -258,7 +259,7 @@ open row of a slot has only `openReason`, which stands under `by` here.
 | `resultUnknown` |  | 12 | 0 | 0 | 0 | 12 |
 | `runtimeTable` |  | 0 | 0 | 0 | 88 | 0 |
 | `targetUnknown` |  | 81 | 0 | 0 | 0 | 0 |
-| all | | 413 | 209 | 109 | 1500 | 474 |
+| all | | 413 | 209 | 109 | 1501 | 474 |
 <!--/refusals-->
 
 ## Words of proven records
@@ -286,11 +287,11 @@ state their context by what their targets read, with `cases_v8.py` also `synthet
 `synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
 the context of a box destroyer, with `cases_v12.py` and `cases_v13.py` also `synthetic-records`, for words of proven records and for
-`refusal`, and `cases.json`. Each of the <!--cases-->827<!--/--> cases changes bytes of one of
+`refusal`, and `cases.json`. Each of the <!--cases-->844<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->81<!--/--> images and each case, and for <!--copies-->1944<!--/--> copies of the images with a few bytes
+for each of the <!--images-->83<!--/--> images and each case, and for <!--copies-->1992<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph and the table of the refusals from the files. A second reader must give the same.
 
 ## Closures images

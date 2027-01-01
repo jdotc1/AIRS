@@ -83,6 +83,40 @@ class TableTests(unittest.TestCase):
                     result = self.check(case['name'], data, self.stated(case))
                 self.assertEqual(result, self.digests['cases'][case['name']])
 
+    def test_tail_calls_against_the_compiler(self):
+        """§8.1 `brIsTailCall` on compiled code, sources/TailCalls.swift. Every row with a `likely`, and what the
+        compiler put there, as the unstripped twin of the build names it: in `Program.main`'s image each of `field`,
+        `Base.run`, `Sink.relay` and `move` ends in a jump behind its frame."""
+        # function: (reading, slot offset, targets). `field` calls a C function pointer, which no table holds.
+        # `run` calls `Base.step` through the class metadata (offset 80 holds it; its set is open), `relay` the witness
+        # of `Taker.take` (the one conformance), and `move` assigns through the value witness table (offset 24).
+        stated = {
+            'tails-o': {'field': ('unknown', None, None),
+                        'run': ('unknown', None, None),
+                        'relay': ('proven', 8, ['0x100001a58']),
+                        'move': ('proven', 24, [])},
+            'tails-arm64e': {'field': ('unknown', None, None),
+                             'run': ('proven', 80, []),
+                             'relay': ('proven', 8, ['0x100001c18'])},
+        }
+        starts = {'tails-o': {0x1000013e8: 'field', 0x1000016e4: 'run', 0x100001a60: 'relay', 0x100001cf4: 'move'},
+                  'tails-arm64e': {0x100001494: 'field', 0x10000180c: 'run', 0x100001c20: 'relay'}}
+        for name, rows in stated.items():
+            with self.subTest(name):
+                document = json.loads(self.M.outcome(self.R, self.image(name))[1])
+                found = {}
+                for row in document['calls']:
+                    if 'likely' in row:
+                        likely = row['likely']
+                        self.assertEqual(likely['assumption'], 'brIsTailCall')
+                        self.assertEqual((row['state'], row['reason']), ('unknown', 'otherEntry'))
+                        function = starts[name][int(row['function'], 16)]
+                        self.assertNotIn(function, found)
+                        found[function] = likely['state'], likely.get('offset'), likely.get('targets')
+                        if function == 'move':
+                            self.assertEqual(likely['convention']['role'], 'assignWithCopy')
+                self.assertEqual(found, rows)
+
     def test_changed_copies(self):
         self.assertGreaterEqual(len(self.digests['changed']), 400)
         for name, offset, written, expected in self.digests['changed']:

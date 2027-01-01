@@ -1074,6 +1074,12 @@ followed by `ADD` and `SUB` with a constant and by the write-back of loads and s
 store to the place of a saved word forgets it. `PACIBSP` and its like and the two words that set and take out the mark of an
 async frame in `x29` leave the value what it was. A word that the table of effects refuses makes all unknown.
 
+**Compiled truth.** `sources/TailCalls.swift` of the fixtures gives seven rows with this `likely`, at `-O` for arm64 and
+arm64e, which the tables test holds against the unstripped twins: three name a target or a value witness's role, one more a
+slot of an open class set, none is wrong, and three name nothing (a C function pointer, and an arm64 receiver that is not
+proven). Compiled code rarely needs the assumption in an image as small as a fixture: the jump is refused there only when a
+word could be an address inside its function, which that source brings about on purpose, without linker hints.
+
 **The row.** Each function is read by itself: its `BR`s are taken as tail calls and its number is no other entry, and what the
 rest of the image says, of callers and targets too, is what it was. A row that is `unknown` with the reason `otherEntry`
 stays as it is and has one more key, `likely`, an object of `assumption`, of `state`, `reason`, `refusal` and
