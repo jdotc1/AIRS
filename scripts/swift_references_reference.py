@@ -26,7 +26,7 @@ Refusal, Declined = M.Refusal, M.Declined
 compact, hexadecimal = M.compact, M.hexadecimal
 
 KIND = 'airs.swift-references'
-MODEL = 'swift-references-v1'  # registry/models.json
+MODEL = 'swift-references-v2'  # registry/models.json
 # §2: the kinds, and whether the layout is stated. A record of an observed layout is never complete.
 STATED = dict.fromkeys(('conformanceDescriptor', 'classDescriptor', 'structDescriptor', 'enumDescriptor',
                         'protocolDescriptor', 'moduleDescriptor', 'extensionDescriptor', 'anonymousDescriptor',
@@ -56,6 +56,13 @@ KEYS = ('IA', 'IB', 'DA', 'DB')
 # The load commands that a library ordinal counts, in their order.
 # ProtocolRequirementFlags: the associated type and the associated conformance.
 ASSOCIATED_KINDS = (7, 8)
+# §2.23: the section whose gaps are read, the kinds that may stand in a gap and the flags that they may have,
+# and the contexts that can be a parent.
+GAP_SECTION = b'__constg_swiftt'
+GAP_FLAGS = {'moduleDescriptor': 0, 'extensionDescriptor': 0xC0, 'anonymousDescriptor': 0x100C0,
+             'opaqueTypeDescriptor': 0xFFFF00E0}
+GAP_PARENTS = ('moduleDescriptor', 'extensionDescriptor', 'anonymousDescriptor', 'classDescriptor',
+               'structDescriptor', 'enumDescriptor')
 # §1: how often the image is read to settle addresses that two kinds lead to.
 CLASH_PASSES = 8
 # MethodDescriptorFlags and ProtocolRequirementFlags: IsAsyncMask, and the kinds of the coroutines, for which the
@@ -207,7 +214,9 @@ class Record:
         """A reference to a context descriptor, which becomes a record when it is in the image."""
         target = self.relative(offset, mask=mask, slot=(lambda word: word & 1) if slot is None else slot, **options)
         address = self.rows.get(offset, {}).get('address')
-        if address is not None:
+        if address is not None and self.reader.trial is not None:
+            self.reader.trial.append((int(address, 16), None))  # §2.23: a context, whatever its bytes say
+        elif address is not None:
             self.reader.reach_context(int(address, 16))
         return target
 
@@ -220,10 +229,16 @@ class Record:
 
 
 class References:
-    def __init__(self, data: bytes, roots=(), source=None):
+    def __init__(self, data: bytes, roots=(), source=None, read_gaps=True):
         self.given, self.source = roots, source
+        self.read_gaps, self.found_gaps = read_gaps, False
         self.declined: list = []
-        self.stated: set = set()  # the records that exist without a given root, once those are read
+        self.stated: set = set()  # the records that exist before the phase that is read
+        self.rooted = False  # the records that the image states are read
+        self.level: dict = {}  # address: 1 of a record that only a given root leads to, 2 of one from a gap
+        self.gaps_declined: list = []
+        self.trial = None  # §2.23: while a descriptor of a gap is tried, what it leads to
+        self.tried = 0
         self.reading = None
         self.metadata = M.Reader(data, 2)
         self.image, self.fixups = self.metadata.image, self.metadata.fixups
@@ -247,6 +262,11 @@ class References:
         self.fixed_places = None
 
     def items(self, amount):
+        if self.trial is not None:  # §4: what a trial claims is no part of the document
+            self.tried += amount
+            if self.tried > M.ITEM_LIMIT:
+                raise Refusal('documentLimit')
+            return
         self.count += amount
         if self.count > M.ITEM_LIMIT:
             raise Refusal('documentLimit')
@@ -376,6 +396,9 @@ class References:
             return None
 
     def reach(self, address, kind):
+        if self.trial is not None:
+            self.trial.append((address, kind))
+            return None
         found = self.records.get(address)
         if found is None:
             self.items(1)
@@ -387,7 +410,7 @@ class References:
                 found.reasons.add('twoKinds:' + ','.join(sorted(kinds)))
             (self.last if kind == 'objcIvarOffset' else self.late if kind in LATE_KINDS else self.queue).append(found)
         elif found.kind != kind:
-            if self.stated:
+            if self.rooted:
                 # A given root must not spoil what the image states: the record that asked takes the reason.
                 (self.reading if address in self.stated else found).reasons.add('twoKinds')
             elif kind not in self.clashes.get(address, ()):
@@ -1802,9 +1825,9 @@ class References:
         self.table_roots()
 
     def add_given(self):
-        """§1.1: the consumer's roots, read after everything the image leads to. The addresses of the records
-        that exist only because of them; a root that cannot be one is listed in `declined`."""
-        self.stated = set(self.records)
+        """§1.1: the consumer's roots, read after everything the image leads to. A root that cannot be a record
+        is listed in `declined`."""
+        self.stated, self.rooted = set(self.records), True
         for address, kind in self.given:
             if kind not in STATED:
                 why = 'unknownKind'
@@ -1831,7 +1854,180 @@ class References:
                     self.count, why = count, 'limit'
             self.items(1)
             self.declined.append({'address': hexadecimal(address), 'kind': kind, 'reason': why})
-        return set(self.records) - self.stated
+        self.level.update(dict.fromkeys(set(self.records) - self.stated, 1))
+
+    # §2.23: the gaps between context descriptors -----------------------------
+
+    def gap_sections(self):
+        """The ranges of the section of the context descriptors, those that share bytes joined."""
+        found = []
+        for start, end in sorted(self.text_sections(GAP_SECTION)):
+            if found and start < found[-1][1]:
+                found[-1] = (found[-1][0], max(found[-1][1], end))
+            elif start < end:
+                found.append((start, end))
+        return found
+
+    def add_gaps(self):
+        """Reads the gaps of the section of the context descriptors as descriptors, after all other records. A gap
+        counts as a whole: it is accepted, or declined with one reason."""
+        runs, reasons = [], {}
+        known = sorted(self.records)
+        for start, end in self.gap_sections():
+            inside = known[bisect.bisect_left(known, start):bisect.bisect_left(known, end)]
+            for low, top, why in self.gaps(start, end, inside):
+                self.found_gaps = True
+                found, why = ([], why) if why else self.run(low, top)
+                runs.append((low, top, found))
+                if why:
+                    reasons[low] = why
+        self.ground(runs, reasons)
+        self.stated = set(self.records)
+        for low, _, found in runs:
+            if low not in reasons:
+                for address, kind, *_ in found:
+                    self.reach(address, kind)
+        self.settle()
+        self.level.update(dict.fromkeys(set(self.records) - self.stated, 2))
+        self.items(len(reasons))
+        self.gaps_declined = [{'address': hexadecimal(low), 'size': top - low, 'reason': reasons[low]}
+                              for low, top, _ in runs if low in reasons]
+
+    def gaps(self, start, end, inside):
+        """(start, end, reason or None) of each gap of a section: what stands between two context descriptors, or
+        between one and an edge of the section. Zero bytes up to a multiple of 4 are padding and no gap."""
+        other = any(self.records[address].kind not in CONTEXT_KINDS.values() for address in inside)
+        at, why, found = start, None, []
+        for address in inside + [end]:
+            if address > at:
+                low = min(at + -at % 4, address)
+                try:
+                    padded = low == at or not any(self.image.read(at, low - at))
+                except Declined:
+                    padded = False
+                if not padded:
+                    low = at
+                if address > low:
+                    found.append((low, address, 'otherRecord' if other else why or (None if padded else 'padding')))
+            if address == end:
+                break
+            r = self.records[address]
+            top = address + max(r.length, 1) if r.end is None else r.end
+            if address < at or r.end is None:
+                why = 'boundary'  # nothing says where it ends: no end, or bytes shared with another record
+            elif top > at:
+                why = None
+            at = max(at, top)
+        return found
+
+    def try_record(self, address, kind):
+        """A record read by itself, and what it leads to, without listing anything."""
+        self.trial = []
+        try:
+            r = Record(self, address, kind)
+            self.read(r)
+            return r, self.trial
+        finally:
+            self.trial = None
+
+    @staticmethod
+    def doubtful(r):
+        return r.reasons or any(class_ == 'notRead' for _, _, class_ in r.claimed)
+
+    def run(self, low, top):
+        """The descriptors from `low` to `top`, one behind another, as (address, kind, parent, other contexts), and
+        why the gap is declined or None."""
+        found, at = [], low
+        while at < top:
+            if top - at < 8:
+                return found, 'overshoot'
+            try:
+                flags = self.image.u32(at)
+            except Declined:
+                return found, 'layout'
+            kind = CONTEXT_KINDS.get(flags & 0x1F)
+            if kind not in GAP_FLAGS:
+                return found, 'kind'
+            if flags & ~(0x1F | GAP_FLAGS[kind]) & 0xFFFFFFFF:
+                return found, 'flags'
+            r, reached = self.try_record(at, kind)
+            if r.end is None:
+                return found, 'layout'
+            if r.end > top:
+                return found, 'overshoot'
+            position = bisect.bisect_left(self.fixed, at - 7)
+            if self.doubtful(r) or \
+                    position < len(self.fixed) and self.fixed[position] < r.end:
+                return found, 'layout'
+            parent = int(r.rows[4].get('address', '-1'), 16) if 4 in r.rows else None
+            # The name of an anonymous context itself, behind its generic context, is an ordinary string.
+            own = r.length - 4 if kind == 'anonymousDescriptor' and flags & 0x10000 else None
+            own = None if own is None else int(r.rows[own]['address'], 16)
+            contexts = [target for target, one in reached if one is None]
+            for target, one in reached:
+                if one is None:
+                    continue
+                name, leads = self.try_record(target, one)
+                if name.length < 2 or self.doubtful(name) or one == 'mangledName' and target != own and \
+                        self.section(target) != '__TEXT,__swift5_typeref':
+                    return found, 'name'
+                contexts += [context for context, _ in leads]
+            found.append((at, kind, parent, contexts))
+            at = min(r.end + -r.end % 4, top)
+            try:
+                if at > r.end and any(self.image.read(r.end, at - r.end)):
+                    return found, 'padding'
+            except Declined:
+                return found, 'layout'
+        return found, None
+
+    def ground(self, runs, reasons):
+        """Declines each gap with a descriptor whose parent is no listed context and none of an accepted gap, or that
+        leads into the section to anything else than the start of such a context."""
+        owner, parents, users = {}, {}, {}
+        for low, _, found in runs:
+            if low not in reasons:
+                for address, kind, parent, _ in found:
+                    owner[address], parents[address] = (low, kind), parent
+        bounds = self.gap_sections()
+
+        def kind_of(address):
+            return owner[address][1] if address in owner else \
+                self.records[address].kind if address in self.records else None
+
+        bad = []
+        for low, _, found in runs:
+            if low in reasons:
+                continue
+            for address, kind, parent, contexts in found:
+                wanted = () if kind == 'moduleDescriptor' else \
+                    ('moduleDescriptor',) if kind == 'extensionDescriptor' else GAP_PARENTS
+                fits = parent is None if not wanted else kind_of(parent) in wanted
+                for target in contexts:
+                    if any(start <= target < end for start, end in bounds) and \
+                            kind_of(target) not in CONTEXT_KINDS.values():
+                        fits = False
+                    if target in owner:
+                        users.setdefault(owner[target][0], set()).add(low)
+                if not fits:
+                    bad.append(low)
+        # A chain of parents has to leave the gaps: one that comes back to itself is nobody's.
+        state = {}
+        for address in parents:
+            path = []
+            while address in parents and address not in state:
+                state[address] = 1
+                path.append(address)
+                address = parents[address]
+            if address in parents and state[address] == 1:
+                bad += [owner[one][0] for one in path[path.index(address):]]
+            for one in path:
+                state[one] = 2
+        while bad:
+            low = bad.pop()
+            if low not in reasons:
+                reasons[low] = 'context'
+                bad += users.get(low, ())
 
     def sections(self, records):
         """§4: for each section in which a record starts, what belongs to no record."""
@@ -1864,9 +2060,9 @@ class References:
                                       'uncovered': uncovered}, ('section', 'address', 'size')))
         return sorted(found, key=lambda entry: int(entry['address'], 16))
 
-    def finish(self, records, given):
-        """§1: what no claim covers, the fixups and the overlaps. Of a record that exists only because of a
-        root (`given`) and one that does not, only the first takes the overlap."""
+    def finish(self, records):
+        """§1: what no claim covers, the fixups and the overlaps. Of two records of
+        different levels (stated, given, from a gap) only the later one takes the overlap."""
         for r in records:
             if r.end is None:
                 continue
@@ -1893,15 +2089,16 @@ class References:
                 if row is None or row['width'] != 8:
                     r.reasons.add('unclaimedFixup')
                 position += 1
-        reach = {False: (0, None), True: (0, None)}  # the furthest end so far: stated, given
+        reach = [(0, None)] * 3  # the furthest end so far of each level
         for r in records:
             top = r.address + max(r.length, 1)
-            own = r.address in given
-            if r.address < reach[own][0]:
-                r.reasons.add('overlap')
-                reach[own][1].reasons.add('overlap')
-            if r.address < reach[not own][0]:
-                (r if own else reach[True][1]).reasons.add('overlap')
+            own = self.level.get(r.address, 0)
+            for level, (end, other) in enumerate(reach):
+                if r.address < end:
+                    if own >= level:
+                        r.reasons.add('overlap')
+                    if own <= level:
+                        other.reasons.add('overlap')
             if top > reach[own][0]:
                 reach[own] = (top, r)
 
@@ -1929,11 +2126,13 @@ class References:
             self.count = 0
         else:
             raise Refusal('documentLimit')
-        given = self.add_given()
+        self.add_given()
+        if self.read_gaps:
+            self.add_gaps()
         records = [self.records[address] for address in sorted(self.records)]
-        self.finish(records, given)
-        # A row of a stated record names only a stated record, so that no root changes it.
-        targets = {own: [r for r in records if own or r.address not in given] for own in (False, True)}
+        self.finish(records)
+        # A row names no record of a later level, so that no root changes what the image states, and no gap the rest.
+        targets = {own: [r for r in records if self.level.get(r.address, 0) <= own] for own in range(3)}
         starts = {own: [r.address for r in found] for own, found in targets.items()}
         entries, references, kinds = [], [], {}
         for r in records:
@@ -1942,7 +2141,7 @@ class References:
                      'complete': not r.reasons, 'reasons': sorted(r.reasons),
                      'notRead': self.merged(r, 'notRead'), 'zero': self.merged(r, 'zero'),
                      'relies': sorted(r.relies),
-                     'root': 'given' if r.address in given else None}
+                     'root': (None, 'given', 'gap')[self.level.get(r.address, 0)]}
             entries.append(compact(entry, ('address', 'alignment', 'kind', 'complete')))
             tally = kinds.setdefault(r.kind, {'records': 0, 'complete': 0})
             tally['records'] += 1
@@ -1951,7 +2150,7 @@ class References:
                 row = r.rows[offset]
                 if 'address' in row:
                     target = int(row['address'], 16)
-                    own = r.address in given
+                    own = self.level.get(r.address, 0)
                     position = bisect.bisect_right(starts[own], target) - 1
                     if position >= 0:
                         other = targets[own][position]
@@ -1968,12 +2167,16 @@ class References:
                             'references': len(references), 'kinds': kinds}}
         if not self.fixups_read:
             found['fixups'] = 'notRead'
+        if self.gaps_declined:
+            found['gapsDeclined'] = self.gaps_declined
         if self.declined:
             found['rootsDeclined'] = self.declined
         if self.given and self.source:
             found['rootsSource'] = self.source
         if strings(found) > M.STRING_LIMIT:
             raise Refusal('documentLimit')
+        if not self.read_gaps:
+            found['gaps'] = 'notRead'
         return found
 
 
@@ -2013,7 +2216,14 @@ def read_roots(data: bytes) -> tuple:
 
 
 def read_image(data: bytes, roots=(), source=None) -> dict:
-    return References(data, roots, source).document()
+    reader = References(data, roots, source)
+    try:
+        return reader.document()
+    except Refusal:
+        if not reader.found_gaps:
+            raise
+    # §2.23: the gaps refuse nothing that is read without them.
+    return References(data, roots, source, read_gaps=False).document()
 
 
 def main(argv=None) -> int:

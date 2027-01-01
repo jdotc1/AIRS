@@ -23,9 +23,17 @@ public struct SwiftReferencesReader: Sendable {
     public func read(_ image: [UInt8], roots: [SwiftReferencesRoot] = [],
                      rootsSource: String? = nil) throws -> SwiftReferencesDocument {
         let metadata = SMReading(try SMImage(image), pointerVersion: 2)
+        func document(_ reading: SRReading) throws -> SwiftReferencesDocument {
+            try SwiftReferencesDocument(image: metadata.result.image.json, records: try reading.walk(roots),
+                                        reading: reading, rootsSource: roots.isEmpty ? nil : rootsSource, limits: limits)
+        }
         let reading = try SRReading(metadata.image, metadata.resolver.pointers, limits)
-        let records = try reading.walk(roots)
-        return try SwiftReferencesDocument(image: metadata.result.image.json, records: records, reading: reading,
-                                           rootsSource: roots.isEmpty ? nil : rootsSource, limits: limits)
+        do {
+            return try document(reading)
+        } catch let refusal as SwiftMetadataRefusal {
+            guard reading.foundGaps else { throw refusal }
+        }
+        // §2.23: the gaps refuse nothing that is read without them.
+        return try document(try SRReading(metadata.image, metadata.resolver.pointers, limits, readsGaps: false))
     }
 }
