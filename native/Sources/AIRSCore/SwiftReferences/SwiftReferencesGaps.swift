@@ -82,6 +82,8 @@ struct SRGaps {
     }
 
     private func isZero(_ start: SRAddress, _ end: SRAddress) throws -> Bool {
+        guard start < end else { return true }
+        try reading.require(start, Int(end - start))  // all of them in one segment
         var at = start
         while at < end {
             if try reading.byte(at) != 0 { return false }
@@ -192,6 +194,8 @@ struct SRGaps {
             if kind.name == "mangledName" && address != own && reading.section(address) != "__TEXT,__swift5_typeref" {
                 return nil
             }
+            let end = address + SRAddress(name.length)
+            if bounds.contains(where: { address < $0.end && $0.start < end }) { return nil }
             contexts += further.map(\.address)
         }
         return contexts

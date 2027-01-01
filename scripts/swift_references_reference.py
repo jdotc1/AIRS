@@ -1937,7 +1937,7 @@ class References:
     def run(self, low, top):
         """The descriptors from `low` to `top`, one behind another, as (address, kind, parent, other contexts), and
         why the gap is declined or None."""
-        found, at = [], low
+        found, at, bounds = [], low, self.gap_sections()
         while at < top:
             if top - at < 8:
                 return found, 'overshoot'
@@ -1970,7 +1970,8 @@ class References:
                     continue
                 name, leads = self.try_record(target, one)
                 if name.length < 2 or self.doubtful(name) or one == 'mangledName' and target != own and \
-                        self.section(target) != '__TEXT,__swift5_typeref':
+                        self.section(target) != '__TEXT,__swift5_typeref' or \
+                        any(target < end and start < target + name.length for start, end in bounds):
                     return found, 'name'
                 contexts += [context for context, _ in leads]
             found.append((at, kind, parent, contexts))

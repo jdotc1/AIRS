@@ -516,10 +516,12 @@ A gap is read only if all of this holds for each descriptor in it, and the last 
    no list names contradicts the image.
 2. It has no flag but these, besides the kind: none for a module; `0xc0` for an extension; `0x100c0` for an
    anonymous context; `0xffff00e0` for an opaque type, where `0x20` adds the 2 bytes of the inverted protocols.
-3. Its layout (§2.3, §2.6) reads to the end, with no byte not read and no reason of §1, and no fixup slot lies in it.
-4. Each name it refers to reads to its end in the same way and is not empty. A mangled name lies in
-   `__TEXT,__swift5_typeref`; only the name that an anonymous context has itself may lie elsewhere.
-5. Its parent is null for a module, a module for an extension, and otherwise a module, an extension, an anonymous
+3. Its layout (§2.3, §2.6) reads to the end, with no byte not read, every reference resolved and no known fixup
+   slot in it.
+4. Each name it refers to reads to its end, with no byte not read and every reference resolved, is not empty and
+   lies outside the section. A mangled name lies in `__TEXT,__swift5_typeref`; only the name that an anonymous
+   context has itself may lie elsewhere.
+5. Its parent is null (a distance of 0) for a module, a module for an extension, and otherwise a module, an extension, an anonymous
    context, a class, a struct or an enum, which is a listed record or stands in a gap that is read. A parent in
    another image is not accepted, and no chain of parents comes back to itself.
 6. Every context that it or one of its names refers to inside the section is the start of a listed context or
@@ -539,6 +541,9 @@ and the first `reason` that was met:
 | `kind`, `flags`, `layout`, `name` | points 1 to 4 |
 | `overshoot` | a descriptor passes the end of the gap, or fewer than 8 bytes are left |
 | `context` | points 5 and 6, also because of another gap that is declined |
+
+What the whole image decides is no reason to decline: a record of a gap can have `overlap`, `twoKinds`,
+`misaligned` or `fixupsNotRead` (§1) and is then not complete.
 
 **A gap changes nothing else.** The records and rows without `root: "gap"` are those of a reading without gaps.
 Where a record of a gap shares bytes with another, only the former has `overlap`, and no row of another record

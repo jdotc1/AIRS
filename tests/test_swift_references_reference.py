@@ -846,6 +846,7 @@ class GapTests(unittest.TestCase):
             'a generic flag that is not read': ([(anonymous + 12, image.u32(anonymous + 12) | 1 << 19)], 'layout'),
             'a name outside its section': ([(int(listed[final]['end'], 16) - 4, module + 8 - (int(listed[final]['end'], 16) - 4))],
                                            'name'),
+            'a name of a module inside the section': ([(module + 8, opaque + 4 - module - 8)], 'name'),
             'an empty name': ([(name_of & ~3, 0), ((name_of & ~3) + 4, 0)], 'name'),
             'a module with a parent': ([(module + 4, extension - module - 4)], 'context'),
             'a module with a parent in another image': ([(module + 4, imported + 1 - module - 4)], 'context'),
