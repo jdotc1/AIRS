@@ -485,7 +485,7 @@ def witness_form(term):
 
 # §8.2 How a call is signed. A note is (stamp, signature), each None when there is none. A stamp is
 # ('number' or 'stamped', constant or None for `differs`) or WIDE; a signature is (key, constant, address,
-# constantReason).
+# constantReason, term of the address that the `AUT` word accepted).
 
 WIDE = ('wide', None)
 NO_NOTE = (None, None)
@@ -512,13 +512,14 @@ def met_signatures(one, two):
         return None
     if one == two:
         return one
-    key, constant, address, _ = one
+    key, constant, address, _, term = one
     reason = 'untracked' if 'untracked' in (one[3], two[3]) else 'differs'
+    term = term if term == two[4] else None
     if address != two[2]:
-        return key, None, None, reason
+        return key, None, None, reason, term
     if constant is not None and constant == two[1]:
-        return key, constant, address, None
-    return key, None, address, reason
+        return key, constant, address, None, term
+    return key, None, address, reason, term
 
 
 def met_notes(one, two):
@@ -1637,10 +1638,10 @@ class Flow(D.Flow):
                     made[d] = WIDE, None
             elif key in ('IA', 'IB'):
                 if modifier is None:
-                    read = 0, False, None
+                    read = 0, False, None, None
                 else:
                     v = state.regs.get(d)
-                    read = self.read_modifier(state, modifier, None if v == D.MAYBE else v)[:3]
+                    read = self.read_modifier(state, modifier, None if v == D.MAYBE else v)
                 made[d] = None, (key, *read)
         elif what == D.MEMORY and effect.rn is not None:
             base = state.regs.get(effect.rn)
@@ -1755,10 +1756,12 @@ class Flow(D.Flow):
             if signature is None:
                 self.signed.pop(place, None)
                 return
-            key, constant, address, reason = signature
+            key, constant, address, reason, accepted = signature
             mark = mark_of(v)
-            if address and mark is not None and mark[0] in ('IA', 'IB'):
-                term = self.address_term(mark[1], v)
+            if address and mark is not None and mark[0] in ('IA', 'IB') and mark[1] is not None:
+                # The mark holds its modifier without that term's own mark, so the place that the target was loaded
+                # from is known again by the term that the `AUT` word accepted.
+                term = mark[1] if mark[1] == accepted else self.address_term(mark[1], None)
         else:
             key = branch_key(form)
             if register is None:
@@ -4354,11 +4357,30 @@ class Reader:
                 failed[f] = 5
                 if wrong:
                     self.failing[f] = min(wrong)
+        # §5.2, condition 6: something leads in. The set is the least one: first the functions with a call in a function
+        # that is none of the above, then those with a call in a function that is found.
+        led_in, onward = [], {}
+        for f, calls in internal.items():
+            holders = {caller for _, caller in calls}
+            self.m.work(1 + len(holders))
+            for caller in holders:
+                if starts[caller] in internal:
+                    onward.setdefault(starts[caller], []).append(f)
+                else:
+                    led_in.append(f)
+        found = set()
+        while led_in:
+            f = led_in.pop()
+            if f not in found:
+                found.add(f)
+                led_in += onward.get(f, ())
+        failed.update((f, 6) for f in internal if f not in found)
+        internal = {f: calls for f, calls in internal.items() if f in found}
         self.internal, self.not_internal = internal, failed
 
         # A node is ('p', f, register) or ('r', number of a function, i). Its inputs are values,
         # and (node, strict): strict takes a set of functions only.
-        inputs: dict = {}
+        self.values, self.solved_flow = {}, flow
         wanted = [('p', f, register) for f in internal for register in PASSED_REGISTERS]
         for index, number in sites:
             form, register, _ = branch_form(flow.words[index])
@@ -4368,22 +4390,31 @@ class Reader:
             for leaf in self.leaves(tuple(term)):  # as the site asks: a mark of the whole term is left out
                 if leaf[0] == 'returned':
                     wanted += [node for _, node in self.function_set(flow, leaf, starts[number]) if node]
+        self.solve(flow, wanted)
+        return {node[1:]: value for node, value in self.values.items()
+                if node[0] == 'p' and value is not None and value != NOTHING}
+
+    def solve(self, flow, wanted):
+        """§5.4, the least solution, of the nodes `wanted` and of all that they take from, added to `self.values`.
+        The nodes that are there already are solved and stay as they are."""
+        inputs: dict = {}
         while wanted:
             node = wanted.pop()
-            if node in inputs:
+            if node in inputs or node in self.values:
                 continue
             if node[0] == 'p':
                 _, f, register = node
                 found = []
-                for source, caller in internal[f]:
+                for source, caller in self.internal[f]:
                     self.m.work(1)
-                    found += self.passed_term(flow, flow.calls[source].get(register), starts[caller])
+                    found += self.passed_term(flow, flow.calls[source].get(register),
+                                              flow.base + 4 * flow.starts[caller])
             else:
                 found = self.results(flow, node[1], node[2])
             inputs[node] = found
             wanted += [held for _, held in found if held]
 
-        values: dict = dict.fromkeys(inputs)
+        values: dict = {**self.values, **dict.fromkeys(inputs)}
         dependents: dict = {}
         for node, found in inputs.items():
             for value, held in found:
@@ -4412,9 +4443,15 @@ class Reader:
             if value != values[node]:
                 values[node] = value
                 pending += dependents.get(node, ())
-        self.values = values
-        return {node[1:]: value for node, value in values.items()
-                if node[0] == 'p' and value is not None and value != NOTHING}
+        self.values.update((node, values[node]) for node in inputs)
+
+    def value_of(self, inputs, final=False):
+        """What `inputs` give at the end of the solution. A way of §5.5, or a reading of §8.1, can ask what a function
+        returns that no site of the plain flow asked for."""
+        missing = [node for _, node in inputs if node and node not in self.values]
+        if missing:
+            self.solve(self.solved_flow, missing)
+        return self.contribution(inputs, self.values, final)
 
     @staticmethod
     def contribution(inputs, values, final=False):
@@ -5820,7 +5857,7 @@ class Reader:
     def closed_set(self, flow, v, function):
         """§5.4, the site: the keys `targets`, `closed`, `openReason`, `openDetail` and `basis`."""
         term = tuple(v)  # the IA mark of the site is left out
-        value = self.contribution(self.function_set(flow, term, function), self.values, final=True)
+        value = self.value_of(self.function_set(flow, term, function), final=True)
         leaves = self.leaves(term)
         if value is not None and value[0] == 'functions':
             found = {'targets': [hexadecimal(a) for a in sorted(value[1])], 'closed': True}
@@ -5828,7 +5865,7 @@ class Reader:
             return found
         found = {'targets': [], 'closed': False, 'openReason': 'candidateUnknown'}
         for leaf in leaves:
-            own = self.contribution(self.function_set(flow, leaf, function), self.values)
+            own = self.value_of(self.function_set(flow, leaf, function))
             if own is not None and own[0] == 'functions' or leaf[0] not in ('arg', 'returned'):
                 if own is not None and own[0] == 'functions':
                     continue
@@ -5843,8 +5880,8 @@ class Reader:
                 found['openReason'] = 'callerUnknown'
                 wrong = []
                 for source, caller in self.internal[function]:
-                    given = self.contribution(self.passed_term(
-                        flow, flow.calls[source].get(leaf[1]), flow.base + 4 * flow.starts[caller]), self.values)
+                    given = self.value_of(self.passed_term(
+                        flow, flow.calls[source].get(leaf[1]), flow.base + 4 * flow.starts[caller]))
                     if given is None or given[0] != 'functions':  # no answer at the end is nothing known
                         wrong.append(source)
                 if wrong and leaf[1] in PASSED_REGISTERS:

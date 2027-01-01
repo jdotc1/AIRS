@@ -349,8 +349,8 @@ def build(G):
          c1=[adr(8, "g1"), adr(9, "g2"), CMP, csel(0, 8, 9), b("take")])
     made("functions-that-hand-on-to-themselves", "with a caller from outside", rows=takes(closed("g1")),
          c1=[adr(0, "g1"), b("c2")], c2=[cbz(5, "out"), b("c2"), At("out", b("take"))])
-    made("functions-that-only-hand-on", "no path from outside: no answer, nothing known",
-         rows=takes(opened("callerUnknown", at("c2", 2))), c2=[cbz(5, "out"), b("c2"), At("out", b("take"))])
+    made("functions-that-only-hand-on", "only itself calls the caller: nothing leads in, so neither is internal",
+         rows=takes(opened("notInternal", 6)), c2=[cbz(5, "out"), b("c2"), At("out", b("take"))])
     made("taker-that-is-exported", "condition 2", rows=takes(opened("notInternal", 2)), c1=passes(),
          edits=a.trie(trie([("_take", export(a.offset("take")))])))
     made("taker-whose-address-is-made", "condition 1", rows=takes(opened("notInternal", 1)), c1=passes(),

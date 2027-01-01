@@ -30,8 +30,8 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
   one whose `v` is joined can gain `ways`, and then has no `also`. A joined row that had a `convention` as it stood keeps it where v22 said `waysDiffer`.
 - Model v24 (flow `swift-slot-flow-v14`) takes the page of an `ADRP` everywhere only to the `ADD`s that it reaches (§3, *Where a page goes*), so more functions are internal (§5.2); knows `swift_getOpaqueTypeMetadata` and `…2` as functions that give metadata (§3);
   and has the row `notSlot` with the reason `accessorResume` for the call that ends an access through the coroutine accessor of another image (§3, §4).
-- Model v25 says how every authenticated call is signed: the key `signed` and `counts.signed` (§8.2). **A change of
-  form only:** the flow is that of v24, and every other key and count of every row is that of v24.
+- Model v25 says how every authenticated call is signed: the key `signed` and `counts.signed` (§8.2). The flow is that of v24. And a function that only
+  itself or a circle of such functions calls is no longer internal (§5.2, condition 6): what such a circle passes is open.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -669,6 +669,9 @@ A function `f` is **internal** when the image shows every way into it, so that a
    The sections `__unwind_info` and `__eh_frame` of `__TEXT` are left out: they say where functions start and end for the unwinder, which calls none of these starts, and the linker gives them to every image.
 4. D's `pointers` are not declined, and no fixup chain has a format or a start that M §4.1 declines; the pointer slots of this section are those that D reads, as in §3.
 5. At least one `B`, `BL` or conditional branch in a code word leads to `f`, and each of them is in a function without another entry (§3). These are its **calls**.
+6. Something leads in: one of its calls is in a function that fails one of the conditions 1 to 5, or in one that is internal.
+   The internal functions are the least set with this, so functions that only each other call, or one that only itself
+   calls, are not internal. Nothing in the image shows how they are entered, and what they pass proves nothing.
 
 **Words of proven records.** In a proven record the meaning of every word is known, and none counts from `imageBase` or from
 a stated address. So such a word is read from its own address only, whatever that word is, wherever this contract
@@ -1072,7 +1075,7 @@ decided and changes no other key.
 
 With `notInternal`, `condition` is the number that `openDetail` gives, and `at` is, for condition 1, the lowest pointer slot that leads to the function or to a
 record of it, else the lowest `ADR` that does, and none when it is only declared or given in another way; for condition 3, the lowest word outside the code that leads to it;
-for condition 5, the lowest branch to it that is in no function or in one with another entry, and none when nothing branches to it. Conditions 2 and 4 have no
+for condition 5, the lowest branch to it that is in no function or in one with another entry, and none when nothing branches to it. Conditions 2, 4 and 6 have no
 place. With `callerUnknown` and `resultUnknown`, `at` is what `openDetail` gives, and is left out with it. In a row with
 `openReason`, `by` is the same or `contextNotSet`.
 
@@ -1549,8 +1552,7 @@ terms and marks. Where a row states both constants, they are the same. `signed` 
 modifier, as with an address that is joined or lost. No `likely` has `signed`: an assumption of §8.1 changes no word.
 
 **No other row moves.** No term, mark, edge, set of callers or check reads a stamp or a signature, and the reading
-starts when the flow has ended. So a document of v25 is that of v24 with the model, `signed` on rows and
-`counts.signed`.
+starts when the flow has ended. So `signed` and `counts.signed` are all that this section adds to a document.
 
 **Cost.** The reading can be left out for a function that has none of the eight authenticating words and that has no
 plain `BLR` or `BR` together with an `AUT` word of an instruction key, in it or in a callee that the flow walks through;

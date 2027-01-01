@@ -278,6 +278,19 @@ def build(G):
          [At("isa", ldr(16, 0)), mov(17, 16), 0xDAC147E0 | 16, At("from", ldr(8, 16)),
           site(blraa(8, 17), "blraa", untyped(untracked, [("isa", "load", 0), ("from", "slot", 0)]))])
 
+    through_a_marked_place = [At("isa", ldr(8, 0)), signing(6, 8), At("from", ldr(16, 8)), signing(4, 16, 8)]
+    loaded = untyped(at_argument(0, [0]), [("isa", "load", 0), ("from", "slot", 0)])
+    made("signature-of-a-place-behind-an-authenticated-load",
+         "AUTIA judges the place with its marks, and the BLR states the address that it accepted",
+         [*through_a_marked_place, site(blr(16), "blr", loaded)])
+    made("signature-of-a-place-at-a-tail-call", "the same at a BR",
+         [*through_a_marked_place, site(br(16), "br", {**loaded, "tailCall": True})])
+
+    made("result-that-only-a-way-asks-for",
+         "x1 is a result on the way into the loop alone: §5.4 answers what it returns when the way asks",
+         [bl("sh"), At("join", site(blraa(1, 1), "blraa", nothing(untracked))), cbz(22, "join")],
+         rule="5.4, 5.5, 8.2")
+
     # ------------------------------------------------------------------ the roots of `addressFrom`
 
     def from_root(root, **source):

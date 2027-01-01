@@ -298,7 +298,7 @@ the context of a box destroyer, with `cases_v12.py` to `cases_v14.py` also `synt
 `synthetic-parts-arm64e`, for value tables that the async context keeps, with `cases_v23.py` also `synthetic-words`,
 for the words of the data that lead behind the start of a function, with `cases_v24.py` also
 `synthetic-accessors`, for the end of an access through an imported coroutine accessor and the metadata of an opaque
-type (that file also holds the cases of where the page of an `ADRP` goes), and `cases.json`. Each of the <!--cases-->1210<!--/--> cases changes bytes of one of
+type (that file also holds the cases of where the page of an `ADRP` goes), and `cases.json`. Each of the <!--cases-->1217<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document
