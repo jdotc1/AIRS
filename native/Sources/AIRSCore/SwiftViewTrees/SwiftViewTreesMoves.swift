@@ -10,7 +10,7 @@ extension SwiftViewTreeSlots {
         var inside = Array(spelled.utf8)
         if inside.suffix(2).elementsEqual(">?".utf8) { inside.removeLast() }  // an Optional's payload is at offset 0
         for module in ["SwiftUI.", "SwiftUICore."] {
-            if spelled == module + "TupleView<" + name + ">" { return true }
+            if SMBytes.same(spelled, module + "TupleView<" + name + ">") { return true }
             let head = module + "TupleContent<"
             if let parts, parts.count > 1, inside.starts(with: head.utf8), inside.last == UInt8(ascii: ">") {
                 var listed = Array(inside.dropFirst(head.utf8.count).dropLast())
@@ -99,7 +99,7 @@ extension SwiftViewTreeSlots {
         guard let tuple = state.bases[base] else { return }
         if case .metadata(let key) = moved {
             if wholeTuple(tuple, key) { return }
-            if let spelled = text(key), !spelled.isEmpty, spelled == proofs[tuple.call]?.elements?.first { return }
+            if let spelled = text(key), !spelled.isEmpty, proofs[tuple.call]?.elements?.first.map({ SMBytes.same(spelled, $0) }) == true { return }
         }
         loseElements(base, &state)
         state.live[base] = nil

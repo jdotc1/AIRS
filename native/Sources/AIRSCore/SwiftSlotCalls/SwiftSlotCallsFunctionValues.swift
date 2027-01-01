@@ -92,8 +92,8 @@ extension SCBuilding {
     /// The imports and functions that the callers of the function at `start` pass in `register`, over the
     /// callers that hand on an argument of their own; nil when one of them states nothing.
     private func statedByCallers(_ register: Int, _ start: UInt64,
-                                 _ flow: SCFlow) -> (symbols: Set<String>, functions: Set<UInt64>)? {
-        var symbols = Set<String>(), functions = Set<UInt64>()
+                                 _ flow: SCFlow) -> (symbols: Set<SMBytes>, functions: Set<UInt64>)? {
+        var symbols = Set<SMBytes>(), functions = Set<UInt64>()
         var seen = Set<SCArgument>()
         var waiting: [SCArgument] = []
         func ask(_ start: UInt64, _ register: Int) -> Bool {
@@ -399,14 +399,14 @@ extension SCBuilding {
     /// context.
     private func takesNothing(_ target: UInt64, _ stubs: [UInt64: String]) -> Bool {
         guard let symbol = stubs[target] else { return contextFree.contains(target) }
-        return Self.takingNothing.contains(symbol)
+        return Self.takingNothing.contains(SMBytes.ascii(symbol))
             || symbol.utf8.starts(with: "$s".utf8) && symbol.utf8.suffix(2).elementsEqual("Ma".utf8)
     }
 
     /// Whether a transparent `BLR` form: of an imported C function, or of a value witness.
     private mutating func takesNothing(_ call: SCSite, _ start: UInt64, _ uses: SCUses, _ flow: inout SCFlow) throws
         -> Bool {
-        if case .imported(let symbol) = flow.terms[call.target.term], Self.takingNothing.contains(symbol) {
+        if case .imported(let symbol) = flow.terms[call.target.term], Self.takingNothing.contains(SMBytes.ascii(symbol.string)) {
             return true
         }
         if let known = transparentSites[call.address] { return known }
@@ -436,7 +436,7 @@ extension SCBuilding {
         for site in sites { targets[site.address] = site.target.term }
         /// Whether a way goes on behind a call of the C function.
         func returns(_ symbol: String) -> Bool {
-            Self.takingNothing.contains(symbol) && symbol != "__stack_chk_fail"
+            Self.takingNothing.contains(SMBytes.ascii(symbol)) && symbol != "__stack_chk_fail"
         }
         var goes: [Int] = []
         var seen = [Bool](repeating: false, count: graph.starts.count)
@@ -456,7 +456,7 @@ extension SCBuilding {
                     ended = true
                 case .callRegister:
                     if let target = targets[address], case .imported(let symbol) = flow.terms[target],
-                       returns(symbol) { break }
+                       returns(symbol.string) { break }
                     ended = true
                 case .return, .trap:
                     ended = true
@@ -517,7 +517,7 @@ extension SCBuilding {
                     if !leads(effect.target) { return (true, []) }
                 case .callRegister:
                     guard let site = sites.first(where: { $0.address == address }) else { return (true, []) }
-                    if case .imported(let symbol) = flow.terms[site.target.term], Self.takingNothing.contains(symbol) {
+                    if case .imported(let symbol) = flow.terms[site.target.term], Self.takingNothing.contains(SMBytes.ascii(symbol.string)) {
                         break
                     }
                     guard !entered, try takesNothing(site, start, uses, &flow) else { return (true, []) }
@@ -577,7 +577,7 @@ extension SCBuilding {
             call.call = "unstated"
             call.basis = "arguments"
             call.targets = stated.functions.sorted().map { "0x" + String($0, radix: 16) }
-            call.symbols = stated.symbols.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+            call.symbols = stated.symbols.sorted().map(\.string)
             call.complete = true
             return true
         }

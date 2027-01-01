@@ -137,8 +137,8 @@ extension SDShapes {
         }
         guard name.count >= 3, name.first == UInt8(ascii: "y"), name.last == UInt8(ascii: "G") else { return nil }
         name = name.dropFirst().dropLast()
-        if name.count == 5, let found = symbol(), found.hasPrefix("$ss"), found.hasSuffix("Mn") {
-            return String(found.dropFirst(2).dropLast(2))
+        if name.count == 5, let found = symbol(), SMBytes.begins(found, "$ss"), SMBytes.ends(found, "Mn") {
+            return String(decoding: found.utf8.dropFirst(2).dropLast(2), as: UTF8.self)
         }
         // A symbolic reference that names no such type leaves a text that the table does not have.
         return String(decoding: name, as: UTF8.self)
