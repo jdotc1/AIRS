@@ -78,7 +78,8 @@ canonical `airs.swift-slot-calls` JSON document
 ([reader contract](swift/SWIFT_SLOT_CALLS_CONTRACT.md)), or with `--lines` the same content as
 one JSON object on each line. Otherwise it takes the arguments of `swift-metadata`, reads the
 input the same way and refuses the same destinations. A call is `proven` only with evidence for
-the table; most calls of a stripped image are `unknown`, with a reason. A set of targets is
+the table; a call without an answer is `unknown`, with a reason
+([what stays open](swift/SWIFT_SLOT_CALLS_OPEN_CALLS.md)). A set of targets is
 complete only when the row says `closed`. Exit status 0 means that the document was written;
 unknown rows do not count.
 
@@ -100,6 +101,19 @@ open parameters do not count.
 
 ```sh
 airs-entitlements swift-parameter-calls --input Example.app --arch arm64e --lines --output example-swift-parameter-calls.jsonl
+```
+
+## Swift references
+
+`swift-references` says for each Swift record of one ARM64 slice which bytes are references and to
+what, which are values or zero until the program runs, and which are not read. It prints one
+canonical `airs.swift-references` JSON document
+([reader contract](swift/SWIFT_REFERENCES_CONTRACT.md)), takes the arguments of `swift-metadata`,
+reads the input the same way and refuses the same destinations. A record that is not complete says
+why. Exit status 0 means that the document was written; incomplete records do not count.
+
+```sh
+airs-entitlements swift-references --input Example.app --output example-swift-references.json
 ```
 
 ## SwiftUI view trees

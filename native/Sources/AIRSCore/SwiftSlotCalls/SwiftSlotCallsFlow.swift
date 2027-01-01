@@ -1194,8 +1194,10 @@ struct SCFlow {
             if effect.kind == .call || effect.kind == .callRegister {
                 callPlace = address
                 flagPlace = nil
+                walked = []
                 try call(effect.target, symbol: symbol, depth: 0, word: address, linked: true, chain: [], &state,
                          &resolver)
+                if notesKept, !walked.isEmpty { runNotes.walks[address] = walked }
                 flagPlace = nil
             } else if SCStack.writesFlags(instruction.word) {
                 flagPlace = address
@@ -1267,7 +1269,13 @@ struct SCFlow {
     private mutating func noteBase(_ word: UInt32, _ address: UInt64, _ effect: ARM64Effect, _ base: Int32,
                                    _ resolver: inout SMResolver) throws {
         let found = baseKinds(base)
-        if !found.isEmpty { runNotes.bases[address, default: []].formUnion(found) }
+        // The base belongs to the walk, which the BL of the function names; a load of its own names itself.
+        let place = inCallee ? callPlace : address
+        if !found.isEmpty {
+            runNotes.bases[place, default: [:]][address] = found
+        } else {
+            runNotes.bases[place]?[address] = nil
+        }
         guard !inCallee, word & 0xffc0_0000 == 0xf940_0000, let offset = effect.offset else { return }
         let value: UInt64
         switch terms[base] {

@@ -38,7 +38,7 @@ function, shortened, without its `callers`:
   passes. No signature follows from one member.
 - On arm64e the word that arrives is a signed pointer: comparing it with a plain address never
   matches.
-- On AIRS's own app the compiler confirms 1,661 complete rows, 101 pairs of function and context and
+- On a build of AIRS's own app with symbols the compiler confirms 1,661 complete rows, 101 pairs of function and context and
   1,637 `internal` flags and contradicts none; 21, 11 and 18 of them could not be tied to it.
 
 ## What it declines, and how it says so

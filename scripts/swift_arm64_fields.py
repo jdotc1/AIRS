@@ -505,6 +505,21 @@ def is_movz_x_zero(word):
     return word & 0xFFFFFFE0 == 0xD2800000
 
 
+def is_pacga(word):
+    """Data processing with two sources: PACGA."""
+    return word & 0xFFE0FC00 == 0x9AC03000
+
+
+def is_xpac(word):
+    """Data processing with one source: XPACI or XPACD, not the hint XPACLRI."""
+    return word & 0xFFFFFBE0 == 0xDAC143E0
+
+
+def is_add_sub_immediate(word):
+    """Add and subtract immediate: ADD, ADDS, SUB or SUBS of either width."""
+    return word & 0x1F800000 == 0x11000000
+
+
 def movk_x_48(word):
     """Move wide: (Xd, the 16 bits) of `MOVK Xd, #imm, LSL #48`, else None."""
     return (word & 31, (word >> 5) & 0xFFFF) if word & 0xFFE00000 == 0xF2E00000 else None

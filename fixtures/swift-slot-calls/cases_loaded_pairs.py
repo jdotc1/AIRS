@@ -301,3 +301,45 @@ def build(G):
     read_twice("register-behind-a-call", "a BL writes x30 only", [bl("stub.retain")], 19, {}, words_apart)
     read_twice("register-written-first", "a MOV writes x19 on every way", [mov(19, 1)], 19, {}, kept(1))
     read_twice("register-of-the-arguments", "x8 is none that an outlined function works on", [], 8, {}, unsourced)
+
+    read_twice("constant-as-base", "clause 4: nothing is known of a constant, which MOV made from x29",
+               [movz(29, 5), mov(23, 29)], 23, {}, words_apart)
+    zero_base = [ldr(20, 23, 0x10), At("p", ldr(21, 23, 8)), site(blr(21), "blr", no_pair("p", 8)), RET]
+    made("zero-as-base", "clause 4: zero is a number, of which nothing is known", [movz(29), mov(23, 29), *zero_base])
+    made("coroutine-base-is-zero", "clause 3: the same of a function that can be the rest of a coroutine",
+         [movz(23), *zero_base], recv=[adr(0, "probe"), RET])
+
+    # ------------------------------------------------------------------ the base belongs to the walk
+
+    # probe calls a function that it walks through, and that loads both words through x0, twice.
+    moved = hex(G["IMAGES"][G["PLAIN"]].at["sh.move"])
+
+    def walked(name, why, first, second, row):
+        """`first` and `second`: what stands before each of the two calls; the site is behind the first."""
+        made(f"walked-{name}", why,
+             [*first, bl("sh.move"), mov(21, 8), mov(0, 20), bl("stub.retain"), site(blr(21), "blr", row),
+              *second, bl("sh.move"), RET],
+             **{"sh.move": [ldp(8, 20, 0, 0x10), RET]})
+
+    of_word = {"state": "function", "call": "swift", "context": "x20", "pair": "loaded", "contextAlsoRead": True,
+               "contextSource": {"at": moved, "offset": 24}, "contextSourceReason": "baseUnknown", "loads": []}
+    of_argument = {"state": "function", "call": "swift", "context": "x20", "pair": "loaded",
+                   "contextAlsoRead": True,
+                   "contextSource": {"at": moved, "offset": 24, "root": "argument", "register": 1, "loads": []},
+                   "loads": [("sh.move", "slot", 0x10)]}
+    walked("over-x22-then-another", "clause 2 holds for the walk that leads to the site",
+           [mov(0, 22)], [mov(0, 26)], no_pair("sh.move", 0x10))
+    walked("over-x1-then-x22", "the later walk over x22 says nothing of the site", [mov(0, 1)], [mov(0, 22)],
+           of_argument)
+    walked("over-x22-elsewhere", "words: the walk over x22 leads elsewhere, the one to the site over a sum",
+           [mov(0, 22), bl("sh.move"), add(0, 1, 2)], [], of_word)
+    walked("over-a-sum-then-x22", "words: the base of the walk to the site is nothing known", [add(0, 1, 2)],
+           [mov(0, 22)], of_word)
+    # The walk's base is one of two addresses of the frame, and a branch stands between the walk and the site.
+    made("walked-over-a-frame-address-without-its-number", "clause 4, of the base on the walk",
+         [subi(SP, SP, 64), cbz(2, "low"), addi(0, SP, 16), b("join"), At("low", addi(0, SP, 32)),
+          At("join", bl("sh.move")), mov(21, 8), cbz(3, "on"), At("on", mov(0, 20)), bl("stub.retain"),
+          site(blr(21), "blr", {"state": "unknown", "reason": "untracked",
+                                "refusal": {"by": "contextNotSet"}}),
+          addi(SP, SP, 64), RET],
+         **{"sh.move": [ldp(8, 20, 0, 0x10), RET]})
