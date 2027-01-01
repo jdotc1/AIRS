@@ -1340,9 +1340,10 @@ struct SCFlow {
         } else {
             for register in 0...18 { state.registers[register] = SCValue() }
             state.registers[30] = SCValue()
+            let loss = try index.map { try program.losses($0, &resolver.work) }
+            if loss?.throughFrame == true { state.low = State.below }  // the frame lies below x29 and above it
             state.forgetSlotsAboveLow()
-            if let index {
-                let loss = try program.losses(index, &resolver.work)
+            if let loss {
                 // x21 and x22 have their own rules, below, unless a word of the callee is refused.
                 var lost = loss.refused ? loss.registers : loss.registers & ~(1 << 21 | 1 << 22)
                 while lost != 0 {

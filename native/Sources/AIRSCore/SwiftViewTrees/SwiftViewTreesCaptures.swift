@@ -251,7 +251,8 @@ struct SwiftViewTreeCaptures {
         let retain = name.map(Self.retains.contains) ?? false
         if !retain && !(name.map(Self.releases.contains) ?? false) {
             var framed = lost.frame  // §8.5: it is given the address in sp
-            for register in [0, 1, 2, 3, 4, 5, 6, 7, 8, 20] {
+            let received = (19...29).filter { lost.received >> UInt32($0) & 1 != 0 }
+            for register in [0, 1, 2, 3, 4, 5, 6, 7, 8, 20] + received {
                 Self.escape(before[register], "givenToACall", &run)
                 if case .frame = before[register] { framed = true }
             }

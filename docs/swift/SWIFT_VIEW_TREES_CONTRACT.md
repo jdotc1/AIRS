@@ -270,7 +270,8 @@ to `x28` what a function of the image loses by §8.5; the rest of `x19` to `x29`
 that loses the frame by §8.5 counts as given a frame address. `swift_retain`, `objc_retain`,
 `swift_unknownObjectRetain`, `swift_bridgeObjectRetain` and their four releases (leading underscores
 aside) do nothing to a box, and the retains give `x0` back. For any other callee a box pointer in
-`x0` to `x8` or `x20` is `givenToACall`; so is a box pointer in the frame when one of those
+`x0` to `x8` or `x20`, or in a register of `x19` to `x29` that the callee receives by §8.5, is
+`givenToACall`; so is a box pointer in the frame when one of those
 registers holds a frame address, or the callee loses the frame. Once a frame address has been given or
 stored away, or a word has computed with it, every call forgets the frame, and a box pointer in the
 frame, or stored there later, is `givenToACall` at the next call, whatever its registers hold. `swift_allocObject` gives a new box of metadata `x0` and size
@@ -366,7 +367,10 @@ does not store, and every frame word when it stores at `sp` and never moves `sp`
 losses it has those of the function that it ends into by a final `B`, and so on, as long as each has
 no other branch, return or trap. With a refused word in it, or in any function along its final `B`s,
 straight or not, it loses `x19` to `x28` and the frame. A register that a function before it on this way
-stores is not lost by a function that writes it only by loading it back, 8 bytes from `sp` or `x29`. All of
+stores is not lost by a function that writes it only by loading it back, 8 bytes from `sp` or `x29`. It also
+loses a register that a function loses that it calls, when none on the way stores it. And it **receives** each
+register of `x19` to `x29` that it, or a function that it reaches by a call or a branch, reads and none
+on the way stores; when that is `x29`, read by another word than a load from it, it loses the frame. All of
 this is the static data contract's rule, except that there a function with a refused word keeps what it
 stores. A register that a short function saves and
 loads back is still lost when the function that its final `B` leads to loses it. After every call
@@ -432,10 +436,10 @@ one root are three counts.
 
 §8.8 to §8.10 are new in `swift-view-trees-v2`. §8.8 adds rows; §8.9 and §8.10 add keys to `action`
 and `closure` rows and nothing else. No key of `swift-view-trees-v1` has another meaning, so the
-schema stays 1. `swift-view-trees-v3` adds no row and no key (§8.3). `swift-view-trees-v4` adds none
-either: §8.10 and §8.11 let more rows state `slot` or `result`. `swift-view-trees-v5` adds no row and one
-key, `slot.conditional` (§8.12); more modifiers are listed, and the tag store of `_ConditionalContent` keeps
-its value (§8.10).
+schema stays 1. `swift-view-trees-v3` adds no row and no key (§8.3). `swift-view-trees-v4` adds none either:
+after a call it loses more, as `swift-static-data-v12` does. `swift-view-trees-v5` adds no row and one key,
+`slot.conditional` (§8.12): §8.10 to §8.12 let more rows state `slot` or `result`, more modifiers are listed,
+and the tag store of `_ConditionalContent` keeps its value (§8.10).
 
 ### 8.8 Places
 
@@ -527,7 +531,7 @@ At entry `sp` is offset 0 of the frame and `x8` is offset 0 of the result region
 An **address** is (region, constant, loaded offsets). The regions are the **result region** (the
 incoming `x8`), the **frame** (constants from the entry `sp`), and one **dynamic region** for each word
 `SUB` or `SUBS Xd, Xn, Xm` (64-bit, no shift; or Xn is `sp`, which only the extended form takes, with
-`UXTX` and a shift of 0 to 4) whose Xn holds an address in the frame or in a dynamic
+`UXTX` and a shift of 0 to 4, and where Xd of a `SUB` can be `sp`, too) whose Xn holds an address in the frame or in a dynamic
 region; executing such a word again forgets everything about its region. Nothing else is a region, and
 different regions are disjoint. A **loaded offset** (M, k) is a 32-bit word loaded at constant k > 0
 from metadata M. Two addresses are the same when region, constant and the multiset of loaded offsets
@@ -676,8 +680,9 @@ or, for a base in the frame or result region, for the rest of F. A value of a sp
 #### Calls
 
 Every call forgets `x0` to `x18` and `x30`, except what is said below, and a zero in `x21`. A function of the
-image that is not read through, an accessor or the helper too, also loses what §8.5 says of `x19` to `x28`,
-and one that loses the frame there receives the address in `sp` beside its registers. A callee **receives** the
+image that is not read through, an accessor or the helper too, also loses what §8.5 says of `x19` to `x28`.
+Beside its registers it receives those of `x19` to `x29` that §8.5 says, and, when it loses the frame there,
+the address in `sp`; no tuple is consumed by that. A callee **receives** the
 registers listed for it. When it receives an address, every live value of that region is lost
 (`usedByCall`), whatever address of the region it was given, and the result region becomes dirty if
 that is the region. An address in a frame cell at or above a received frame address is received too, and so on from that
@@ -743,7 +748,13 @@ The cases, the first that applies:
    `sp` or `x29`, or by the writeback of a load or store. Such a run is not read through when `sp` is
    proven to come back: after storing the caller's `x29` it set `x29` from `sp` by an immediate, later set
    `sp` from `x29` by an immediate, and `sp` is at its entry value at the `RET` or final `B`. Otherwise it
-   is read through, and `sp` is not known after it.
+   is read through, and `sp` is not known after it. The form is checked before the first word of the run is
+   taken. Inside the run a `BLR`, and any call without a list, receives what stands in its registers then:
+   what the function as a whole receives counts only when it is not read through. A cell that holds a
+   saved register of the body (above) is no stack argument of a `BLR` or of an import there: a callee owns
+   its argument area and may change it, so a value that the body loads back from there is not in one. A
+   function of the image that is called by its address gets no such exemption, and its reach decides, since
+   outlined code need not follow the calling convention. An address that is handed on still exposes it.
 8. A callee on no list.
 
 **`BLR` and its authenticated forms.** A target that is the witness (M, s):
@@ -770,7 +781,8 @@ target that is the 8-byte word loaded, at a constant address, from a bound impor
 
 **Sized writes.** `memcpy`, `memmove`, `memset` and `bzero` with a constant length n below 2^31 in `x2`
 (`x1` for `bzero`) and an address in `x0` (for the copies, in `x1` too) write [x0, x0+n) and read [x1,
-x1+n). A cell or value of a region is outside a range only when that is certain: it has the range's loaded
+x1+n). A write of n bytes at a, by one of these or by a store, writes every element base b of the same
+loaded offsets with a ≤ b < a + n, misaligned ones too. Sums of constants are of 64 bits and wrap. A cell or value of a region is outside a range only when that is certain: it has the range's loaded
 offsets and none of its first 8 bytes lie in it; or it has all of them and more, and its constant is at or
 beyond the range's end; or the range's address has all of its loaded offsets and more, and its constant
 + 8 is at or below the range's start. All else of the region is inside and is lost, wiped or made dirty as
@@ -847,7 +859,8 @@ and a value given to it is lost.
 
 A callee can neither read nor write what it does not receive. This rule stands on its own, and another
 contract may cite it. It decides which of `x0` to `x8`, `x20` and the 8 cells at `sp` a callee receives,
-beside the lists of §8.10. An address reachable from what it does receive is received as §8.10 says.
+beside the lists of §8.10. An address reachable from what it does receive is received as §8.10 says. It says nothing of `x19` to `x29`: which of them a function of the image
+receives, §8.5 says, and both hold.
 
 **The stack probe.** A call of `___chkstk_darwin` receives nothing, makes only `x9`, `x16`, `x17` and `x30`
 unknown, and changes no cell at or above `sp`.
@@ -860,28 +873,59 @@ static setter or subscript, a function that throws or is async, a closure, a thu
 Listed runtime functions take their count of registers; `swift_retain` and its kin take `x0`.
 
 **Functions of the image.** A function receives a register of `x0` to `x8`, `x20` only when some path from
-its first word reads it, or reaches a call or jump that receives it, before a word writes it.
-- Paths go over `B`, conditional branches (the register tested is read) and `BL`; a callee is judged by this
-  same rule. Recursion, more than 8 levels or more than 4,096 words: everything is received.
+its first word reads it, or reaches a call or jump that receives it, before a word writes it. What the
+functions of an image receive is the least solution over their calls: each starts with nothing received and
+is read again when what one of its callees receives has grown. Recursion needs no rule of its own, and no
+answer depends on which function is asked for first.
+- Paths go over `B`, conditional branches and `BL`; a callee is judged by this same rule. The register that
+  `CBZ` or `TBZ` tests is not read: a test gives no address away.
+- A function of more than 4,096 words and one whose reading is not settled after 16,384 steps receive
+  everything and the cells. A reached word that is not modelled, a load or store included, ends its path,
+  which receives every register not yet written and the cells, with the save counted as read.
+- A path that runs past the last word of the function receives every register not yet written, and the
+  cells, behind a `BL` or a conditional branch too: nothing here proves that a call does not return.
 - `BL` writes nothing for this purpose: a register still holds the incoming value after it.
-- A `BR`, `BLR`, a load or store that is not modelled, a data word that is reached and a word with unknown
-  reads receive every register not yet written.
-- The base and index of a load or store, and every register a store writes out, are read.
+- A `BR`, a `BLR` and a data word that is reached receive every register not yet written.
+- The base and index of a load or store, and every register a store writes out, are read. A 64-bit `STLR` with
+  no offset and no write-back, whose base is not `sp` and holds no frame address, is such a store of 8 bytes;
+  every other ordered or exclusive form is a word that is not modelled.
 - **x20 saved.** An 8-byte `STR` or `STP` of the unwritten `x20` to the body's own frame is no read, and the
   8-byte load of the same bytes into `x20` is no write. The save is kept path by path and counts as a read
   when: another store, or a partial or other load, touches those bytes; a load or store in the frame has
   no known offset; an address of the frame at or below them is formed, or one that is not known; the
-  paths that meet do not agree on it; an unmodelled access comes whose base is `sp` or holds a frame
-  address, or any unmodelled access, `BR` or `BLR` after some register other than `x29` was given an address
-  of the frame.
+  paths that meet do not agree on it; a function of the image that receives the cells is called with `sp`
+  not as at entry, or not known, since it can read them through its own `sp`; a `BR` or `BLR` comes after
+  some register other than `x29` was given an address of the frame.
 
-**Stack cells.** A function of the image receives the cells at `sp` only when, on these paths, it loads or
-stores at or above its entry `sp` (or at an offset not known), forms an address at or above it or one that
-is not known, reaches a data word or an unmodelled access, calls or jumps with `sp` as at entry (or no
-longer known) to code that receives them or is not known, or joins paths with different `sp`.
+**Addresses of the frame.** A register holds the entry `sp` plus a known constant where an `ADD` or `SUB`
+of an immediate, a 64-bit move or the write-back of a load or store made it so (a load that also writes its
+base is no write-back). It holds an address of the frame **that is not known** where the paths that meet
+disagree, one side holding no frame address included, where a write-back has no known step, and where
+another data word made it from a frame address. A use of such a register receives the cells and counts the
+save as read: as base or index of a load or store, as operand of a data word, stored as data, in `x0` to
+`x28` at a `BL`, a `B` out, a `BR` or a `BLR` whose callee is not listed, and in a register that a listed
+callee takes. A callee may return with any register that it may change moved: after a `BL` or a `BLR`,
+`x0` to `x18`, `x30` and what §8.5 says the callee loses of `x19` to `x28` hold no known distance from
+the entry `sp`. Each holds an address of the frame that is not known when a frame address stood in `x0`
+to `x8` or `x20` at the call, or one was stored before; otherwise none. The stack probe changes `x9`,
+`x16`, `x17` and `x30` only, and a retain leaves `x0`. The same happens at once when a frame address, known or not, is stored as data, when a word
+takes one and writes no general register (a move into a vector register), and when a data word other than a
+move or an `ADD` or `SUB` of an immediate reads one.
+
+**Stack cells.** For the cells at `sp`, the answer for a function of the image is its **reach**: the
+greatest number of bytes above its entry `sp` that it can read on these paths, 0 for none. A load or store
+at a known offset from the entry `sp` reaches its last byte above it. The reach is **unbounded** when an
+address at or above the entry `sp` is formed, an address of the frame that is not known is used, a load or
+store has no known offset from a frame address, a `BR`, `BLR`, data word or word that is not modelled is
+reached, a path runs past the last word, `sp` is not known, or paths with different `sp` are joined. A
+call, or a jump out, with `sp` at the entry value minus s to a function of reach w gives the caller the
+reach w - s when that is above 0, and an unbounded one stays unbounded. An import that is not listed
+reads arguments of its own: it makes the reach unbounded only with `sp` as at entry or not known. A reach
+above 4,096 is unbounded. The reach is part of the least fixpoint: where it differs, the greater one holds.
+At a call, the cell at `sp` + 8n, n below 8, is received only when 8n is below the callee's reach.
 
 **What comes back.** An address in `x0` to `x7` that a function of the image does not receive, and is not
-read through, is a lost address in the same register after the call: the function may return it
+read through by that call, is a lost address in the same register after the call: the function may return it
 untouched.
 
 ### 8.12 One state for each kind of path

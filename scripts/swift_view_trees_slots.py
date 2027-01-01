@@ -23,7 +23,9 @@ A = D.A
 
 # What a callee may receive (§8.10): x0 to x8 and x20.
 ARGUMENTS = frozenset((0, 1, 2, 3, 4, 5, 6, 7, 8, 20))
-CALLEE_WORDS, CALLEE_DEPTH = 4_096, 8
+CALLEE_WORDS = 4_096
+UNBOUNDED = 1 << 30  # a callee can read any number of bytes above its entry SP
+REACH_LIMIT = 4_096
 CHKSTK = 'chkstk_darwin'
 SIZED = {'memcpy': 2, 'memmove': 2, 'memset': 2, 'bzero': 1}  # the register that holds the length
 MOVES_FILE = Path(__file__).resolve().parents[1] / 'docs' / 'swift' / 'swift_view_trees_moves.json'
@@ -389,10 +391,11 @@ class Image:
 
     def lost_by_call(self, target):
         """§8.5: (the registers of x19 to x28 that a call of a function of the image loses, whether it
-        can write the frame of its caller)."""
+        can write the frame of its caller, the registers of x19 to x29 that it receives)."""
         if self.calls is None:
             self.calls = D.Flow(self.base, self.words, self.starts, self.data)
-        return L.lost_by_call(self.calls, target)[:2]
+        lost, frame, _, received = L.lost_by_call(self.calls, target)
+        return lost, frame, received
 
     def word(self, place):
         return self.words[(place - self.base) // 4]
@@ -425,17 +428,44 @@ class Image:
             self.tails[function] = ok and self.links.own_return(bisect_right(self.links.starts, first) - 1) is None
         return self.tails[function]
 
-    def receives(self, target, seen=()):
-        """§8.10: (the registers of x0 to x8 and x20 that the function at `target` can receive, whether it can
-        reach the stack arguments)."""
+    def receives(self, target):
+        """§8.11: (the registers of x0 to x8 and x20 that the function at `target` can receive, how many bytes
+        above its entry SP it can read): the least fixpoint over the calls of the image. Every function starts
+        with nothing and is read again when what one of its callees receives has grown."""
         if target in self.arguments:
             return self.arguments[target]
-        if target in seen or len(seen) >= CALLEE_DEPTH or target not in self.startset:
-            return ARGUMENTS, True
+        if target not in self.startset:
+            return ARGUMENTS, UNBOUNDED
+        found, users, pending = {target: (frozenset(), 0)}, collections.defaultdict(set), {target: None}
+
+        def of(callee, user):
+            if callee in self.arguments:
+                return self.arguments[callee]
+            if callee not in self.startset:
+                return ARGUMENTS, UNBOUNDED
+            users[callee].add(user)
+            if callee not in found:
+                found[callee], pending[callee] = (frozenset(), 0), None
+            return found[callee]
+
+        while pending:
+            function = pending.popitem()[0]
+            got, reach = self.received_by(function, lambda to: of(to, function))
+            old = found[function]
+            new = old[0] | got, max(old[1], reach)
+            if new != old:
+                found[function] = new
+                pending.update(dict.fromkeys(users[function]))
+        self.arguments.update(found)
+        return found[target]
+
+    def received_by(self, target, of):
+        """One reading of the function at `target`, with `of` for what a function of the image receives.
+        In `frame`, None stands for an address of the frame that is not known."""
         end = self.end(target)
         if (end - target) // 4 > CALLEE_WORDS:
-            return ARGUMENTS, True
-        got, stack = set(), False
+            return ARGUMENTS, UNBOUNDED
+        got, reach = set(), 0
         states, work, steps = {target: (ARGUMENTS, 0, {}, None, None)}, [target], 0
         while work:
             place = work.pop()
@@ -443,23 +473,64 @@ class Image:
             alive, frame = set(alive), dict(frame)
             successors = []
 
-            def callee(to, jumped):
-                nonlocal got, stack
+            def reaches(count):  # bytes above the entry SP that can be read
+                nonlocal reach
+                if count > reach:
+                    reach = count if count <= REACH_LIMIT else UNBOUNDED
+
+            def unplaced():  # an address of the frame that is not known is used
+                nonlocal low
+                low = -1 << 63
+                reaches(UNBOUNDED)
+                spoiled()
+
+            def handed(registers):  # a callee may be given one
+                if any(r <= 28 and r in registers and at is None for r, at in frame.items()):
+                    unplaced()
+
+            def came_back(changed):  # what a callee leaves in them: no known distance from the entry SP
+                given = low == -1 << 63 or any(r in frame for r in (*range(9), 20))
+                for r in changed:
+                    if given:
+                        frame[r] = None
+                    else:
+                        frame.pop(r, None)
+
+            def returned(to):  # after a `BL`
+                name = self.symbol(to)
+                if name == CHKSTK:
+                    came_back((9, 16, 17, 30))
+                elif name in RETAINS:
+                    came_back((*range(1, 19), 30))
+                else:
+                    lost = self.lost_by_call(to)[0] if name is None and to in self.startset else ()
+                    came_back((*range(19), *lost, 30))
+
+            def callee(to):
+                nonlocal got
                 name = self.symbol(to)
                 if name == CHKSTK or name in RELEASES or name in RETAINS:
-                    takes, reads = (set() if name == CHKSTK else {0}), False
+                    takes, above = (set() if name == CHKSTK else {0}), 0
                 elif name is not None:
                     count = RUNTIME.get(name)
                     count = 4 if accessor_import(name) else count
                     takes = set(range(count)) if count is not None else \
                         ARGUMENTS - {20} if name in self.thin else ARGUMENTS
-                    reads = count is None
+                    above = UNBOUNDED if count is None else 0
                 else:
-                    takes, reads = self.receives(to, seen + (target,))
+                    takes, above = of(to)
+                    if above and sp != 0:  # a helper can read a saved x20 through its own SP
+                        spoiled()
+                listed = name in (CHKSTK, *RELEASES, *RETAINS) or name in RUNTIME or accessor_import(name)
+                handed(takes if name is not None and listed else range(29))
                 got |= alive & set(takes)
-                if reads and sp != 0 and sp is not None:
-                    reads = False  # its stack arguments are this body's own cells
-                stack = stack or bool(reads)
+                if above:
+                    if sp is None:
+                        reaches(UNBOUNDED)
+                    elif name is None:  # what lies above this body's entry SP, and no more
+                        reaches(above if above == UNBOUNDED else above + sp)
+                    elif sp == 0:  # an import reads arguments of its own, which are this body's cells
+                        reaches(UNBOUNDED)
 
             def spoiled():  # the saved x20 is no longer certain to come back: it counts as read
                 nonlocal save
@@ -468,15 +539,15 @@ class Image:
                     save = None
 
             def everything():
-                nonlocal got, stack
+                nonlocal got
                 spoiled()
                 got |= alive
-                stack = True
+                reaches(UNBOUNDED)
 
             while target <= place < end:
                 steps += 1
                 if steps > 4 * CALLEE_WORDS:
-                    return ARGUMENTS, True
+                    return ARGUMENTS, UNBOUNDED
                 what, effect = self.decode(place)
                 word = self.word(place)
                 kind = effect.kind if effect is not None else None
@@ -488,47 +559,62 @@ class Image:
                 if what in (D.BR, D.BLR):  # the callee is not known: it gets every value, and the stack
                     if low is not None:    # a register has been given an address of the frame
                         spoiled()
-                    got |= alive           # arguments only where the entry SP is in place
-                    stack = stack or not sp
+                    handed(range(29))
+                    got |= alive
+                    reaches(UNBOUNDED)
                     if what == D.BR:
                         break
+                    came_back((*range(19), 30))
                     place += 4
                     continue
                 if kind == 'call':
-                    callee(effect.target, False)
+                    callee(effect.target)
+                    returned(effect.target)
                     place += 4
                     continue
                 if kind == 'branch':
                     if target <= effect.target < end:
                         successors = [effect.target]
                     else:
-                        callee(effect.target, True)
+                        callee(effect.target)
                     break
                 if kind == 'branch_if':
                     got |= alive & set(sources(word, kind))
                     for to in (effect.target, place + 4):
                         if target <= to < end:
                             successors.append(to)
+                        elif to == end == place + 4:  # it runs on
+                            everything()
                         else:
-                            callee(to, True)
+                            callee(to)
                     break
                 if effect is None:
                     if not (word & 0xFFFFF01F == 0xD503201F or word >> 16 == 0xDAC1):
-                        everything()
+                        everything()  # on this path nothing can be added to that
                         break
                 elif kind in ('load', 'store', 'update'):
-                    if not modelled_access(word):  # it ends a save only where a frame address can reach it
-                        if effect.rn == 31 or effect.rn in frame or low is not None:
-                            spoiled()
-                        got |= alive
-                        stack = True
+                    if word & 0xFFFFFC00 == 0xC89FFC00 and effect.rn != 31 and effect.rn not in frame:
+                        # `STLR Xt, [Xn]`, as lazy witness table accessors have it: a store of 8 bytes
+                        rt = word & 31
+                        got |= alive & {effect.rn, rt}
+                        if rt in frame:
+                            unplaced()
+                        place += 4
+                        continue
+                    if not modelled_access(word):
+                        everything()
                         break
                     rn = effect.rn
                     base = sp if rn == 31 else frame.get(rn)
                     if rn is not None and rn != 31:
                         got |= alive & {rn}
-                    if word & 0x3B200C00 == 0x38200800:
+                    indexed = word & 0x3B200C00 == 0x38200800
+                    if indexed:
                         got |= alive & {word >> 16 & 31}
+                    stored = () if kind == 'load' or effect.vector else effect.registers
+                    if rn in frame and base is None or indexed and word >> 16 & 31 in frame \
+                            or any(r in frame for r in stored):  # a frame address is used or stored
+                        unplaced()
                     at = base + effect.offset if base is not None and effect.offset is not None else None
                     size = max(effect.size, 1) if kind == 'update' else len(effect.registers) * effect.width
                     framed = rn == 31 or base is not None
@@ -557,21 +643,35 @@ class Image:
                                     got.add(20)
                         alive -= set(effect.writes) - restored
                         alive |= restored
-                    if base is not None and (effect.offset is None or base + effect.offset + max(size, 1) > 0):
-                        stack = True  # a load or store at or above the entry SP
+                    if base is not None:  # a load or store at or above the entry SP
+                        reaches(UNBOUNDED if effect.offset is None else base + effect.offset + max(size, 1))
                     if rn == 31 and effect.step:
                         sp = None if sp is None else sp + effect.step
                         if sp is None:
+                            reaches(UNBOUNDED)
                             spoiled()
                     for register in effect.writes:
                         frame.pop(register, None)
+                    if rn is not None and rn != 31 and effect.step != 0 and base is not None \
+                            and not (kind == 'load' and rn in effect.registers):  # write-back
+                        moved = None if effect.step is None else base + effect.step
+                        frame[rn] = moved
+                        if moved is not None:
+                            if moved >= 0:
+                                reaches(UNBOUNDED)
+                            if rn != 29:
+                                low = moved if low is None else min(low, moved)
+                                if save is not None and moved <= save:
+                                    spoiled()
                 else:
                     got |= alive & set(sources(word, kind))
                     new = None
-                    if (kind not in ('add', 'move') or kind == 'add' and effect.value is None) \
-                            and any(r in frame or r == 31 for r in sources(word, kind)):
-                        low, stack = -1 << 63, True  # an address of the frame that is not known
-                        spoiled()
+                    read = sources(word, kind)
+                    framed = any(r in frame or r == 31 for r in read)
+                    if any(r in frame and frame[r] is None for r in read) or framed and (
+                            not effect.writes and not effect.writes_sp
+                            or kind not in ('add', 'move') or kind == 'add' and effect.value is None):
+                        unplaced()
                     if kind in ('add', 'move') and word >> 31:
                         if kind == 'add' and effect.value is not None:
                             source = sp if effect.rn == 31 else frame.get(effect.rn)
@@ -585,17 +685,22 @@ class Image:
                     if effect.writes_sp:
                         sp = new if new is not None and effect.rd == 31 else None
                         if sp is None:
-                            stack = True
+                            reaches(UNBOUNDED)
                             spoiled()
-                    elif new is not None and effect.rd is not None:
+                    elif new is None:
+                        if framed:
+                            frame.update(dict.fromkeys(effect.writes))
+                    elif effect.rd is not None:
                         frame[effect.rd] = new
                         if new >= 0:
-                            stack = True
+                            reaches(UNBOUNDED)
                         if effect.rd != 29:  # an address that can be handed on
                             low = new if low is None else min(low, new)
                             if save is not None and new <= save:
                                 spoiled()
                 place += 4
+            else:
+                everything()  # it runs past its last word
             for successor in successors:
                 old = states.get(successor)
                 lowest = low
@@ -608,16 +713,14 @@ class Image:
                     if save != old[3]:  # saved on one path only, or in two places
                         got.add(20)
                     new = (frozenset(old[0] | alive), old[1] if old[1] == sp else None,
-                           {k: v for k, v in old[2].items() if frame.get(k) == v}, held, lowest)
+                           {k: v if k in old[2] and k in frame and old[2][k] == v else None
+                            for k, v in {**old[2], **frame}.items()}, held, lowest)
                 if old is not None and old[1] != sp:
-                    stack = True
+                    reaches(UNBOUNDED)
                 if new != old:
                     states[successor] = new
                     work.append(successor)
-        found = frozenset(got & ARGUMENTS), stack
-        if not seen:
-            self.arguments[target] = found
-        return found
+        return frozenset(got & ARGUMENTS), reach
 
     def is_mangled_helper(self, function):
         if function not in self.kinds:
@@ -767,7 +870,8 @@ class FunctionFlow:
         self.regions: set = set()
         self.at = function
         self.declined = None
-        self.takes = None  # what the callee at hand receives: (registers, stack), or None for all
+        self.direct = False  # a function of the image is called by its address
+        self.takes = None  # what the callee at hand receives: (registers, reach), or None for all
         try:
             self.run()
         except Declined as error:
@@ -1020,13 +1124,22 @@ class FunctionFlow:
         if len(state.live) > VALUE_LIMIT:
             raise Declined('flowLimit')
 
-    def write(self, state, at):
-        """Something is written at an address."""
+    def write_bytes(self, state, at, size):
+        """Bytes are written: every element base among them is. An element has the constant of its tuple base."""
+        for constant in sorted({base[2] for base in state.tuples if base[1] == at[1]}):
+            if at[2] <= constant < at[2] + size:
+                self.write_element(state, address(at[1], constant, at[3]))
+
+    def write_element(self, state, at):
         found = self.element(state, at)
         if found:
             if at in state.written:
                 state.spent |= {found[0]}
             state.written |= {at}
+
+    def write(self, state, at):
+        """Something is written at an address."""
+        self.write_element(state, at)
         if at[1] == 'res' and at != address('res') and not self.beside(state, at):
             state.dirty = True
 
@@ -1079,24 +1192,27 @@ class FunctionFlow:
             del state.regs[21]
 
     def not_read_through(self, state, target):
-        """What a function of the image that is not read through loses beside that (§8.5). One that can
-        write its caller's frame receives the address in `sp`."""
+        """What a function of the image that is not read through receives and loses beside that (§8.5). One
+        that can write its caller's frame receives the address in `sp`."""
         if target in self.image.startset:
-            registers, frame = self.image.lost_by_call(target)
+            registers, frame, received = self.image.lost_by_call(target)
+            if frame or received:
+                self.taken(state, (*received, 31) if frame else received, listed=False)
             for register in registers:
                 state.regs.pop(register, None)
-            if frame:
-                self.taken(state, (31,))
 
     # ---- calls
     def received(self, state, registers):
-        takes, stack = ARGUMENTS, True
+        takes, reach = ARGUMENTS, UNBOUNDED
         if registers is RECEIVED and self.takes:
-            takes, stack = self.takes
+            takes, reach = self.takes
         given = [at for r in registers if registers is not RECEIVED or r in takes for at in named(state.regs.get(r))]
-        top = state.regs.get(31) if registers is RECEIVED and stack else None
+        top = state.regs.get(31) if registers is RECEIVED else None
         for n in range(STACK_ARGUMENTS) if top else ():
-            given += named(self.held_in(state, top, 8 * n))
+            if top[0] == 'a' and not self.direct and shift(top, 8 * n) in self.saves:
+                continue  # the body loads it back: no callee owns it as an argument
+            if 8 * n < reach:
+                given += named(self.held_in(state, top, 8 * n))
         return given
 
     def held_in(self, state, value, offset):
@@ -1127,9 +1243,10 @@ class FunctionFlow:
             if at[1] == 'res':
                 state.dirty = True
 
-    def taken(self, state, registers, own=False):
-        """A callee reads or writes what these registers point to. With `own`, the address in `x8` is where it
-        makes its result: that one write leaves the result region clean."""
+    def taken(self, state, registers, own=False, listed=True):
+        """A callee reads or writes what these registers point to. One on a list takes a tuple that it is
+        given with its metadata. With `own`, the address in `x8` is where it makes its result: that one write
+        leaves the result region clean."""
         metadata = [v[1] for v in (state.regs.get(r) for r in registers) if v and v[0] == 'meta']
         result = state.regs.pop(8) if own else None
         queue = self.received(state, registers)
@@ -1137,7 +1254,7 @@ class FunctionFlow:
         if own:
             state.regs[8] = result
             queue.append(result)
-        if registers is not RECEIVED:
+        if listed and registers is not RECEIVED:
             for value in [state.regs.get(r) for r in registers]:
                 if value in state.tuples and state.tuples[value][1] in metadata:
                     self.consume(state, value)
@@ -1174,18 +1291,18 @@ class FunctionFlow:
             return
         own = name is None and target in image.startset
         takes = image.receives(target) if own else \
-            (frozenset(range(4)), False) if accessor_import(name) else \
-            (ARGUMENTS - {20}, True) if name in image.thin and name not in RUNTIME else None
+            (frozenset(range(4)), 0) if accessor_import(name) else \
+            (ARGUMENTS - {20}, UNBOUNDED) if name in image.thin and name not in RUNTIME else None
         if name in SIZED and place not in self.places and self.sized(state, name):
             return
         kept = {r: v for r, v in regs.items() if own and r < 8 and r not in takes[0] and named(v)}
         outer, self.takes = self.takes, takes
-        self.read_through = False
+        direct, self.direct = self.direct, own
         try:
-            self.called(state, target, place, depth, name)
+            read = self.called(state, target, place, depth, name)
         finally:
-            self.takes = outer
-        if not self.read_through:  # what the callee does not receive can come back: `pass(p) -> p`
+            self.takes, self.direct = outer, direct
+        if not read:  # what the callee does not receive can come back: `pass(p) -> p`
             for register, value in kept.items():
                 state.regs.setdefault(register, lost_address(value))
 
@@ -1215,8 +1332,7 @@ class FunctionFlow:
             state.cells.pop(cell, None)
             if cell in self.saves:
                 self.given_away(state, self.saves.pop(cell))
-        for k in range(0, n, 8):
-            self.write(state, shift(to, k))
+        self.write_bytes(state, to, n)
         if to[1] == 'res':
             state.dirty = True
         self.clobber(state)
@@ -1314,11 +1430,12 @@ class FunctionFlow:
             regs[0] = self.metadata(place, 'call')
             self.not_read_through(state, target)
         elif target in image.startset and depth < 3 and self.through(state, target, depth + 1):
-            self.read_through = True
+            return True
         else:
             self.taken(state, RECEIVED)
             self.clobber(state)
             self.not_read_through(state, target)
+        return False
 
     def loaded_back(self, place, effect):
         """Is every register of the store at `place` loaded from where it was put, before the body
@@ -1408,8 +1525,12 @@ class FunctionFlow:
         unknown, back = self.sp_of_a_straight_run(function)
         if back:  # nothing that it does to `sp` is seen from outside: it is a callee on no list
             return False
+        if not self.straight(function):
+            return False
         trial, held = state.copy(), self.noted()
         outer = self.entries, self.saves
+        direct, self.direct = self.direct, False
+        takes, self.takes = self.takes, None  # a call in the body gets what stands in its registers
         self.entries, self.saves = self.entries + (state.regs.get(31),), dict(self.saves)
         try:
             followed = self.run_through(state, trial, function, depth)
@@ -1420,6 +1541,21 @@ class FunctionFlow:
             return followed
         finally:
             self.entries, self.saves = outer
+            self.takes, self.direct = takes, direct
+
+    def straight(self, function):
+        """Is the body at `function` one straight run to its `RET` or to a final `B` that leaves it?"""
+        end = self.image.end(function)
+        for place in range(function, end, 4):
+            what, effect = self.image.decode(place)
+            kind = effect.kind if effect is not None else None
+            if what == D.RET or kind == 'return':
+                return True
+            if kind == 'branch':
+                return not function <= effect.target < end
+            if kind in ('trap', 'branch_if') or what in (D.TRAP, D.DATA, D.BR):
+                return False
+        return False
 
     def run_through(self, state, trial, function, depth):
         for place in range(function, self.image.end(function), 4):
@@ -1428,20 +1564,14 @@ class FunctionFlow:
             if what == D.RET or kind == 'return':
                 break
             if kind == 'branch':
-                if function <= effect.target < self.image.end(function):
-                    return False
                 self.call(trial, effect.target, place, depth)
                 break
-            if kind in ('trap', 'branch_if') or what in (D.TRAP, D.DATA, D.BR):
-                return False
             try:
                 self.word(trial, what, effect, place, depth)
             except Declined as error:
                 if str(error) == 'flowLimit':
                     raise
                 return False
-        else:
-            return False
         state.__dict__.update(trial.__dict__)
         return True
 
@@ -1560,7 +1690,7 @@ class FunctionFlow:
         if plain or word & 0xDFE0E3E0 == 0xCB2063E0 and word >> 10 & 7 <= 4 and (rd != 31 or not word >> 29 & 1):
             one = regs.get(word >> 5 & 31)  # SUB or SUBS of two registers
             if one and one[0] == 'a' and one[1] != 'res':
-                regs[word & 31] = self.dynamic(state, place)  # `rd` is absent where it is `sp`
+                regs[word & 31] = self.dynamic(state, place)  # the effect of SUBS has no `rd`
                 return
         if kind == 'constant':
             value = ('c', effect.value)
@@ -1571,7 +1701,7 @@ class FunctionFlow:
             if source and source[0] == 'a':
                 value = shift(source, A._signed(effect.value & ((1 << 64) - 1), 64))
             elif source and source[0] == 'c':
-                value = ('c', source[1] + effect.value)
+                value = ('c', (source[1] + effect.value) & ((1 << 64) - 1))
         elif kind in ('add_shifted', 'add_extended') and effect.operation == 'add' and not effect.value and word >> 31:
             one = regs.get(effect.rn)
             two = regs.get(effect.rm)
@@ -1683,8 +1813,7 @@ class FunctionFlow:
                     self.wipe(state, cell)
                 if cell in self.saves:  # another write to the place of a saved address
                     self.given_away(state, self.saves.pop(cell))
-            for k in range(0, size, 8):
-                self.write(state, shift(at, k))
+            self.write_bytes(state, at, size)
             if at[1] == 'res' and not self.beside(state, at):
                 state.dirty = True
             top = self.entries[-1] if self.entries else None  # SP at the entry of the body read through

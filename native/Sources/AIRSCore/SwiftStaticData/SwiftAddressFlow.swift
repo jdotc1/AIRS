@@ -157,10 +157,12 @@ struct SDProgram {
         try callLosses.of(index, self, &work)
     }
 
-    /// The same for the view trees (their 8.5), where a refused word loses also what its function stores.
+    /// The same for the view trees (their 8.5), where a refused word loses also what its function stores, and a
+    /// call that can write through x29 loses the frame.
     func viewLosses(_ index: Int, _ work: inout SMWork) throws -> SDCallLosses.Loss {
         var loss = try losses(index, &work)
         if loss.refused { loss.registers = SDCallLosses.registers }
+        if loss.throughFrame { loss.frame = true }
         return loss
     }
 
@@ -1371,9 +1373,10 @@ struct SDAddressFlow {
         state.registers[30] = .unknown
         // A caller passes null in x21 to a callee that can throw.
         if state.registers[21] == SDValue(tag: .constant, bits: 0) { state.registers[21] = .unknown }
+        let loss = try index.map { try program.losses($0, &work) }
+        if loss?.throughFrame == true { state.low = State.below }  // the frame lies below x29 and above it
         state.forgetSlotsAboveLow()
-        if let index {
-            let loss = try program.losses(index, &work)
+        if let loss {
             var lost = loss.registers
             while lost != 0 {
                 state.registers[lost.trailingZeroBitCount] = .unknown

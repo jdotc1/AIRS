@@ -16,9 +16,11 @@ import swift_view_trees_slots as S
 FIXTURES = ROOT / 'fixtures' / 'swift-view-trees'
 BASE = 0x1000
 BUTTON, TUPLE, OWN, MODIFIER, KEY, COUNTED = 0x9000, 0x9100, 0x9200, 0x9300, 0x9400, 0x9500
+MEMSET, FOREIGN = 0x9600, 0x9700
 NAMES = {BUTTON: '$s7SwiftUI6ButtonVfC', TUPLE: 'swift_getTupleTypeMetadata2',
          MODIFIER: '$s7SwiftUI4ViewPAAE5modelyQrF', COUNTED: 'swift_getTupleTypeMetadata',
-         KEY: '$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC'}
+         KEY: '$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC',
+         MEMSET: 'memset', FOREIGN: 'swift_getForeignTypeMetadata'}
 
 
 class Words(S.Image):
@@ -352,6 +354,21 @@ class UnsafeRegions(unittest.TestCase):
         for word, expected in ((0xCB2863F6, 1), (0xCB286FF6, 1), (0xCB2843F6, 'resultNotFollowed')):
             self.assertEqual(flow_with(PAIR + SECOND + [word] + rest), [expected], hex(word))
 
+    def test_a_sub_from_sp_moves_sp(self):
+        # x23 is the old sp; sub sp, sp, x8, uxtx; x22 is the new one. Two values stand at two places.
+        made = PAIR + SECOND + [add_imm(23, 31, 0), 0xCB2863FF, add_imm(22, 31, 0)]
+        for register in (22, 23):
+            made += [mov(8, register), mov(0, 31), bl(BUTTON)]
+        self.assertEqual(flow_with(made + witness(0x20, 19, 22) + witness(0x20, 21, 23)), [0, 1])
+
+    def test_subs_writes_its_register(self):
+        # x22 and x23 are sp, then subs x22, sp, x8, uxtx or, with sp in x9 too, subs x22, x9, x10.
+        for word in (0xEB2863F6, 0xEB0A0136):
+            made = PAIR + SECOND + [add_imm(register, 31, 0) for register in (9, 22, 23)] + [word]
+            for register in (22, 23):
+                made += [mov(8, register), mov(0, 31), bl(BUTTON)]
+            self.assertEqual(flow_with(made + witness(0x20, 19, 22) + witness(0x20, 21, 23)), [0, 1], hex(word))
+
 
 class ResultRegion(unittest.TestCase):
     def test_a_second_value_in_it(self):
@@ -444,7 +461,7 @@ def to(number, word=0x94000000):
     return number, word
 
 
-def flow_with(body, *others, end=END, accessors=()):
+def flow_with(body, *others, end=END, accessors=(), whole=False):
     """The flow of F, whose body can go to the functions `others`; `accessors` are the numbers of those
     that are metadata accessors."""
     items = FRAME + body + end
@@ -465,7 +482,33 @@ def flow_with(body, *others, end=END, accessors=()):
     calls = [BASE + 4 * i for i, item in enumerate(items)
              if isinstance(item, tuple) and item[0](BASE + 4 * i) == bl(BUTTON)[0](BASE + 4 * i)]
     one = S.FunctionFlow(image, BASE, calls)
-    return [element(one.outcome(place)[0]) for place in calls]
+    return [one.outcome(place)[0] if whole else element(one.outcome(place)[0]) for place in calls]
+
+
+class WhatABodySavesIsNoArgument(unittest.TestCase):
+    PUSH = [0xA9BE4FF4, 0xA9017BFD]                          # stp x20, x19, [sp, #-32]!; stp x29, x30, [sp, #16]
+    POP = [0xA9417BFD, 0xA8C24FF4, RET]                      # ldp x29, x30, [sp, #16]; ldp x20, x19, [sp], #32
+    BLR_X8 = 0xD63F0100
+
+    def flow_into(self, body, *others):
+        """F makes its stack dynamic with both elements built, then calls `body`, which is read through."""
+        dynamic = [add_imm(9, 31, 0), 0xCB0A0129, add_imm(31, 9, 0)]    # mov x9,sp; sub x9,x9,x10; mov sp,x9
+        return flow_with(PAIR + SECOND + built(19) + built(21) + dynamic + [mov(0, 31), to(0)], body, *others)
+
+    def test_a_saved_register_is_no_argument_of_a_blr(self):
+        self.assertEqual(self.flow_into(self.PUSH + [self.BLR_X8] + self.POP), [0, 1])
+
+    def test_a_function_called_by_its_address_reads_what_it_reaches(self):
+        helper = [ldr(0, 31, 8), 0xF900001F, RET]            # ldr x0, [sp, #8]; str xzr, [x0]
+        self.assertNotEqual(self.flow_into(self.PUSH + [to(1)] + self.POP, helper), [0, 1])
+
+    def test_a_cell_that_is_stored_again_is_not_saved(self):
+        again = 0xF90007F3                                   # str x19, [sp, #8]
+        self.assertNotEqual(self.flow_into(self.PUSH + [again, self.BLR_X8] + self.POP), [0, 1])
+
+    def test_an_outgoing_argument_is_received(self):
+        down, store, up = 0xD10043FF, 0xF90003F3, 0x910043FF     # sub sp; str x19, [sp]; add sp
+        self.assertNotEqual(self.flow_into([down, store, self.BLR_X8, up, RET]), [0, 1])
 
 
 class CalleesThatAreNotReadThrough(unittest.TestCase):
@@ -482,6 +525,48 @@ class CalleesThatAreNotReadThrough(unittest.TestCase):
         self.assertEqual(flow_with(body, self.WRITES, accessors=[0]), [0, 'usedByCall'])
         self.assertEqual(flow_with(body, [to(1, 0x14000000)], self.WRITES), [0, 'usedByCall'])
         self.assertEqual(flow_with(body, self.SAVES), [0, 1])
+
+    def test_a_register_that_it_reads_is_received(self):
+        # Before this rule both buttons were stated as elements, though element 0 was written over through x19.
+        body, lost = PAIR + SECOND + built(19) + built(21) + [mov(0, 31), to(0)], ['usedByCall'] * 2
+        save, back, skip = 0xF81F0FF3, 0xF84107F3, cbz(0, 2)  # str x19, [sp, #-16]!; ldr x19, [sp], #16
+        self.assertEqual(flow_with(body, [skip, STR_ZR_X19, RET]), lost)
+        self.assertEqual(flow_with(body, [save, skip, STR_ZR_X19, back, RET]), [0, 1])
+        self.assertEqual(flow_with(body, [skip, 0xF9000273, RET]), lost)    # str x19, [x19]
+        self.assertEqual(flow_with(body, [skip, 0xF90002D5, RET]), lost)    # str x21, [x22]
+        self.assertEqual(flow_with(body, [skip, 0xD61F0260, RET]), lost)    # br x19
+        # Four short functions deep, where the last one is no longer read through.
+        chain = [[to(n, 0x14000000)] for n in (1, 2, 3)]
+        self.assertEqual(flow_with(body, *chain, [STR_ZR_X19, RET]), lost)
+        self.assertEqual(flow_with(body, *chain, [save, STR_ZR_X19, back, RET]), [0, 1])
+        # In a function that it calls.
+        self.assertEqual(flow_with(body, [skip, to(1), RET], [STR_ZR_X19, RET]), lost)
+        self.assertEqual(flow_with(body, [save, skip, to(1), back, RET], [STR_ZR_X19, RET]), [0, 1])
+        # With the tuple's base in x19 and its metadata in x20: received, not consumed.
+        self.assertEqual(flow_with(body, [skip, STR_ZR_X19, mov(9, 20), RET]), lost)
+
+    def test_what_8_11_does_not_hand_over_x19_still_does(self):
+        # The callee reads no argument; the code that it calls writes through x19, which holds the only address.
+        callee, outlined = [cbz(9, 2), to(1), RET], [STR_ZR_X19, RET]
+        words = image_of([cbz(9, 2), ['bl', 1], RET], outlined)
+        self.assertEqual(words.receives(BASE), (frozenset(), False))
+        body = PAIR + SECOND + built(19) + built(21) + [mov(0, 31), to(0)]
+        self.assertEqual(flow_with(body, callee, outlined), ['usedByCall', 'usedByCall'])
+
+    def test_a_register_that_a_function_which_it_calls_writes_is_lost(self):
+        body = PAIR + SECOND + built(19) + [mov(0, 31), to(0)] + built(21)
+        self.assertEqual(flow_with(body, [cbz(0, 2), to(1), RET], self.WRITES), [0, 'usedByCall'])
+        self.assertEqual(flow_with(body, [cbz(0, 2), to(1), RET], self.SAVES), [0, 1])
+
+    def test_a_store_through_x29_writes_the_callers_frame(self):
+        # Element 1's address is at sp+32, where the call receives it; the callee puts element 0's there.
+        body = PAIR + SECOND + [add_imm(29, 31, 0)] + built(19) + [0xF90013F5, mov(0, 31), mov(1, 31), to(0),
+                                                                    ldr(23, 31, 0x20)] + built(23)
+        store, push, pop = 0xF90013B3, 0xA9BF7BFD, 0xA8C17BFD  # str x19, [x29, #0x20]; stp, ldp of x29 and x30
+        self.assertNotIn(1, flow_with(body, [cbz(1, 2), store, RET]))
+        self.assertNotIn(1, flow_with(body, [cbz(1, 2), 0xF81F03BF, RET]))    # stur xzr, [x29, #-16]
+        self.assertEqual(flow_with(body, [push, cbz(1, 2), store, pop, RET]), ['usedByCall', 1])
+        self.assertEqual(flow_with(body, [cbz(1, 2), mov(9, 9), RET]), ['usedByCall', 1])
 
     def test_a_store_at_sp_without_a_frame_of_its_own_writes_the_callers(self):
         # Before this rule the first button was stated as element 0, though its buffer was written over.
@@ -662,6 +747,142 @@ def buttons(items, words=None):
              if isinstance(item, tuple) and item[0](BASE + 4 * i) == bl(BUTTON)[0](BASE + 4 * i)]
     one = S.FunctionFlow(words or Words(items), BASE, calls)
     return [element(one.outcome(place)[0]) for place in calls]
+
+
+class NothingIsForgottenAboutACall(unittest.TestCase):
+    """Each with words that were read wrongly and words beside them that were not."""
+    BLR_X9, DOWN, UP = 0xD63F0120, 0xD10043FF, 0x910043FF    # blr x9 ; sub, add sp, sp, #16
+    SP9 = 0x910003E9                                          # mov x9, sp
+
+    def received(self, *functions, at=0):
+        image = image_of(*functions)
+        return image.receives(image.starts[at])
+
+    def test_a_call_that_is_read_through_speaks_for_itself_only(self):
+        # The second body is not read through, whatever the body in it was: its result does not come back.
+        given = (PAIR + SECOND + [buffer(), mov(8, 22), mov(0, 31), bl(BUTTON), mov(0, 22), to(0), 0xF900001F]
+                 + witness(0x20, 19, 22) + built(21))                               # str xzr, [x0]
+        plain = flow_with(given, [cbz(9, 1), to(1), RET], [RET])
+        self.assertEqual(flow_with(given, [to(1), cbz(9, 1), RET], [RET]), plain)
+
+    def test_a_write_back_keeps_the_address(self):
+        frame = [self.DOWN, self.SP9]
+        tail = [ldr(0, 9, 0), 0xF9000001, self.UP, RET]                             # str x1, [x0]
+        past, before, inside = 0xF842052A, 0xF8410D2A, 0xF840852A   # ldr x10, [x9], #32 ; [x9, #16]! ; [x9], #8
+        self.assertTrue(self.received(frame + [past] + tail)[1])
+        self.assertTrue(self.received(frame + [before] + tail)[1])
+        self.assertFalse(self.received(frame + [inside] + tail)[1])
+
+    def test_a_helper_without_a_frame_reads_past_the_frame_of_its_caller(self):
+        # G makes 16 bytes and calls H, which loads at sp + 24, the second cell above G's entry, or sp + 8.
+        caller = [self.DOWN, ['bl', 1], self.UP, cbz(9, 1), RET]
+        past, own = ([ldr(0, 31, at), 0xF900001F, cbz(9, 1), RET] for at in (24, 8))
+        self.assertEqual(self.received(caller, past)[1], 16)
+        self.assertEqual(self.received(caller, own)[1], 0)
+        self.assertEqual(self.received(caller, past, at=1)[1], 32)
+        # F has the address of element 0 in its second cell.
+        body = (PAIR + SECOND + [buffer(), mov(8, 22), mov(0, 31), bl(BUTTON), 0xF90007F6, mov(0, 31), to(0)]
+                + witness(0x20, 19, 22) + built(21))                               # str x22, [sp, #8]
+        for load, expected in ((ldr(0, 31, 24), 'usedByCall'), (ldr(0, 31, 8), 0)):
+            callee = [self.DOWN, to(1), self.UP, cbz(9, 1), RET]
+            helper = [load, 0xF900001F, cbz(9, 1), RET]
+            self.assertEqual(flow_with(body, callee, helper)[0], expected)
+
+    def test_a_word_that_is_not_modelled_ends_its_path(self):
+        # The word 0x04000000 after x0 is written: x0 is not received, x1 is, and so is every cell.
+        found = self.received([mov(0, 31), 0x04000000, RET])
+        self.assertNotIn(0, found[0])
+        self.assertIn(1, found[0])
+        self.assertTrue(found[1])
+
+    def test_a_64_bit_store_release_is_a_store(self):
+        # stlr x0, [x19] reads both and the walk goes on; the 32-bit form ends the path.
+        stlr, narrow = 0xC89FFE60, 0x889FFE60
+        self.assertEqual(self.received([mov(19, 31), stlr, RET]), (frozenset({0}), 0))
+        found = self.received([mov(19, 31), narrow, RET])
+        self.assertIn(1, found[0])
+        self.assertTrue(found[1])
+
+    def test_a_call_leaves_no_known_distance_from_sp(self):
+        # H can give back x0 moved: what is then loaded through it is not known to be a cell of the body.
+        def body(register):
+            return [self.DOWN, add_imm(register, 31, 8), ['bl', 1], ldr(1, register, 0), 0xF900003F, self.UP, RET]
+
+        for h in ([add_imm(0, 0, 8), RET], [mov(9, 10), RET]):
+            self.assertTrue(self.received(body(0), h)[1])
+            self.assertFalse(self.received(body(19), h)[1])
+
+    def test_unlike_addresses_of_the_frame_are_one_that_is_not_known(self):
+        # Two branches reach one place, with x9 = sp from one and sp + 8 from the other.
+        ways = [self.DOWN, cbz(11, 3), add_imm(9, 31, 0), b(3), add_imm(9, 31, 8), b(1)]
+        self.assertFalse(self.received([self.DOWN, self.SP9, ldr(0, 9, 0), self.UP, RET])[1])
+        self.assertTrue(self.received(ways + [ldr(0, 9, 0), self.UP, RET])[1])
+        self.assertFalse(self.received(ways + [mov(9, 10), self.UP, RET])[1])
+
+    def test_a_saved_x20_that_a_helper_can_read_is_read(self):
+        body = [self.DOWN, 0xF90007F4, ['bl', 1], self.UP, RET]                      # str x20, [sp, #8]
+        self.assertIn(20, self.received(body, [ldr(0, 31, 8), RET])[0])
+        self.assertNotIn(20, self.received(body, [mov(9, 10), RET])[0])
+
+    def test_running_past_the_last_word(self):
+        self.assertIn(0, self.received([mov(9, 10)], [RET])[0])
+        self.assertIn(0, self.received([['bl', 1]], [RET])[0])
+        self.assertIn(0, self.received([cbz(9, 0)], [RET])[0])
+        self.assertEqual(self.received([mov(9, 10), RET], [RET]), (frozenset(), False))
+
+    def test_every_function_is_read_to_the_least_fixpoint(self):
+        # Eight calls in each of nine functions: every depth of them is read, and each function a few times.
+        chain = [[['bl', n + 1]] * 8 + [RET] for n in range(12)]
+        self.assertEqual(self.received(*chain, [RET])[0], frozenset())
+        self.assertEqual(self.received(*chain, [ldr(0, 3, 0), RET])[0], {3})
+        # Two that call each other, asked for in either order.
+        pair = [['bl', 1], RET], [cbz(9, 2), ['bl', 0], ldr(8, 3, 0), RET]
+        image = image_of(*pair)
+        later, first = image.receives(image.starts[1]), image.receives(image.starts[0])
+        self.assertEqual((first, later), (self.received(*pair), self.received(*pair, at=1)))
+        self.assertEqual(first[0], {3})
+
+    def test_the_register_that_a_test_reads_is_not_received(self):
+        self.assertNotIn(0, self.received([cbz(0, 1), RET])[0])
+        self.assertIn(0, self.received([ldr(8, 0, 0), RET])[0])
+
+    def test_a_call_inside_a_body_gets_what_stands_in_its_registers(self):
+        # The body reads no x0 of its caller, and hands the result's address to a callee that is not known.
+        body = [mov(19, 8), bl(BUTTON), to(0)]
+        self.assertEqual(flow_with(body, [mov(0, 19), self.BLR_X9, RET]), ['usedByCall'])
+        self.assertEqual(flow_with(body, [mov(0, 31), self.BLR_X9, RET]), ['result'])
+
+    def test_a_body_that_is_not_read_through_has_consumed_nothing(self):
+        body = PAIR + [buffer(), ldrsw(9, 20, 0x30), add(21, 22, 9), mov(8, 22), bl(BUTTON), mov(0, 22), mov(1, 20),
+                       to(0)]
+        self.assertEqual(flow_with(body, [bl(FOREIGN), RET]), [0])
+        self.assertEqual(flow_with(body, [bl(FOREIGN), cbz(0, 1), RET]), ['usedByCall'])
+
+    def test_a_write_covers_the_element_bases_in_its_bytes(self):
+        before, after = 0xF81FC2BF, 0xF80042BF            # stur xzr, [x21, #-4] ; [x21, #4]
+        body = PAIR + SECOND + built(19)
+        self.assertEqual(flow_with(body + [after] + built(21)), [0, 1])
+        self.assertNotEqual(flow_with(body + [before] + built(21)), [0, 1])
+
+    def test_sums_of_constants_wrap(self):
+        movn = 0x92800002                                 # movn x2, #0
+        for added, expected in ((1, [0, 1]), (9, ['writtenOver', 1])):
+            body = (PAIR + SECOND + [buffer(), mov(8, 22), mov(0, 31), bl(BUTTON), mov(0, 22), mov(1, 31), movn,
+                                     add_imm(2, 2, added), bl(MEMSET)] + witness(0x20, 19, 22) + built(21))
+            self.assertEqual(flow_with(body), expected, added)
+
+    def test_a_sized_write_goes_over_what_is_held(self):
+        body = PAIR + [add_imm(0, 31, 16), mov(1, 31), 0xD2AFFFE2, bl(MEMSET)]    # movz x2, #0x7fff, lsl #16
+        self.assertEqual(flow_with(body), [])
+
+    def test_an_accessor_gives_no_element_names(self):
+        body = ([mov(19, 8), to(0), mov(23, 0), to(1), mov(2, 0), mov(1, 23), bl(TUPLE), mov(20, 0)]
+                + SECOND + built(19) + built(21))
+        found = flow_with(body, [RET], [RET], accessors=[0, 1], whole=True)
+        self.assertEqual([o['slot']['element'] for o in found], [0, 1])
+        for row in found:
+            self.assertNotIn('type', row['slot']['tuple'])
+            self.assertNotIn('elementType', row['slot'])
 
 
 class WhatACallReads(unittest.TestCase):
