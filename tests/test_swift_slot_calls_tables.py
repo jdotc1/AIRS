@@ -91,7 +91,7 @@ class TableTests(unittest.TestCase):
             self.assertEqual('likely' in case, 'likely' in counts, case['name'])
             if 'likely' in case:
                 found[case['likely']] = found.get(case['likely'], 0) + counts['likely']
-        self.assertEqual(found, {'right': 1, 'wrong': 3})
+        self.assertEqual(found, {'right': 1, 'wrong': 6})
         for path in (FIXTURES / 'expected').glob('*.json'):
             self.assertNotIn('likely', json.loads(path.read_text(encoding='utf-8'))['counts'], path.name)
 

@@ -268,7 +268,8 @@ and above the stack pointer that a function starts with, its *entry*. Each addre
 pointer, in the stack pointer itself, in `x29` or in another register, is followed through its words path by path as a bound:
 it lies at most so many bytes above the entry. All counts are of 64-bit words.
 
-- `ADD` and `SUB` of an immediate, and a pre- or post-index by a constant, move the bound; `MOV` copies it.
+- `ADD` and `SUB` of an immediate, and a pre- or post-index by a constant, move the bound, the stack pointer's in a load into no
+  register (`LDR xzr, [sp], #16`), too; `MOV` copies it.
 - `SUB` or `SUBS` of a register that holds no such address, shifted by `LSL` or `LSR` or extended by zeros, keeps it, and so
   does `AND` with a mask that clears low bits only. A register that is subtracted from an address of the stack is a size, and
   the subtraction does not wrap: this is an assumption, on which the regions of the view trees contract (its 8.10) rest, too.
@@ -284,15 +285,26 @@ A function writes its caller's frame up to `b + n` when a store or an update of 
 
 - the bound is not known, or the store has no constant offset;
 - an address whose bound is not below 0, or not known, stands in `x0`–`x8` or `x20` at a call or where it goes to another function or by
-  `BR`, or in a register of `x19`–`x28` that the function at whose start it goes on receives, or is stored from a general register;
-- a path leads to a data word, or by a branch into a function behind its start.
+  `BR`, or in `x9`–`x18` at a `BL`, `B` or conditional branch to a function of the image (elsewhere the calling convention holds, by
+  which none of these is an argument), or in a register of `x19`–`x28` that the function at whose start it goes on receives, or is
+  stored from a general register, by a store, an exclusive store, or an atomic word (the register that `CAS`, `CASP`, `SWP`, `LDADD` and their like put into memory);
+- a path leads to a refused word, which can write anywhere, to a data word, or by a branch into a function behind its start.
 
 When it calls a function, or goes on to one, that writes its caller's frame up to `w`, it writes its own caller's up to the bound of
 the stack pointer there plus `w`, when that is above 0; up to an unknown end when either is not known. A path that runs over the last
 word of a function goes on to the next function with the stack pointer that it has; when there is none, or when another register
 holds an address with a bound that is not below 0 or not known, the end is not known. Ends above 2^16 are not known either.
 Functions that call each other have the least solution. An address below the entry that is stored and loaded again is not followed, and neither is one that a
-callee gives back. A `BR` inside goes to every word that no other leads to.
+callee gives back.
+
+A `BR` inside goes to every word of the function that is no data when the function computed its address, as it does for the cases
+of a switch; what a table says is not asked. Any other `BR` goes to every word that no other leads to. The address is computed
+unless on every way to the `BR` its register was last written by an 8-byte load that does not change it as its base, by a `MOV` from a register
+for which the same holds, or by an authentication of the register itself, or holds an argument or context register (`x0` to `x8`,
+`x20`, `x22`) as at the start; a call replaces `x0` to `x18` and `x30`. When an `ADR` of the function forms an address inside it, behind its
+start, each `BR` of the function counts as computed. So a jump through memory or through an argument back into the function itself, to a word to which
+another leads too, is not seen: code written by hand can do that, and a compiler does not emit it. For the
+return address (§4.4) each `BR`, a computed one too, goes only to the words that no other leads to.
 
 A call that the flow goes through is still a call of that function, and so is each call inside it, at
 its own address (§4.5).
@@ -1217,7 +1229,7 @@ that the document does not. Rows of the list `likely` (§7.1) come last, with `t
 ### 7.1 Likely
 
 A call can lose more than version 11 of the static data saw: a function on its way writes its caller's frame, or replaces a
-register of `x19` to `x28`, without the signs that version 11 looked for. That can be only because the distance of a store
+register of `x19` to `x28`, without the signs that version 11 looked for. That can be only because the distance of a store, or the way of a `BR`,
 is not known, where the store stays in the function's own frame. What is lost so is given apart, under one assumption:
 
 > **`calleeKeepsFrame`**: no function on the way of a call writes its caller's frame or replaces `x19` to `x28`, except where
@@ -1263,5 +1275,5 @@ When the second flow or its document meets a limit, or the document with the key
 5. **Accounting.** `counts` agrees with the lists, proven records and unclaimed ranges together cover
    every data place exactly once, a table in the code apart, and every reached address is in a record or in `elsewhere`.
 6. **Likely** (§7.1). No compiled image of the fixtures has one, so the toolchain truth says nothing about them. Each case that has one
-   says whether it is right, and these are counted apart: four wrong and one right. That shows what the assumption does
+   says whether it is right, and these are counted apart: nine wrong and one right. That shows what the assumption does
    when it is false, and not how often it is.

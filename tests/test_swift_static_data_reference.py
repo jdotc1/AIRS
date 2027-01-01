@@ -281,6 +281,7 @@ class FlowTests(unittest.TestCase):
         down, up, by = 0xD10083FF, 0x910083FF, 0xCB2963FF  # sub sp, sp, #32; add sp, sp, #32; sub sp, sp, x9
         x9, writes, over = add(9, 31, 0), store(0, 9), 0xB4000041  # mov x9, sp; str x0, [x9]; cbz x1 over a word
         long, far, arg = [0xD503201F] * 16, R.FAR, store(0, 31, 16)
+        loop = store(0, 31, 8), 0xB5FFFFE1, RET
         for functions, above in (
                 ([[arg, RET]], 24), ([[down, arg, up, RET]], 0), ([[down, store(0, 31, 32), up, RET]], 8),
                 # Above its own push, and in it.
@@ -305,6 +306,26 @@ class FlowTests(unittest.TestCase):
                 ([[add(8, 31, 16), store(8, 1), RET]], far), ([[down, add(8, 31, 16), store(8, 1), up, RET]], 0),
                 ([[add(19, 31, 16), ('bl', 1), RET], [store(0, 19), RET]], far),
                 ([[add(19, 31, 16), ('bl', 1), RET], [RET]], 0),
+                # In x9 to x18 as well at a BL or B to a function, not at a BLR; and stored by SWP, CAS, STLXR and CASP.
+                ([[add(9, 31, 16), ('bl', 1), RET], [RET]], far), ([[add(18, 31, 16), ('bl', 1), RET], [RET]], far),
+                ([[add(9, 31, 16), 0xD63F0100, RET]], 0), ([[add(8, 31, 16), 0xD63F0100, RET]], far),
+                ([[down, add(9, 31, 32), ('b', 1)], [RET]], far), ([[down, x9, ('bl', 1), up, RET], [RET]], 0),
+                ([[x9, 0xF829816A, RET]], far), ([[x9, 0xC8AA7D69, RET]], far), ([[x9, 0xC808FD69, RET]], far),
+                ([[x9, 0x482A7D68, RET]], far), ([[down, x9, 0xF829816A, up, RET]], 0), ([[x9, 0xF82A8169, RET]], 0),
+                # A load into no register moves the stack pointer all the same: LDR xzr and LDP xzr, x19.
+                ([[push, 0xF84107FF, store(0, 31, 8), RET]], 16), ([[push, 0xA8C14FFF, store(0, 31, 8), RET]], 16),
+                # A BR to an address that the function computed leads to the head of a loop, too: BR x10 after ADD, CSEL,
+                # MOV from a sum, and behind a call; and every BR when an ADR forms an address inside the function.
+                ([[add(10, 1, 4), 0xD61F0140, RET, *loop]], 16), ([[down, add(10, 1, 4), 0xD61F0140, RET, *loop]], 0),
+                ([[0x9A82002A, 0xD61F0140, RET, *loop]], 16), ([[0xD61F0140, RET, *loop]], 16),
+                ([[add(9, 1, 4), move(10, 9), 0xD61F0140, RET, *loop]], 16),
+                ([[load(10, 0), over, add(10, 10, 4), 0xD61F0140, RET, *loop]], 16),
+                ([[0x10000048, load(10, 0), 0xD61F0140, RET, *loop]], 16),
+                # A known limit: one that was loaded whole, or is an argument, leads to what nothing else leads to.
+                ([[load(10, 0), 0xD61F0140, RET, *loop]], 0), ([[0xD61F0020, RET, *loop]], 0),
+                ([[load(9, 0), move(10, 9), 0xDAC1192A, 0xD61F0140, RET, *loop]], 0),
+                # A refused word in a callee.
+                ([[('bl', 1), RET], [0xD50B7429, RET]], far), ([[RET], [0xD50B7429, RET]], 0),
                 # A callee writes above the frame of its caller, too.
                 ([[('bl', 1), RET], [arg, RET]], 24), ([[down, ('bl', 1), up, RET], [arg, RET]], 0),
                 ([[down, ('bl', 1), up, RET], [store(0, 31, 40), RET]], 16), ([[down, up, ('b', 1)], [arg, RET]], 24),
@@ -315,7 +336,7 @@ class FlowTests(unittest.TestCase):
                 ([[arg, up, ('bl', 1), RET], [('bl', 0), RET]], far),
                 # On into the next function; into a function behind its start; nothing behind the last one.
                 ([[move(9, 10)], [arg, RET]], 24), ([[move(9, 10), RET], [arg, RET]], 0), ([[move(9, 10)]], far),
-                ([[('b', 1, 1)], [down, arg, up, RET]], far), ([[0xFFFFFFFF, arg, RET]], far)):
+                ([[('b', 1, 1)], [down, arg, up, RET]], far), ([[0xFFFFFFFF, RET]], far)):
             functions = [long + one for one in functions]
             functions[0] += [RET] if functions[0][-1] in (pop, up) else []
             starts = [sum(map(len, functions[:n])) for n in range(len(functions))]
