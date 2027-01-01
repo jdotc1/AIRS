@@ -703,6 +703,10 @@ EXPECTED = {
     'branch_form': _branch_form,
     'pac_form': _pac_form,
     'is_movz_x_zero': lambda row: row.name in ('mov', 'movz') and row.ops[0].startswith('x') and row.ops[1:] == ['#0x0'],
+    'is_pacga': lambda row: row.name == 'pacga',
+    'is_xpac': lambda row: row.name in ('xpaci', 'xpacd'),
+    'is_add_sub_immediate': lambda row: (row.immediate() is not None  # or `mov` to or from SP, which is an ADD
+                                         or row.name == 'mov' and any(item in ('sp', 'wsp') for item in row.ops)),
     'movk_x_48': _movk_48,
     'sxtw_x': lambda row: (row.reg(0), row.reg(1)) if row.name == 'sxtw' else None,
     'and_x_registers': _and_registers,

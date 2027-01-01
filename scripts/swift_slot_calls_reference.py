@@ -1622,7 +1622,7 @@ class Flow(D.Flow):
         if forms <= {'blr', 'br'} and not any(
                 found is not None and found[0] in ('IA', 'IB') for found in map(W.pac_form, read)):
             return False
-        self.stripped = any(word & 0xFFFFFBE0 == 0xDAC143E0 for word in read)
+        self.stripped = any(W.is_xpac(word) for word in read)
         return True
 
     def sign(self, number):
@@ -1660,8 +1660,8 @@ class Flow(D.Flow):
         what, effect, writes, number = op
         word = self.words[(place - self.base) // 4]
         notes = self.notes
-        d, n = word & 31, word >> 5 & 31
-        packed = word & 0xFFE0FC00 == 0x9AC03000  # PACGA
+        d, n = W.rd(word), W.rn(word)
+        packed = W.is_pacga(word)
         if what == D.REFUSED:
             def refused():
                 notes.clear()
@@ -1675,24 +1675,24 @@ class Flow(D.Flow):
             made[d] = WIDE, None
         elif what == D.MOVE:
             made[effect.rd] = (('number', 0), None) if effect.rm == 31 else notes.get(effect.rm, NO_NOTE)
-        elif word & 0x1F800000 == 0x12800000:  # MOVN, MOVZ, MOVK
-            opc, shift, k = word >> 29 & 3, word >> 21 & 3, word >> 5 & 0xFFFF
+        elif (moved := W.move_wide(word)) is not None:  # MOVN, MOVZ, MOVK
+            opc, shift, k = moved
             if opc == 3:
                 if holds_constant(notes.get(d, NO_NOTE)[0]):
                     made[d] = WIDE, None
-                elif word >> 31 and shift == 3:
+                elif W.is_x_form(word) and shift == 48:
                     made[d] = ('stamped', k), None
             else:
                 made[d] = (('number', k) if opc == 2 and not shift else WIDE), None
-        elif word & 0x1F800000 == 0x11000000:  # ADD, SUB of an immediate
+        elif W.is_add_sub_immediate(word):
             if holds_constant(notes.get(n, NO_NOTE)[0]):
                 made[d] = WIDE, None
-        elif word & 0x7F800000 == 0x32000000 and n == 31:  # ORR of an immediate with the zero register
+        elif W.is_orr_immediate(word) and n == 31:  # with the zero register
             made[d] = WIDE, None
         elif signed is not None:
             key, _, modifier = signed
             if key is None:
-                if word & 0xFFFFFBE0 != 0xDAC143E0:  # a PAC word, not an XPAC word
+                if not W.is_xpac(word):  # a PAC word
                     made[d] = WIDE, None
             elif key in ('IA', 'IB'):
                 if modifier is None:
