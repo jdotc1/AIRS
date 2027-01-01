@@ -86,6 +86,22 @@ unknown rows do not count.
 airs-entitlements swift-slot-calls --input Example.app --arch arm64e --lines --output example-swift-slot-calls.jsonl
 ```
 
+## Swift calls through parameters
+
+`swift-parameter-calls` lists the functions of one ARM64 slice that call a pointer which they are
+handed in a register, and for each such register the calls through it, the direct calls of the
+function and what each of them passes. It prints one canonical `airs.swift-parameter-calls` JSON
+document ([reader contract](swift/SWIFT_PARAMETER_CALLS_CONTRACT.md)), or with `--lines` the same
+content as one JSON object on each line. Otherwise it takes the arguments of `swift-metadata`,
+reads the input the same way and refuses the same destinations. What arrives in a register is all
+that can arrive only when its state is `closed`, or `closedButForImports` with the imported
+symbols named; every other state has a reason. Exit status 0 means that the document was written;
+open parameters do not count.
+
+```sh
+airs-entitlements swift-parameter-calls --input Example.app --arch arm64e --lines --output example-swift-parameter-calls.jsonl
+```
+
 ## SwiftUI view trees
 
 `swift-view-trees` reads which types stand where in the static type of each SwiftUI `body` of one

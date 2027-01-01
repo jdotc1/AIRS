@@ -1,6 +1,13 @@
 /// Slot flow `swift-slot-flow-v14` (contract §3): the blocks, order, meet, stack slots and calls of the
 /// static data flow with other values.
 
+/// The registers x0 to x7 before a direct branch: the term of each, 0 for nothing known, and bit n of `marked`
+/// when xn has a mark or is built on a term that has one.
+struct SCPassing {
+    var terms = SIMD8<Int32>()
+    var marked: UInt8 = 0
+}
+
 struct SCFlow {
     private struct Slot: Equatable {
         let offset: Int64
@@ -264,6 +271,10 @@ struct SCFlow {
     /// The functions whose calls are kept.
     /// The functions whose calls are noted (§5.2), set once they are known.
     var watched: Set<UInt64> = []
+    /// `swift-parameter-calls` §3: the targets of the direct branches before which x0 to x7 are kept, and those
+    /// registers by the address of the branch. Both are empty in every other reading.
+    var passingTargets: Set<UInt64> = []
+    var passing: [UInt64: SCPassing] = [:]
     /// The open switches of the functions read so far.
     private(set) var openSwitches = Set<UInt64>()
     private(set) var calls: [SCCall] = []
@@ -937,6 +948,11 @@ struct SCFlow {
                let target = effect.target, watched.contains(target) {
                 try noteCall(target, address, &state, &resolver)
             }
+            if records, !passingTargets.isEmpty, let effect = instruction.effect,
+               effect.kind == .branch || effect.kind == .branchIf || effect.kind == .call,
+               let target = effect.target, passingTargets.contains(target) {
+                try notePassing(address, state, &resolver)
+            }
             if records, let effect = instruction.effect { leaves(body, position, effect, &state) }
             if records, context != nil, let effect = instruction.effect { noteContextWay(body, position, effect, &state) }
             let symbol = imported(instruction, &state)
@@ -995,6 +1011,18 @@ struct SCFlow {
                     return value.marks == SIMD8<Int32>() && !terms.hasWord(value.term) ? value.term : 0
                 }))
                 }
+
+    @inline(never)
+    private mutating func notePassing(_ address: UInt64, _ state: State, _ resolver: inout SMResolver) throws {
+        try resolver.work.add(values: 8)
+        var found = SCPassing()
+        for register in 0..<8 {
+            let value = asked(state.registers[register])
+            found.terms[register] = value.term
+            if value.marks != SIMD8<Int32>() { found.marked |= 1 << UInt8(register) }
+        }
+        passing[address] = found
+    }
 
     /// §5.4: a `RET` form, or a branch that leaves the function.
     private mutating func leaves(_ body: SDBody, _ position: Int, _ effect: ARM64Effect, _ state: inout State) {
