@@ -117,6 +117,29 @@ final class SwiftAddressFlowTests: XCTestCase {
     }
 
     /// The count of a literal in x21 over a call: when it was zero, x21 can hold an error.
+    func testACallLosesWhatTheFunctionsLoseThatTheCalleeEndsInto() throws {
+        let long = [UInt32](repeating: nop, count: 16)
+        // An address in x19 or at sp+16 over a call of the function at 0x2000, which ends into the one at 0x3000.
+        let keeps = [adr(19, 0x100), bl(0x1004, 0x2000), probe(19), ret]
+        let stores = [adr(8, 0x100), str(8, 31, 16), bl(0x1008, 0x2000), ldr(19, 31, 16), probe(19), ret]
+        let cases: [(main: [UInt32], first: [UInt32], last: [UInt32], kept: Bool)] = [
+            (keeps, long, [mov(19, 0), ret], false), (keeps, long, [mov(21, 0), ret], true),
+            (keeps, long, [str(19, 31), mov(19, 0), ret], true),
+            // An epilogue that functions share loads back what the first one stored, and nothing else.
+            (keeps, [str(19, 31)] + long, [ldr(19, 31), ret], true), (keeps, long, [ldr(19, 31), ret], false),
+            (keeps, [str(19, 31)] + long, [mov(19, 0), ret], false),
+            (stores, long, [str(0, 31, 16), ret], false),
+            (stores, long, [sub(31, 31, 32), str(0, 31, 16), add(31, 31, 32), ret], true),
+            // Behind a function with another branch only a refused word counts.
+            (keeps, [cbz(0, 8), nop], [mov(19, 0), ret], true), (keeps, [cbz(0, 8), nop], [refused, ret], false),
+        ]
+        for (number, one) in cases.enumerated() {
+            let first = one.first + [b(0x2000 + UInt64(one.first.count * 4), 0x3000)]
+            let code = try read([(0x1000, one.main), (0x2000, first), (0x3000, long + one.last)])
+            XCTAssertEqual(used(code, one.main.count - 2), one.kept ? [0x1100] : [], "\(number)")
+        }
+    }
+
     func testAZeroInTheErrorRegister() throws {
         for (value, count) in [(0, nil), (7, 7)] as [(Int, UInt64?)] {
             let words = [movz(21, value), bl(0x1004, 0x9200), adr(0, 0x100), mov(1, 21), bl(0x1010, 0x9100), ret]

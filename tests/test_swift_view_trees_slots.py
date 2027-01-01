@@ -226,6 +226,33 @@ class CellsOfAnUnsafeRegion(unittest.TestCase):
         self.assertEqual([element(o) for o in flow(body)], ['resultNotFollowed'])
 
 
+class UnsafeRegions(unittest.TestCase):
+    def test_what_a_cell_of_an_unsafe_region_points_to(self):
+        # The buffer at x22 is a region of its own and its address is at sp+72. The address of the frame
+        # goes outside or not; then comes the value, then a call that is given nothing.
+        made = PAIR + SECOND + [add_imm(9, 31, 0), 0xCB0A0136, 0xF90027F6]  # sub x22, x9, x10; str x22, [sp, #72]
+        rest = [mov(8, 22), mov(0, 31), bl(BUTTON), mov(8, 31), mov(0, 31), bl(OWN)] + witness(0x20, 19, 22)
+        outside = [add_imm(9, 31, 0), 0xF9000329]  # str x9, [x25]
+        self.assertEqual(flow_with(made + outside + rest), ['usedByCall'])
+        self.assertEqual(flow_with(made + rest), [0])
+        # The same when the address is stored there afterwards.
+        late = made[:-1] + outside + [0xF90027F6]
+        self.assertEqual(flow_with(late + rest), ['usedByCall'])
+
+    def test_a_buffer_made_from_sp(self):
+        # sub x22, sp, x8, uxtx and the same with a shift of 3; uxtw gives no buffer.
+        rest = [mov(8, 22), mov(0, 31), bl(BUTTON)] + witness(0x20, 21, 22)
+        for word, expected in ((0xCB2863F6, 1), (0xCB286FF6, 1), (0xCB2843F6, 'resultNotFollowed')):
+            self.assertEqual(flow_with(PAIR + SECOND + [word] + rest), [expected], hex(word))
+
+
+class ResultRegion(unittest.TestCase):
+    def test_a_second_value_in_it(self):
+        first = PAIR + [mov(8, 19), bl(BUTTON)]
+        self.assertEqual(flow_with(first + [add_imm(21, 19, 16)] + built(21)), ['notATupleElement'] * 2)
+        self.assertEqual(flow_with(first), ['result'])
+
+
 class WordsNotModelled(unittest.TestCase):
     def test_every_region_a_register_points_into_is_unsafe(self):
         body = PAIR + SECOND + built(19) + built(21) + [mov(0, 31), 0x04000000]    # a word outside the list; x0 cleared

@@ -248,7 +248,8 @@ that is not known); add, subtract and
 logical operations on registers, `AND` and `EOR` of an immediate, bit fields and selects (the result is
 not known); the `PAC` instructions of one register, which keep an address. A box or frame pointer used
 by arithmetic is `computedWith`; so is one in the frame that a vector load, a load of another width or
-place, or a load at a register offset from a frame address can take along. A 32-bit write keeps the low half of a constant or address and no
+place, or a load or store at a register offset from a frame address can take along or reach. A frame address
+there has then left the frame, too. A load changes no word of the frame. A 32-bit write keeps the low half of a constant or address and no
 pointer.
 
 A store through a box pointer writes the box. A store through a frame address writes the frame, and
@@ -270,8 +271,9 @@ that loses the frame by §8.5 counts as given a frame address. `swift_retain`, `
 `swift_unknownObjectRetain`, `swift_bridgeObjectRetain` and their four releases (leading underscores
 aside) do nothing to a box, and the retains give `x0` back. For any other callee a box pointer in
 `x0` to `x8` or `x20` is `givenToACall`; so is a box pointer in the frame when one of those
-registers holds a frame address, or the callee loses the frame. The frame is forgotten once a frame
-address has been given or stored away. `swift_allocObject` gives a new box of metadata `x0` and size
+registers holds a frame address, or the callee loses the frame. Once a frame address has been given or
+stored away, or a word has computed with it, every call forgets the frame, and a box pointer in the
+frame, or stored there later, is `givenToACall` at the next call, whatever its registers hold. `swift_allocObject` gives a new box of metadata `x0` and size
 `x1`. The `String` initializer for literals with `x0` and `x1` constant gives the two halves of a
 `String` in `x0` and `x1`.
 
@@ -363,11 +365,19 @@ the image loses what the static data contract says (its 4.3, rule 2): a register
 does not store, and every frame word when it stores at `sp` and never moves `sp`. Beside its own
 losses it has those of the function that it ends into by a final `B`, and so on, as long as each has
 no other branch, return or trap. With a refused word in it, or in any function along its final `B`s,
-straight or not, it loses `x19` to `x28` and the frame. A register that a short function saves and
+straight or not, it loses `x19` to `x28` and the frame. A register that a function before it on this way
+stores is not lost by a function that writes it only by loading it back, 8 bytes from `sp` or `x29`. All of
+this is the static data contract's rule, except that there a function with a refused word keeps what it
+stores. A register that a short function saves and
 loads back is still lost when the function that its final `B` leads to loses it. After every call
 that the flow does not go through, an import or a `BLR` too, a zero in `x21` is not known: a caller
 passes null in it to a callee that can throw, and the error may come back in it. Any other value in
 `x21` stays. The flows of §8.4, §8.6, §8.9 and §8.10 lose the same.
+
+A call, or a store that cannot be placed, can also write the frame through an address in it. For the
+words of this section it forgets what the static data contract says (its 4.2 and 4.3): every frame word
+that ends above the lowest frame address that a register other than `x29` and `sp` has received, and all
+of them once such an address has moved by an amount that is not known.
 
 The `word:`
 entries are the instructions that form the two words, moves included, ascending, then the address of
@@ -503,7 +513,8 @@ At entry `sp` is offset 0 of the frame and `x8` is offset 0 of the result region
 
 An **address** is (region, constant, loaded offsets). The regions are the **result region** (the
 incoming `x8`), the **frame** (constants from the entry `sp`), and one **dynamic region** for each word
-`SUB` or `SUBS Xd, Xn, Xm` (64-bit, no shift) whose Xn holds an address in the frame or in a dynamic
+`SUB` or `SUBS Xd, Xn, Xm` (64-bit, no shift; or Xn is `sp`, which only the extended form takes, with
+`UXTX` and a shift of 0 to 4) whose Xn holds an address in the frame or in a dynamic
 region; executing such a word again forgets everything about its region. Nothing else is a region, and
 different regions are disjoint. A **loaded offset** (M, k) is a 32-bit word loaded at constant k > 0
 from metadata M. Two addresses are the same when region, constant and the multiset of loaded offsets
@@ -578,7 +589,8 @@ Only these calls give metadata in `x0`:
   makes the result region dirty if that is one of them. A **wiped** cell reads as nothing known, but an
   address that stood in it stays there as a lost address.
 - A store to a known address: every live value whose first 8 bytes it overlaps is lost
-  (`writtenOver`); its cells are forgotten (one that its bytes overlap only in part is wiped); a store into the result region makes it dirty; an element it
+  (`writtenOver`); its cells are forgotten (one that its bytes overlap only in part is wiped); a store into the result region makes it dirty, and so does
+  a value that arrives there at another place than offset 0; an element it
   writes is marked written. A 64-bit general store of a register then records what it holds in the
   cell. An address stored into a cell that is not in the frame (a dynamic region counts as outside), or
   stored through a base that is no known address, makes the region it points into **unsafe** from that word
@@ -615,7 +627,9 @@ Only these calls give metadata in `x0`:
   register, `sp` included) makes that address's region **unsafe**: its live
   values are lost (`usedByCall`), and a value that arrives in it later is lost at once, until the region
   is made again (the frame and result region: for the rest of F). Its cells read as wiped ones from
-  that word on, since a store through such a pointer may have changed them. Words that only set flags, loads,
+  that word on, since a store through such a pointer may have changed them. An unsafe region makes unsafe
+  every region that an address in one of its cells points to, a lost address included, at once and for
+  addresses stored there later; repeated until nothing is added. Words that only set flags, loads,
   stores, hints, signing and authentication words and the `SUB` that makes a dynamic region are not such
   words.
 
@@ -676,7 +690,7 @@ result goes to `x8`, which may hold a left-over address.
 The cases, the first that applies:
 
 1. **The place's own call**, when the callee is in the initializer table. Earlier values of the same place are forgotten. It receives as a callee on
-   no list, except that its own write of the result region does not make it dirty. The value then
+   no list, except that its own write at offset 0 of the result region does not make it dirty. The value then
    starts at the address in `x8` as it stood before the call, with an empty `path`; when that is no
    address, `resultNotFollowed`. This holds for every listed initializer.
 2. **A listed modifier** (the symbol, leading underscores aside, is in

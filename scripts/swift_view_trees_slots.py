@@ -216,7 +216,7 @@ class Image:
         can write the frame of its caller)."""
         if self.calls is None:
             self.calls = D.Flow(self.base, self.words, self.starts, self.data)
-        return L.lost_registers(self.calls, target), L.loses_frame(self.calls, target)
+        return L.lost_by_call(self.calls, target)[:2]
 
     def word(self, place):
         return self.words[(place - self.base) // 4]
@@ -452,7 +452,25 @@ class FunctionFlow:
                     self.exits.add(self.end)
                 return []
 
+    def close(self, state):
+        """An unsafe region makes unsafe every region that an address in one of its cells points to."""
+        while state.unsafe:
+            more = [held for cell, held in state.cells.items() if cell[1] in state.unsafe
+                    and any(at[1] not in state.unsafe for at in named(held))]
+            if not more:
+                break
+            for held in more:
+                self.escapes(state, held)
+
     def word(self, state, what, effect, place, depth):
+        self.one_word(state, what, effect, place, depth)
+        self.close(state)
+
+    def call(self, state, target, place, depth):
+        self.one_call(state, target, place, depth)
+        self.close(state)
+
+    def one_word(self, state, what, effect, place, depth):
         self.moving = place  # the word that moves a value, in F or in a body read through
         if effect is not None and effect.kind in ('load', 'store', 'update') \
                 and not modelled_access(self.image.word(place)):
@@ -670,7 +688,7 @@ class FunctionFlow:
         return ('meta', identity, proof, place, text, tuple(parts) if parts else None,
                 len(parts) if parts else None)
 
-    def call(self, state, target, place, depth):
+    def one_call(self, state, target, place, depth):
         image, regs = self.image, state.regs
         self.moving = place
         name = image.symbol(target)
@@ -924,10 +942,12 @@ class FunctionFlow:
         if kind in ('load', 'store', 'update'):
             return self.memory(state, effect, place)
         word, value, rd = self.image.word(place), None, effect.rd
-        if word & 0x7F20FC00 in (0x4B000000, 0x6B000000) and word >> 31 and word & 31 != 31:
+        plain = word & 0xDFE0FC00 == 0xCB000000 and rd != 31
+        # The only form that takes `sp` is the extended one; it may shift.
+        if plain or word & 0xDFE0E3E0 == 0xCB2063E0 and word >> 10 & 7 <= 4 and (rd != 31 or not word >> 29 & 1):
             one = regs.get(word >> 5 & 31)  # SUB or SUBS of two registers
             if one and one[0] == 'a' and one[1] != 'res':
-                regs[word & 31] = self.dynamic(state, place)
+                regs[rd] = self.dynamic(state, place)
                 return
         if kind == 'constant':
             value = ('c', effect.value)

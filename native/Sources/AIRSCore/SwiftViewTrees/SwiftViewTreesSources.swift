@@ -96,7 +96,6 @@ struct SwiftViewTreeSources {
     private var named: [String: UInt64] = [:]
     private var values = Values()
     private var helpers: [UInt64: Bool] = [:]
-    private var losses: SwiftViewTreeLosses
     /// The states in front of the calls of the functions that were read, nil for a function that is not read.
     private var read: [Int: [Int: State]] = [:]
     private var refused: [Int: String] = [:]
@@ -104,7 +103,6 @@ struct SwiftViewTreeSources {
     init(program: SDProgram, types: [SwiftMetadataType]) {
         self.program = program
         self.types = types
-        losses = SwiftViewTreeLosses(program: program)
         // An accessor or a name of two descriptors names none.
         var shared = Set<UInt64>(), sharedNames = Set<String>()
         for type in types {
@@ -501,10 +499,9 @@ struct SwiftViewTreeSources {
     // MARK: Calls
 
     /// The words of the function at `target` when the address flow goes through it.
-    private func short(_ target: UInt64) -> SDBody? {
+    private func short(_ target: UInt64, _ work: inout SMWork) throws -> SDBody? {
         guard let index = program.function(at: target) else { return nil }
-        let body = program.body(index)
-        return SDAddressFlow.isShort(body) ? body : nil
+        return try program.short(index, &work)
     }
 
     /// What a call leaves: nothing known in x0 to x18 and x30, the cells that the address flow keeps, and in x0
@@ -523,7 +520,7 @@ struct SwiftViewTreeSources {
             }
         }
         // A call that the flow goes through leaves what its own words leave, each call inside at its own address.
-        if let target, depth < 4, let body = short(target) {
+        if let target, depth < 4, let body = try short(target, &resolver.work) {
             for (position, instruction) in body.instructions.enumerated() {
                 try resolver.work.add(values: 1 + state.cells.count)
                 let kind = instruction.effect?.kind
@@ -540,7 +537,7 @@ struct SwiftViewTreeSources {
         } else {
             forgetAboveLow(&state)
             if let target, let index = program.function(at: target) {
-                let lost = try losses.of(index, &resolver.work)
+                let lost = try program.viewLosses(index, &resolver.work)
                 for register in 19...28 where lost.registers >> UInt32(register) & 1 != 0 {
                     state.registers[register] = 0
                 }

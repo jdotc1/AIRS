@@ -1079,9 +1079,11 @@ class Flow(D.Flow):
         state.forget_above()
         number = None if target is None else self.function.get(target)
         if number is not None:
-            if number not in self.summaries:
-                self.reader.m.work(self.ends[number] - self.starts[number])
-            lost, every, refused = self.summary(number)
+            if target not in self.losses:
+                for each in self.ended_into(target):
+                    if each not in self.summaries:
+                        self.reader.m.work(self.ends[each] - self.starts[each])
+            lost, every, refused = self.lost_by_call(target)
             for r in lost:
                 if r not in (21, 22) or refused:
                     regs.pop(r, None)

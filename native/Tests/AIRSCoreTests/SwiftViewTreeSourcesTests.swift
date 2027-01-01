@@ -192,6 +192,12 @@ final class SwiftViewTreeSourcesTests: XCTestCase {
             XCTAssertEqual(try given((0, 1), [0xa901_07e0], [0xa941_07e0],
                                      branch(after: [0xa9be_4ff4, 0xa8c2_4ff4]), callee), expected)
         }
+        // Kept at sp+16 over a call that is given sp+16, or sp+32, which is above it.
+        for (address, expected) in [(0x9100_43e0, nil), (0x9100_83e0, "Hi")] as [(UInt32, String?)] {
+            XCTAssertEqual(try given((0, 1), [0xa901_07e0, address], [0xa941_07e0], Self.long + [ret], [ret]), expected)
+        }
+        // Over sub sp, sp, #32 the same offset names another place.
+        XCTAssertNil(try given((0, 1), [0xa901_07e0], [0xd100_83ff, 0xa941_07e0], Self.long + [ret], [ret]))
         // Kept in x19 and x20, which the first function saves and loads back; the second writes x19, or x21.
         for (write, expected) in [(mov(19, 3), nil), (mov(21, 3), "Hi")] {
             XCTAssertEqual(try given((19, 20), [], [mov(0, 19), mov(1, 20)],
@@ -282,6 +288,26 @@ final class SwiftViewTreeSourcesTests: XCTestCase {
             XCTAssertFalse(stated(try value(box + more, [ret])), String(more[0], radix: 16))
         }
         XCTAssertTrue(stated(try value(box + [0x3dc0_0be0, 0x3d80_0040], [ret])))  // q0 from sp+32
+        // The box pointer at sp+16, before or after x9 = sp+16 goes outside; then a call that is given nothing.
+        let filled = Array(box[0..<2]), keep = box[2], out: [UInt32] = [0x9100_43e9, 0xf900_0049]
+        func reason(_ value: SMJSON?) -> String? {
+            if case .object(let fields) = value, case .string(let reason) = fields["reason"] { return reason }
+            return nil
+        }
+        for body in [filled + [keep] + out + [0], filled + out + [keep, 0]] {
+            XCTAssertEqual(reason(try value(body, [0xb400_0040, ret, ret])), "givenToACall")
+        }
+        for body in [filled + [keep, 0], filled + [keep] + out] {
+            XCTAssertTrue(stated(try value(body, [0xb400_0040, ret, ret])))
+        }
+        XCTAssertEqual(reason(try value(box + [0xf82a_6be9, 0], [0xb400_0040, ret, ret])), "computedWith")  // a store
+        // 7 at sp+32 over ldr x10, [sp, x11], which changes nothing but can take the address at sp along.
+        let held: [UInt32] = [0xd280_00e8, 0xf900_13e8], load: UInt32 = 0xf86b_6bea
+        let last: [UInt32] = [0xf940_13e8, 0xf900_0a68], address: [UInt32] = [0x9100_83e9, 0xf900_03e9]
+        XCTAssertTrue(stated(try value(held + [load] + last, [ret])))
+        XCTAssertTrue(stated(try value(held + [load, 0] + last, [0xb400_0040, ret, ret])))
+        XCTAssertEqual(reason(try value(address + held + [load] + held + [mov(0, 31), 0] + last,
+                                        [0xb400_0040, ret, ret])), "valueNotKnown")
         let skip: UInt32 = 0xb400_0040, seven: UInt32 = 0xd280_00e8  // cbz x0 over one word; movz x8, #7
         // The callee writes x19, without and with str x19, [sp, #-16]! and its load.
         let kept = [seven, 0xf900_0a68, 0]

@@ -140,6 +140,9 @@ struct SDProgram {
     var slotTargets: [UInt64: UInt64] = [:]
     let returnGivers = SDReturnGivers()
     let outsideEntries = SDOutsideEntries()
+    private let callLosses = SDCallLosses()
+    /// Where the last function ends, when that is known.
+    var end: UInt64?
     /// The little-endian number of so many bytes at an address, nil where nothing is mapped (§4.4).
     var number: (UInt64, Int) -> UInt64? = { _, _ in nil }
     /// The stubs that lead to the initializer of a `String` from a literal, and where the strings are (§2).
@@ -148,6 +151,32 @@ struct SDProgram {
     /// The pointer slot of the selector of each selector stub, by the start of the stub (§5.16).
     var selectorStubs: [UInt64: UInt64] = [:]
     var strings: Range<UInt64> = 0..<0
+
+    /// What a call of the function `index` does not keep (§4.3, rule 2), remembered for every flow of the image.
+    func losses(_ index: Int, _ work: inout SMWork) throws -> SDCallLosses.Loss {
+        try callLosses.of(index, self, &work)
+    }
+
+    /// The same for the view trees (their 8.5), where a refused word loses also what its function stores.
+    func viewLosses(_ index: Int, _ work: inout SMWork) throws -> SDCallLosses.Loss {
+        var loss = try losses(index, &work)
+        if loss.refused { loss.registers = SDCallLosses.registers }
+        return loss
+    }
+
+    /// The body of the function `index` when the flow goes through it (§4.3, rule 1), remembered in the same way.
+    func short(_ index: Int, _ work: inout SMWork) throws -> SDBody? {
+        try callLosses.short(index, self) { try work.add($0) }
+    }
+
+    /// The same for a flow that asked before, with its work.
+    func short(_ index: Int) -> SDBody? { callLosses.short(index, self) { _ in } }
+
+    /// The words of a function, which is not decoded for this.
+    func wordCount(_ index: Int) -> Int {
+        let next = index + 1 < starts.count ? starts[index + 1] : end ?? starts[index]
+        return Int(clamping: (next &- starts[index]) / 4)
+    }
 
     func function(at address: UInt64) -> Int? {
         var low = 0, high = starts.count
@@ -302,15 +331,6 @@ struct SDAddressFlow {
         let arguments: InlineArray<8, SDValue>
     }
 
-    /// What a call of a function says, beyond the calling convention.
-    private struct Callee {
-        /// Bit n: xn of x19 to x28 is written and never saved.
-        let lost: UInt32
-        let losesSlots: Bool
-        /// The body when the flow goes through it.
-        let short: SDBody?
-    }
-
     /// One walk that initializes the object at `object` with a result in x0.
     private struct Initialization: Hashable { let object, result: UInt64 }
 
@@ -320,7 +340,6 @@ struct SDAddressFlow {
     /// The sets of addresses of `either`, each ascending.
     private var choices = SDTable<[UInt64]>()
     private var initializations = Set<Initialization>()
-    private var callees: [Int: Callee] = [:]
     private var calls: [Call] = []
     /// The calls that one path into a shared block makes (§4.5): they give lookups and nothing else.
     private var pathCalls: [Call] = []
@@ -1238,40 +1257,6 @@ struct SDAddressFlow {
 
     // MARK: Calls
 
-    /// For the view trees: what a call of the function `index` does not keep of x19 to x28, and whether it loses
-    /// every slot.
-    static func lostRegisters(_ program: SDProgram, _ index: Int,
-                              _ work: inout SMWork) throws -> (registers: UInt32, slots: Bool) {
-        var flow = SDAddressFlow(program)
-        let callee = try flow.callee(index, &work)
-        return (callee.lost, callee.losesSlots)
-    }
-
-    private mutating func callee(_ index: Int, _ work: inout SMWork) throws -> Callee {
-        if let known = callees[index] { return known }
-        let body = program.body(index)
-        try work.add(body.instructions.count)
-        var written: UInt32 = 0, saved: UInt32 = 0
-        var storesAtSP = false, writesSP = false, refused = false
-        for instruction in body.instructions where !instruction.isData {
-            guard let effect = instruction.effect else { refused = true; continue }
-            written |= effect.writes
-            if effect.writesSP { writesSP = true }
-            if effect.kind == .store || effect.kind == .update {
-                if effect.rn == 31 { storesAtSP = true }
-                if effect.kind == .store, !effect.vector, effect.width == 8, effect.rn == 29 || effect.rn == 31 {
-                    for index in 0..<Int(effect.registerCount) { saved |= 1 << UInt32(effect.register(index)) }
-                }
-            }
-        }
-        // A refused word can write every register and every slot.
-        if refused { written = .max }
-        let result = Callee(lost: written & ~saved & 0x1ff8_0000, losesSlots: refused || storesAtSP && !writesSP,
-                            short: Self.isShort(body) ? body : nil)
-        callees[index] = result
-        return result
-    }
-
     /// §4.3, rule 1: a function that the flow goes through.
     static func isShort(_ body: SDBody) -> Bool {
         guard !body.instructions.isEmpty, body.instructions.count <= 16 else { return false }
@@ -1296,7 +1281,6 @@ struct SDAddressFlow {
     private mutating func call(_ target: UInt64?, site: UInt64, depth: Int, _ state: inout State,
                                _ work: inout SMWork, from: UInt64? = nil) throws {
         let index = target.flatMap { program.function(at: $0) }
-        var known: Callee?
         if let index {
             if records || onePath {
                 var arguments = InlineArray<8, SDValue>(repeating: .unknown)
@@ -1312,11 +1296,10 @@ struct SDAddressFlow {
                     if onePath { pathCalls.append(call) } else { calls.append(call) }
                 }
             }
-            known = try callee(index, &work)
         }
         // A stub that lies in the code can be a short function, too, so this comes before the flow goes through it.
         if records, let target, let selector = program.selectorStubs[target] { use(selector, .selectorStub, site, 1) }
-        if depth < 4, let body = known?.short {
+        if depth < 4, let index, let body = try program.short(index, &work) {
             try work.add(body.instructions.count)
             for (position, instruction) in body.instructions.enumerated() {
                 let address = body.address(position)
@@ -1389,13 +1372,14 @@ struct SDAddressFlow {
         // A caller passes null in x21 to a callee that can throw.
         if state.registers[21] == SDValue(tag: .constant, bits: 0) { state.registers[21] = .unknown }
         state.forgetSlotsAboveLow()
-        if let known {
-            var lost = known.lost
+        if let index {
+            let loss = try program.losses(index, &work)
+            var lost = loss.registers
             while lost != 0 {
                 state.registers[lost.trailingZeroBitCount] = .unknown
                 lost &= lost - 1
             }
-            if known.losesSlots { state.slots.removeAll() }
+            if loss.frame { state.slots.removeAll() }
         }
         if let found { state.registers[0] = found }
     }

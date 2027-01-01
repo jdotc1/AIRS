@@ -211,12 +211,10 @@ struct SwiftViewTreeSlots {
     /// What the bodies that are being read have saved: each place and the address that stands there.
     private var saved: [(place: Address, value: Address)] = []
     private var saving = false
-    private var losses: SwiftViewTreeLosses
 
     private init(program: SDProgram, stubs: [UInt64: String], types: [SwiftMetadataType]) {
         self.program = program
         self.stubs = stubs
-        losses = SwiftViewTreeLosses(program: program)
         var shared = Set<UInt64>()
         for type in types {
             guard let accessor = type.accessor else { continue }
@@ -532,6 +530,18 @@ struct SwiftViewTreeSlots {
         }
     }
 
+    /// An unsafe region makes unsafe every region that an address in one of its cells points to.
+    private mutating func close(_ state: inout State) {
+        while !state.unsafe.isEmpty {
+            let more = state.cells.filter { cell, value in
+                state.unsafe.contains(cell.region)
+                    && Self.named(value).contains { !state.unsafe.contains($0.region) }
+            }
+            if more.isEmpty { return }
+            for value in more.values { escape(value, &state) }
+        }
+    }
+
     /// Something is stored through a lost address: anywhere in its regions.
     private mutating func storeSomewhere(_ base: Value?, _ state: inout State) {
         guard case .lost(let addresses) = base else { return }
@@ -628,7 +638,8 @@ struct SwiftViewTreeSlots {
         let dirty = state.dirty
         cover(address, copied, &state)
         try write(address, 8, byCall: true, &state, &resolver)
-        state.dirty = dirty
+        // The value at the start of the result region is the result; one at another place of it is something else.
+        if address == Address(region: .result, constant: 0) { state.dirty = dirty }
         if state.unsafe.contains(address.region) { return note(value.place, "usedByCall") }
         state.live[address] = value
         if state.live.count > 1024 { throw Declined(reason: "flowLimit") }
@@ -745,7 +756,7 @@ struct SwiftViewTreeSlots {
     /// write its caller's frame receives the address in `sp`.
     private mutating func notReadThrough(_ index: Int, _ state: inout State,
                                          _ resolver: inout SMResolver) throws {
-        let lost = try losses.of(index, &resolver.work)
+        let lost = try program.viewLosses(index, &resolver.work)
         for register in 19...28 where lost.registers >> UInt32(register) & 1 != 0 { state.registers[register] = nil }
         if lost.frame { try receipt(Self.named(state.stack).map { ($0, false) }, &state, &resolver) }
     }
@@ -760,6 +771,7 @@ struct SwiftViewTreeSlots {
     /// The call by the word at `address`; `site` is the call of F that it stands under.
     private mutating func call(_ instruction: SDBody.Instruction, at address: UInt64, site: UInt64, level: Int,
                                _ state: inout State, _ resolver: inout SMResolver) throws {
+        defer { close(&state) }
         try resolver.work.add(1)
         if instruction.effect?.kind == .callRegister {
             return try indirect(instruction, at: address, site: site, &state, &resolver)
@@ -786,11 +798,7 @@ struct SwiftViewTreeSlots {
                 try resolver.work.add(body.instructions.count)
                 state.registers[30] = nil
                 let saves = Self.saves(body), mark = saved.count
-                defer {
-                    // What a body saved is followed only while it is read.
-                    for one in saved[mark...] { state.cells[one.place] = nil }
-                    saved.removeSubrange(mark...)
-                }
+                defer { saved.removeSubrange(mark...) }
                 for (position, inner) in body.instructions.enumerated() {
                     switch inner.effect?.kind {
                     case .return: return
@@ -1019,6 +1027,7 @@ struct SwiftViewTreeSlots {
     /// One word that is no branch and no call.
     private mutating func step(_ instruction: SDBody.Instruction, at address: UInt64, _ state: inout State,
                                _ resolver: inout SMResolver) throws {
+        defer { close(&state) }
         let word = instruction.word
         if word & 0xffff_f01f == 0xd503_201f || Self.isPrefetch(word) { return }  // hints
         if word & 0xffff_c000 == 0xdac1_0000 && word >> 10 & 63 <= 17 { return }  // signing, authentication
@@ -1038,7 +1047,7 @@ struct SwiftViewTreeSlots {
             let second = immediateForm ? nil : read(rm)
             var buffer = false  // the SUB that makes a dynamic region
             if case .address(let from) = first, from.region != .result {
-                buffer = word & 0xdfe0_fc00 == 0xcb00_0000 || word & 0xdfe0_fc00 == 0xcb20_6000
+                buffer = Self.makesBuffer(word)
             }
             var isLost = false
             for value in [first, second] { if case .lost = value { isLost = true } }
@@ -1117,12 +1126,12 @@ struct SwiftViewTreeSlots {
             }
             return write(sum)
         }
-        let shifted = word & 0xdfe0_fc00 == 0xcb00_0000, extended = word & 0xdfe0_fc00 == 0xcb20_6000
-        if shifted || extended {  // SUB, SUBS of two registers
+        if Self.makesBuffer(word) {  // SUB, SUBS of two registers
+            let extended = word >> 21 & 1 == 1
             let source = extended ? held(rn) : read(rn)
             let flags = word >> 29 & 1 == 1
             var result: Value?
-            if case .address(let held) = source, held.region != .result {
+            if case .address(let held) = source, held.region != .result, rd != 31 || extended && !flags {
                 let region = Region.dynamic(address)
                 regions.insert(address)
                 if regions.count > 1024 { throw Declined(reason: "flowLimit") }
@@ -1150,6 +1159,12 @@ struct SwiftViewTreeSlots {
         for register in Self.sources(word) { escape(read(register), &state) }
         for register in 0..<31 where effect.writes >> register & 1 != 0 { state.registers[register] = nil }
         if effect.writesSP { state.stack = nil }
+    }
+
+    /// SUB and SUBS Xd, Xn, Xm without a shift, and Xd, SP, Xm with any, the only form that takes SP.
+    private static func makesBuffer(_ word: UInt32) -> Bool {
+        word & 0xdfe0_fc00 == 0xcb00_0000
+            || word & 0xdfe0_e3e0 == 0xcb20_63e0 && word >> 10 & 7 <= 4
     }
 
     /// Exclusives, acquire and release forms, atomics, vector structure loads and stores and DC ZVA are not

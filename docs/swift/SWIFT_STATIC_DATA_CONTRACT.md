@@ -26,7 +26,7 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   the function as a word of the function itself can (§4.4). Version 9 named the words of the function only.
   Version 11 recognizes no further kind: after a call of a function with a refused word the flow keeps no register that this
   function does not store, and no slot (§4.3). Version 10 took such a word to write nothing. A zero in `x21`, the error register, is
-  not known after a call either.
+  not known after a call either. And a call loses what the functions lose that its target ends into.
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -229,12 +229,19 @@ conditional branch that leaves the function. Its target decides, the first that 
    stores with the stack pointer as the base and none writes the stack pointer. An update stores but
    keeps no register. A refused word counts as one that writes each of `x19`–`x28`, and it makes every
    slot forgotten, also when a word writes the stack pointer. A function of at most 16 words with a
-   refused word is such a target, since 1 wants every word accepted. With any target or none, `x21`
+   refused word is such a target, since 1 wants every word accepted. Beside its own losses the target has
+   those of the function that it ends into by a final `B`, and so on, as long as each has no other branch,
+   return or trap; behind one that has another, a function counts only when it holds a refused word.
+   A register that a function before it on this way stores is not lost
+   by a function that writes it only by loading it, as an 8-byte general register, with `x29` or the stack
+   pointer as the base: functions share an epilogue that loads back what each of them stored. With any target or none, `x21`
    becomes unknown when it held the value zero, however that was made: a caller passes null in it to a
    callee that can throw, and the error may come back in it. Any other value in `x21` stays, since it
    cannot be the error register at that call. What is not named here is kept.
    The order of the words does not count: a register that the function stores is kept, also when a
-   word, refused or not, writes it after it was loaded back. This is a known limit. `x0` then holds
+   word, refused or not, writes it after it was loaded back. It does not count along the final `B`s
+   either: a tail that loads a register from another slot than the one it was stored in is not noticed.
+   This is a known limit. `x0` then holds
    `result(f, a)`, `f` the target of the call and `a` each `address(v)` of `x0`–`x7` before it; after a
    call without a target it is unknown.
 

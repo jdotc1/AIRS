@@ -97,6 +97,24 @@ class ConditionTests(unittest.TestCase):
         self.assertEqual(Code(24, kept + [0xF9400BE9, store(9, 2, 0)]).values("Swift.Int"), "storedElsewhere")
         self.assertEqual(Code(24, kept + [0x3DC00BE0, 0x3D800040]).values("Swift.Int"), ["0700000000000000"])
 
+    def test_a_box_pointer_in_a_frame_whose_address_has_left(self):
+        # The pointer is at sp+16, before or after x9 = sp+16 goes outside; then a call that is given nothing.
+        keep, out, call = [store(19, 31, 16)], [0x910043E9, store(9, 2, 0)], [mov(0, 31), ("bl", OTHER)]
+        for body in (keep + out + call, out + keep + call):
+            self.assertEqual(Code(24, SEVEN + body).values("Swift.Int"), "givenToACall")
+        for body in (keep + call, keep + out):
+            self.assertEqual(Code(24, SEVEN + body).values("Swift.Int"), ["0700000000000000"])
+        self.assertEqual(Code(24, SEVEN + keep + [0xF82A6BE9] + call).values("Swift.Int"), "computedWith")  # a store
+
+    def test_a_load_at_an_offset_that_is_not_known(self):
+        # 7 at sp+32 over ldr x10, [sp, x11], which changes nothing but can take the address at sp along.
+        seven, load, last = [movz(8, 7), store(8, 31, 32)], [0xF86B6BEA], [0xF94013E8, store(8, 19, 16)]
+        self.assertEqual(Code(24, seven + load + last).values("Swift.Int"), ["0700000000000000"])
+        call = [mov(0, 31), ("bl", OTHER)]
+        self.assertEqual(Code(24, seven + load + call + last).values("Swift.Int"), ["0700000000000000"])
+        address = [0x910083E9, store(9, 31, 0)]  # add x9, sp, #32; str x9, [sp]
+        self.assertEqual(Code(24, address + seven + load + seven + call + last).values("Swift.Int"), ["valueNotKnown"])
+
     def test_a_zero_in_the_error_register(self):
         for value, expected in ((0, "valueNotKnown"), (7, "0700000000000000")):
             body = [movz(21, value), mov(0, 31), ("bl", OTHER), store(21, 19, 16)]
