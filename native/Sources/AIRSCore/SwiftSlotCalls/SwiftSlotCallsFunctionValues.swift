@@ -133,9 +133,11 @@ extension SCBuilding {
             switch (flow.terms[v], flow.terms[x]) {
             case (.arg(let i), .arg(let j)) where i <= 6 && j == i + 1: return "arguments"
             case (.stackArg(let d), .stackArg(let e)) where e == d + 8: return "stackArguments"
-            case (.load(let t, let o, let p), .load(let u, let q, let r)) where t == u && q == o &+ 8 && p == r:
+            case (.load(let t, let o, let p), .load(let u, let q, let r))
+                where t == u && q == o &+ 8 && (p == r || flow.twoLoads(p, r)):
                 return "loaded"
             case (.word(let p, 0), .word(let r, 1)) where p == r && !flow.framedLoads.contains(p): return "loaded"
+            case (.word(let p, 0), .word(let r, 0)) where p != r && flow.twoLoads(p, r): return "loaded"
             case (.returned(let p, 0), .returned(let r, 1)) where p == r: return "returned"
             default: return nil
             }
@@ -200,6 +202,12 @@ extension SCBuilding {
             guard calls[site.address] != nil, !site.x20Marked, plainButIA(site.target, flow),
                   let name = siblings(site.target.term, site.x20, flow),
                   let at = graph.position(of: site.address) else { continue }
+            // §5.4: the second word of the same pair is where a context belongs, whatever else reads it.
+            if name == "loaded" {
+                sites[position].pair = true
+                sites[position].pairName = name
+                continue
+            }
             if context == nil {
                 var before = [[Int]](repeating: [], count: graph.starts.count)
                 for block in graph.starts.indices {

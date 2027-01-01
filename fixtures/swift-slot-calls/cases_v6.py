@@ -305,8 +305,11 @@ def build(G):
     loaded = function(pair="loaded", loads=of_load)
     made("function-value-of-a-field", "one load of two registers at 0 and 8", probe=pair(
         loaded, At("p", ldp(8, 20, 0)), before=(), target=8))
-    made("two-single-loads", "two instructions are no pair", probe=pair(
-        unknown("untypedTable", of_load), At("p", ldr(8, 0)), ldr(20, 0, 8), before=(), target=8))
+    second = hex(G["IMAGES"][IMAGE].at["probe"] + 4)  # the load of x20
+    made("two-single-loads", "two single loads of neighbouring words from one base are a pair", probe=pair(
+        function(pair="loaded", loads=of_load, contextSource={
+            "at": second, "offset": 8, "root": "argument", "register": 0, "loads": []}),
+        At("p", ldr(8, 0)), ldr(20, 0, 8), before=(), target=8))
     made("function-value-of-two-words", "the base is nothing known", probe=pair(
         function(pair="loaded"), ldp(8, 20, 9), before=(), target=8))
     made("two-words-of-the-frame", "two values that were spilled apart", probe=[

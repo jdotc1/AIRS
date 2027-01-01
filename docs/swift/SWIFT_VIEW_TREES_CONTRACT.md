@@ -382,6 +382,11 @@ that the flow does not go through, an import or a `BLR` too, a zero in `x21` is 
 passes null in it to a callee that can throw, and the error may come back in it. Any other value in
 `x21` stays. The flows of §8.4, §8.6, §8.9 and §8.10 lose the same.
 
+**Addresses that move in these flows.** The flows of §8.5, §8.6 and §8.9 keep no address of the frame
+without its number (D §4.2, *Kept frame addresses*). Where paths meet and a register other than `x29`
+and `SP`, or a slot, holds a `stack(d)` on one and not the same on the other, `low` goes below every
+slot and the two values are unknown.
+
 A call, or a store that cannot be placed, can also write the frame through an address in it. For the
 words of this section it forgets what the static data contract says (its 4.2 and 4.3): every frame word
 that ends above the lowest frame address that a register other than `x29` and `sp` has received, and all

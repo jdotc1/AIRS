@@ -57,7 +57,7 @@ extension SCBuilding {
         }
         let witness = isWitnessForm(v, flow)
         let sibling = siblings(v, site.x20, flow) != nil
-        if sibling && !witness {
+        if sibling && !witness && siblings(v, site.x20, flow) != .some("loaded") {
             let unset = try unsetContext(site, body, start, uses, &flow, stubs: stubs)
             if unset.unset { return .init(by: "contextNotSet", at: unset.write) }
         }

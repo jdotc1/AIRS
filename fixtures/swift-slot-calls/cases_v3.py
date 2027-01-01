@@ -491,6 +491,7 @@ def build(G):
     made("moved-by-a-sum-into-sp", "3 addresses that move", "SP moves by an amount that the flow does not know", {"probe": [
         subi(SP, SP, 64), At("t", ldr(8, 0)), str_(8, SP, 8), addi(29, SP, 0), addi(9, SP, 32), 0x8B21C13F,
         addi(10, SP, 0), str_(2, 10), ldr(19, 29, 8), site(blr(19), "blr", unknown("untracked")), RET]})
-    moved("on-one-path", "x9 is an address of the frame on one path only", cbz(1, "probe", 24), mov(9, 3), through)
+    moved("on-one-path", "x9 is an address of the frame on one path: kept without its number, at or above 32",
+          cbz(1, "probe", 24), mov(9, 3), through, kept=True)
     moved("in-a-slot", "a slot holds two addresses where the paths meet", ldr(9, SP, 16), through, subi(9, 9, 8),
           str_(9, SP, 16), cbnz(1, "probe", 20), before=[str_(9, SP, 16)])

@@ -89,5 +89,9 @@ case("in-a-loop-that-goes-down", "x9 holds two addresses where the paths meet",
 # The paths meet in the block of the call, which each of them is gone through for (§4.5): on each, the slot is below `low`.
 case("on-one-path-then-a-call", "x9 is an address of the frame on one path only",
      ("p1", H.cbz(1, "p3")), ("p2", H.mov(9, 3)), ("p3", H.bl("far")), change=None)
+# x9 is sp + 32 on the way in and unknown from the word behind: an address without a number at p1.
+for name, why, word in (("signed", "PACIZA writes x9 from x9", 0xDAC123E9), ("stripped", "XPACI does", 0xDAC143E9),
+                        ("authenticated", "AUTDA does", 0xDAC11949)):
+    case(f"an-address-without-a-number-is-{name}", why, ("p1", word), ("p2", H.cbnz(1, "p1")), ("p3", H.bl("far")))
 # cmp x9, x1: it writes no register.
 case("compared-only", "nothing moves, so a call keeps the slot", ("p1", 0xEB01013F), ("p3", H.bl("far")), change=None)

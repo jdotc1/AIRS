@@ -627,7 +627,7 @@ def rows(model):
 
 def document(model):
     return {"kind": "airs.swift-static-data", "schemaVersion": 1, "model": "swift-static-data-v13",
-            "flowModel": "swift-address-flow-v10", "metadataModel": "swift-runtime-metadata-v2",
+            "flowModel": "swift-address-flow-v11", "metadataModel": "swift-runtime-metadata-v2",
             "pointerModel": "swift-metadata-pointer-v2", **rows(model)}
 
 

@@ -32,6 +32,8 @@ def _load(name: str, path: Path):
 _HERE = Path(__file__).resolve().parent
 S = _load('swift_dispatch_slots_reference', _HERE / 'swift_dispatch_slots_reference.py')
 D = _load('swift_static_data_reference', _HERE / 'swift_static_data_reference.py')
+W = D.W  # the decoder module
+branch_form, writes_flags = W.branch_form, W.writes_flags
 M, F, A = S.M, S.F, D.A
 # D is this module's own instance: it must raise and catch the errors of the reader of S.
 D.M, D.Refusal, D.Declined = M, M.Refusal, M.Declined
@@ -41,8 +43,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v15'
-FLOW_MODEL = 'swift-slot-flow-v10'
+MODEL = 'swift-slot-calls-v17'
+FLOW_MODEL = 'swift-slot-flow-v12'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
@@ -126,70 +128,49 @@ NAMED_AT = {'load': 3, 'isa': 2, 'word': 1, 'returned': 1, 'either': 1}
 
 # §2 Instructions --------------------------------------------------------------
 
-def branch_form(word: int):
-    """(form, target register, modifier register or None) of an indirect branch word."""
-    n, m = (word >> 5) & 31, word & 31
-    plain = word & 0xFFFFFC1F
-    if plain == 0xD63F0000:
-        return 'blr', n, None
-    if plain == 0xD61F0000:
-        return 'br', n, None
-    for base, form in ((0xD63F081F, 'blraaz'), (0xD63F0C1F, 'blrabz'),
-                       (0xD61F081F, 'braaz'), (0xD61F0C1F, 'brabz')):
-        if plain == base:
-            return form, n, None
-    for base, form in ((0xD73F0800, 'blraa'), (0xD73F0C00, 'blrab'),
-                       (0xD71F0800, 'braa'), (0xD71F0C00, 'brab')):
-        if word & 0xFFFFFC00 == base:
-            return form, n, m
-    return None
-
-
 def added(word: int):
     """(what, effect, registers written, number) of a word that §2 or §3 adds to D, or None."""
-    d, n, m = word & 31, (word >> 5) & 31, (word >> 16) & 31
+    d = W.rd(word)
     written = () if d == 31 else (d,)
     form = branch_form(word)
     if form is not None:
         if form[0].startswith('blr'):
             return D.BLR, A.Effect('call_register', (30,), rn=form[1]), (30,), None
         return D.BR, A.Effect('branch_register', rn=form[1]), (), 0
-    if word in (0xD65F0BFF, 0xD65F0FFF):
+    if W.is_authenticated_return(word):
         return D.RET, A.Effect('return', rn=30), (), 0
     # PAC, AUT and XPAC write Xd only.
     compute = A.Effect('compute', written)
-    for index, key in enumerate((None, None, None, None, 'IA', 'IB', 'DA', 'DB')):
-        base = 0xDAC10000 + 0x400 * index
-        if word & 0xFFFFFC00 == base:
-            return PAC, compute, written, (key, d, n)
-        if word & 0xFFFFFFE0 == base + 0x23E0:
-            return PAC, compute, written, (key, d, None)
-    if word & 0xFFFFFFE0 in (0xDAC143E0, 0xDAC147E0):
-        return PAC, compute, written, (None, d, None)
-    if word & 0xFFFFFFE0 == 0xD2800000:
+    signed = W.pac_form(word)
+    if signed is not None:
+        return PAC, compute, written, signed
+    if W.is_movz_x_zero(word):
         return ZERO, compute, written, d
-    if word & 0xFFE00000 == 0xF2E00000:
-        return MOVK, compute, written, (d, (word >> 5) & 0xFFFF)
-    if word & 0xFFFFFC00 == 0x93407C00:
-        return SXTW, compute, written, (d, n)
-    if word & 0xFFE0FC00 == 0x8B000000:
-        return SUM, compute, written, (d, n, m)
-    if word & 0xFFE0FC00 == 0x8B20C000 and d != 31:  # ADD Xd, Xn, Wm, SXTW; 31 is SP, which D forgets
-        return SUM_SIGNED, compute, written, (d, n, m)
-    if word & 0xFFE0FC00 == 0x8A000000:
-        return AND, compute, written, (d, n, m)
-    if word & 0xFFFFFC00 == 0x927CEC00 and d != 31:  # AND Xd, Xn, #~15; 31 is SP, which D forgets
-        return ROUND, compute, written, (d, n)
+    if W.movk_x_48(word) is not None:
+        return MOVK, compute, written, W.movk_x_48(word)
+    if W.sxtw_x(word) is not None:
+        return SXTW, compute, written, W.sxtw_x(word)
+    summed = W.add_x_shifted_left(word)
+    if summed is not None and not summed[3]:
+        return SUM, compute, written, summed[:3]
+    if W.is_add_x_sxtw(word) and d != 31:  # ADD Xd, Xn, Wm, SXTW; 31 is SP, which D forgets
+        return SUM_SIGNED, compute, written, (d, W.rn(word), W.rm(word))
+    if W.and_x_registers(word) is not None:
+        return AND, compute, written, W.and_x_registers(word)
+    if W.rounds_down_16(word) is not None and d != 31:  # AND Xd, Xn, #~15; 31 is SP, which D forgets
+        return ROUND, compute, written, W.rounds_down_16(word)
     # SUB or SUBS Xd, Xn, Xm{, shift} (31 as Xn is XZR) and the extended forms (31 is SP).
-    if word & 0xDF200000 == 0xCB000000 and n != 31 or word & 0xDFE00000 == 0xCB200000:
-        made = () if d == 31 and word & 1 << 29 else (d,)
-        return BLOCK, A.Effect('compute', made, writes_sp=d == 31 and not word & 1 << 29), made, (d, n, m)
+    subtracted = W.subtracts_x_register(word)
+    if subtracted is not None:
+        flags = W.sets_flags_bit(word)
+        made = () if d == 31 and flags else (d,)
+        return BLOCK, A.Effect('compute', made, writes_sp=d == 31 and not flags), made, subtracted
     return None
 
 
 def reads_of_branch(word, effect, register):
     """Whether a BLR or BR form reads `register` as its target or, authenticated with one, its modifier."""
-    return effect.rn == register or bool(word >> 24 & 1) and word & 31 == register
+    return effect.rn == register or bool(W.has_modifier_register(word)) and W.rd(word) == register
 
 
 def read_registers(word, effect):
@@ -199,8 +180,8 @@ def read_registers(word, effect):
         return range(32)
     if effect.kind in ('call', 'call_register', 'branch_register', 'return'):
         found = (0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 20) + (() if effect.rn is None else (effect.rn,))
-        if effect.kind != 'call' and word >> 24 & 1:  # BLRAA and its like also read the modifier
-            found += (word & 31,)
+        if effect.kind != 'call' and W.has_modifier_register(word):  # BLRAA and its like also read the modifier
+            found += (W.rd(word),)
         return found
     return D.source_registers(word, effect)
 
@@ -325,23 +306,6 @@ def drop(state, tags, p):
                 state.via.pop(key, None)
 
 
-def writes_flags(word):
-    """Whether a word of the general or floating point sets writes N, Z, C or V."""
-    return bool(
-        word & 0x1F800000 == 0x11000000 and word & 1 << 29  # ADDS, SUBS with an immediate
-        or word & 0x1F000000 == 0x0B000000 and word & 1 << 29  # with a register
-        or word & 0x7F800000 == 0x72000000  # ANDS with an immediate
-        or word & 0x7F000000 == 0x6A000000  # ANDS, BICS with a register
-        or word & 0x1FE00000 == 0x1A000000 and word & 1 << 29  # ADCS, SBCS
-        or word & 0x3FE00000 == 0x3A400000  # CCMN, CCMP
-        or word & 0xFF20FC07 == 0x1E202000  # FCMP
-        or word & 0xFF200C00 == 0x1E200400  # FCCMP
-        or word & 0xFFF00000 == 0xD5100000 or word & 0xFFF8F01F == 0xD500401F  # every MSR
-        or word & 0xFFFFFFE0 in (0xD53B2400, 0xD53B2420)  # MRS of RNDR and RNDRRS
-        or word & 0xFFFFFC00 == 0x1E7E0000  # FJCVTZS
-        or word & 0xFFFFFC1F in (0x3A00080D, 0x3A00480D) or word & 0xFFE07C10 == 0xBA000400)  # SETF, RMIF
-
-
 class State(D.State):
     # via: {register or ('slot', d): frozenset of what the value came through}
     __slots__ = ('via',)
@@ -355,13 +319,19 @@ class State(D.State):
 
     def meet(self, other) -> bool:
         changed = super().meet(other)
+        far = {r for r, t in self.regs.items() if t == D.MAYBE}
+        far |= {('slot', d) for d, t in self.slots.items() if t == D.MAYBE}
+        for key in far:
+            self.via.pop(key, None)
         for key, found in other.via.items():
             held = self.via.get(key, frozenset())
-            if not found <= held:
+            if key not in far and not found <= held:
                 self.via[key] = held | found
                 changed = True
         for mine, theirs in ((self.regs, other.regs), (self.slots, other.slots)):
             for key, term in list(mine.items()):
+                if term == D.MAYBE:
+                    continue
                 kept = common(term, theirs[key])
                 if kept is not term:
                     mine[key] = kept
@@ -425,6 +395,7 @@ class Flow(D.Flow):
         self.restore_memo: dict = {}  # number of a function: the registers of x19-x29 that it restores
         self.taken: set = set()  # (start of the function, p): a load that it takes from such a callee
         super().__init__(base, words, starts, data, reader.stubs.stub_symbol)
+        self.starting = frozenset(starts)
 
     def charge(self, words):
         self.reader.m.work(words)
@@ -488,7 +459,7 @@ class Flow(D.Flow):
             if base is not None and base[0] == 's' and offset is not None and eights:
                 for i, r in enumerate(effect.registers):
                     d = base[1] + offset + 8 * i
-                    if effect.kind == 'load' and d in state.slots:
+                    if effect.kind == 'load' and d in state.slots and state.slots[d] != D.MAYBE:
                         held = via.get(('slot', d), frozenset())
                         self.reader.m.work(len(held))  # a value can be reloaded often: the members are charged
                         stores = frozenset(x[1] for x in held if x[0] == 'store')
@@ -509,6 +480,9 @@ class Flow(D.Flow):
                 reloads[effect.rd] = found
         self.made = None
         self.one(state, op, place, facts)
+        for r in writes:
+            if regs.get(r) == D.MAYBE:
+                reloads.pop(r, None)
         if self.made is not None:
             for r in writes:
                 if r not in reloads and r in regs and regs[r][0] == 'metadata':
@@ -521,8 +495,8 @@ class Flow(D.Flow):
         what, effect, writes, number = op
         regs = state.regs
 
-        def take(r):
-            return None if r == 31 else regs.get(r)
+        def take(r):  # a frame address without its number is nothing known to every rule that asks
+            return None if r == 31 or regs.get(r) == D.MAYBE else regs[r] if r in regs else None
 
         def forget():
             for r in writes:
@@ -531,8 +505,9 @@ class Flow(D.Flow):
         block = self.block_word(state, what, effect, number, place)
         if not block:
             for r in D.computes(self.words[(place - self.base) // 4]):
-                if r in regs and regs[r][0] == 's':
+                if r in regs and regs[r][0] in ('s', 'maybe'):
                     state.low = BELOW
+            self.maybe_source(state, what, effect, writes, place)
 
         if what == D.MEMORY:
             if effect.rn is not None and D.moved_by_register(self.words[(place - self.base) // 4], effect, number, regs):
@@ -561,7 +536,13 @@ class Flow(D.Flow):
         elif what == D.ADD:
             source = regs.get(effect.rn)
             forget()
-            if source is not None and writes:
+            if source == D.MAYBE and writes:
+                if effect.rd == 29 or effect.rd == 31:
+                    state.low = BELOW
+                else:
+                    state.lower(effect.value)
+                    state.set(effect.rd, D.MAYBE)
+            elif source is not None and writes:
                 value = self.sum(source, effect.value, place, facts)
                 if value is not None:
                     if value[0] == 's' and effect.rd != 31 and self.private(effect.rd, place, facts):
@@ -576,7 +557,9 @@ class Flow(D.Flow):
         elif what == D.MOVE:
             value = ('zero',) if effect.rm == 31 else regs.get(effect.rm)
             forget()
-            if writes:
+            if value == D.MAYBE and writes and (effect.rd == 29 or effect.rd == 31):
+                state.low = BELOW
+            elif writes:
                 self.put(state, effect.rd, value)
         elif what == D.PAGE or what == D.REFUSED:
             super().step(state, op, place, facts)
@@ -592,7 +575,7 @@ class Flow(D.Flow):
             if n is None:
                 modifier = ('zero',)
             else:
-                modifier = regs.get(n) if n != d else term
+                modifier = take(n) if n != d else term
                 modifier = None if modifier is None else tuple(modifier)
             self.put(state, d, with_mark(term, (key, modifier)))
         elif what == ZERO:
@@ -630,10 +613,10 @@ class Flow(D.Flow):
             for load, mask in ((first, second), (second, first)):
                 if mask == ('mask',) and load is not None and load[0] == 'load' and load[2] == 0:
                     self.put(state, d, bounded(('isa', load[1], load[3])))
-        elif self.words[(place - self.base) // 4] & 0xFFE00C00 == 0x9A800000:  # CSEL Xd, Xn, Xm, cond
+        elif W.is_csel_x(self.words[(place - self.base) // 4]):  # CSEL Xd, Xn, Xm, cond
             word = self.words[(place - self.base) // 4]
-            d, n, m = word & 31, word >> 5 & 31, word >> 16 & 31
-            value = self.selected(take, n, m, word >> 12 & 15, (place - self.base) // 4)
+            d, n, m = W.rd(word), W.rn(word), W.rm(word)
+            value = self.selected(take, n, m, W.csel_condition(word), (place - self.base) // 4)
             forget()
             if value is not None:
                 self.put(state, d, value)
@@ -691,6 +674,24 @@ class Flow(D.Flow):
             return bounded(('load', base[1], base[2] + a, place))
         return bounded(('load', base, a, place))
 
+    def second_load(self, place):
+        """§3, pairs of loads: the address of the second load when the load at `place` is the first of
+        two that read adjacent words from one base register, with at most a `CBZ` or `CBNZ` between."""
+        index = (place - self.base) // 4
+        first = W.x_load(self.words[index])
+        if first is None or first[1] in (29, 31) or first[0] == first[1]:
+            return None
+        other = index + 1
+        if other < len(self.words) and W.is_compare_and_branch(self.words[other]):
+            other += 1
+        if other >= len(self.words) or any(i in self.reader.leaders or i in self.data or i in self.starting
+                                           for i in range(index + 1, other + 1)):
+            return None
+        second = W.x_load(self.words[other])
+        if second is None or second[1] != first[1] or abs(second[2] - first[2]) != 8:
+            return None
+        return self.base + 4 * other
+
     def memory(self, state, effect, writes, number, place, facts):
         regs, kind, rn, offset = state.regs, effect.kind, effect.rn, effect.offset
         eights = kind == 'load' and not effect.vector and effect.width == 8 and len(effect.registers) <= 2
@@ -706,6 +707,11 @@ class Flow(D.Flow):
             for held in (state.regs, state.slots):
                 for key in [key for key, term in held.items() if built_on(term, place)]:
                     del held[key]
+        if eights and len(effect.registers) == 1:
+            # §3, pairs of loads: what an earlier run of the second load read belongs to another turn.
+            other = self.second_load(place)
+            if other is not None:
+                drop(state, ('load', 'isa', 'word'), other)
         if rn is None:  # a literal load gives nothing but its words
             if number is not None and kind == 'load':
                 facts.uses.append((number, 'accessed', place, None))
@@ -716,9 +722,13 @@ class Flow(D.Flow):
             return
         base = regs.get(rn)
         step = effect.step if number else None
+        far = kind == 'load' and self.maybe_memory(state, effect, number, place)
+        if base == D.MAYBE and kind == 'load':
+            base = None
         if base is not None and base[0] == 's' and offset is not None and not self.walking:
             self.accessed[place] = (kind, base[1] + offset, tuple(effect.registers), effect.width, effect.vector)
         if kind != 'load' and base == ('block',):  # a store at a block changes no slot
+            self.maybe_memory(state, effect, number, place)
             for r in writes:
                 regs.pop(r, None)
             if step is not None:
@@ -743,10 +753,7 @@ class Flow(D.Flow):
                 elif effect.width == 4 and offset == 0 and base[0] != 'amount' and not unsettled(base):
                     # LDRSW and LDURSW give offset(t). The other loads that extend a sign
                     # (LDPSW, LDTRSW, LDAPURSW) give nothing.
-                    named = (word & 0xFF800000 in (0xB9800000, 0xB8800000)
-                             and word & 0xFFE00C00 != 0xB8800800)
-                    signed = (named or word & 0xFFE00C00 in (0xB8800800, 0x99800000)
-                              or word & 0xFE400000 == 0x68400000)
+                    named, signed = W.sign_extending_load(word)
                     if signed:
                         if named:
                             results = [(registers[0], bounded(('offset', base)))]
@@ -763,7 +770,9 @@ class Flow(D.Flow):
                     given.add(rn)  # a base that the word writes back gets none
                 self.words_given(state, registers, given, place)
         loaded = effect.registers if kind == 'load' and not effect.vector else ()
-        if step is not None and base is not None and rn not in loaded:
+        if far and step is not None and rn not in loaded:
+            state.set(rn, D.MAYBE)
+        if step is not None and base is not None and base != D.MAYBE and rn not in loaded:
             moved = self.sum(base, step, place, None)
             if moved is not None:
                 state.set(rn, moved)
@@ -791,7 +800,7 @@ class Flow(D.Flow):
         if d == 31:
             return effect.writes_sp
         for later in range(index + 1, len(self.words) if self.limit is None else self.limit):
-            if self.words[later] == 0x9100001F | d << 5:
+            if W.mov_to_sp(self.words[later]) == d:
                 return True
             what, after, writes, _ = self.ops[later]
             if what in (D.DATA, D.B, D.COND) or after is None or after.writes_sp or d in writes or 31 in writes \
@@ -805,7 +814,7 @@ class Flow(D.Flow):
         index = (place - self.base) // 4
         if facts is None or self.limit is None:
             return False
-        if (register == 19 or 23 <= register <= 28) and self.words[index] == 0x910003E0 | register and self.base_register(register, index):
+        if (register == 19 or 23 <= register <= 28) and W.mov_from_sp(self.words[index]) == register and self.base_register(register, index):
             return True
         crossed, witness = [], []
         for later in range(index + 1, self.limit):
@@ -838,7 +847,7 @@ class Flow(D.Flow):
             if read:
                 based = (effect.kind in ('load', 'store') and effect.rn == register and effect.step == 0
                          and effect.offset is not None
-                         and not (effect.kind == 'store' and register in effect.registers))
+                         and not (effect.kind == 'store' and not effect.vector and register in effect.registers))
                 sub = (what == BLOCK and number[1] == register and number[2] != register
                        and self.becomes_sp(later, number[0], effect))
                 if not (based or sub):
@@ -906,14 +915,14 @@ class Flow(D.Flow):
                 if what == D.DATA:
                     continue
                 if effect is None:  # a refused word may read anything; signing reads its registers
-                    found = found and what != D.REFUSED and register not in writes and register != word >> 5 & 31
+                    found = found and what != D.REFUSED and register not in writes and register != W.rn(word)
                     continue
                 constant = effect.kind == 'add' and effect.rn == register and (
                     effect.rd != register)
                 based = effect.kind in ('load', 'store') and effect.rn == register and effect.offset is not None \
-                    and effect.step == 0 and register not in effect.registers
+                    and effect.step == 0 and (effect.vector or register not in effect.registers)
                 if register in writes:
-                    from_sp = word == 0x910003E0 | register
+                    from_sp = W.mov_from_sp(word) == register
                     moved = moved or from_sp
                     reload = effect.kind == 'load' and register in effect.registers and effect.rn in (29, 31)
                     found = found and (from_sp or reload)
@@ -964,7 +973,7 @@ class Flow(D.Flow):
             if len(held) <= 3:
                 registers = tuple(1 + i for i, kind in enumerate(held) if kind == 'metadata')
         return tuple((state.regs[r], calls_of(state.via.get(r, frozenset())))
-                     for r in registers if r in state.regs)
+                     for r in registers if state.regs.get(r, D.MAYBE) != D.MAYBE)
 
     def called(self, target):
         """§5.3: the symbol of the import that a call takes, or the address of the function."""
@@ -1020,7 +1029,7 @@ class Flow(D.Flow):
 
     def call(self, state, target, place, facts, depth=0):
         regs = state.regs
-        listed, value = self.result(target, regs.get(0))
+        listed, value = self.result(target, None if regs.get(0) == D.MAYBE else regs.get(0))
         body = None
         if target is not None and not listed and depth < D.SHORT_DEPTH:
             body = self.short(target)
@@ -1140,7 +1149,7 @@ class Flow(D.Flow):
                 if effect.offset is None or not effect.size:
                     return ()
                 plain = (effect.kind == 'store' and not effect.vector and effect.width == 8
-                         and word & 0x3F000000 != 0x08000000)  # no store exclusive
+                         and not W.is_exclusive(word))  # no store exclusive
                 stores.append((i, sp + effect.offset, effect.size, effect.registers if plain else ()))
                 if plain and 29 in effect.registers:  # the pair x29, x30
                     if 29 in last:
@@ -1149,7 +1158,7 @@ class Flow(D.Flow):
             if effect.kind in ('load', 'update') and effect.rn == 31:
                 taken.append((None if effect.offset is None else sp + effect.offset, effect))
             if effect.kind == 'load' and effect.rn == 31 and not effect.vector and effect.width == 8 \
-                    and effect.offset is not None and word & 0xFF200400 != 0xF8200400:  # no LDRAA, LDRAB
+                    and effect.offset is not None and not W.is_authenticated_load(word):  # no LDRAA, LDRAB
                 for n, r in enumerate(effect.registers):
                     if effect.registers.count(r) == 1:
                         loads[i, r] = sp + effect.offset + 8 * n
@@ -1169,10 +1178,10 @@ class Flow(D.Flow):
                 if moved is None:
                     return ()
                 sp += moved
-            elif self.from_stack(word) and word & 0xFF8003FF != 0x910003FD:  # ADD x29, SP, #k
+            elif W.from_stack(word) and not W.is_add_x29_sp(word):  # ADD x29, SP, #k
                 return ()
             if what == D.RET:
-                if word & 0xFFFFFC1F == 0xD65F0000 and word >> 5 & 31 == 29:
+                if W.ret_register(word) == 29:
                     return ()
             elif self.reads_frame_register(word, effect):
                 return ()
@@ -1221,20 +1230,12 @@ class Flow(D.Flow):
     @staticmethod
     def stack_moved(word, effect):
         """What a word that writes SP adds to it, when it is one of those that are followed."""
-        if word & 0xFF8003FF in (0x910003FF, 0xD10003FF):  # ADD, SUB SP, SP, #imm
-            value = (word >> 10 & 0xFFF) << (12 if word >> 22 & 1 else 0)
-            return -value if word >> 30 & 1 else value
+        immediate = W.adds_x_immediate(word)
+        if immediate is not None and immediate[0] == 31 and W.rd(word) == 31:  # ADD, SUB SP, SP, #imm
+            return immediate[1]
         if effect.kind in ('load', 'store') and effect.rn == 31 and effect.step is not None:
             return effect.step
         return None
-
-    @staticmethod
-    def from_stack(word):
-        """Whether the word makes a value from SP."""
-        return (word >> 5 & 31 == 31 and (
-            word & 0x1F000000 == 0x11000000  # ADD, SUB, ADDS, SUBS with an immediate
-            or word & 0x1FE00000 == 0x0B200000  # with an extended register
-            or word & 0xFFFF0000 == 0xDAC10000 and word >> 10 & 63 < 8))  # PAC, AUT with SP as modifier
 
     def leaves_frame(self, target):
         """§3: whether a BL of a walked function goes to a stub, or to a function that leaves its caller's frame
@@ -1282,7 +1283,7 @@ class Flow(D.Flow):
                 if moved is None:
                     return False
                 sp += moved
-            elif self.from_stack(word) and word & 0xFF8003FF != 0x910003FD:
+            elif W.from_stack(word) and not W.is_add_x29_sp(word):
                 return False
             i += 1
         return False
@@ -1341,6 +1342,7 @@ class Flow(D.Flow):
         # The arguments that the caller left on the stack.
         states = {first: State(entry, {d: ('stackArg', d) for d in range(0, 512, 8)})}
         facts: dict = {}
+        falls: dict = {}
         pending, queued, unreached = [first], {first}, 0
         while True:
             while pending:
@@ -1356,15 +1358,16 @@ class Flow(D.Flow):
                 for index in range(block, limit):
                     op = ops[index]
                     what = op[0]
-                    if what != D.DATA and words[index] >> 25 == 0x6B and branch_form(words[index]):
-                        self.sites[base + 4 * index] = dict(state.regs)
+                    if what != D.DATA and W.is_branch_register_group(words[index]) and branch_form(words[index]):
+                        self.sites[base + 4 * index] = {r: t for r, t in state.regs.items() if t != D.MAYBE}
                         self.reached[base + 4 * index] = dict(state.via)
                     if what in D.BRANCHES or what == D.DATA:
                         place, target = base + 4 * index, op[3]
                         if what in (D.B, D.BL, D.COND) and target in self.function:
-                            self.calls[place] = {r: state.regs[r] for r in PASSED_REGISTERS if r in state.regs}
+                            self.calls[place] = {r: state.regs[r] for r in PASSED_REGISTERS
+                                                 if state.regs.get(r, D.MAYBE) != D.MAYBE}
                         if what == D.RET:
-                            self.exits[place] = state.regs.get(0), state.regs.get(1)
+                            self.exits[place] = tuple(None if t == D.MAYBE else t for t in (state.regs.get(0), state.regs.get(1)))
                         if what == D.BL or what == D.BLR:
                             state.regs.pop(30, None)
                             held = state.regs.get(op[1].rn) if what == D.BLR else None
@@ -1407,7 +1410,7 @@ class Flow(D.Flow):
                         states[successor] = state.copy()
                     else:
                         self.reader.m.work(sum(map(len, state.via.values())))
-                        if not held.meet(state):
+                        if not D.widened(held, state, successor <= block, falls, successor):
                             continue
                     if successor not in queued:
                         queued.add(successor)
@@ -1811,9 +1814,9 @@ class Reader:
                 block -= 1
             self.m.work(index - block + 1)
             add = self.written(flow, branch_form(flow.words[index])[1], index, block)
-            if add is None or flow.words[add] & 0xFFE00000 != 0x8B000000:
+            if add is None or W.add_x_shifted_left(flow.words[add]) is None:
                 continue
-            operands = (flow.words[add] >> 5 & 31, flow.words[add] >> 16 & 31)
+            operands = (W.rn(flow.words[add]), W.rm(flow.words[add]))
             for entry in operands:
                 load = self.written(flow, entry, add, block)
                 if load is None or flow.ops[load][0] != D.MEMORY or flow.ops[load][1].rn is None:
@@ -1825,11 +1828,12 @@ class Reader:
                     if formed is None:
                         continue
                     word, address = flow.words[formed], flow.base + 4 * formed
-                    own = consumer == add and value == address and word & 0x9F000000 == 0x10000000
-                    if flow.words[consumer] & 31 != register and not own:
+                    own = consumer == add and value == address and W.is_adr(word)
+                    if W.rd(flow.words[consumer]) != register and not own:
                         continue
-                    if not (word & 0x9F000000 == 0x10000000 and A.decode_effect(word, address).value == value
-                            or word & 0xFFC00000 == 0x91000000 and word >> 10 & 0xFFF == value & 0xFFF):
+                    added_to = W.add_x_immediate(word)
+                    if not (W.is_adr(word) and A.decode_effect(word, address).value == value
+                            or added_to is not None and added_to[2] == value & 0xFFF):
                         continue
                     if not any(self.may_read(flow, i, register) for i in range(formed + 1, consumer)):
                         found.add(formed)
@@ -1845,7 +1849,7 @@ class Reader:
             return True
         return (what in (D.B, D.COND, D.BR, D.RET, D.TRAP, D.BL, D.BLR, D.REFUSED, D.DATA)
                 or index in self.leaders
-                or any(word >> at & 31 == register for at in (0, 5, 10, 16)))
+                or W.names_register(word, register))
 
     def prepare_receivers(self, flow):
         mapped = self.s.map
@@ -1931,7 +1935,7 @@ class Reader:
         named.update(found[1] for _, found in self.entry_pointers() if found[0] == 'local')
         named.update(self.exports or ())
         for address, word in self.code_words():
-            if word & 0x9F000000 == 0x10000000:
+            if W.is_adr(word):
                 value = A.decode_effect(word, address).value
                 named.add(value)
                 if address not in anchors:
@@ -1951,13 +1955,13 @@ class Reader:
                 if op[0] == D.DATA:
                     continue
                 word = flow.words[index]
-                if word & 0x9F000000 == 0x90000000:
+                if W.is_adrp(word):
                     pages.add(A.decode_effect(word, flow.base + 4 * index).value)
-                elif word & 0xFFC00000 == 0x91000000:
-                    immediates.add((word >> 10) & 0xFFF)
+                elif W.add_x_immediate(word) is not None:
+                    immediates.add(W.add_x_immediate(word)[2])
                     if index not in forming:
-                        counted.add((word >> 10) & 0xFFF)
-                elif word & 0x9F000000 == 0x10000000:
+                        counted.add(W.add_x_immediate(word)[2])
+                elif W.is_adr(word):
                     value = A.decode_effect(word, flow.base + 4 * index).value
                     if index not in forming:
                         stated.add(value)
@@ -2420,10 +2424,8 @@ class Reader:
                     if r not in effect.registers and not (writeback and r == effect.rn):
                         held &= ~(1 << r)
             elif what not in (D.DATA, D.REFUSED):
-                from_sp = (word & 0x1F000000 == 0x11000000 or word & 0x1FE00000 == 0x0B200000) \
-                    and word >> 5 & 31 == 31
-                named = from_sp or any(word >> at & 31 != 31 and held >> (word >> at & 31) & 1
-                                       for at in (5, 10, 16))
+                from_sp = W.adds_or_subtracts_from_sp(word)
+                named = from_sp or any(r != 31 and held >> r & 1 for r in W.source_fields(word))
                 for r in written:
                     held = held | 1 << r if named else held & ~(1 << r)
             for j in after.get(i, ()):
@@ -2541,8 +2543,8 @@ class Reader:
                     return False
                 elif register not in written or what == PAC:
                     stack.append((i, register))
-                elif what == D.MOVE and word & 0xFFE0FFE0 == 0xAA0003E0 and (word >> 16) & 31 != 31:
-                    stack.append((i, (word >> 16) & 31))
+                elif what == D.MOVE and W.moved_register_x(word) not in (None, 31):
+                    stack.append((i, W.moved_register_x(word)))
                 elif not (what == D.MEMORY and effect.kind == 'load' and not effect.vector
                           and effect.width == 8 and register in effect.registers
                           and effect.rn is not None and i not in self.frame_based(flow, number)
@@ -2575,7 +2577,7 @@ class Reader:
                         return False
                     if what in (D.BL, D.BLR, PAC) or register not in written \
                             or register == 30 and flow.words[i] in LINK_SIGNS \
-                            or register == 29 and flow.words[i] & 0xFF8003FF == 0x920003BD:
+                            or register == 29 and W.is_and_x29(flow.words[i]):
                         stack.append(i)
                     elif not (what == D.MEMORY and effect.kind == 'load' and effect.rn in (29, 31)):
                         return False
@@ -2677,8 +2679,8 @@ class Reader:
                 return False
             what, effect, _, writeback = flow.ops[before]
             word = flow.words[before]
-            if what == D.MOVE and word & 0xFFE0FFE0 == 0xAA0003E0:
-                register = (word >> 16) & 31
+            if what == D.MOVE and W.moved_register_x(word) is not None:
+                register = W.moved_register_x(word)
             elif what != PAC:
                 return (before not in self.frame_based(flow, number) and what == D.MEMORY and effect.kind == 'load' and not effect.vector
                         and effect.width == 8 and len(effect.registers) <= 2 and register in effect.registers
@@ -2743,20 +2745,20 @@ class Reader:
                 return False
             what, _, _, _ = flow.ops[before]
             word = flow.words[before]
-            if what == D.MOVE and word & 0xFFE0FFE0 == 0xAA0003E0 and word >> 16 & 31 != 31:
-                target = word >> 16 & 31
+            if what == D.MOVE and W.moved_register_x(word) not in (None, 31):
+                target = W.moved_register_x(word)
             elif what != PAC:
                 break
-        pre = word & 0xFFFFFC00 == 0xF8408C00
-        context, load = word >> 5 & 31, before
-        first_word, second_word = word & 31, word >> 10 & 31
-        if pre or word & 0xFFFFFC00 == 0xF9400400:
+        pre = W.is_ldr_x_pre_8(word)
+        context, load = W.rn(word), before
+        first_word, second_word = W.rd(word), W.ra(word)
+        if pre or (W.ldr_x_unsigned(word) or (0, 0, 0))[2] == 1:
             if first_word != target:
                 return False
         else:
             # One half of a pair: LDP Xt, Xo, [Xb, #8] or LDP Xo, Xt, [Xb].
-            halves = {0xA9408000: (first_word, second_word), 0xA9400000: (second_word, first_word)}
-            taken, other = halves.get(word & 0xFFFF8000, (None, None))
+            halves = {'first': (first_word, second_word), 'second': (second_word, first_word)}
+            taken, other = halves.get(W.ldp_x_offset(word), (None, None))
             if taken != target or other in (taken, context):
                 return False
         if context in (29, 31):
@@ -2779,11 +2781,12 @@ class Reader:
             found = not pre and clean(load) and kept(load + 1)
         else:
             move = self.written(flow, context, load, block)
-            if move is not None and flow.words[move] == 0xAA1603E0 | context:
+            if (move is not None and W.moved_register_x(flow.words[move]) == 22
+                    and W.rd(flow.words[move]) == context):
                 found = clean(move) and kept(move)
             if not found and not pre:
                 for move in range(load + 1, index):
-                    if flow.words[move] == 0xAA0003F6 | context << 16:
+                    if W.moved_register_x(flow.words[move]) == context and W.rd(flow.words[move]) == 22:
                         found = (clean(load) and kept(move + 1)
                                  and not any(writes(i, context) for i in range(load + 1, move)))
                         break
@@ -2794,7 +2797,7 @@ class Reader:
         if form != 'braa' or modifier == 31:
             return False
         at = self.written(flow, modifier, index, block)
-        return at is not None and flow.words[at] == 0xF2E00000 | 0xD707 << 5 | modifier
+        return at is not None and W.movk_x_48(flow.words[at]) == (modifier, 0xD707)
 
     def direct_call(self, flow, index, number, v):
         """§3, direct async calls: the function of the record, or None."""
@@ -3999,6 +4002,120 @@ class Reader:
         self.unsourced.append(m)
         return None
 
+    def source_of(self, term):
+        """§8: the root of a term and the offsets of the loads from it, or None when it has no root."""
+        offsets = []
+        while term[0] in ('load', 'isa'):
+            offsets.append(term[2] if term[0] == 'load' else 0)
+            term = term[1]
+        offsets.reverse()
+        if term[0] == 'arg':
+            return {'root': 'argument', 'register': term[1], 'loads': offsets}
+        if term[0] == 'stackArg':
+            return {'root': 'stackArgument', 'slot': term[1], 'loads': offsets}
+        if term[0] == 'word':
+            return {'root': 'word', 'address': hexadecimal(term[1]), 'index': term[2], 'loads': offsets}
+        if term[0] == 'a':
+            return {'root': 'address', 'address': hexadecimal(term[1]), 'loads': offsets}
+        if term[0] == 'metadata':
+            address = self.metadata_addresses.get(term[1])
+            if address is not None:
+                return {'root': 'address', 'address': hexadecimal(address), 'loads': offsets}
+        return None
+
+    def context_source(self, flow, x):
+        """§5.4: where the second word of a loaded pair comes from."""
+        if x[0] not in ('load', 'word'):
+            return {'contextSourceReason': 'twoSources'}
+        if x[0] == 'load':
+            place, offset, source = x[3], x[2], self.source_of(x[1])
+        else:
+            place, source = x[1], None
+            what, effect, _, _ = flow.ops[(place - flow.base) // 4]
+            offset = effect.offset + 8 * x[2] if effect.offset is not None else None
+        found = {'at': hexadecimal(place), 'offset': offset, **(source or {})}
+        return ({'contextSource': found} if source
+                else {'contextSource': found, 'contextSourceReason': 'baseUnknown'})
+
+    def left_in_x0(self, flow, index, number, regs):
+        """§4, in the words alone: (offset, call) of a value witness call, read in the words of the block of the branch, on the
+        metadata that the last call left in `x0`; or None."""
+        first = flow.starts[number]
+        block = index
+        while block > first and block not in self.leaders and flow.ops[block - 1][0] not in (D.B, D.COND, D.RET):
+            block -= 1
+
+        def back(register, before):
+            """The word that last wrote what `register` holds before the word `before`: (index, register)
+            of a load or of a call for `x0`, moves followed; else None."""
+            for i in range(before - 1, block - 1, -1):
+                what, effect, writes, numbers = flow.ops[i]
+                word = flow.words[i]
+                if what in (D.BL, D.BLR):
+                    return (i, 'call') if register == 0 else None
+                if what in (D.REFUSED, D.DATA) or i in flow.data:
+                    return None
+                if register not in writes:
+                    continue
+                if what == D.MOVE and W.moved_register_x(word) not in (None, 31):
+                    register = W.moved_register_x(word)
+                    continue
+                if what == PAC:
+                    continue
+                return (i, register)
+            return None
+
+        form, register, _ = branch_form(flow.words[index])
+        if register == 31:
+            return None
+        target = back(register, index)
+        if target is None or target[1] == 'call':
+            return None
+        load = W.x_load(flow.words[target[0]])
+        if load is None:
+            load = W.ldr_x_pre_indexed(flow.words[target[0]])
+            if load is None:
+                return None
+        if load[0] != target[1] or load[2] not in VALUE_ROLES:
+            return None
+        table = back(load[1], target[0])
+        if table is None or table[1] == 'call':
+            return None
+        front = W.x_load(flow.words[table[0]])
+        if front is None or front[0] != table[1] or front[2] != -8:
+            return None
+        role = OWN_REGISTERS.get(VALUE_ROLES[load[2]])
+        if role is None:
+            return None
+        # What the flow knows of the value stands against the form: a witness table or an object is no metadata.
+        value = regs.get(role)
+        if value is not None and value[0] != 'returned':
+            return None
+        came, held = back(front[1], table[0]), back(role, index)
+        if came is None or came[1] != 'call' or held != came:
+            return None
+        return load[2], came[0]
+
+    def result_source(self, flow, call):
+        """§8: `metadataFrom` of a row of `left_in_x0`."""
+        place = flow.base + 4 * call
+        found, callee = {'root': 'result', 'at': hexadecimal(place), 'loads': []}, None
+        what, _, _, number = flow.ops[call]
+        if what == D.BL:
+            symbol = flow.symbol_of(number)
+            callee = ('symbol', symbol) if symbol else ('function', hexadecimal(number))
+        else:
+            _, register, _ = branch_form(flow.words[call])
+            term = flow.sites.get(place, {}).get(register)
+            if term is not None and term[0] == 'import':
+                callee = ('symbol', term[1])
+            elif term is not None and term[0] == 'a':
+                callee = ('function', hexadecimal(term[1]))
+        if callee:
+            found[callee[0]] = callee[1]
+            return {'metadataFrom': found}
+        return {'metadataFrom': found, 'metadataFromReason': 'calleeUnknown'}
+
     # §4 The stated table and the three checks
 
     def stated_table(self, table, basis, identity, t):
@@ -4259,7 +4376,7 @@ class Reader:
                 return False
             what, _, writes, _ = flow.ops[i]
             word = flow.words[i]
-            if what == D.COND and word & 0xFE000000 == 0xB4000000 and word & 31 == 21:
+            if what == D.COND and W.is_compare_and_branch_x(word) and W.rd(word) == 21:
                 return True
             if what in (D.BL, D.BLR, D.REFUSED) or what in D.ENDS or 21 in writes:
                 return False
@@ -4281,6 +4398,15 @@ class Reader:
         return (what == D.MEMORY and effect.kind == 'load' and not effect.vector and effect.width == 8
                 and len(effect.registers) == 2)
 
+    def two_loads(self, flow, one, two):
+        """§5.4: whether the loads at `one` (the target) and `two` (`x20`) are a pair of loads of §3,
+        the second word 8 behind the first."""
+        low, high = sorted((one, two))
+        if low == high or flow.second_load(low) != high or one in flow.framed or two in flow.framed:
+            return False
+        return (W.x_load(flow.words[(two - flow.base) // 4])[2]
+                - W.x_load(flow.words[(one - flow.base) // 4])[2]) == 8
+
     def sibling_line(self, flow, v, x):
         """§5.4: the `pair` by which two terms other than `either`s are siblings, or None."""
         tag = v[0]
@@ -4291,13 +4417,18 @@ class Reader:
         if tag == 'stackArg':
             return 'stackArguments' if x[1] == v[1] + 8 else None
         if tag == 'load':
-            same = x[1] == v[1] and x[2] == v[2] + 8 and x[3] == v[3]
-            return 'loaded' if same and self.two_register_load(flow, v[3]) else None
+            if x[1] != v[1] or x[2] != v[2] + 8:
+                return None
+            if x[3] != v[3]:
+                return 'loaded' if self.two_loads(flow, v[3], x[3]) else None
+            return 'loaded' if self.two_register_load(flow, v[3]) else None
         if tag == 'word':
             p = v[1]
-            if x[1] != p or v[2] != 0 or x[2] != 1 or p in flow.framed or not self.two_register_load(flow, p):
+            if x[1] != p:
+                return 'loaded' if v[2] == 0 == x[2] and self.two_loads(flow, p, x[1]) else None
+            if v[2] != 0 or x[2] != 1 or p in flow.framed or not self.two_register_load(flow, p):
                 return None
-            return 'loaded' if flow.words[(p - flow.base) // 4] >> 5 & 31 not in (29, 31) else None
+            return 'loaded' if W.rn(flow.words[(p - flow.base) // 4]) not in (29, 31) else None
         if tag == 'returned':
             return 'returned' if x[1] == v[1] and v[2] == 0 and x[2] == 1 else None
         return None
@@ -4517,7 +4648,7 @@ class Reader:
             elif 20 in D.source_registers(flow.words[i], effect):
                 return None
             elif effect.kind in ('load', 'update') and not effect.vector and 20 in written \
-                    and flow.words[i] >> 5 & 31 in (29, 31):
+                    and W.rn(flow.words[i]) in (29, 31):
                 return None  # a frame can give back what x20 held at the start
             if i == end - 1 and what not in (D.B, D.BL, D.BR, D.RET, D.TRAP):
                 return None  # a way runs past the last word; a call there does not return
@@ -4546,7 +4677,7 @@ class Reader:
                 continue
             word = flow.words[i]
             # In a store to the frame the stored registers do not count: read as a load, it has none.
-            framed = effect.kind == 'store' and word >> 5 & 31 in (29, 31)
+            framed = effect.kind == 'store' and W.rn(word) in (29, 31)
             if 20 in D.source_registers(word, effect._replace(kind='load') if framed else effect):
                 return True
             if 20 in written:
@@ -4678,7 +4809,8 @@ class Reader:
             x = regs.get(20)
             pair = self.siblings(flow, raw, x)
             if pair and (form.startswith('blr') or index in self.tails) \
-                    and self.x20_set(flow, index, number, raw, x):
+                    and (pair[1] == 'loaded' or self.x20_set(flow, index, number, raw, x)):
+                # §5.4: the second word of the same pair is where a context belongs, whatever else reads it.
                 found = {'call': 'swift', 'context': 'x20', 'pair': pair[1]}
         mark = mark_of(raw)
         if found is None and raw[0] == 'arg' and mark is None and form in ('blr', 'br') \
@@ -4711,7 +4843,7 @@ class Reader:
             return {'by': 'targetUnknown'}
         x, mark = regs.get(20), mark_of(v)
         siblings = self.siblings(flow, v, x)
-        if siblings and not witness_form(v):
+        if siblings and siblings[1] != 'loaded' and not witness_form(v):
             unset = self.x20_unset(flow, index, number, v, x)
             if unset is not None:
                 return compact({'by': 'contextNotSet',
@@ -4739,7 +4871,7 @@ class Reader:
             for place, value, found in itertools.chain(
                     ((slot, found[1], slots) for slot, found in self.entry_pointers() if found[0] == 'local'),
                     ((address, A.decode_effect(word, address).value, words) for address, word in self.code_words()
-                     if word & 0x9F000000 == 0x10000000)):
+                     if W.is_adr(word))):
                 self.m.work(1)
                 led = [value]
                 if self.image.mapped(value, 4):
@@ -4821,7 +4953,10 @@ class Reader:
                 if offset is None:
                     row.update(state='unknown', reason=self.rule_unproven(t))
                 else:
-                    row.update(state='indicated', table='valueWitness', basis='metadataPassed', offset=offset)
+                    row.update(state='indicated', table='valueWitness', basis='metadataPassed', offset=offset,
+                               role=VALUE_ROLES[offset])
+                    source = self.source_of(v[1][1])
+                    row.update({'metadataFrom': source} if source else {'metadataFromReason': 'baseUnknown'})
             else:
                 table, basis, identity = found
                 offset = given[2]
@@ -4868,9 +5003,21 @@ class Reader:
                 else:
                     row['convention'] = convention
                     if row.get('state') != 'proven':
-                        for key in ('reason', 'basis'):
+                        for key in ('reason', 'basis', 'role', 'metadataFrom', 'metadataFromReason'):
                             row.pop(key, None)
                         row.update(state='convention', table='valueWitness', offset=v[2])
+
+        # §4, in the words alone: after every other rule, the form that is read in the words alone.
+        if not switch and not jumped and row['state'] == 'unknown' \
+                and row.get('reason') in ('untracked', 'noTable', 'untypedTable'):
+            found = self.left_in_x0(flow, index, number, regs)
+            if found:
+                row.pop('reason')
+                row.update(state='indicated', table='valueWitness', basis='metadataPassed', offset=found[0],
+                           role=VALUE_ROLES[found[0]], **self.result_source(flow, found[1]))
+
+        if row['state'] == 'function' and row.get('pair') == 'loaded':
+            row.update(self.context_source(flow, regs[20]))
 
         if row.get('reason') in ('untracked', 'noTable') or row['state'] == 'function' and row.get('closed') is False:
             row['refusal'] = self.refusal(flow, index, number, regs, raw)
@@ -4896,7 +5043,8 @@ class Reader:
         row['self'] = self.rule_self(proven, basis, t, regs.get(20))
         row['errorCleared'] = self.rule_error_cleared(regs.get(21))
         row['errorTested'] = self.rule_error_tested(flow, index, number, form)
-        keep = tuple(key for key in ('exact', 'closed', 'complete', 'targets', 'symbols', 'bases', 'convention') if key in row)
+        keep = tuple(key for key in ('exact', 'closed', 'complete', 'targets', 'symbols', 'bases', 'convention',
+                                     'metadataFrom', 'contextSource') if key in row)
         return compact(row, keep)
 
     def bound_symbol(self, slot):
@@ -4968,7 +5116,7 @@ class Reader:
 
     def outside_functions(self, start, end):
         return sum(1 for address, word in self.code_words()
-                   if word >> 25 == 0x6B and not start <= address < end and branch_form(word) is not None)
+                   if W.is_branch_register_group(word) and not start <= address < end and branch_form(word) is not None)
 
     def settle(self, flow, sites):
         """What the rows need of the flow of the whole code: other entries, §5.2 and §5.3."""
@@ -5123,7 +5271,7 @@ class Reader:
                     x30 = None
                 if 31 in written:
                     sp = None
-                if 29 in written and not (word in (FRAME_MARK, 0xAA1D03FD) or word & 0xFF8003FF == 0x920003BD):
+                if 29 in written and not (word in (FRAME_MARK, 0xAA1D03FD) or W.is_and_x29(word)):
                     x29, fp = None, None
                 if 30 in written and what not in (D.BL, D.BLR) and word not in LINK_SIGNS:
                     x30 = None

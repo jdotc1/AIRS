@@ -162,6 +162,9 @@ def build(G):
                          At("other", NOP), *destroy(19, row), RET])
     typed = proven("typeParameter", argument(1))
     uses("argument-used-before-the-site", "the use is on every path", [mov(19, 1), *box(19), *destroy(19, typed), RET])
+    uses("v17-convention-row-has-no-indicated-keys",
+         "the words make the row indicated and the use then makes it a convention row: only `convention` says role and source",
+         [mov(19, 2), *box(19), *destroy(19, proven("typeParameter", argument(2))), RET])
     uses("use-on-every-path-behind", "every path from the site to the end uses it, before any other call",
          [mov(19, 1), *destroy(19, typed), *box(19), RET])
     uses("use-behind-another-call", "another call stands between the site and the use",
@@ -337,9 +340,13 @@ def build(G):
                   openReason="baseUnknown")
     uses("name-helper", "the result of the helper is metadata",
          [bl("named"), mov(19, 0), *destroy(19, stated), RET], rule="3 helper")
-    uses("name-helper-with-pacibsp-in-arm64", "in an arm64 image PACIBSP makes it another function",
+    words_alone = {"state": "indicated", "table": "valueWitness", "basis": "metadataPassed", "offset": 8,
+                   "role": "destroy", "metadataFrom": {"root": "result", "at": hex(a.at["probe"]),
+                                                       "function": hex(a.at["signed"]), "loads": []}}
+    uses("name-helper-with-pacibsp-in-arm64",
+         "in an arm64 image PACIBSP makes it another function: nothing is known of its result but the form of the call",
          [bl("signed"), mov(19, 0),
-          *destroy(19, UNTRACKED), RET], rule="3 helper")
+          *destroy(19, words_alone), RET], rule="3 helper")
 
     # -------------------------------------------------------------- witness jumps
 

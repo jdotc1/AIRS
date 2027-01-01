@@ -769,8 +769,8 @@ def document(rows, outside=1):
     likely = sum("likely" in call for call in calls)
     if likely:
         counts["likely"] = likely
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v15",
-            "flowModel": "swift-slot-flow-v10", "slotModel": "swift-dispatch-slots-v4",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v17",
+            "flowModel": "swift-slot-flow-v12", "slotModel": "swift-dispatch-slots-v4",
             "metadataModel": "swift-runtime-metadata-v2", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
 
@@ -811,6 +811,7 @@ ARGUMENT_SITES = (0x100000960, 0x100000970, 0x10000097c, 0x10000098c, 0x10000099
 # §5.4: `refusal` in the rows of the cases that are older than it: {case: {address: keys}}, and in those of
 # the image before a case changes it: {image: {address: keys}}. The cases of version 12 state it beside the row.
 REFUSALS = load("swift_slot_calls_cases_refusals", HERE / "cases_refusals.py").REFUSALS
+FACTS = load("swift_slot_calls_cases_facts", HERE / "cases_facts.py").FACTS
 
 
 def said(image, rows):
@@ -893,6 +894,8 @@ def case(name: str, rule: str, why: str, bodies=None, edits=(), rows=None, outsi
             second[hex(address)] = {**second[hex(address)], **copy.deepcopy(keys)}  # rows share objects
         for address, keys in REFUSALS.get(name, {}).items():
             second[address] = {**second[address], "refusal": dict(keys)}
+        for address, keys in FACTS.get(name, {}).items():
+            second[address] = {**second[address], **copy.deepcopy(keys)}
         changed = {k: second.get(k) for k in sorted(set(first) | set(second)) if first.get(k) != second.get(k)}
         if changed:
             difference["calls"] = changed
@@ -962,12 +965,12 @@ def build_cases():
          {"probe": [subi(SP, SP, 64), At("t", ldr(8, 0)), str_(8, SP, 8), addi(9, SP, 16), str_(8, 9), ldr(19, SP, 8),
                     ldr(23, SP, 16), mov(24, 23), site(blr(19), "blr", untyped("t")),
                     site(blr(24), "blr", untyped("t")), RET]})
-    def kept_slot(name, why, *between, kept=False, reload=SP, stated=()):
+    def kept_slot(name, why, *between, kept=False, reload=SP, stated=(), callee="probe"):
         """A term stored at [sp, #8], the words between, a call, and the site of the loaded value."""
         row = untyped("t") if kept else unknown("untracked")
         case(name, "3 frame", why, {"probe": [
             subi(SP, SP, 64), *stated, At("t", ldr(8, 0)), str_(8, SP, 8), *between,
-            bl("probe"), ldr(23, reload, 8), site(blr(23), "blr", row), RET]})
+            bl(callee), ldr(23, reload, 8), site(blr(23), "blr", row), RET]})
 
     def sub_register(d, n, m):
         return 0xCB000000 | m << 16 | n << 5 | d
@@ -991,6 +994,11 @@ def build_cases():
               site(blraa(3, 19), "blraa", unknown("noTable")), addi(19, SP, 0))
     kept_slot("frame-base-as-a-step-before", "LD1 {v3}, [x5], x19 reads x19: it is no base register",
               0x4CD370A3, addi(19, SP, 0))
+    # A vector register of the number of the base is no transfer of it: Q19 is not X19.
+    kept_slot("frame-base-beside-a-load-of-q19", "LDR Q19, [X19, #32] transfers no general register: x19 stays a base",
+              addi(19, SP, 0), 0x3DC00A73, kept=True)
+    kept_slot("frame-base-beside-a-store-of-q19", "STR Q19, [X19, #32] transfers no general register: x19 stays a base",
+              addi(19, SP, 0), 0x3D800A73, kept=True)
     for name, last, kept in (("x8", 0xD65F0100, False), ("x30", RET, True)):
         case(f"frame-address-in-x8-at-a-callee-that-returns-through-{name}", "3 frame",
              f"on one way the callee's only word is RET {name.upper()}", {
@@ -1002,6 +1010,55 @@ def build_cases():
               stated=(addi(29, SP, 0),))
     kept_slot("sub-that-is-no-block", "a SUB that is not written to SP counts back in an array: it moves the address",
               addi(9, SP, 32), sub_register(9, 9, 10))
+    def one_path(*words):
+        """The words on the path that a CBZ does not jump over; the other path knows nothing of x1."""
+        return (cbz(0, "probe", 4 * (4 + len(words))), *words)
+
+    def stur(t, n, offset):
+        return 0xF8000000 | (offset & 0x1FF) << 12 | n << 5 | t
+
+    above = addi(1, SP, 32)
+    kept_slot("frame-address-on-one-path", "x1 holds sp + 32 on one path: it is some address at or above 32",
+              *one_path(above), kept=True)
+    kept_slot("frame-address-of-the-slot-on-one-path", "the address that one path had is at the slot",
+              *one_path(addi(1, SP, 0)))
+    kept_slot("two-frame-addresses", "x1 holds sp + 32 or sp + 48: it is some address at or above 32",
+              cbz(0, "probe", 24), above, b("probe", 28), addi(1, SP, 48), kept=True)
+    kept_slot("frame-address-of-some-kind-counts-back", "SUB of 32 may move it down to sp", *one_path(above),
+              subi(2, 1, 32))
+    kept_slot("frame-address-of-some-kind-counts-on", "ADD of 8 moves it up", *one_path(above), addi(2, 1, 8),
+              kept=True)
+    kept_slot("frame-address-of-some-kind-in-a-sum", "ADD of a register moves it by an unknown amount",
+              *one_path(above), 0x8B030022)
+    kept_slot("frame-address-of-some-kind-moved-over", "a MOV keeps it, and SUB of 32 moves the copy down",
+              *one_path(above), mov(19, 1), subi(0, 19, 32))
+    kept_slot("frame-address-of-some-kind-in-a-w-register", "a 32-bit MOV takes a part of it",
+              *one_path(above), 0x2A0103E2)
+    kept_slot("frame-address-of-some-kind-signed", "PACIA X1, X2 changes it: it is not followed",
+              *one_path(above), 0xDAC10041)
+    kept_slot("frame-address-of-some-kind-stripped", "XPACI X1 writes it from itself", *one_path(above), 0xDAC143E1)
+    kept_slot("frame-address-of-some-kind-as-a-modifier", "AUTDA X2, X1 writes a register from it",
+              *one_path(above), 0xDAC11822)
+    kept_slot("frame-address-of-some-kind-as-the-index-of-a-load", "LDR X3, [X4, X1] writes nothing of it",
+              *one_path(above), 0xF8616883, kept=True)
+    kept_slot("frame-address-of-some-kind-as-the-index-of-a-store", "STR X3, [X4, X1] may write the slot",
+              *one_path(above), 0xF8216883)
+    kept_slot("frame-address-of-some-kind-as-the-step-of-a-load", "LD1 {V3}, [X5], X1 moves its base by it",
+              *one_path(above), 0x4CC170A3)
+    kept_slot("store-below-a-frame-address-of-some-kind", "STUR x9, [x1, #-24] may write the slot",
+              *one_path(above), stur(9, 1, -24))
+    kept_slot("store-at-a-frame-address-of-some-kind", "STR x9, [x1] writes at or above 32",
+              *one_path(above), str_(9, 1), kept=True)
+    kept_slot("frame-address-of-some-kind-steps-back", "LDR x2, [x1, #-32]! leaves an address as low as sp",
+              *one_path(above), ldr_pre(2, 1, -32))
+    kept_slot("frame-address-of-some-kind-steps-on", "LDR x2, [x1], #8 moves it up", *one_path(above),
+              ldr_post(2, 1, 8), kept=True)
+    kept_slot("frame-address-of-some-kind-through-a-slot", "a slot holds it, and what is reloaded counts back",
+              *one_path(above), str_(1, SP, 40), ldr(2, SP, 40), subi(2, 2, 32))
+    kept_slot("frame-address-counts-on-round-a-loop", "a walk up an array keeps what lies below it",
+              above, cbz(0, "probe", 28), addi(1, 1, 1), b("probe", 16), kept=True, callee="stub.retain")
+    kept_slot("frame-address-counts-back-round-a-loop", "a walk down has no lower end: `low` goes below every slot "
+              "at its third fall", above, cbz(0, "probe", 28), subi(1, 1, 1), b("probe", 16), callee="stub.retain")
     case("add-and-sub-of-an-immediate", "3",
          "plus(t, a) grows and shrinks, a load of plus(t, c) is at c + a, and ADD #0 keeps t",
          {"probe": [At("t", ldr(19, 0)), addi(8, 19, 8), addi(8, 8, 16), subi(8, 8, 8), At("u", ldr(23, 8, 16)),
@@ -1611,6 +1668,7 @@ load("swift_slot_calls_cases_v12", HERE / "cases_v12.py").build(globals())
 load("swift_slot_calls_cases_v13", HERE / "cases_v13.py").build(globals())
 load("swift_slot_calls_cases_v14", HERE / "cases_v14.py").build(globals())
 load("swift_slot_calls_cases_v15", HERE / "cases_v15.py").build(globals())
+load("swift_slot_calls_cases_v17", HERE / "cases_v17.py").build(globals())
 
 
 def files():

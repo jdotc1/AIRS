@@ -359,6 +359,7 @@ extension SCBuilding {
 
         // §5.4, after the lines that prove a table kind.
         if proven == nil && !failed && !open && functionRow(&call, site, start, flow) {
+            if call.pair == "loaded" { flow.contextSource(site.x20, &call) }
             // A table that is a `word` is nothing known, also for a function row: no load is listed.
             if gave != 0, case .load(let base, _, _) = flow.terms[gave], case .word = flow.terms[base] { call.loads = [] }
             return call
@@ -371,6 +372,9 @@ extension SCBuilding {
             call.table = "valueWitness"
             call.basis = "metadataPassed"
             call.offset = offset
+            call.role = SCBuilding.roles[offset]?.role
+            if case .load(let metadata, _, _) = flow.terms[t] { call.metadataFrom = flow.source(of: metadata) }
+            if call.metadataFrom == nil { call.metadataFromReason = "baseUnknown" }
             return call
         }
         guard let proof = proven else { return call }

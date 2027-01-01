@@ -1,4 +1,4 @@
-/// The terms of `swift-slot-flow-v10` (contract §3), each known by its number so that a state holds numbers.
+/// The terms of `swift-slot-flow-v12` (contract §3), each known by its number so that a state holds numbers.
 /// Number 0 is nothing known.
 
 /// The type of a `metadata` or `object` term.
@@ -43,11 +43,13 @@ enum SCTerm: Hashable {
     /// name them: a constant, and the word at 64 of a table rounded up to a multiple of 16.
     case constant(UInt64)
     case aligned(Int32)
+    /// An address of the frame without its number (D §4.2): nothing known to every rule that asks for a value.
+    case frame
 
     /// Whether no other term than a `blend` can be built on this one.
     var isLeafOnly: Bool {
         switch self {
-        case .block, .constant, .aligned: true
+        case .block, .constant, .aligned, .frame: true
         default: false
         }
     }
@@ -74,7 +76,11 @@ struct SCTerms {
 
     init() {
         for index in 0..<Self.stackArguments { _ = number(.stackArg(Int64(index * 8))) }
+        _ = number(.frame)
     }
+
+    /// The number of `frame`, which follows those of the arguments on the stack.
+    static let frame = Int32(stackArguments + 1)
 
     static func stackArgument(_ index: Int) -> Int32 { Int32(index + 1) }
 

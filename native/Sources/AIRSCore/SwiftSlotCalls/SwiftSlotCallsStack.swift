@@ -351,7 +351,7 @@ enum SCStack {
             switch effect.kind {
             case .load, .store, .update:
                 if effect.kind == .update || effect.rn.map(Int.init) != register || effect.offset == nil
-                    || effect.kind != .load && effect.registers.contains(register) { return false }
+                    || effect.kind != .load && !effect.vector && effect.registers.contains(register) { return false }
             case .add: continue
             default: return false
             }
