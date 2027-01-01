@@ -21,6 +21,83 @@ final class SwiftSlotCallsTests: XCTestCase {
         XCTAssertEqual(SMBytes.ascii("\u{212a}"), "")
     }
 
+    /// §8.1, `contextKeepsTables`: where two parts lead to one, a slot stays when both have it, with the term
+    /// that joins theirs; an address of the context that only some paths have has no number.
+    func testSlotsOfTheContextAreMetAsWherePathsMeet() {
+        var terms = SCTerms(), reloads = SCReloads()
+        let metadata = terms.number(.metadata(.local(0x10)))
+        func table(_ at: UInt64) -> Int32 { terms.number(.load(base: metadata, set: 0, offset: -8, at: at)) }
+        let first = table(0x100), second = table(0x200)
+        XCTAssertTrue(terms.isContextTable(first))
+        let word = terms.number(.load(base: first, set: 0, offset: 8, at: 0x104))
+        XCTAssertTrue(terms.isContextTable(word))
+        XCTAssertFalse(terms.isContextTable(metadata))
+        let isa = terms.number(.load(base: metadata, set: 0, offset: 0, at: 0x108))
+        XCTAssertFalse(terms.isContextTable(isa))
+        var mine = SCContextSlots(), theirs = SCContextSlots()
+        mine.set(SCValue(term: first), at: 24)
+        mine.set(SCValue(term: first), at: 16)
+        theirs.set(SCValue(term: second), at: 16)
+        theirs.set(SCValue(term: second), at: 40)
+        XCTAssertTrue(mine.meet(theirs, &reloads, &terms))
+        XCTAssertEqual(mine.slots.map(\.offset), [16])
+        XCTAssertTrue(terms.isJoined(mine.slots[0].value.term))
+        XCTAssertFalse(mine.meet(mine, &reloads, &terms))
+        mine.remove(from: 23, bytes: 1)
+        XCTAssertTrue(mine.slots.isEmpty)
+        let here = terms.number(.context(0)), there = terms.number(.context(8))
+        XCTAssertEqual(terms.merge(here, here), here)
+        let either = terms.merge(here, there)
+        XCTAssertEqual(terms[either], .inContext)
+        let some = terms.merge(here, metadata), none = terms.merge(0, there)
+        XCTAssertEqual(terms[some], .inContext)
+        XCTAssertEqual(terms[none], .inContext)
+        XCTAssertEqual(terms.merge(metadata, table(0x300)), 0)
+    }
+
+    /// §8.1: a context address that a call is handed bans 40 bytes from it, one that is stored its slot alone.
+    /// §8.1: the x22 that a call leaves is not kept through what runs again.
+    func testTheKeptRegisterOfACallForgetsWhatRunsAgain() {
+        var terms = SCTerms()
+        let old = terms.number(.returned(at: 0x100, index: 0)), other = terms.number(.arg(22))
+        var kept = SCKeptRegisters()
+        kept.push(SCValue(term: other))
+        kept.push(SCValue(term: old))
+        kept.forget { $0.term == old }
+        XCTAssertEqual(kept.pop().term, 0)
+        XCTAssertEqual(kept.pop().term, other)
+    }
+
+    func testSlotsThatGoOutAreNeverSet() {
+        var reading = SCContextReading()
+        reading.handed = [48]
+        reading.stored = [16]
+        XCTAssertEqual([16, 24, 40, 48, 80, 87, 88].filter { !reading.isBanned($0) }, [24, 40, 88])
+    }
+
+    /// §8.1: compiled async functions. A continuation part loads a table that an earlier part stored, and so does a
+    /// return part, which first takes its own context out of that of the function that it called.
+    func testTablesThatThePartsKeepInTheContextGiveLikelyRows() throws {
+        try XCTSkipUnless(Self.exists("images"), "There are no images.")
+        let document = try SwiftSlotCallsReader().read(Self.image("suspended-o"))
+        func loads(_ address: UInt64) -> String? {
+            guard let likely = document.calls.first(where: { $0.address == address })?.likely,
+                  likely.by == SwiftLikely.contextAssumption else { return nil }
+            var output: [UInt8] = []
+            likely.json.write(into: &output)
+            let text = String(decoding: output, as: UTF8.self)
+            guard let from = text.range(of: "\"asyncContext\":["),
+                  let to = text.range(of: "]", range: from.upperBound..<text.endIndex) else { return nil }
+            return String(text[from.upperBound..<to.lowerBound])
+        }
+        XCTAssertEqual(loads(0x44b4), #"{"load":"0x4454","slot":152,"value":"table"},"#
+            + #"{"load":"0x44a4","slot":152,"value":"table"}"#)
+        XCTAssertEqual(loads(0x3a7c), #"{"load":"0x3a5c","slot":96,"value":"table"}"#)
+        // A row that no load from a slot gave has no `likely` of this assumption.
+        let context = document.calls.filter { $0.likely?.by == SwiftLikely.contextAssumption }
+        XCTAssertFalse(context.contains { loads($0.address)?.isEmpty != false })
+    }
+
     /// §3, joined loads: which two terms are one, and what is nothing known.
     func testLoadsThatAreEqualButForTheirAddressesAreJoined() {
         var terms = SCTerms()

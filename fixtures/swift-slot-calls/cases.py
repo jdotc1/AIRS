@@ -774,7 +774,7 @@ def document(rows, outside=1):
     ways = sum("ways" in call for call in calls)
     if ways:
         counts["ways"] = ways
-    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v21",
+    return {"kind": "airs.swift-slot-calls", "schemaVersion": 1, "model": "swift-slot-calls-v22",
             "flowModel": "swift-slot-flow-v13", "slotModel": "swift-dispatch-slots-v4",
             "metadataModel": "swift-runtime-metadata-v2", "functionModel": "swift-function-map-v1",
             "counts": counts, "calls": calls}
@@ -828,6 +828,8 @@ def said(image, rows):
         if row and "refusal" not in row and (row.get("reason") in ("untracked", "noTable")
                                              or row["state"] == "function" and row.get("closed") is False):
             rows[int(address, 16)] = {**row, "refusal": dict(keys)}
+    if image.startswith("synthetic-parts"):  # the addresses below are of other images
+        return rows
     if image != "synthetic-values":
         rows = dict(rows)
         for address in (0x100000d84, 0x100000d8c, 0x100000d90, 0x100000eb4, 0x100000ec0):
@@ -1678,6 +1680,7 @@ load("swift_slot_calls_cases_v18", HERE / "cases_v18.py").build(globals())
 load("swift_slot_calls_cases_v19", HERE / "cases_v19.py").build(globals())
 load("swift_slot_calls_cases_v20", HERE / "cases_v20.py").build(globals())
 load("swift_slot_calls_cases_v21", HERE / "cases_v21.py").build(globals())
+load("swift_slot_calls_cases_v22", HERE / "cases_v22.py").build(globals())
 
 
 def files():

@@ -62,6 +62,8 @@ class Image:
     base: str = ""
     # A module of ours, built for each image with library evolution, whose types are those of another module.
     beside: str = ""
+    # An assembly file that is linked in, for words that the compiler does not write.
+    assembly: str = ""
 
     @property
     def leaf(self) -> str:
@@ -192,6 +194,16 @@ IMAGES += tuple(
     Image(f"joined-{suffix}", "Joined.swift", "Joined", OPTIMIZED, target)
     for suffix, target in (("o", TARGET), ("arm64e", ARM64E))
 )
+# Value witness calls behind a suspension, through a table that the async context kept.
+IMAGES += tuple(
+    Image(f"suspended-{suffix}", "Suspended.swift", "Suspended", OPTIMIZED, target)
+    for suffix, target in (("o", TARGET), ("arm64e", ARM64E))
+)
+# The same value witnesses where a 32-bit word leads into the function, so that §5.5 does not read it.
+IMAGES += tuple(
+    Image(f"meeting-{suffix}", "Meeting.swift", "Meeting", OPTIMIZED, target, assembly="Meeting.S")
+    for suffix, target in (("o", TARGET), ("arm64e", ARM64E))
+)
 BY_NAME = {image.name: image for image in IMAGES}
 
 
@@ -253,7 +265,12 @@ def build_one(image: Image, output: Path, cache: Path) -> None:
     linked = work / image.leaf
     full = output / f"{image.name}.full"
     run([*common, "-c", source, "-o", str(member)])
-    run([*common, output_kind(image), str(member), *link_arguments(image, cache),
+    members = [str(member)]
+    if image.assembly:
+        words = work / f"{image.assembly}.o"
+        run(["xcrun", "clang", "-target", image.target, "-c", f"sources/{image.assembly}", "-o", str(words)])
+        members.append(str(words))
+    run([*common, output_kind(image), *members, *link_arguments(image, cache),
          "-Xlinker", "-map", "-Xlinker", str(output / f"{image.name}.map"), "-o", str(linked)])
     shutil.copyfile(linked, full)
     run(["xcrun", "dsymutil", str(full), "-o", str(output / f"{image.name}.dSYM")])
@@ -291,7 +308,8 @@ def main() -> int:
             failed.append(image.name)
             continue
         data = (output / f"{image.name}.macho").read_bytes()
-        records.append({"name": image.name, "sources": [f"sources/{name}.swift" for name in (image.source[:-6], image.beside) if name],
+        records.append({"name": image.name, "sources": [f"sources/{name}.swift" for name in (image.source[:-6], image.beside) if name]
+                        + ([f"sources/{image.assembly}"] if image.assembly else []),
                         "flags": published_flags(image),
                         "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
                         "toolchain": toolchain, "sdk": sdk})

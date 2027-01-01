@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v21`, flow `swift-slot-flow-v13`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v22`, flow `swift-slot-flow-v13`.
 - Model v14 follows the stack pointer of a callee to tell whether it writes its caller's frame (§3), and adds `likely`
   under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1). Model v16 keeps an address of the frame without its number where paths differ (D §4.2).
   In the images of this folder it gave rows to `passing` at arm64e (8 rows) and at arm64 `-O` (5), and two
@@ -24,6 +24,7 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
   So fewer functions have another entry. The flow is that of v19.
 - Model v21 keeps a word of a value witness table where two paths loaded it at two places (§3, *Joined loads*), for calls that §5.5 does not prove.
   **A change of form:** an element of `loads` can have `also`. A row that v20 states keeps its `ways`, its `convention` and its `role`.
+- Model v22 adds `likely` under `contextKeepsTables` (§8.1), for calls in the later parts of async functions. The flow is that of v21, and every other statement of v21 stays.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -1161,7 +1162,8 @@ document  kind! schemaVersion! model! flowModel! slotModel! metadataModel! funct
 call      address! function! form! state! tailCall reason refusal pair call context contextBy contextFrom table basis offset base bases baseSymbol baseReason exact loads
           jumpTable targets symbols closed complete openReason openDetail convention conventionReason role metadataFrom metadataFromReason contextSource contextSourceReason record self errorCleared errorTested discriminator symbol target ways likely
 ways      at! and keys of a call (§5.5)
-likely    assumption! and keys of a call and at (§8.1)
+likely    assumption! and keys of a call and at asyncContext importedAccessor (§8.1)
+asyncContext  slot! load! value!
 convention  role! origin! stackSize register! metadataFrom! kept!
 metadataFrom  root! register slot symbol function address index at loads!
 contextSource  at! offset root register slot symbol function address index loads
@@ -1209,21 +1211,21 @@ Limits are those of M §3.1, an item being an element of any list.
 ### 8.1 Likely
 
 Some rows are `unknown` only because one thing is not proven that compiled code nearly always keeps. What they would say is
-given apart, in the key `likely`, under a named assumption: `calleeKeepsFrame`, `brIsTailCall`, `calleeKeepsSpills` or `storesKeepSpills`. A `likely` is no proof. No statement outside a `likely` rests on
+given apart, in the key `likely`, under a named assumption: `calleeKeepsFrame`, `brIsTailCall`, `calleeKeepsSpills`, `storesKeepSpills` or `contextKeepsTables`. A `likely` is no proof. No statement outside a `likely` rests on
 one: the document without the keys of the name `likely` is the document of a reader that does not know them, byte for byte. It
 is never evidence for another row, in this document or in another, and a consumer that learns that an assumption does not hold
 withdraws every `likely` of that assumption at once. `storesKeepSpills` contains `calleeKeepsSpills`, and that contains `calleeKeepsFrame`: whoever
-withdraws those of one withdraws those of each that contains it.
+withdraws those of one withdraws those of each that contains it. `contextKeepsTables` contains none and is contained in none.
 
 **They never meet.** A row has at most one `likely`: `calleeKeepsFrame` gives none to a row with the reason `otherEntry`,
-`brIsTailCall` gives one to such rows only, `calleeKeepsSpills` gives one only where the first gives none and §5.5 proves nothing, and `storesKeepSpills` only where all of these give none.
+`brIsTailCall` gives one to such rows only, `calleeKeepsSpills` gives one only where the first gives none and §5.5 proves nothing, and `storesKeepSpills` only where all of these give none. `contextKeepsTables` comes last, and gives one only where none of the others does.
 
 `counts.likely` is the number of rows with a `likely`, of all assumptions, left out when it is 0; in every other count they
 are what their row states.
 
 **Limits.** Each assumption is by itself. When its own reading meets a limit, which counts from 0 for it, none of its rows has a
 `likely`, and those of the others are not touched. The keys are then put on the rows one assumption at a time, `calleeKeepsFrame`
-first, then `brIsTailCall`, then the rows of §5.5, then `calleeKeepsSpills`, then `storesKeepSpills`: when the document with them is over a limit, that assumption's keys are taken off again. So the only way in which one
+first, then `brIsTailCall`, then the rows of §5.5, then `calleeKeepsSpills`, then `storesKeepSpills`, then `contextKeepsTables`: when the document with them is over a limit, that assumption's keys are taken off again. So the only way in which one
 bears on another is that a later one is left out when the document holds its keys alone but not those of all.
 
 **`calleeKeepsFrame`.** A call can lose more than version 11 of the static data saw: a function on its way writes its caller's frame, or replaces a
@@ -1346,6 +1348,41 @@ through it can reach the slot. An `inout` value or a buffer whose address goes t
 one. No value of the Swift language has such a pointer as a field: the runtime puts it in front of the metadata, and code loads it from there when it needs it. So a slot of the frame that holds one is a register that the
 compiler saved, whose address it gives to nobody, and it takes for granted that no other store reaches such a slot. Where the assumption is false, the program wrote outside of the object that it had an address of, or the code was not written by a compiler.
 
+**`contextKeepsTables`.** The compiler cuts an async function into parts, one behind each place where it can wait. What a later part needs, an earlier one stores in the async context of the
+function. Value tables, and witnesses loaded from them, are kept so. The flow of §3 ends with the part.
+
+> A spilled table in the async context of a function is changed by nothing but stores of the parts of that function at known places of the context. Each part has the context that the parts
+> that lead to it had, and is entered only from these. A call that returns leaves `x22` as it was.
+
+*Parts.* The parts are the functions of F that are an element of `asyncEntries`, `asyncReturns` or `asyncContinuations`: entry, return and continuation parts. When a function is in two of the
+lists, no row of the image has a `likely` of this assumption. Part A **leads to** B when B is a return or a continuation part and a word of A states the address of B's start, or when a direct
+or conditional branch of A goes to the start of B, whatever part B is. The ways into B are **not known** when the pointers of the image were not all read, when a pointer slot resolves to its start, when a function that is no part has such a word or branch, when
+§3 finds another entry of it, when a `BL` of any function goes to its start, or when such a word or branch is in code of no function.
+A word of a function states an address as *closed inside* (§3) has it: a use of any kind that D §4.5 has, an `ADR`, or an `ADRP` with a 64-bit `ADD` of an immediate that its page reaches. The uses alone are not enough, since D gives none for a function that a `BR` can enter in a way that it does not see. In code of no function,
+each `ADR` states its address, and each `ADRP` there with each 64-bit `ADD` of an immediate there states their sum. Where F finds the parts, a list of 32-bit distances, is no pointer slot.
+
+*Own context.* `context(k)` is the address `k` bytes into the async context of the function. In an entry or a continuation part `x22` holds `context(0)` at the start. In a return part it holds the context of the function that was
+called; a 64-bit load at 0 from it, before `x22` is written and by `x22` or a register that it was moved to, gives `context(0)`; on `arm64e` the load alone gives nothing known, and an `AUT` of its register behind it gives `context(0)`. `ADD` and `SUB` of a constant move `k`. A register move, a store to the
+frame and a load from it carry the term. Where paths have different `k`, or only some of them have such an address, or a word computes another address from it, the term is *in the context*, without a number. A `BL` or `BLR` leaves `x22` what it was, whatever term that is, in this reading only; §3 says otherwise for the others.
+
+*Slots.* A slot of the context is the 8 bytes at a `k`, with a spilled table as its term: `load(m, −8)` or `load(load(m, −8), o)` where `m` is `metadata(T)` in the sense of *Joined loads* (§3), joined terms included. A 64-bit store of such a term at `context(k)`, also one of the two of a pair, sets the slot.
+Any other store that covers a byte of it, by its base at `context(k)` and its size, makes it nothing known, and a store does so for every slot when its base or offset register is in the context without a number, or when its base is `context(k)` and its offset is a register. A 64-bit load at `context(k)` gives the term of the slot. A word at which D §4 takes everything for unknown does that to every slot, too. Every other store leaves the slots:
+that is the assumption. What makes a term in a register nothing known because a load or a call runs again (§3) does so in a slot, too. A callee that the flow walks through takes part in all this.
+
+*Slots that go out.* When, in any part, one of `x0` to `x7` or `x20` holds `context(d)` at a `BL`, `BLR` or a way out of the part, no slot at a `k` from `d` to less than `d + 40` is ever set in the parts that are joined with it: by *leads to*, in either direction and over any number of parts, but not over a way into an entry part, which starts a context of its own. An async return is a way out here, too. The same goes for the slot at `d`, and for no other, when `context(d)` is stored anywhere from a register other than `x22`. An address in the context without a number does not count,
+and neither does `x22` itself.
+
+*From part to part.* The slots at the start of B are the meet, as at any place where paths meet, over every part that leads to it, and there over every way out: each `BR` form, each direct or conditional branch out of the part, and each `RET`, but not an async return (§3). An entry part, and a part
+whose ways in are not known, starts with no slot, whatever else leads to it. Everything else at the start of a part is as §3 says. The parts are read again until nothing changes, at first without the parts that were not read yet. A part is reached when it is an entry part, when its ways in are not known, or when a part that is reached leads to it. One that is not reached starts with no slot, whatever leads to it, and passes on what it stores like any other: parts that lead only to each other are such parts.
+Parts joined in the sense of *Slots that go out* that are more than 64, or that have more than 512 slots at one place, give no row.
+
+*The row.* A row of a part that is `unknown` with the reason `untracked` or `untypedTable`, and that no other assumption gives a `likely`, is worked out again by §4 to §7, but not §5.3 and §5.5, with the term that this reading has for its `v`. When that gives the state `proven` with the `table` `valueWitness`, the row has the `likely`, with the
+keys as under `calleeKeepsFrame`, but for two things: it has `loads` of its own, which can differ from those of the row, and no `convention` and no `conventionReason`. `asyncContext` lists the loads from a slot by which `v` or its table came in the part of the site: `load` is the address of the load, `slot` is `k`, `value` is `target` or `table`; ascending by `load`. A row for which it would be empty has no `likely` of this assumption. `importedAccessor` is true when the metadata is that of a symbol of another image (`baseSymbol`), and is left out otherwise.
+The `loads` of the row can lie in other parts.
+
+The assumption is not checked, and it can be false. An outlined function that the flow does not walk through can store into the context of its caller. A callee can write through an address that it got earlier, or beyond 40 bytes in a large object that it was given. Metadata, class pointers, objects and witness tables are no slots here, because a
+value that is passed `inout` over a wait can hold them, and the callee can put others there. The argument above for why such a slot is rarely written holds for the context as for the frame.
+
 ## 9. Checks
 
 1. **Owned fixtures.** Sources of this contract's own are compiled at `-Onone`, `-O` and `-Osize`, and once for
@@ -1369,16 +1406,16 @@ compiler saved, whose address it gives to nobody, and it takes for granted that 
    A `function` row is right when the truth's call at its branch is one of a function value with the same `call` and `context`, and, with `closed` true, the truth's set is closed and `targets` holds all of it. A target more than that counts apart, as *wider*, and only a fixture that declares it may have one. With `complete`, `targets` holds all of the truth's set, which may be open only because of a function of another image; such rows are counted in their own column.
    A context row is scored as any other `function` row. Where the row and the truth both have `contextFrom`, the two are the same, else the row is wrong. The README counts context rows apart.
    A `convention` is right when the truth's value witness call at its branch has the same role, register and source of the metadata; any other is a wrong row.
-   A row proven by a joined load alone (§3) has `also` in an element of its `loads`, and §5.5 gives no proof of it. No compiled fixture has one yet: in `joined-o` and `joined-arm64e` §5.5 proves each call of that kind. Such rows are held by the hand-made cases and by 12 rows of the AIRS app that were read in its machine code.
+   A row proven by a joined load alone (§3) has `also` in an element of its `loads`, and §5.5 gives no proof of it. In `joined-o` and `joined-arm64e` §5.5 proves each call of that kind. In `meeting-o` and `meeting-arm64e` two 32-bit words of the data lead into the functions, so that §5.5 does not read them, and three calls are proven by a joined load alone: one is held by the record of the compiler, two were read in the machine code. In the AIRS app such a word is the reason in 55 of 58 rows; 12 of the 58 were read in its machine code.
    A row can also rest on a joined load without `also`: a jump through a joined word gives its function no other entry (§3), so that the rows of the function are read. Nothing in the document marks them. In the AIRS app there are 21, in 11 functions, and in each of these §5.5 proves the jump itself on every way; three of these jumps were read in the machine code.
 4. **Two readers** give the same bytes for every fixture, every case and a table of changed copies.
 5. **Cases.** Hand-made changes of small images break each condition of §5, each reason of §6 and each kind of other entry of §3 once.
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
    finds outside data; every one has one row.
-7. **Likely** (§8.1). In the compiled images of the fixtures the 13 under `calleeKeepsFrame`, the five under `calleeKeepsSpills` and the nine under `storesKeepSpills`, all right,
+7. **Likely** (§8.1). In the compiled images of the fixtures the 13 under `calleeKeepsFrame`, the five under `calleeKeepsSpills`, the nine under `storesKeepSpills` and the 123 under `contextKeepsTables`, all right,
    are held against the toolchain truth, and the nine under `brIsTailCall` (§8.1) stand at no call through a table that it describes. Each case that has one says whether it is right, and these are counted apart, by assumption: under
    `calleeKeepsFrame` six wrong and one right, under `brIsTailCall` one wrong and 16 right, under `calleeKeepsSpills` three wrong
-   and five right, under `storesKeepSpills` one wrong and six right. That shows what an assumption does when it is false, and not
+   and five right, under `storesKeepSpills` one wrong and seven right, under `contextKeepsTables` one wrong and 24 right. That shows what an assumption does when it is false, and not
    how often it is.
 
 ## 10. What the reader does not claim
@@ -1386,7 +1423,7 @@ compiler saved, whose address it gives to nobody, and it takes for granted that 
 - It does not claim to find all dynamic calls: a devirtualized or inlined call has no site, and `objc_msgSend`,
   closures and function values are not slots. Their sites are rows that are not `proven`; §5.4 explains some.
 - It does not follow values through memory other than the frame, through other functions, or through the
-  context of an async function. It has no types for arguments, but for those of §5.1 and §5.2.
+  context of an async function, but for the `likely` under `contextKeepsTables`. It has no types for arguments, but for those of §5.1 and §5.2.
 - `closed` does not cover a program that rewrites tables, changes the class of an object, or forges signed
   pointers at run time, or code injected into the process.
 - A jump through a table that is neither proven by D nor an open switch leaves its function without a `proven` row. Of an open switch the possible cases can be more than the real ones; a compiler that gives

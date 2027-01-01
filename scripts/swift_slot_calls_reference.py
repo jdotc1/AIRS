@@ -43,7 +43,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v21'
+MODEL = 'swift-slot-calls-v22'
 FLOW_MODEL = 'swift-slot-flow-v13'
 
 # What §3 adds to D's instruction kinds.
@@ -112,6 +112,10 @@ NOP = 0xD503201F
 TAIL_ASSUMPTION = 'brIsTailCall'  # §8.1
 SPILL_ASSUMPTION = 'calleeKeepsSpills'  # §8.1
 STORE_ASSUMPTION = 'storesKeepSpills'  # §8.1
+CONTEXT_ASSUMPTION = 'contextKeepsTables'  # §8.1
+PARTS_LIMIT, CONTEXT_LIMIT = 64, 512  # §8.1: parts that are joined, and slots at one place
+UNKNOWN_CONTEXT = ('ctx', None)  # §8.1: in the context, without a number
+PART_LISTS = (('asyncEntries', 'entry'), ('asyncReturns', 'return'), ('asyncContinuations', 'continuation'))
 CHAIN_LIMIT, WAY_LIMIT = 12, 16  # §5.5
 BASE_KEYS = ('base', 'bases', 'baseSymbol', 'baseReason', 'exact')
 # §5.5: where the ways differ in a key of a group, each of `ways` states all that it has of the group.
@@ -351,7 +355,7 @@ def unsettled(term):
 
 
 def drop(state, tags, p):
-    for held in (state.regs, state.slots):
+    for held in (state.regs, state.slots, getattr(state, 'context', {})):
         for key in [key for key, term in held.items() if dependent(term, tags, p)]:
             del held[key]
             if held is state.regs:
@@ -1542,16 +1546,22 @@ class Flow(D.Flow):
             passed = cases[table, anchor]
         return passed
 
+    def entry_state(self, number):
+        entry = {r: ('arg', r) for r in ARGUMENTS}
+        entry[31] = ('s', 0)
+        # The arguments that the caller left on the stack.
+        return State(entry, {d: ('stackArg', d) for d in range(0, 512, 8)})
+
+    def unreached_state(self):
+        return State()
+
     def run_once(self, number):
         first, end = self.starts[number], self.ends[number]
         if first == end:
             return
         order, limits, cases = self.blocks(number)
         jumps = self.reader.edges
-        entry = {r: ('arg', r) for r in ARGUMENTS}
-        entry[31] = ('s', 0)
-        # The arguments that the caller left on the stack.
-        states = {first: State(entry, {d: ('stackArg', d) for d in range(0, 512, 8)})}
+        states = {first: self.entry_state(number)}
         facts: dict = {}
         falls: dict = {}
         pending, queued, unreached = [first], {first}, 0
@@ -1588,8 +1598,260 @@ class Flow(D.Flow):
             if unreached == len(order):
                 break
             block = order[unreached]
-            states[block] = State()
+            states[block] = self.unreached_state()
             pending, queued = [block], {block}
+
+
+# §8.1, contextKeepsTables ------------------------------------------------------
+# A second flow over the parts of the async functions. The flow of §3 is `Flow` and stays as it is.
+
+def context_table(term):
+    """§8.1: whether the term is a spilled table in the sense of the slots of a context, joined terms included."""
+    if term is None or term[0] != 'load':
+        return False
+    inner = term[1]
+    if term[2] == -8 and inner[0] == 'metadata':
+        return True
+    return inner[0] == 'load' and inner[2] == -8 and inner[1][0] == 'metadata'
+
+
+def exactly(term):
+    """A term with its marks, which equality leaves out."""
+    mark = mark_of(term)
+    return (tuple(exactly(x) if isinstance(x, tuple) else x for x in term),
+            None if mark is None else exactly(mark))
+
+
+class ContextState(State):
+    __slots__ = ('context', 'came')  # {k: term}; {register or ('slot', d): frozenset of (load, k, value)}
+
+    def __init__(self, regs=None, slots=None, low=None, via=None, context=None, came=None):
+        super().__init__(regs, slots, low, via)
+        self.context = {} if context is None else context
+        self.came = {} if came is None else came
+
+    def copy(self):
+        return ContextState(self.regs.copy(), self.slots.copy(), self.low, self.via.copy(), self.context.copy(),
+                            self.came.copy())
+
+    def meet(self, other) -> bool:
+        # Addresses of the context with different `k`, or on only some paths, are one in it without a number.
+        theirs, changed = other.copy(), False
+        for name, mine, given in (('regs', self.regs, theirs.regs), ('slots', self.slots, theirs.slots)):
+            for key in [*mine, *(key for key in given if key not in mine)]:
+                one, two = mine.get(key), given.get(key)
+                if one == two or not any(term is not None and term[0] == 'ctx' for term in (one, two)):
+                    continue
+                changed = changed or one != UNKNOWN_CONTEXT
+                mine[key] = given[key] = UNKNOWN_CONTEXT
+                mark = key if name == 'regs' else ('slot', key)
+                self.via.pop(mark, None)
+                theirs.via.pop(mark, None)
+                for term in (one, two):  # where it can be a frame address, `low` still counts its number
+                    if term is not None and term[0] == 's' and (self.low is None or term[1] < self.low):
+                        self.low, changed = term[1], True
+        changed = super().meet(theirs) or changed
+        # The slots meet as registers do.
+        held = State(dict(self.context))
+        if held.meet(State(dict(other.context))):
+            changed = True
+        self.context = held.regs
+        for key, found in other.came.items():
+            alive = key[1] in self.slots if isinstance(key, tuple) else key in self.regs
+            before = self.came.get(key, frozenset())
+            if alive and not found <= before:
+                self.came[key] = before | found
+                changed = True
+        return changed
+
+
+class ContextFlow(Flow):
+    """§8.1: the flow of one part with the context of its function. `read_part` sets what a part starts with."""
+
+    def entry_state(self, number):
+        state = super().entry_state(number)
+        start = ContextState(state.regs, state.slots, context=dict(self.starting_context))
+        start.regs[22] = ('callee',) if self.part_kinds[number] == 'return' else ('ctx', 0)
+        return start
+
+    def unreached_state(self):
+        return ContextState()
+
+    def read_part(self, number, context, excluded):
+        """The part with the slots `context` at its start, in which no slot at a `k` of `excluded` is set."""
+        self.starting_context, self.excluded = context, excluded
+        self.handed, self.ways_out, self.came_at, self.over = {}, {}, {}, False
+        self.run(number)
+
+    def note(self, place, what, found):
+        # The last reading of a word is the one with the state of the fixed point.
+        self.handed[tuple(self.chain), place, what] = found
+
+    def note_call(self, state, place):
+        """§8.1, slots that go out: a `context(d)` in x0-x7 or x20."""
+        found = set()
+        for r in (0, 1, 2, 3, 4, 5, 6, 7, 20):
+            term = state.regs.get(r)
+            if term is not None and term[0] == 'ctx' and term[1] is not None:
+                found.update(range(term[1], term[1] + 40))
+        self.note(place, 'call', found)
+
+    def walk(self, number, state, block, stop, found):
+        first, end = self.starts[number], self.ends[number]
+        low, high = self.base + 4 * first, self.base + 4 * end
+        self.reader.m.work(len(state.context))
+        for index in range(block, stop):
+            op = self.ops[index]
+            what, place = op[0], self.base + 4 * index
+            if what != D.DATA and W.is_branch_register_group(self.words[index]):
+                form = branch_form(self.words[index])
+                if form:
+                    self.came_at[place] = state.came.get(form[1], frozenset())
+            leaving = (what == D.RET or what == D.BR and index not in self.reader.edges
+                       or what in (D.B, D.COND) and (not low <= op[3] < high or what == D.B and op[3] == low))
+            if leaving or what in (D.BL, D.BLR):
+                self.note_call(state, place)
+            if leaving and not (what == D.BR and index in self.reader.async_returns):
+                self.ways_out[place] = dict(state.context)
+            super().walk(number, state, index, index + 1, found)
+
+    def call(self, state, target, place, facts, depth=0):
+        """§8.1: a BL or BLR leaves x22 what it was, whatever term that is, in this reading only."""
+        self.note_call(state, place)
+        regs = state.regs
+        walked = (target is not None and depth < D.SHORT_DEPTH
+                  and not self.result(target, None if regs.get(0) == D.MAYBE else regs.get(0))[0]
+                  and self.short(target) is not None)
+        if walked:
+            restored = self.restored(self.function[target])
+            held = [(r, state.came.get(r)) for r in restored]
+            super().call(state, target, place, facts, depth)
+            for r, came in held:
+                if came is not None and r in regs:
+                    state.came[r] = came
+            return
+        kept, came = regs.get(22), state.via.get(22)
+        super().call(state, target, place, facts, depth)
+        # What this call returns is new each time it runs: a result of an earlier run does not stay.
+        if kept is not None and not dependent(kept, ('returned',), place):
+            regs[22] = kept
+            if came is not None:
+                state.via[22] = came
+        for r in (*range(19), 30):
+            state.came.pop(r, None)
+
+    def sum(self, term, k, place, facts):
+        if term[0] == 'ctx':
+            return ('ctx', None if term[1] is None else term[1] + k)
+        if term[0] in ('callee', 'unauthed'):
+            return term if not k else None
+        return super().sum(term, k, place, facts)
+
+    def loaded(self, base, a, place):
+        if base[0] == 'callee':  # the parent's context, which `AUT` still has to check on arm64e
+            if a:
+                return None
+            return ('unauthed',) if self.reader.arm64e else ('ctx', 0)
+        if base[0] in ('ctx', 'unauthed'):
+            return None  # a slot is put in `step`
+        return super().loaded(base, a, place)
+
+    def memory(self, state, effect, writes, number, place, facts):
+        if effect.kind == 'load' and not effect.vector and effect.width == 8 and len(effect.registers) <= 2:
+            for k in [k for k, term in state.context.items() if built_on(term, place)]:
+                del state.context[k]
+        super().memory(state, effect, writes, number, place, facts)
+
+    def step(self, state, op, place, facts):
+        what, effect, writes, number = op
+        regs, came = state.regs, state.came
+        index = (place - self.base) // 4
+        word = self.words[index]
+        base = stored = None
+        computed = False
+        carried = {}
+        if what == D.MEMORY and effect.rn is not None:
+            base = regs.get(effect.rn)
+            stored = [None if r == 31 or effect.vector else regs.get(r) for r in effect.registers]
+            eights = not effect.vector and effect.width == 8 and len(effect.registers) <= 2
+            if base is not None and base[0] == 's' and effect.offset is not None and eights:
+                for i, r in enumerate(effect.registers):
+                    d = base[1] + effect.offset + 8 * i
+                    if effect.kind == 'load':
+                        if d in state.slots and ('slot', d) in came:
+                            carried[r] = came['slot', d]
+                    elif r in came:
+                        came['slot', d] = came[r]
+                    else:
+                        came.pop(('slot', d), None)
+            elif base is not None and effect.kind == 'load' and effect.rn in came:
+                carried = {r: came[effect.rn] for r in effect.registers}
+        elif what == D.MOVE and effect.rm in came:
+            carried[effect.rd] = came[effect.rm]
+        elif what == D.ADD and effect.rn in came:
+            carried[effect.rd] = came[effect.rn]
+        elif what == PAC and number[1] in came:
+            carried[number[1]] = came[number[1]]
+        if what not in (D.MEMORY, D.MOVE, D.ADD, PAC, D.PAGE, D.ADDRESS, ZERO, D.REFUSED) and effect is not None:
+            computed = any(r != 31 and regs.get(r, D.MAYBE)[0] == 'ctx' for r in D.source_registers(word, effect))
+        authenticated = what == PAC and number[0] is not None and regs.get(number[1]) == ('unauthed',)
+        if what == D.REFUSED:
+            state.context.clear()
+        super().step(state, op, place, facts)
+        for r in writes:
+            came.pop(r, None)
+        came.update((r, found) for r, found in carried.items() if r in regs)
+        if authenticated:
+            regs[number[1]] = ('ctx', 0)
+        if computed:  # another address from one in the context
+            for r in writes:
+                if r != 31 and (r not in regs or regs[r][0] != 'blend'):
+                    regs[r] = UNKNOWN_CONTEXT
+        if 22 in writes:  # the parent's context counts only before x22 is written
+            for r in [r for r, term in regs.items() if term == ('callee',)]:
+                del regs[r]
+        if stored is None:
+            return
+        offset = effect.offset
+        eights = not effect.vector and effect.width == 8 and len(effect.registers) <= 2
+        if effect.kind == 'load':
+            if base is not None and base[0] == 'ctx' and base[1] is not None and offset is not None and eights:
+                for i, r in enumerate(effect.registers):
+                    k = base[1] + offset + 8 * i
+                    term = state.context.get(k)
+                    if term is None or r == 31 or effect.registers.count(r) != 1 or number and r == effect.rn:
+                        continue
+                    regs[r] = term
+                    inner = term[1]
+                    came[r] = frozenset({(place, k, 'table' if inner[0] == 'metadata' else 'target')})
+            return
+        # A store. The parent's context is not carried through the frame.
+        for d in [d for d, term in state.slots.items() if term[0] in ('callee', 'unauthed')]:
+            del state.slots[d]
+        # §8.1: a `context(d)` that is stored, but for x22 itself.
+        self.note(place, 'store', {term[1] for r, term in zip(effect.registers, stored)
+                                   if r != 22 and term is not None and term[0] == 'ctx' and term[1] is not None})
+        other = None
+        if (number and effect.step is None or W.is_register_offset(word)) and W.rm(word) != 31:
+            other = regs.get(W.rm(word))
+        context = state.context
+        if other == UNKNOWN_CONTEXT:
+            context.clear()
+        if base is None or base[0] != 'ctx':
+            return
+        if base[1] is None or offset is None:
+            context.clear()
+            return
+        at = base[1] + offset
+        whole = eights and effect.kind == 'store'
+        parts = [(at + 8 * i, 8) for i in range(len(effect.registers))] if whole else [(at, effect.size)]
+        for i, (k, size) in enumerate(parts):
+            for slot in [slot for slot in context if slot < k + size and slot + 8 > k]:
+                del context[slot]
+            if whole and context_table(stored[i]) and k not in self.excluded:
+                context[k] = stored[i]
+        if len(context) > CONTEXT_LIMIT:
+            self.over = True
 
 
 # §5.2 What the callers pass ----------------------------------------------------
@@ -2191,6 +2453,7 @@ class Reader:
         starts = [flow.base + 4 * start for start in flow.starts]
         # by the number of a function, the starts of functions that its words give as a value
         starts_given: list = [set() for _ in starts]
+        self.states = states = [set() for _ in starts]  # §8.1: the addresses that the words of a function state
         for number, start in enumerate(flow.starts):
             end = flow.ends[number]
             pages, immediates, counted = set(), set(), set()
@@ -2211,6 +2474,7 @@ class Reader:
                     if index not in forming:
                         stated.add(value)
                         starts_given[number].add(value)
+                        states[number].add(value)
                     given.update(leads_to(value))
             self.m.work(len(pages) * len(immediates))
             for page in pages:
@@ -2222,6 +2486,7 @@ class Reader:
                 sums = self.page_sums(flow, number, counted, forming)
                 stated.update(sums)
                 starts_given[number].update(sums)
+                states[number].update(sums)
         uses = DataFlow(flow.base, flow.words, [flow.base + 4 * start for start in flow.starts], flow.data,
                         self.stubs.stub_symbol, self.bound_symbol).facts()[0]
         slots_to = {slot: found[1] for slot, found in self.entry_pointers() if found[0] == 'local'}
@@ -2233,6 +2498,7 @@ class Reader:
                 number = bisect_right(flow.starts, index) - 1
                 if number >= 0:
                     starts_given[number].update((use[0], slots_to.get(use[0])))
+                    states[number].add(use[0])
         for address in {use[0] for use in uses}:
             given.update(leads_to(address))
         self.declared = declared | set(methods)
@@ -5832,6 +6098,193 @@ class Reader:
                 setattr(self, name, value)
         return found
 
+    def async_parts_of(self, flow):
+        """§8.1: {number: kind} of the parts; empty when a function is in two of the lists."""
+        found: dict = {}
+        for key, kind in PART_LISTS:
+            listed = {int(e['function'], 16) for e in self.s.map.get(key, ()) if 'function' in e}
+            for address in listed:
+                number = flow.function.get(address)
+                if number is None:
+                    continue
+                if number in found:
+                    return {}
+                found[number] = kind
+        return found
+
+    def part_ways(self, flow, parts):
+        """§8.1: {part: the parts that it leads to} and the parts whose ways in are not known."""
+        starts = {flow.base + 4 * flow.starts[n]: n for n in parts}
+        leads: dict = {n: set() for n in parts}
+        unknown = {n for n in parts if n in self.other}
+        unknown.update(starts[found[1]] for _, found in self.entry_pointers()
+                       if found[0] == 'local' and found[1] in starts)
+        if self.unread:  # a pointer that is not read can lead to any part
+            unknown = set(parts)
+        words = self.code_words()
+        self.m.work(len(flow.words) + len(words) + sum(map(len, self.states)))
+        for a, given in enumerate(self.states):
+            for value in given:
+                b = starts.get(value)
+                if b is None or parts[b] == 'entry':
+                    continue
+                if a in parts:
+                    leads[a].add(b)
+                else:
+                    unknown.add(b)
+        pages, immediates = set(), set()
+        for address, word in words:  # code of no function
+            index = (address - flow.base) // 4
+            number = bisect_right(flow.starts, index) - 1
+            if number >= 0 and index < flow.ends[number]:
+                continue
+            if W.is_adr(word):
+                value = A.decode_effect(word, address).value
+            elif W.is_adrp(word):
+                pages.add(A.decode_effect(word, address).value)
+                continue
+            elif W.add_x_immediate(word) is not None:
+                immediates.add(W.add_x_immediate(word)[2])
+                continue
+            else:
+                kind = D.classify(word, address)
+                if kind[0] not in (D.B, D.COND):
+                    continue
+                value = kind[3]
+            if value in starts:
+                unknown.add(starts[value])
+        self.m.work(len(pages) * len(starts))
+        unknown.update(n for start, n in starts.items() if any((start - page) & MASK in immediates for page in pages))
+        for number, first in enumerate(flow.starts):
+            for index in range(first, flow.ends[number]):
+                op = flow.ops[index]
+                if op[0] not in (D.B, D.BL, D.COND) or op[3] not in starts:
+                    continue
+                b = starts[op[3]]
+                if op[0] == D.BL or number not in parts:
+                    unknown.add(b)
+                elif number != b or op[0] == D.B:
+                    leads[number].add(b)
+        return leads, unknown
+
+    def read_context(self, flow, component, parts, leads, unknown):
+        """§8.1: reads the parts of one component until nothing changes; {address of a site: its loads
+        from slots}, or None when the component gives no row."""
+        preds = {b: sorted(a for a in component if b in leads[a]) for b in component}
+        roots = {n for n in component if parts[n] == 'entry' or n in unknown or not preds[n]}
+        reached, todo = set(roots), list(roots)
+        while todo:
+            for b in leads[todo.pop()]:
+                if b not in reached:
+                    reached.add(b)
+                    todo.append(b)
+        roots |= set(component) - reached  # never reached: no slot
+        excluded: set = set()
+        while True:
+            outs: dict = {}
+            starts: dict = {}
+            handed: dict = {}
+            came: dict = {}
+            queue, queued = sorted(roots), set(roots)
+            heapq.heapify(queue)
+            while queue:
+                number = heapq.heappop(queue)
+                queued.discard(number)
+                context = None
+                if number not in roots:
+                    for a in preds[number]:
+                        for out in outs.get(a, ()):
+                            self.m.work(1 + len(out))
+                            if context is None:
+                                context = State(dict(out))
+                            else:
+                                context.meet(State(dict(out)))
+                context = {} if context is None else context.regs
+                shown = {k: exactly(term) for k, term in context.items()}
+                if starts.get(number) == shown:
+                    continue
+                starts[number] = shown
+                flow.read_part(number, context, excluded)
+                if flow.over or len(context) > CONTEXT_LIMIT:
+                    return None
+                outs[number] = [out for _, out in sorted(flow.ways_out.items())]
+                handed[number] = set().union(*flow.handed.values())
+                came.update(flow.came_at)
+                for b in sorted(leads[number]):
+                    if b not in roots and b not in queued:
+                        queued.add(b)
+                        heapq.heappush(queue, b)
+            found = set().union(*handed.values())
+            if found <= excluded:
+                return came
+            excluded = excluded | found
+
+    def likely_context(self, flow, sites, calls, given):
+        """§8.1: [(row that is unknown, its `likely`)], under `contextKeepsTables`: the rows of the parts
+        that no other assumption gives a `likely`, read again by copies of this reader and its flow. None when
+        the reading meets a limit."""
+        parts = self.async_parts_of(flow)
+        wanted = {}  # number of a part: its rows
+        for (index, number), row in zip(sites, calls):
+            if (number in parts and row['state'] == 'unknown' and id(row) not in given
+                    and row['reason'] in ('untracked', 'untypedTable')):
+                wanted.setdefault(number, []).append((index, row))
+        if not wanted:
+            return []
+        other, again = copied(self), copied(flow)
+        for name in ('context_memo', 'transparent_memo', 'users_memo', 'takes_memo', 'predecessors'):
+            setattr(other, name, type(getattr(self, name))())
+        again.__class__ = ContextFlow
+        again.reader, again.part_kinds = other, parts
+        other.m.worked = 0
+        found = []
+        try:
+            leads, unknown = other.part_ways(again, parts)
+            # A way into an entry part starts a context of its own: it joins no parts.
+            leads = {a: {b for b in targets if parts[b] != 'entry'} for a, targets in leads.items()}
+            joined: dict = {n: {n} for n in parts}
+            for a, targets in leads.items():
+                for b in targets:
+                    if joined[a] is not joined[b]:
+                        one, two = sorted((joined[a], joined[b]), key=len, reverse=True)
+                        other.m.work(len(two))
+                        one |= two
+                        for n in two:
+                            joined[n] = one
+            read: dict = {}  # the least part of a component: its loads from slots, or None
+            for number in sorted(wanted):
+                component = joined[number]
+                least = min(component)
+                if least not in read:
+                    read[least] = (None if len(component) > PARTS_LIMIT
+                                   else other.read_context(again, component, parts, leads, unknown))
+                came = read[least]
+                if came is None:
+                    continue
+                for index, row in wanted[number]:
+                    new = other.row(again, index, number, other.other)
+                    if new['state'] != 'proven' or new.get('table') != 'valueWitness':
+                        continue
+                    # The chain of loads of the row goes through a slot: `likely` states its own.
+                    known = {k: v for k, v in row.items() if k != 'loads' or v == new.get('loads')}
+                    more = D.likely(known, new, ('state', 'reason', 'refusal', 'conventionReason'))
+                    if not more:
+                        continue
+                    for key in ('convention', 'conventionReason'):
+                        more.pop(key, None)
+                    more['assumption'] = CONTEXT_ASSUMPTION
+                    more['asyncContext'] = [
+                        {'load': hexadecimal(load), 'slot': k, 'value': value}
+                        for load, k, value in sorted(came.get(flow.base + 4 * index, ()))]
+                    if not more['asyncContext']:
+                        continue  # the value came by x22 alone
+                    if 'baseSymbol' in new:
+                        more['importedAccessor'] = True
+                    found.append((row, more))
+        except Refusal:
+            return None  # a limit: nothing of this assumption
+        return found
+
     def state_likely(self, document, kinds):
         """§8.1: puts the `likely` of each assumption on its rows, in the order given. The rows of one whose keys
         take the document over a limit lose them again; those already there stay."""
@@ -5962,12 +6415,16 @@ class Reader:
         spills = None if frame is None else self.likely(flow, sites, calls, spills=True)
         stores = None if spills is None else self.likely(flow, sites, calls, spills=True, stores=True)
         given = {id(row) for row, _ in frame or ()}
+        # §8.1: `contextKeepsTables` comes last, and gives nothing where another gave.
+        others = {id(row) for found in (frame, tail, spills, stores) for row, _ in found or ()}
+        context = self.likely_context(flow, sites, calls, others)
         self.state_likely(document, (frame or [], tail))
         self.state_ways(document, shared)
         for found in (spills, stores):
             self.state_likely(document, ([(row, more) for row, more in found or ()
                                           if id(row) not in given and 'ways' not in row],))
             given.update(id(row) for row, _ in found or ())
+        self.state_likely(document, ([(row, more) for row, more in context or () if 'ways' not in row],))
         return document
 
 

@@ -10,11 +10,14 @@ public struct SwiftLikely: Equatable, Sendable {
     /// The fourth, which contains the third: nor does a store through an address that is not known to be of the
     /// frame write a spilled table.
     public static let storeAssumption = "storesKeepSpills"
+    /// The fifth, which contains none and is contained in none: nothing but the parts of an async function changes
+    /// the tables that they keep in its context.
+    public static let contextAssumption = "contextKeepsTables"
 
     /// The assumption under which the keys stand.
     public let by: String
     /// The keys beside `assumption`.
-    private let fields: [(key: String, value: SMJSON)]
+    private var fields: [(key: String, value: SMJSON)]
 
     var json: SMJSON { .fields([("assumption", .string(by))] + fields) }
 
@@ -57,6 +60,9 @@ public struct SwiftLikely: Equatable, Sendable {
         by = Self.tailAssumption
         fields = kept + [("at", .list(at) { .string("0x" + String($0, radix: 16)) })]
     }
+
+    /// With one more key, which no row has.
+    mutating func add(_ key: String, _ value: SMJSON) { fields.append((key, value)) }
 
     private static func written(_ value: SMJSON) -> [UInt8] {
         var output: [UInt8] = []

@@ -2495,6 +2495,144 @@
     "sources/Joined.swift"
    ],
    "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 78016,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Suspended",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/suspended-o"
+   ],
+   "name": "suspended-o",
+   "sdk": "27.3",
+   "sha256": "7ad17006484dcbfc3a20e209c36b59eb3a74a108d9628ac6feb17dc4065ad22e",
+   "sources": [
+    "sources/Suspended.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 94584,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Suspended",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/suspended-arm64e"
+   ],
+   "name": "suspended-arm64e",
+   "sdk": "27.3",
+   "sha256": "bf0014690fef97c092e2af7a643b633c4dfbfb8a155ded05464c974ace54c0d7",
+   "sources": [
+    "sources/Suspended.swift"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 55328,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Meeting",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/meeting-o"
+   ],
+   "name": "meeting-o",
+   "sdk": "27.3",
+   "sha256": "b6a4dee62c0a715b243469bd77c737807a7f5a2ada508a802795db016bbccdfc",
+   "sources": [
+    "sources/Meeting.swift",
+    "sources/Meeting.S"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+  },
+  {
+   "bytes": 55336,
+   "flags": [
+    "swiftc",
+    "-swift-version",
+    "6",
+    "-target",
+    "arm64e-apple-macos27.0",
+    "-parse-as-library",
+    "-module-name",
+    "Meeting",
+    "-g",
+    "-O",
+    "-whole-module-optimization",
+    "-module-cache-path",
+    "@CACHE@",
+    "-file-prefix-map",
+    "@FIXTURES@=.",
+    "-emit-library",
+    "-Xlinker",
+    "-reproducible",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@rpath/meeting-arm64e"
+   ],
+   "name": "meeting-arm64e",
+   "sdk": "27.3",
+   "sha256": "14ef0afe17425bd4bbfa9906d6ecad491b2352bacf531b9a976c1f2bf04d01af",
+   "sources": [
+    "sources/Meeting.swift",
+    "sources/Meeting.S"
+   ],
+   "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
   }
  ]
 }

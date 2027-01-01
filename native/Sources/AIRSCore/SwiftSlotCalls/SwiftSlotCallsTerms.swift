@@ -47,11 +47,18 @@ enum SCTerm: Hashable {
     case aligned(Int32)
     /// An address of the frame without its number (D §4.2): nothing known to every rule that asks for a value.
     case frame
+    /// §8.1, `contextKeepsTables`: an address of the function's async context, with its number or without, and in a
+    /// return part the context of the function that was called.
+    case context(Int64)
+    case inContext
+    case calledContext
+    /// On arm64e, the context of the called function's parent as it is loaded: nothing known, until an `AUT`.
+    case signedContext
 
     /// Whether no other term than a `blend` can be built on this one.
     var isLeafOnly: Bool {
         switch self {
-        case .block, .constant, .aligned, .frame: true
+        case .block, .constant, .aligned, .frame, .context, .inContext, .calledContext, .signedContext: true
         default: false
         }
     }

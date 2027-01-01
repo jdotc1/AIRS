@@ -111,6 +111,8 @@ enum SwiftCallWords {
         case "storesKeepSpills":
             "a called function does not change this one's stack frame or the value tables saved in it, "
                 + "and a store through an address that is not known does not overwrite such a table"
+        case "contextKeepsTables":
+            "nothing but the parts of this async function changes the value tables that they saved in its context"
         default: nil
         }
     }

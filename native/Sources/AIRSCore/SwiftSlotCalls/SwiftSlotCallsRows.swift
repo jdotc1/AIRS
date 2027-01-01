@@ -240,8 +240,9 @@ extension SCBuilding {
         return loads.reversed()
     }
 
+    /// With `tablesOnly` the row is that of §4 to §7 without §5.3 and §5.4 (§8.1, `contextKeepsTables`).
     mutating func row(_ site: SCSite, _ start: UInt64, open: Bool, _ uses: SCUses, jump: Bool = false,
-                      _ flow: inout SCFlow) throws -> SwiftSlotCalls.Call {
+                      tablesOnly: Bool = false, _ flow: inout SCFlow) throws -> SwiftSlotCalls.Call {
         var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
         call.errorCleared = flow.terms[site.x21] == .zero
         call.errorTested = site.errorTested
@@ -354,7 +355,7 @@ extension SCBuilding {
         call.loads = loads(v, flow, gave: gave, table: t, kind: proven?.table)
 
         // §5.3, whatever proves the row; none for one that a check turned unknown.
-        if !failed, gave == v, gave != 0 { try convention(&call, site, start, uses, jump: jump, &flow) }
+        if !tablesOnly, !failed, gave == v, gave != 0 { try convention(&call, site, start, uses, jump: jump, &flow) }
         if call.convention != nil && proven == nil {
             call.state = "convention"
             call.reason = nil
@@ -364,7 +365,7 @@ extension SCBuilding {
         }
 
         // §5.4, after the lines that prove a table kind.
-        if proven == nil && !failed && !open && functionRow(&call, site, start, flow) {
+        if !tablesOnly && proven == nil && !failed && !open && functionRow(&call, site, start, flow) {
             if call.pair == "loaded" { flow.contextSource(site.x20, &call) }
             // A table that is a `word` is nothing known, also for a function row: no load is listed.
             if gave != 0, case .load(let base, _, _, _) = flow.terms[gave], case .word = flow.terms[base] { call.loads = [] }

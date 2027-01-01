@@ -99,7 +99,8 @@ class TableTests(unittest.TestCase):
         self.assertEqual(found, {('calleeKeepsFrame', 'right'): 1, ('calleeKeepsFrame', 'wrong'): 6,
                                  ('brIsTailCall', 'right'): 16, ('brIsTailCall', 'wrong'): 1,
                                  ('calleeKeepsSpills', 'right'): 5, ('calleeKeepsSpills', 'wrong'): 3,
-                                 ('storesKeepSpills', 'right'): 6, ('storesKeepSpills', 'wrong'): 1})
+                                 ('storesKeepSpills', 'right'): 7, ('storesKeepSpills', 'wrong'): 1,
+                                 ('contextKeepsTables', 'right'): 24, ('contextKeepsTables', 'wrong'): 1})
 
     def test_tail_calls_against_the_compiler(self):
         """§8.1, sources/TailCalls.swift. The row of each `BR` behind a frame, and what the compiler put there, as the
