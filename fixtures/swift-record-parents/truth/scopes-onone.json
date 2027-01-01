@@ -1,0 +1,47 @@
+[
+ {
+  "address": "0x2a4c",
+  "symbol": "$s7ParentsMXM",
+  "text": "module descriptor Parents"
+ },
+ {
+  "address": "0x2a58",
+  "symbol": "$s7Parents4Solo33_698048AEAEA7D893EA7AC1669160EC93LLVMXX",
+  "text": "anonymous descriptor Parents.(Solo in _698048AEAEA7D893EA7AC1669160EC93)"
+ },
+ {
+  "address": "0x2a6c",
+  "symbol": "$s7Parents4Solo33_698048AEAEA7D893EA7AC1669160EC93LLVMn",
+  "text": "nominal type descriptor for Parents.(Solo in _698048AEAEA7D893EA7AC1669160EC93)"
+ },
+ {
+  "address": "0x2a9c",
+  "symbol": "$s7Parents4Solo33_698048AEAEA7D893EA7AC1669160EC93LLV6NestedVMn",
+  "text": "nominal type descriptor for Parents.(Solo in _698048AEAEA7D893EA7AC1669160EC93).Nested"
+ },
+ {
+  "address": "0x2acc",
+  "symbol": "$s7Parents3OutVMn",
+  "text": "nominal type descriptor for Parents.Out"
+ },
+ {
+  "address": "0x2afc",
+  "symbol": "$s7Parents3OutV2In33_698048AEAEA7D893EA7AC1669160EC93LLVMXX",
+  "text": "anonymous descriptor Parents.Out.(In in _698048AEAEA7D893EA7AC1669160EC93)"
+ },
+ {
+  "address": "0x2b10",
+  "symbol": "$s7Parents3OutV2In33_698048AEAEA7D893EA7AC1669160EC93LLVMn",
+  "text": "nominal type descriptor for Parents.Out.(In in _698048AEAEA7D893EA7AC1669160EC93)"
+ },
+ {
+  "address": "0x2b40",
+  "symbol": "$s7Parents3OutV5Plain33_698048AEAEA7D893EA7AC1669160EC93LLVMXX",
+  "text": "anonymous descriptor Parents.Out.(Plain in _698048AEAEA7D893EA7AC1669160EC93)"
+ },
+ {
+  "address": "0x2b54",
+  "symbol": "$s7Parents3OutV5Plain33_698048AEAEA7D893EA7AC1669160EC93LLVMn",
+  "text": "nominal type descriptor for Parents.Out.(Plain in _698048AEAEA7D893EA7AC1669160EC93)"
+ }
+]

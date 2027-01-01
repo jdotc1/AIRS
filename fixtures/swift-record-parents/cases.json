@@ -67,27 +67,100 @@
   },
   {
    "address": "0x1000004dc",
-   "flags": 81,
-   "kind": "struct",
-   "name": "Edge",
-   "parent": "0x10000bff8"
+   "discriminatorReason": "noMangledName",
+   "flags": 130,
+   "kind": "anonymous",
+   "parent": "0x100000380"
   },
   {
-   "address": "0x100000500",
+   "address": "0x1000004e4",
+   "flags": 209,
+   "kind": "struct",
+   "name": "Local",
+   "parametersReason": "anonymousScope",
+   "parent": "0x1000004dc",
+   "scopeParameters": 1
+  },
+  {
+   "address": "0x10000051c",
+   "flags": 209,
+   "kind": "struct",
+   "name": "Pair",
+   "parametersReason": "anonymousScope",
+   "parent": "0x1000004dc",
+   "scopeParameters": 2
+  },
+  {
+   "address": "0x100000554",
+   "flags": 209,
+   "kind": "struct",
+   "name": "Deeper",
+   "parameters": 1,
+   "parent": "0x1000004e4"
+  },
+  {
+   "address": "0x10000058c",
+   "discriminatorReason": "noMangledName",
+   "flags": 130,
+   "kind": "anonymous",
+   "parent": "0x1000003fc"
+  },
+  {
+   "address": "0x100000594",
+   "flags": 209,
+   "kind": "struct",
+   "name": "Level",
+   "parameters": 0,
+   "parent": "0x10000058c"
+  },
+  {
+   "address": "0x1000005cc",
+   "flags": 209,
+   "kind": "struct",
+   "name": "More",
+   "parametersReason": "anonymousScope",
+   "parent": "0x10000058c",
+   "scopeParameters": 1
+  },
+  {
+   "address": "0x100000604",
+   "flags": 209,
+   "kind": "struct",
+   "name": "Short",
+   "parametersReason": "genericParameter",
+   "parent": "0x10000058c"
+  },
+  {
+   "address": "0x10000063c",
+   "discriminatorReason": "noMangledName",
+   "flags": 2,
+   "kind": "anonymous",
+   "parent": "0x1000003fc"
+  },
+  {
+   "address": "0x100000644",
+   "flags": 209,
+   "kind": "struct",
+   "name": "Direct",
+   "parameters": 1,
+   "parent": "0x10000063c"
+  },
+  {
+   "address": "0x10000067c",
    "discriminatorReason": "symbolicReference",
    "flags": 65538,
    "kind": "anonymous",
    "parent": "0x100000380"
   },
   {
-   "address": "0x10000050c",
+   "address": "0x100000688",
    "flags": 81,
    "kind": "struct",
    "name": "Insymbolic",
-   "parent": "0x100000500"
+   "parent": "0x10000067c"
   },
   {
-   "address": "0x100000534",
+   "address": "0x1000006b0",
    "discriminatorReason": "noPrivateName",
    "flags": 65538,
    "kind": "anonymous",
@@ -95,28 +168,28 @@
    "parent": "0x100000380"
   },
   {
-   "address": "0x100000540",
+   "address": "0x1000006bc",
    "flags": 81,
    "kind": "struct",
    "name": "Inpublic",
-   "parent": "0x100000534"
+   "parent": "0x1000006b0"
   },
   {
-   "address": "0x100000568",
+   "address": "0x1000006e4",
    "discriminatorReason": "unmappedAddress",
    "flags": 65538,
    "kind": "anonymous",
    "parent": "0x100000380"
   },
   {
-   "address": "0x100000574",
+   "address": "0x1000006f0",
    "flags": 81,
    "kind": "struct",
    "name": "Ingone",
-   "parent": "0x100000568"
+   "parent": "0x1000006e4"
   },
   {
-   "address": "0x1000005a0",
+   "address": "0x10000071c",
    "discriminatorReason": "importedContext",
    "flags": 81,
    "kind": "struct",
@@ -124,10 +197,10 @@
    "parentSymbol": "$s5Other6HiddenV33_0123456789ABCDEF0123456789ABCDEFLLVMXX"
   },
   {
-   "address": "0x10000bff8",
-   "discriminatorReason": "noMangledName",
-   "flags": 130,
-   "kind": "anonymous",
+   "address": "0x10000bfdc",
+   "flags": 209,
+   "kind": "struct",
+   "name": "Far",
    "parametersReason": "unmappedAddress",
    "parent": "0x100000380"
   }
@@ -158,6 +231,38 @@
    "contexts": true,
    "declinedAt": true,
    "items": 98
+  }
+ ],
+ "topContexts": [
+  {
+   "address": "0xfffffffff0021000",
+   "flags": 0,
+   "kind": "module",
+   "name": "Demo"
+  },
+  {
+   "address": "0xfffffffff0021010",
+   "flags": 81,
+   "kind": "struct",
+   "name": "Probe",
+   "parent": "0xfffffffff0021070"
+  },
+  {
+   "address": "0xfffffffff0021070",
+   "discriminatorReason": "unmappedAddress",
+   "flags": 65666,
+   "kind": "anonymous",
+   "parent": "0xfffffffff0021000"
+  }
+ ],
+ "workLimits": [
+  {
+   "contexts": false,
+   "work": 1309
+  },
+  {
+   "contexts": true,
+   "work": 1310
   }
  ]
 }

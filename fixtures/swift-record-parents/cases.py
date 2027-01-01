@@ -6,14 +6,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import struct
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("image_builder", HERE.parent / "swift-runtime-metadata" / "image_builder.py")
-B = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = B
-spec.loader.exec_module(B)
+sys.path.insert(0, str(HERE.parent / "swift-runtime-metadata"))
+import cases_image as C  # noqa: E402  (the image helpers of the metadata cases)
+import image_builder as B  # noqa: E402
 
 PAGE = B.PAGE
 STRUCT, GENERIC_STRUCT = 0x51, 0xD1
@@ -65,7 +65,17 @@ def build():
     struct_("below", "fewer", parameters=3)          # the count around it is not known
     struct_("foreign", "slot.outer", 1, parameters=1)
 
-    struct_("edge", "last")
+    # A generic anonymous context repeats the signature of what it stands for.
+    context("function", ANONYMOUS_GENERIC, "demo")   # as around the types local to a generic function
+    struct_("local", "function", parameters=1)
+    struct_("pair", "function", parameters=2)
+    struct_("deeper", "local", parameters=2)         # its parent's count is known
+    context("scope", ANONYMOUS_GENERIC, "outer")
+    struct_("level", "scope", parameters=2)          # no parameter of its own
+    struct_("more", "scope", parameters=3)
+    struct_("short", "scope", parameters=1)
+    context("open", ANONYMOUS, "outer")              # not generic: the count is the type's own
+    struct_("direct", "open", parameters=3)
     for label, name in (("symbolic", "symbolic.mangled"), ("public", "public.mangled"), ("gone", None)):
         context(label, ANONYMOUS_NAMED, "demo")
         if name:
@@ -77,8 +87,11 @@ def build():
     text.label("public.mangled").text("Si")
     struct_("lost", "slot.anonymous", 1)
 
-    # A generic anonymous context in the last eight bytes of the last segment: its header is not there.
-    data.raw(bytes(PAGE - 8)).label("last").u32(ANONYMOUS_GENERIC).rel("demo")
+    # A generic struct whose header would start where the last segment ends.
+    data.raw(bytes(PAGE - 36)).label("far").u32(GENERIC_STRUCT).rel("demo").rel("far.name").rel(None).rel(None)
+    data.u32(0, 0, 0, 0)
+    named("far")
+    types.rel("far")
     return image.build()
 
 
@@ -103,9 +116,17 @@ def expected(address):
         type_("fewer", "outer", GENERIC_STRUCT, parametersReason="genericParameter"),
         type_("below", "fewer", GENERIC_STRUCT, parametersReason="outerCount"),
         type_("foreign", None, GENERIC_STRUCT, parentSymbol="$s5Other5OuterVMn", parametersReason="outerCount"),
-        row("last", "anonymous", ANONYMOUS_GENERIC, parametersReason="unmappedAddress",
-            discriminatorReason="noMangledName"),
-        type_("edge", "last"),
+        type_("far", flags=GENERIC_STRUCT, parametersReason="unmappedAddress"),
+        row("function", "anonymous", ANONYMOUS_GENERIC, discriminatorReason="noMangledName"),
+        type_("local", "function", GENERIC_STRUCT, parametersReason="anonymousScope", scopeParameters=1),
+        type_("pair", "function", GENERIC_STRUCT, parametersReason="anonymousScope", scopeParameters=2),
+        type_("deeper", "local", GENERIC_STRUCT, parameters=1),
+        row("scope", "anonymous", ANONYMOUS_GENERIC, "outer", discriminatorReason="noMangledName"),
+        type_("level", "scope", GENERIC_STRUCT, parameters=0),
+        type_("more", "scope", GENERIC_STRUCT, parametersReason="anonymousScope", scopeParameters=1),
+        type_("short", "scope", GENERIC_STRUCT, parametersReason="genericParameter"),
+        row("open", "anonymous", ANONYMOUS, "outer", discriminatorReason="noMangledName"),
+        type_("direct", "open", GENERIC_STRUCT, parameters=1),
         row("symbolic", "anonymous", ANONYMOUS_NAMED, discriminatorReason="symbolicReference"),
         type_("insymbolic", "symbolic"),
         row("public", "anonymous", ANONYMOUS_NAMED, mangledName="Si", discriminatorReason="noPrivateName"),
@@ -115,6 +136,58 @@ def expected(address):
         type_("lost", None, parentSymbol="$s5Other6HiddenV33_0123456789ABCDEF0123456789ABCDEFLLVMXX",
               discriminatorReason="importedContext"),
     ]
+
+
+def top_image() -> tuple[bytes, dict]:
+    """One type under a generic anonymous context whose value count runs past the address space: the segment
+    lies just under the last address, and the place of the mangled name is past it."""
+    built = C.make_bare()
+    data, demo, base = bytearray(built.data), built.at("demo"), 0xFFFFFFFFF0000000
+    struct.pack_into("<i", data, demo + 0x14, 0x70 - 0x14)                  # Probe's parent
+    struct.pack_into("<Ii", data, demo + 0x70, 0x10082, -0x74)              # anonymous, generic, named
+    struct.pack_into("<4HI", data, demo + 0x78, 0, 0, 0, 4, 0xFFFFFFFF)     # values, and their count
+    struct.pack_into("<Q", data, 32 + 24, base)
+    for number in range(2):
+        at = 32 + 72 + 80 * number + 32
+        struct.pack_into("<Q", data, at, struct.unpack_from("<Q", data, at)[0] - C.BASE + base)
+
+    def address(offset):
+        return "0x%x" % (base + offset)
+    rows = [{"address": address(demo), "kind": "module", "flags": 0, "name": "Demo"},
+            {"address": address(demo + 0x10), "kind": "struct", "flags": STRUCT, "name": "Probe",
+             "parent": address(demo + 0x70)},
+            {"address": address(demo + 0x70), "kind": "anonymous", "flags": 0x10082, "parent": address(demo),
+             "discriminatorReason": "unmappedAddress"}]
+    return bytes(data), rows
+
+
+def work_image(count: int = 5000) -> bytes:
+    """`count` extensions, each with its own requirement that names one protocol of 60,000 bytes: little
+    to read, and a long text for each row of the table."""
+    image = C.Image(pointer_format=6)
+    const = image.section("__TEXT", "__const", 0x1000)
+    types = image.section("__TEXT", "__swift5_types", 4)
+    C.module(const, "demo", "Demo")
+    const.label("m.Si").mangled("Si")
+    const.label("m.x").mangled("x")
+    const.label("m.long").mangled("4Demo60000" + "a" * 60000 + "V")
+    for number in range(count):
+        C.context(const, f"e{number}", 0x81, "demo").rel("m.Si")
+        const.u16(1, 1, 1, 0).u8(0x80, 0, 0, 0)
+        const.u32(1).rel("m.x").rel("m.long")
+        C.struct_(const, f"s{number}", f"e{number}", "S")
+        types.label(f"r{number}").rel(f"s{number}")
+    return image.build().data
+
+
+def work_limits() -> list:
+    """`changed` under lowered bounds for the table's own work (§12.4): 64 for each row, and for the one
+    requirement of its extension of Array 12 and the bytes of `A: Swift.Equatable`. It names no scope."""
+    rows = json.loads((HERE / "expected" / "changed.json").read_text())["contexts"]
+    assert not any("mangledName" in row for row in rows)
+    assert [row["constraints"] for row in rows if "constraints" in row] == [["A: Swift.Equatable"]]
+    work = 64 * len(rows) + 12 + len("A: Swift.Equatable")
+    return [{"work": work - 1, "contexts": False}, {"work": work, "contexts": True}]
 
 
 def limits() -> list:
@@ -144,8 +217,12 @@ def main() -> None:
     built = build()
     (HERE / "images" / "synthetic-contexts.macho").write_bytes(built.data)
     rows = sorted(expected(lambda label: "0x%x" % built.addresses[label]), key=lambda r: int(r["address"], 16))
+    top, top_rows = top_image()
+    (HERE / "images" / "synthetic-top.macho").write_bytes(top)
+    (HERE / "images" / "synthetic-work.macho").write_bytes(work_image())
     (HERE / "cases.json").write_text(json.dumps({"image": "synthetic-contexts", "contexts": rows,
-                                                 "limits": limits()}, indent=1, sort_keys=True) + "\n")
+                                                 "limits": limits(),
+                                                 "topContexts": top_rows, "workLimits": work_limits()}, indent=1, sort_keys=True) + "\n")
 
 
 if __name__ == "__main__":

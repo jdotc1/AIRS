@@ -10,6 +10,7 @@ public struct SwiftMetadataContext: Equatable, Sendable, Identifiable {
     public var parentSymbol: String?
     public var parameters: Int?
     public var parametersReason: String?
+    public var scopeParameters: Int?
     public var extends: String?
     public var protocolExtension = false
     public var requirements: Int?
@@ -26,7 +27,8 @@ public struct SwiftMetadataContext: Equatable, Sendable, Identifiable {
         address = try o.requiredAddress("address"); kind = try o.requiredTerm("kind")
         flags = try o.requiredWord("flags"); name = try o.text("name"); parent = try o.address("parent")
         parentSymbol = try o.text("parentSymbol"); parameters = try o.number("parameters")
-        parametersReason = try o.term("parametersReason"); extends = try o.text("extends")
+        parametersReason = try o.term("parametersReason"); scopeParameters = try o.number("scopeParameters")
+         extends = try o.text("extends")
         protocolExtension = try o.flag("protocolExtension"); requirements = try o.number("requirements")
         constraints = try o.strings("constraints"); mangledName = try o.text("mangledName")
         discriminator = try o.text("discriminator"); discriminatorReason = try o.term("discriminatorReason")
@@ -35,7 +37,8 @@ public struct SwiftMetadataContext: Equatable, Sendable, Identifiable {
         var b = SMBuilder()
         b.address("address", address); b.put("kind", .string(kind)); b.number("flags", Int(flags))
         b.text("name", name); b.address("parent", parent); b.text("parentSymbol", parentSymbol)
-        b.number("parameters", parameters); b.text("parametersReason", parametersReason); b.text("extends", extends)
+        b.number("parameters", parameters); b.text("parametersReason", parametersReason); b.number("scopeParameters", scopeParameters)
+         b.text("extends", extends)
         b.flag("protocolExtension", protocolExtension); b.number("requirements", requirements)
         b.strings("constraints", constraints); b.text("mangledName", mangledName)
         b.text("discriminator", discriminator); b.text("discriminatorReason", discriminatorReason)
@@ -43,7 +46,26 @@ public struct SwiftMetadataContext: Equatable, Sendable, Identifiable {
     }
 }
 
+/// The additions of §12.4 passed their own bound.
+struct SMOverBudget: Error {}
+
 extension SMReading {
+    private mutating func spend(_ amount: Int) throws {
+        added += amount
+        if added > additionLimit { throw SMOverBudget() }
+    }
+
+    /// The text of a requirement of an extension, or nil; each address is read and paid for once.
+    private mutating func requirementText(_ address: UInt64) throws -> String? {
+        if let known = additionTexts[address] { return known }
+        try spend(12)
+        var text: String?
+        do { text = try resolver.requirement(address).text } catch is SMDeclined {}
+        try spend(text?.utf8.count ?? 0)
+        additionTexts.updateValue(text, forKey: address)
+        return text
+    }
+
     /// The address of every context that an entry or a reference record names.
     private var namedContexts: [UInt64] {
         var found = result.types.map(\.address) + result.protocols.map(\.address)
@@ -66,8 +88,9 @@ extension SMReading {
     }
 
     mutating func contextTable() throws -> [SwiftMetadataContext] {
-        /// Each row with the cumulative parameter count around what it holds, nil when not known.
-        var rows: [UInt64: (row: SwiftMetadataContext, total: Int?)] = [:]
+        /// Each row with the parameter count around what it holds, nil when not known, and whether a generic
+        /// anonymous context stands between that count and here.
+        var rows: [UInt64: (row: SwiftMetadataContext, total: Int?, scoped: Bool)] = [:]
         for wanted in namedContexts {
             var path: [UInt64] = []
             var seen = Set<UInt64>()
@@ -79,7 +102,9 @@ extension SMReading {
             for address in path.reversed() {
                 try Task.checkCancellation()
                 guard let part = resolver.parts[address] else { continue }
+                try spend(64)
                 var total: Int? = 0
+                var scoped = false
                 var row = SwiftMetadataContext(address: address, kind: SMResolver.kindNames[part.kind] ?? "",
                                                flags: part.flags)
                 row.name = part.name
@@ -87,13 +112,17 @@ extension SMReading {
                 case .local(let parent)?:
                     row.parent = parent
                     total = rows[parent].flatMap(\.total)
+                    scoped = rows[parent]?.scoped ?? false
                 case .symbol(let symbol)?:
                     row.parentSymbol = symbol
                     if !symbol.hasSuffix("MXM") { total = nil }
                 case nil: break
                 }
                 let nominal = part.kind >= 16
-                if part.flags & 0x80 != 0 && (nominal || part.kind == 1 || part.kind == 2) {
+                if part.kind == 2 {
+                    // Its header counts the signature of what it stands for, which is no level of its own.
+                    scoped = scoped || part.flags & 0x80 != 0
+                } else if part.flags & 0x80 != 0 && (nominal || part.kind == 1) {
                     let header = smStep(address, (SMResolver.fixedSizes[part.kind] ?? 0) + (nominal ? 8 : 0))
                     if let around = total {
                         if !image.isMapped(header, 8) {
@@ -101,27 +130,35 @@ extension SMReading {
                         } else {
                             let count = Int(try image.half(header))
                             if count < around { row.parametersReason = "genericParameter"; total = nil }
-                            else { row.parameters = count - around; total = count }
+                            else {
+                                if count > around && scoped {
+                                    row.parametersReason = "anonymousScope"
+                                    row.scopeParameters = count - around
+                                }
+                                else { row.parameters = count - around }
+                                total = count
+                            }
                         }
                     } else {
                         row.parametersReason = "outerCount"
                     }
                 }
+                if part.kind != 2 { scoped = false }
                 if part.kind == 1 {
                     row.extends = part.extends
                     row.protocolExtension = part.protocolExtension
                     if part.flags & 0x80 != 0 {
                         // §6.2 has read this generic context, so it is there.
                         let layout = try resolver.genericLayout(smStep(address, 12))
-                        var found: [SwiftMetadataRequirement] = []
+                        var texts: [String?] = []
                         for index in 0..<layout.requirementCount {
                             if index & 63 == 0 { try Task.checkCancellation() }
-                            found.append(try resolver.requirement(layout.requirements + UInt64(index * 12)))
+                            texts.append(try requirementText(smStep(layout.requirements, index * 12)))
                         }
-                        if !found.isEmpty {
-                            row.requirements = found.count
-                            let texts = found.compactMap(\.text)
-                            if texts.count == found.count { row.constraints = texts }
+                        if !texts.isEmpty {
+                            row.requirements = texts.count
+                            let known = texts.compactMap { $0 }
+                            if known.count == texts.count { row.constraints = known }
                         }
                     }
                 }
@@ -130,7 +167,7 @@ extension SMReading {
                 } else if case .symbol(let symbol)? = part.parent, symbol.hasSuffix("MXX") {
                     row.discriminatorReason = "importedContext"
                 }
-                rows[address] = (row, total)
+                rows[address] = (row, total, scoped)
             }
         }
         return rows.values.map(\.row).sorted { $0.address < $1.address }
@@ -143,10 +180,13 @@ extension SMReading {
             var position = smStep(row.address, 8)
             if flags & 0x80 != 0 {
                 let end = try resolver.genericLayout(position).end
+                // A context too large for the address space ends at the last address.
+                guard end <= UInt64.max - 3 else { throw SMDeclined("unmappedAddress") }
                 position = (end + 3) & ~3
             }
             let scanned = try resolver.scan(try resolver.requiredDirect(position))
             guard scanned.references.isEmpty else { throw SMDeclined("symbolicReference") }
+            try spend(scanned.mangled.count)
             row.mangledName = String(decoding: scanned.mangled, as: UTF8.self)
             let mark = resolver.graph.count
             defer { resolver.graph.truncate(to: mark) }
@@ -182,7 +222,19 @@ extension SMReading {
         } else {
             result.declinedAtDeclined = "documentLimit"
         }
-        let rows = try contextTable()
+        // The table has its own meters, so that building it never refuses the image.
+        let work = resolver.work
+        resolver.work = SMWork()
+        defer { resolver.work = work }
+        var rows: [SwiftMetadataContext] = []
+        do {
+            rows = try contextTable()
+        } catch is SMOverBudget {
+            result.contextsDeclined = "workLimit"
+        } catch let refusal as SwiftMetadataRefusal where refusal.code == "workLimit" {
+            result.contextsDeclined = "workLimit"
+        }
+        guard result.contextsDeclined == nil else { return }
         if fits([.list(rows) { $0.json }]) {
             result.contexts = rows
         } else {

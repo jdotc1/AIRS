@@ -15,3 +15,8 @@ accessor function; no compiled fixture has a nested one, so the case is a copy w
 extension on a protocol's `x`, every `parametersReason`, imported parents, the other reasons for no
 discriminator), with expected values written by hand, and the item limits at which the later facts are
 left out.
+
+`scopes` and `scopes-onone` are `sources/Scopes.swift`: private types in generic scopes. The compiler
+allows no type local to a generic function, so those are rows of `synthetic-contexts`. `synthetic-top` is a
+context that runs past the address space, and `synthetic-work` 5,000 requirements with long texts, which
+the table's work bound leaves out.

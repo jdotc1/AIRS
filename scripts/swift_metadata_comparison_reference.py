@@ -63,7 +63,7 @@ _OBJECTS = {
     'pointers': 'encoding!term formats:[int] importsFormat:int importCount:int',
     'section': 'name!term address!address bytes!int records!int read!int declined:counts',
     'context': 'address!address kind!term flags!word name:str parent:address parentSymbol:str parameters:int '
-               'parametersReason:term extends:str protocolExtension:bool requirements:int constraints:[str] '
+               'parametersReason:term scopeParameters:int extends:str protocolExtension:bool requirements:int constraints:[str] '
                'mangledName:str discriminator:str discriminatorReason:term',
     'type': 'address!address kind!term name!str module:str private:bool section!term flags!word '
             'unrecognizedFlags:word traits:[term] accessor:address generic:generic superclass:typeRef '

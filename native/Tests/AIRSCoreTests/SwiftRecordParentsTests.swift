@@ -13,7 +13,7 @@ final class SwiftRecordParentsTests: XCTestCase {
 
     func testEveryImageReadsAsExpected() throws {
         for name in ["optimized", "unoptimized", "debug", "evolution", "changed", "forms", "forms-debug",
-                     "forms-accessor"] {
+                     "forms-accessor", "scopes", "scopes-onone"] {
             let image = Array(try Data(contentsOf: folder.appendingPathComponent("images/\(name).macho")))
             let expected = try Data(contentsOf: folder.appendingPathComponent("expected/\(name).json"))
             let document = try SwiftMetadataReader().read(image)
@@ -25,8 +25,10 @@ final class SwiftRecordParentsTests: XCTestCase {
 
     private struct Cases: Decodable {
         struct Limit: Decodable { let items: Int; let declinedAt: Bool; let contexts: Bool }
+        struct Work: Decodable { let work: Int; let contexts: Bool }
         let image: String
         let limits: [Limit]
+        let workLimits: [Work]
     }
 
     private func cases() throws -> (Cases, [[String: Any]]) {
@@ -45,6 +47,29 @@ final class SwiftRecordParentsTests: XCTestCase {
         let written = try XCTUnwrap(JSONSerialization.jsonObject(with: document.canonicalData()) as? [String: Any])
         XCTAssertEqual(try XCTUnwrap(written["contexts"] as? [[String: Any]]) as NSArray, rows as NSArray)
         XCTAssertEqual(try SwiftMetadataDocument.decode(document.canonicalData()), document)
+    }
+
+    func testAContextThatRunsPastTheAddressSpace() throws {
+        let data = try Data(contentsOf: folder.appendingPathComponent("cases.json"))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let document = try SwiftMetadataReader().read(bytes("synthetic-top"))
+        let written = try XCTUnwrap(JSONSerialization.jsonObject(with: document.canonicalData()) as? [String: Any])
+        XCTAssertEqual(try XCTUnwrap(written["contexts"] as? [[String: Any]]) as NSArray,
+                       try XCTUnwrap(object["topContexts"] as? [[String: Any]]) as NSArray)
+    }
+
+    func testATablePastItsWorkBoundIsLeftOut() throws {
+        let large = try SwiftMetadataReader().read(bytes("synthetic-work"))
+        XCTAssertEqual(large.types.count, 5000)
+        XCTAssertEqual(large.contextsDeclined, "workLimit")
+        XCTAssertTrue(large.contexts.isEmpty)
+        for limit in try cases().0.workLimits {
+            var reading = SMReading(try SMImage(bytes("changed")))
+            reading.additionLimit = limit.work
+            let document = try reading.document()
+            XCTAssertEqual(!document.contexts.isEmpty, limit.contexts, "\(limit.work)")
+            XCTAssertEqual(document.contextsDeclined, limit.contexts ? nil : "workLimit", "\(limit.work)")
+        }
     }
 
     func testEachLaterFactIsLeftOutAtItsItem() throws {

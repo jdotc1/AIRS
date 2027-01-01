@@ -44,7 +44,7 @@ def chain(rows, address):
 
 class ParentTests(unittest.TestCase):
     def test_the_images_give_the_expected_documents(self):
-        for name in (*BUILDS, 'changed', 'forms', 'forms-debug', 'forms-accessor'):
+        for name in (*BUILDS, 'changed', 'forms', 'forms-debug', 'forms-accessor', 'scopes', 'scopes-onone'):
             with self.subTest(name):
                 self.assertEqual(R.canonical(R.read_image(image(name))),
                                  (FIXTURES / 'expected' / (name + '.json')).read_bytes())
@@ -182,6 +182,36 @@ class ParentTests(unittest.TestCase):
                 self.assertEqual((places, bool(document['contexts'])), (case['declinedAt'], case['contexts']))
                 self.assertEqual('declinedAtDeclined' in document, not case['declinedAt'])
                 self.assertEqual('contextsDeclined' in document, not case['contexts'])
+
+    def test_the_parameters_of_private_types_in_generic_scopes(self):
+        # By hand from sources/Scopes.swift: Solo<T> and In<B> have one parameter under a context that repeats
+        # it, so the count is not stated for them; Nested and Plain have none of their own.
+        for name in ('scopes', 'scopes-onone'):
+            with self.subTest(name):
+                rows = R.read_image(image(name))['contexts']
+                found = {row['name']: (row.get('parameters'), row.get('parametersReason'), row.get('scopeParameters'))
+                         for row in rows if row['kind'] == 'struct'}
+                self.assertEqual(found, {'Out': (1, None, None), 'Solo': (None, 'anonymousScope', 1),
+                                         'Nested': (0, None, None), 'In': (None, 'anonymousScope', 1),
+                                         'Plain': (0, None, None)})
+                for row in rows:
+                    if row['kind'] == 'anonymous':
+                        self.assertNotIn('parameters', row)
+                        self.assertNotIn('parametersReason', row)
+
+    def test_a_context_that_runs_past_the_address_space(self):
+        cases = json.loads((FIXTURES / 'cases.json').read_text())
+        self.assertEqual(R.read_image(image('synthetic-top'))['contexts'], cases['topContexts'])
+
+    def test_a_table_past_its_work_bound_is_left_out(self):
+        document = R.read_image(image('synthetic-work'))
+        self.assertEqual((len(document['types']), document['contextsDeclined'], document['contexts']),
+                         (5000, 'workLimit', []))
+        for case in json.loads((FIXTURES / 'cases.json').read_text())['workLimits']:
+            with self.subTest(case['work']), mock.patch.object(R, 'ADDITION_WORK', case['work']):
+                document = R.read_image(image('changed'))
+                self.assertEqual(bool(document['contexts']), case['contexts'])
+                self.assertEqual(document.get('contextsDeclined'), None if case['contexts'] else 'workLimit')
 
     def test_the_new_facts_never_refuse_an_image(self):
         data, limit = image('optimized'), R.ITEM_LIMIT

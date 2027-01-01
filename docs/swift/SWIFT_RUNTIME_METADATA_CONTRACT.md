@@ -360,15 +360,25 @@ context. Each context has one row, however many walks meet it; rows are ordered 
 - `name` is the context's own name (§6, §6.1) for a module, protocol, class, struct or enum.
 - `parent` is the address of the next context. When the parent is an imported symbol, `parentSymbol` is
   that symbol. A module has neither.
-- `parameters` is written for a class, struct, enum, anonymous context or extension with flag `0x80`:
-  its parameter count (§7.1.1) less the count of the generic context around it, so the parameters of this
-  level only. When that cannot be told, `parametersReason` is written instead: `outerCount` (the count
-  around it is not known: a context around it is imported and is not a module, or has a reason itself),
-  `unmappedAddress` (the header), `genericParameter` (the count is below the one around it).
+- `parameters` is written for a class, struct, enum or extension with flag `0x80`: its parameter count
+  (§7.1.1) less the count of the generic context around it, so the parameters of this level only; for an
+  extension, all of those of the extended type. The count around it is that of the nearest context around
+  it that is not anonymous. An anonymous context repeats the whole generic signature of what it stands
+  for, so its row has neither `parameters` nor `parametersReason`.
+- When the count cannot be told, `parametersReason` is written instead: `anonymousScope` (a generic
+  anonymous context lies between and the difference is not 0: the parameters belong to this declaration
+  or to a function around it, and the image does not say which; `scopeParameters` then states the
+  difference, which the scope and the declaration in it add together), `outerCount` (the count around it is not
+  known: a context around it is imported and is not a module, or has one of the two following reasons),
+  `unmappedAddress` (the header), `genericParameter` (the count is below the one around it). The count of
+  a context with `anonymousScope` is known, so the contexts it holds are counted as usual. Swift 6.4
+  refuses a local type in a generic function ("cannot be nested in generic function"), so in its output
+  these parameters are the declaration's own; this model does not conclude it.
 - An extension has `extends`, the `T` of §6.2, and `protocolExtension` when `T` came from the requirement
-  on `x`. `requirements` is the number of requirements of its own generic context, and `constraints` their
-  texts, in order, only when every one has a text. These are strings, not typeRefs: `typeReferences`
-  does not count them.
+  on `x`. `requirements` is the number of requirements of its generic context, and `constraints` their
+  texts, in order, only when every one has a text. That context holds the extension's whole signature: the
+  image does not separate the requirements of its `where` clause from those of the extended type. These
+  are strings, not typeRefs: `typeReferences` does not count them.
 
 A reference record joins to its row by `address`. A reference of kind `accessor`, `existentialShape`,
 `objcProtocol` or `objcClass`, and one to an imported symbol, names no context of this image: it has no
@@ -982,7 +992,7 @@ document      kind! schemaVersion! model! pointerModel! image! sections! uninter
 image         architecture! fileType! bytes! sha256! uuid imageBase! platform minimumOS sdk swiftABI swiftLanguage pointers!
 pointers      encoding! formats importsFormat importCount
 section       name! address! bytes! records! read! declined declinedAt
-context       address! kind! flags! name parent parentSymbol parameters parametersReason extends
+context       address! kind! flags! name parent parentSymbol parameters parametersReason scopeParameters extends
               protocolExtension requirements constraints mangledName discriminator discriminatorReason
 type          address! kind! name! module private section! flags! unrecognizedFlags traits accessor generic superclass
               fieldMetadata! fields payloadCases emptyCases payloadSizeOffset fieldOffsetVector declined
@@ -1052,8 +1062,13 @@ part failed, only the first one that failed is named.
 `contexts` and `declinedAt` repeat where things are. They are added after everything else is counted
 for §3.1, first every `declinedAt`, then `contexts`. Each is written whole when its items and string
 bytes still fit under both limits, and is otherwise left out whole: `declinedAtDeclined` or
-`contextsDeclined` is then `documentLimit`, and `contexts` is empty. So no image that reads without
-them is refused because of them. The two reasons are not counted.
+`contextsDeclined` is then `documentLimit`, and `contexts` is empty.
+
+Building `contexts` has its own work bound of 16,777,216 units: 64 for each row, the bytes of each
+mangled name that it states, and for each requirement, once for each address, 12 and the bytes of its
+text. Past it, `contextsDeclined` is `workLimit` and `contexts` is empty; `workLimit` met while building
+it (§3.1) does the same. None of this counts toward the work of §3.1. So no image that reads without
+these facts is refused because of them. The reasons are not counted.
 
 ## 13. Checks
 

@@ -104,6 +104,7 @@ extension SMResolver {
     /// One entry of §7.3. It declines by itself.
     mutating func requirement(_ at: UInt64) throws -> SwiftMetadataRequirement {
         var entry = SwiftMetadataRequirement()
+        try work.add(12)  // each requirement costs something, read or declined
         let flags = try image.word(at)
         guard flags & ~0x1bf == 0 else { entry.declined = "requirementFlags"; return entry }
         let kind = Int(flags & 0x1f)

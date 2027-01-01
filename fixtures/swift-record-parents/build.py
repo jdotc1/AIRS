@@ -28,6 +28,7 @@ IMAGES = {
 }
 # The forms of sources/Forms.swift, built for a runtime that needs accessor functions for some types.
 FORMS = {"forms": ("-O", "-whole-module-optimization"), "forms-debug": ("-Onone", "-g")}
+SCOPES = {"scopes": ("-O", "-whole-module-optimization"), "scopes-onone": ("-Onone",)}
 # The type whose descriptor's kind is changed in the changed copy: Outer.Inner.
 ACCESSOR_IN = "nominal type descriptor for Parents.Mixed"
 CHANGED = ("optimized", "nominal type descriptor for Parents.Outer.Inner")
@@ -78,6 +79,7 @@ def main() -> int:
     built = {}
     plan = [(name, options, shared.NEWEST, SOURCES) for name, options in IMAGES.items()]
     plan += [(name, options, shared.BEFORE_CONSTRAINED, ("sources/Forms.swift",)) for name, options in FORMS.items()]
+    plan += [(name, options, shared.NEWEST, ("sources/Scopes.swift",)) for name, options in SCOPES.items()]
     for name, options, target, files in plan:
         sources = [str(HERE / file) for file in files]
         full, stripped = output / name, output / f"{name}.macho"

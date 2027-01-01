@@ -35,6 +35,10 @@ struct SMReading {
     var recordCount = 0
     /// The item limit that the finished document is counted against; only a test lowers it.
     var itemLimit = SMBudget.items
+    /// The context table's own bound (§12.4), what is spent of it, and the requirement texts read.
+    var additionLimit = 1 << 24
+    var added = 0
+    var additionTexts: [UInt64: String?] = [:]
     /// Field descriptors that entries of `types` point to.
     var namedDescriptors = Set<UInt64>()
     private var seenTypes = Set<UInt64>()

@@ -23,6 +23,7 @@ DEPTH_LIMIT = 512
 ITEM_LIMIT = 2_000_000
 STRING_LIMIT = 134_217_728
 WORK_LIMIT = 1 << 30
+ADDITION_WORK = 1 << 24  # §12.4: the context table's own bound
 NUMBER_LIMIT = (1 << 31) - 1
 COPY_LIMIT = 2048
 CONTEXT_LIMIT = 64
@@ -49,6 +50,10 @@ class Refusal(Exception):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+
+
+class OverBudget(Exception):
+    """The additions of §12.4 passed their own bound."""
 
 
 class Declined(Exception):
@@ -2013,6 +2018,7 @@ class Reader:
                     wanted.append(int(value['address'], 16))
                 stack.extend(value.values())
         rows = {}
+        self.added, self.addition_texts = 0, {}
         for address in wanted:
             path = []
             while address is not None and address not in rows and address not in path:
@@ -2023,33 +2029,62 @@ class Reader:
                 rows[at] = self.context_row(at, rows)
         return [rows[address][0] for address in sorted(rows)]
 
+    def spend(self, amount):
+        self.added += amount
+        if self.added > ADDITION_WORK:
+            raise OverBudget()
+
+    def requirement_text(self, address):
+        """The text of a requirement of an extension, or None; each address is read and paid for once."""
+        if address not in self.addition_texts:
+            self.spend(12)
+            try:
+                text = self.requirement(address).get('text')
+            except Declined:
+                text = None
+            if text is not None:
+                self.spend(len(text.encode()))
+            self.addition_texts[address] = text
+        return self.addition_texts[address]
+
     def context_row(self, address, rows):
-        """(the row, the cumulative parameter count or None when it is not known)."""
+        """(the row, the parameter count around what it holds or None when it is not known, whether a generic
+        anonymous context stands between that count and here)."""
         kind, flags, name, target, extension = self.context_parts[address]
+        self.spend(64)
         row = {'address': hexadecimal(address), 'kind': kind, 'flags': flags}
         if name is not None:
             row['name'] = name
-        total = 0
+        total, scoped = 0, False
         if target is not None and target[0] == 'local':
             row['parent'] = hexadecimal(target[1])
-            total = rows[target[1]][1]
+            total, scoped = rows[target[1]][1:]
         elif target is not None:
             row['parentSymbol'] = target[1]
             if not target[1].endswith('MXM'):
                 total = None
-        if flags & 0x80 and (kind in NOMINAL or kind in ('anonymous', 'extension')):
-            header = address + CONTEXT_KINDS[flags & 31][1] + (8 if kind in NOMINAL else 0)
-            try:
-                if total is None:
-                    raise Declined('outerCount')
-                self.image.require(header, 8)
-                count = self.image.u16(header)
-                if count < total:
-                    raise Declined('genericParameter')
-                row['parameters'], total = count - total, count
-            except Declined as error:
-                row['parametersReason'] = error.reason
-                total = None
+        if kind == 'anonymous':
+            # Its header counts the signature of what it stands for, which is no level of its own.
+            scoped = scoped or bool(flags & 0x80)
+        else:
+            if flags & 0x80 and (kind in NOMINAL or kind == 'extension'):
+                header = address + CONTEXT_KINDS[flags & 31][1] + (8 if kind in NOMINAL else 0)
+                try:
+                    if total is None:
+                        raise Declined('outerCount')
+                    self.image.require(header, 8)
+                    count = self.image.u16(header)
+                    if count < total:
+                        raise Declined('genericParameter')
+                    if count > total and scoped:
+                        row['parametersReason'], row['scopeParameters'] = 'anonymousScope', count - total
+                    else:
+                        row['parameters'] = count - total
+                    total = count
+                except Declined as error:
+                    row['parametersReason'] = error.reason
+                    total = None
+            scoped = False
         if kind == 'extension':
             value, counts = extension
             row['extends'] = self.text(value)
@@ -2057,16 +2092,16 @@ class Reader:
                 row['protocolExtension'] = True
             if flags & 0x80:
                 # §6.2 has read this generic context, so it is there.
-                found = [self.requirement(at) for at in self.generic_context(address + 12).requirements]
-                if found:
-                    row['requirements'] = len(found)
-                    if all('text' in entry for entry in found):
-                        row['constraints'] = [entry['text'] for entry in found]
+                texts = [self.requirement_text(at) for at in self.generic_context(address + 12).requirements]
+                if texts:
+                    row['requirements'] = len(texts)
+                    if None not in texts:
+                        row['constraints'] = texts
         if kind == 'anonymous':
             row.update(self.private_name(address, flags))
         elif target is not None and target[0] == 'import' and target[1].endswith('MXX'):
             row['discriminatorReason'] = 'importedContext'
-        return row, total
+        return row, total, scoped
 
     def private_name(self, address, flags):
         """§6.4: the mangled name of an anonymous context, and the discriminator it holds."""
@@ -2083,6 +2118,7 @@ class Reader:
             code, references = self.scan(name)
             if references:
                 raise Declined('symbolicReference')
+            self.spend(len(code.encode()))
             found['mangledName'] = code
             machine = Machine(code, work=self.work)
             try:
@@ -2177,6 +2213,7 @@ class Reader:
 
     def _requirement(self, address):
         image = self.image
+        self.work(12)  # each requirement costs something, read or declined
         flags = image.u32(address)
         if flags & ~0x1BF:
             return {'declined': 'requirementFlags'}
@@ -2831,10 +2868,24 @@ class Reader:
                     section['declinedAt'] = found
         else:
             document['declinedAtDeclined'] = 'documentLimit'
-        rows = self.context_table({key: document[key] for key in (
-            'types', 'protocols', 'conformances', 'associatedTypes', 'builtinLayouts', 'unattachedFields')})
-        if not self.fits(rows):
-            rows, document['contextsDeclined'] = [], 'documentLimit'
+        # The table has its own meters, so that building it never refuses the image.
+        worked, self.worked = self.worked, 0
+        reason, rows = None, []
+        try:
+            rows = self.context_table({key: document[key] for key in (
+                'types', 'protocols', 'conformances', 'associatedTypes', 'builtinLayouts', 'unattachedFields')})
+        except OverBudget:
+            reason = 'workLimit'
+        except Refusal as refusal:
+            if str(refusal) != 'workLimit':
+                raise
+            reason = 'workLimit'
+        finally:
+            self.worked = worked
+        if reason is None and not self.fits(rows):
+            reason = 'documentLimit'
+        if reason is not None:
+            rows, document['contextsDeclined'] = [], reason
         document['contexts'] = rows
 
 
