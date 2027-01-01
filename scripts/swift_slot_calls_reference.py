@@ -185,71 +185,22 @@ def added(word: int):
     return None
 
 
-def stored_registers(word, effect):
-    """The general registers that a store or an update reads: its base, an index register, and its data."""
-    d, a, m = word & 31, word >> 10 & 31, word >> 16 & 31
-    found = [effect.rn]
-    if effect.offset is None or effect.step is None:  # a register offset, or a step by a register
-        found.append(m)
-    if effect.kind == 'store':
-        if not effect.vector:
-            found.extend(effect.registers)
-    elif word >> 27 & 7 == 7:  # an atomic memory operation
-        found.append(m)
-    elif word >> 23 & 1:  # CAS
-        found.extend((m, d))
-    elif not word >> 21 & 1:  # STXR
-        found.append(d)
-    elif word >> 30 < 2:  # CASP
-        found.extend((m, m + 1, d, d + 1))
-    else:  # STXP
-        found.extend((d, a))
-    return tuple(found)
+def reads_of_branch(word, effect, register):
+    """Whether a BLR or BR form reads `register` as its target or, authenticated with one, its modifier."""
+    return effect.rn == register or bool(word >> 24 & 1) and word & 31 == register
 
 
 def read_registers(word, effect):
-    """The registers that a word may read: at least those that it reads."""
+    """The registers that a word may read: at least those that it reads. A call or a jump reads the
+    registers of the arguments."""
     if effect is None:
         return range(32)
-    kind = effect.kind
-    d, n, a, m = word & 31, word >> 5 & 31, word >> 10 & 31, word >> 16 & 31
-    # The encodings whose other fields are an immediate, a condition or part of the opcode.
-    if word & 0x1F000000 == 0x10000000 or word & 0xFFFFF01F == 0xD503201F or word & 0xFFF00000 == 0xD5300000 \
-            or word & 0x7C000000 == 0x14000000 and word >> 31 == 0 or word & 0xFF000010 == 0x54000000:
-        return ()  # ADR, ADRP, a hint, MRS, B, B.cond
-    if word & 0x1F800000 == 0x12800000:  # MOVZ and MOVN read nothing, MOVK keeps bits of Rd
-        return (d,) if word & 0x60000000 == 0x60000000 else ()
-    if word & 0x7C000000 == 0x34000000 or word & 0xFFF00000 == 0xD5100000:
-        return (d,)  # CBZ, CBNZ, TBZ, TBNZ, MSR
-    if word & 0x1F000000 == 0x11000000 and kind not in ('store', 'update', 'load'):
-        return (n,)  # ADD and SUB of an immediate
-    if word & 0x1F800000 == 0x13000000:
-        return (n, d) if word & 0x60000000 == 0x20000000 else (n,)  # a bitfield move; BFM keeps bits of Rd
-    if kind in ('store', 'update'):
-        return stored_registers(word, effect)
-    if kind == 'constant':
-        return (d,) if word & 0x7F800000 == 0x72800000 else ()
-    if kind == 'move':
-        return (effect.rm,)
-    if kind in ('call', 'call_register', 'branch_register', 'return'):
-        return (0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 20) + (() if effect.rn is None else (effect.rn,))
-    if kind == 'load':
-        return (n, m) if word & 0x3B200C00 == 0x38200800 else (n,)
-    if kind in ('add', 'logical'):
-        return (n,)
-    if word >> 25 & 7 == 7 and kind not in ('load', 'store', 'update'):  # SIMD and floating point
-        # The SIMD and floating-point words that read a general register, each from Rn: FMOV, SCVTF and
-        # UCVTF from a general register, and DUP and INS from one. A load or store is not of this kind.
-        converts = word & 0x7F20FC00 == 0x1E200000 and word >> 16 & 31 in (2, 3, 7, 15)
-        fixed = word & 0x7F3E0000 == 0x1E020000
-        copies = word & 0xBFE0FC00 == 0x0E000C00 or word & 0xFFE0FC00 == 0x4E001C00
-        return (n,) if converts or fixed or copies else ()
-    # Only a multiply with three sources (bits 24 to 28 are 11011) has a register in bits 10 to 14;
-    # elsewhere those bits are a condition, an immediate or part of the opcode, as in FCSEL.
-    sources = (n, m, a) if word & 0x1F000000 == 0x1B000000 else (n, m)
-    if word & 0x7F800000 in (0x33000000, 0x72800000) or word >> 16 == 0xDAC1:
-        return sources + (d,)
-    return sources
+    if effect.kind in ('call', 'call_register', 'branch_register', 'return'):
+        found = (0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 20) + (() if effect.rn is None else (effect.rn,))
+        if effect.kind != 'call' and word >> 24 & 1:  # BLRAA and its like also read the modifier
+            found += (word & 31,)
+        return found
+    return D.source_registers(word, effect)
 
 
 # §3 Terms ---------------------------------------------------------------------
@@ -870,7 +821,7 @@ class Flow(D.Flow):
                     crossed.append(at)
                 elif what == D.BL and self.symbol_of(self.ops[later][3]) in STACK_PROBES:
                     kind = 'probe'
-                target = effect.kind != 'call' and effect.rn == register
+                target = effect.kind != 'call' and reads_of_branch(word, effect, register)
                 passed = register <= 7 or register in (15, 20) or register == 8 and kind not in ('witness', 'leaves')
                 if target or passed or register == 9 and kind == 'probe':
                     return False
@@ -883,7 +834,7 @@ class Flow(D.Flow):
                 continue
             read = register in read_registers(word, effect)
             if read:
-                based = (effect.kind in ('load', 'store') and effect.rn == register and not effect.step
+                based = (effect.kind in ('load', 'store') and effect.rn == register and effect.step == 0
                          and effect.offset is not None
                          and not (effect.kind == 'store' and register in effect.registers))
                 sub = (what == BLOCK and number[1] == register and number[2] != register
@@ -958,14 +909,14 @@ class Flow(D.Flow):
                 constant = effect.kind == 'add' and effect.rn == register and (
                     effect.rd != register)
                 based = effect.kind in ('load', 'store') and effect.rn == register and effect.offset is not None \
-                    and not effect.step and register not in effect.registers
+                    and effect.step == 0 and register not in effect.registers
                 if register in writes:
                     from_sp = word == 0x910003E0 | register
                     moved = moved or from_sp
                     reload = effect.kind == 'load' and register in effect.registers and effect.rn in (29, 31)
                     found = found and (from_sp or reload)
                 elif effect.kind in ('call', 'call_register', 'branch_register', 'return'):
-                    found = found and effect.rn != register
+                    found = found and not (effect.kind != 'call' and reads_of_branch(word, effect, register))
                 elif effect.kind in ('store', 'update'):
                     found = found and (based or register not in read_registers(word, effect) or
                                        (not moved and effect.kind == 'store' and effect.rn in (29, 31)
