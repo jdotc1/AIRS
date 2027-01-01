@@ -133,8 +133,8 @@ extension SCBuilding {
             switch (flow.terms[v], flow.terms[x]) {
             case (.arg(let i), .arg(let j)) where i <= 6 && j == i + 1: return "arguments"
             case (.stackArg(let d), .stackArg(let e)) where e == d + 8: return "stackArguments"
-            case (.load(let t, let o, let p), .load(let u, let q, let r))
-                where t == u && q == o &+ 8 && (p == r || flow.twoLoads(p, r)):
+            case (.load(let t, 0, let o, let p), .load(let u, _, let q, let r))
+                where t == u && q == o &+ 8 && (p == r || flow.twoLoads(p, r)) && !flow.terms.isJoined(x):
                 return "loaded"
             case (.word(let p, 0), .word(let r, 1)) where p == r && !flow.framedLoads.contains(p): return "loaded"
             case (.word(let p, 0), .word(let r, 0)) where p != r && flow.twoLoads(p, r): return "loaded"
@@ -162,7 +162,7 @@ extension SCBuilding {
 
     /// Whether `term` is `load(load(m, -8), o)` with the `o` of a function witness: §5.3 (a) and (b).
     func isWitnessForm(_ term: Int32, _ flow: SCFlow) -> Bool {
-        guard case .load(let table, let offset, _) = flow.terms[term], SCTerms.witnesses.contains(offset),
+        guard case .load(let table, _, let offset, _) = flow.terms[term], SCTerms.witnesses.contains(offset),
               isTypeTable(table, flow) else { return false }
         return true
     }
@@ -176,7 +176,8 @@ extension SCBuilding {
 
     /// `contextFrom`: where the function had the word in x20 from, when that is known.
     private func source(_ x: Int32, _ flow: SCFlow) -> String? {
-        switch flow.terms[x] {
+        if flow.terms.isJoined(x) { return nil }
+        return switch flow.terms[x] {
         case .arg(let register): register < 8 ? "argument" : register == 20 ? "ownContext" : nil
         case .stackArg: "argument"
         case .load: "loaded"
@@ -563,7 +564,7 @@ extension SCBuilding {
     func functionRow(_ call: inout SwiftSlotCalls.Call, _ site: SCSite, _ start: UInt64, _ flow: SCFlow) -> Bool {
         let v = site.target.term
         var block = false
-        if case .load(let base, 16, _) = flow.terms[v], case .returned(let place, 0) = flow.terms[base],
+        if case .load(let base, _, 16, _) = flow.terms[v], case .returned(let place, 0) = flow.terms[base],
            flow.blockCopies.contains(place), site.x0 == base {
             block = true
         }

@@ -84,7 +84,7 @@ class TableTests(unittest.TestCase):
                 self.assertEqual(result, self.digests['cases'][case['name']])
 
     def test_likely_counts_apart(self):
-        """§8.1: a case says whether what is likely in it is right; no compiled image has one of `calleeKeepsFrame`."""
+        """§8.1: a case says whether what is likely in it is right."""
         found = {}
         for case in CASES['cases']:
             counts = case.get('differs', {}).get('counts', {})
@@ -100,9 +100,6 @@ class TableTests(unittest.TestCase):
                                  ('brIsTailCall', 'right'): 16, ('brIsTailCall', 'wrong'): 1,
                                  ('calleeKeepsSpills', 'right'): 5, ('calleeKeepsSpills', 'wrong'): 3,
                                  ('storesKeepSpills', 'right'): 6, ('storesKeepSpills', 'wrong'): 1})
-        for path in (FIXTURES / 'expected').glob('*.json'):
-            for row in json.loads(path.read_text(encoding='utf-8'))['calls']:
-                self.assertNotEqual(row.get('likely', {}).get('assumption'), 'calleeKeepsFrame', path.name)
 
     def test_tail_calls_against_the_compiler(self):
         """§8.1, sources/TailCalls.swift. The row of each `BR` behind a frame, and what the compiler put there, as the

@@ -21,6 +21,55 @@ final class SwiftSlotCallsTests: XCTestCase {
         XCTAssertEqual(SMBytes.ascii("\u{212a}"), "")
     }
 
+    /// §3, joined loads: which two terms are one, and what is nothing known.
+    func testLoadsThatAreEqualButForTheirAddressesAreJoined() {
+        var terms = SCTerms()
+        let metadata = terms.number(.metadata(.local(0x10)))
+        func load(_ base: Int32, _ offset: Int64, _ at: UInt64) -> Int32 {
+            terms.number(.load(base: base, set: 0, offset: offset, at: at))
+        }
+        func addresses(_ term: Int32) -> [UInt64] {
+            guard case .load(_, let set, _, let at) = terms[term] else { return [] }
+            return terms.addresses(set, at)
+        }
+        // The table, and a word of it: equal terms, and two addresses in either order.
+        let first = load(metadata, -8, 0x100), second = load(metadata, -8, 0x200)
+        XCTAssertEqual(terms.join(first, first), first)
+        XCTAssertFalse(terms.isJoined(first))
+        let table = terms.join(second, first)
+        XCTAssertEqual(addresses(table), [0x100, 0x200])
+        XCTAssertTrue(terms.isJoined(table))
+        XCTAssertEqual(terms.join(first, second), table)
+        XCTAssertEqual(terms.join(table, first), table)
+        let word = terms.join(load(first, 8, 0x104), load(second, 8, 0x204))
+        XCTAssertEqual(addresses(word), [0x104, 0x204])
+        guard case .load(let under, _, _, _) = terms[word] else { return XCTFail("no load") }
+        XCTAssertEqual(under, table)
+        // The tables differ and the word is loaded at one place; the term stays joined.
+        let shared = terms.join(load(first, 8, 0x300), load(second, 8, 0x300))
+        XCTAssertEqual(addresses(shared), [0x300])
+        XCTAssertTrue(terms.isJoined(shared))
+        let further = terms.number(.plus(table, 16))
+        XCTAssertTrue(terms.isJoined(further))
+        // Eight addresses and not nine.
+        var joined = first
+        for place in 1..<8 { joined = terms.join(joined, load(metadata, -8, 0x100 + UInt64(place))) }
+        XCTAssertEqual(addresses(joined).count, 8)
+        XCTAssertEqual(terms.join(joined, load(metadata, -8, 0x900)), 0)
+        // Two types, two offsets, a sum, metadata of no type, and another innermost term.
+        let other = terms.number(.metadata(.local(0x20)))
+        XCTAssertEqual(terms.join(first, load(other, -8, 0x200)), 0)
+        XCTAssertEqual(terms.join(load(first, 8, 0x104), load(second, 16, 0x204)), 0)
+        XCTAssertEqual(terms.join(load(metadata, 16, 0x100), load(metadata, 16, 0x200)), 0)
+        XCTAssertEqual(terms.join(terms.number(.plus(first, 8)), terms.number(.plus(second, 8))), 0)
+        let none = terms.number(.metadata(.unnamed))
+        XCTAssertEqual(addresses(terms.join(load(none, -8, 0x100), load(none, -8, 0x200))), [0x100, 0x200])
+        let argument = terms.number(.arg(0))
+        XCTAssertEqual(terms.join(load(argument, -8, 0x100), load(argument, -8, 0x200)), 0)
+        XCTAssertEqual(terms.join(load(load(argument, -8, 0x100), 8, 0x104),
+                                  load(load(argument, -8, 0x200), 8, 0x204)), 0)
+    }
+
     private struct Digests: Decodable {
         let images: [String: String]
         let cases: [String: String]

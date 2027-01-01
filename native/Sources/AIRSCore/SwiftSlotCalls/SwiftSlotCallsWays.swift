@@ -42,9 +42,8 @@ extension SCBuilding {
     /// or of the document, every row stays as it was.
     mutating func stateWays(_ reads: [SCRead], _ strict: Set<Int>, _ ground: SCGround,
                             _ pointers: [(slot: UInt64, target: UInt64)], _ flow: SCFlow) throws {
-        let wanted = result.calls.indices.filter {
-            result.calls[$0].state == "unknown" && result.calls[$0].reason == "untracked"
-        }
+        // A row whose `v` is joined counts as untracked here, whatever else it says.
+        let wanted = result.calls.indices.filter { Self.isUntracked(result.calls[$0]) }
         // With pointers that are not all read, something that the flow does not see could enter.
         if wanted.isEmpty || !entriesReadable { return }
         var other = self, again = flow
@@ -121,12 +120,12 @@ extension SCBuilding {
                 let open = flow.openSwitches.contains(site.address)
                 if site.isJump && !open { findAsync(&site, ground.asyncPointers, flow) }
                 let row = try row(site, start, open: open, reads[index].uses, &flow)
-                if row.state == "proven" {
+                if row.state == "proven" && !Self.isJoined(row) {
                     rows.append((last(way), behind.map(last), row))
                     continue
                 }
                 // Ways behind a way: one of which nothing is known is looked at from further back.
-                guard row.state == "unknown", row.reason == "untracked" else { break }
+                guard Self.isUntracked(row) else { break }
                 try resolver.work.add(values: SCMeeting.cost(graph))
                 guard let further = SCMeeting(graph, from: way, before: chain),
                       remaining - 1 + further.ways.count <= 16 else { break }
@@ -140,6 +139,13 @@ extension SCBuilding {
             }
         }
         return found
+    }
+
+    /// Whether the row's `v` is joined (§3): its loads then list more than one address for one of them.
+    private static func isJoined(_ row: SwiftSlotCalls.Call) -> Bool { row.loads.contains { !$0.also.isEmpty } }
+
+    private static func isUntracked(_ row: SwiftSlotCalls.Call) -> Bool {
+        row.state == "unknown" && row.reason == "untracked" || isJoined(row)
     }
 
     /// The addresses of the functions that a pointer slot, or a signed word outside the code words taken from its

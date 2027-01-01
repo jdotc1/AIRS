@@ -5,17 +5,21 @@ import Foundation
 public struct SwiftSlotCalls: Equatable, Sendable {
     public static let kind = "airs.swift-slot-calls"
     public static let schemaVersion = 1
-    public static let model = "swift-slot-calls-v20"
-    public static let flowModel = "swift-slot-flow-v12"
+    public static let model = "swift-slot-calls-v21"
+    public static let flowModel = "swift-slot-flow-v13"
 
     public struct Load: Equatable, Sendable {
         public var address: UInt64
+        /// The other addresses of a joined load (§3), ascending; `address` is the lowest.
+        public var also: [UInt64] = []
         public var kind: String
         public var offset: Int64
 
         var json: SMJSON {
             var b = SMBuilder()
-            b.address("address", address); b.put("kind", .string(kind)); b.put("offset", SwiftSlotCalls.signed(offset))
+            b.address("address", address)
+            b.list("also", also) { .string("0x" + String($0, radix: 16)) }
+            b.put("kind", .string(kind)); b.put("offset", SwiftSlotCalls.signed(offset))
             return b.json
         }
     }

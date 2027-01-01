@@ -74,10 +74,10 @@ extension SCBuilding {
     /// Whether the term is `load(c, a)` with the class of self as `c` and an argument word `a`, in the method at
     /// `start`. The marks of the value are asked apart.
     func isSelfArgument(_ term: Int32, _ start: UInt64, _ flow: SCFlow) -> Bool {
-        guard let words = selfArguments[start], case .load(let base, let offset, _) = flow.terms[term],
+        guard let words = selfArguments[start], case .load(let base, _, let offset, _) = flow.terms[term],
               words.contains(offset) else { return false }
         switch flow.terms[base] {
-        case .load(let object, 0, _), .isa(let object, _): return flow.terms[object] == .arg(20)
+        case .load(let object, _, 0, _), .isa(let object, _): return flow.terms[object] == .arg(20)
         default: return false
         }
     }

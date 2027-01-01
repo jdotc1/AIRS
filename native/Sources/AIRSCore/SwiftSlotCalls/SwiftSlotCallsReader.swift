@@ -453,13 +453,18 @@ struct SCBuilding {
                     continue
                 }
                 var leaves = false
-                /// The address of the load that a loaded term is out of.
+                /// The address of the load that a loaded term is out of, and the others of a joined load.
                 var taken: UInt64?
+                var others: [UInt64] = []
+                func take(_ set: Int32, _ at: UInt64) {
+                    taken = at
+                    others = Array(flow.terms.addresses(set, at).dropFirst())
+                }
                 switch flow.terms[site.target.term] {
                 case .imported: leaves = true
                 case .address(let address): leaves = address < start || address >= next
-                case .load(_, _, let at): taken = at
-                case .code(let term): if case .load(_, _, let at) = flow.terms[term] { taken = at }
+                case .load(_, let set, _, let at): take(set, at)
+                case .code(let term): if case .load(_, let set, _, let at) = flow.terms[term] { take(set, at) }
                 default: break
                 }
                 // A constant or imported target: the stack pointer and x30 have to be those of the start, else
@@ -470,7 +475,8 @@ struct SCBuilding {
                     leaves = site.stackAtStart && !(body.index(of: site.address).map { behind![$0] } ?? true)
                 }
                 if !leaves, site.stackAtStart, let load = taken ?? site.pointerLoad {
-                    leaves = try isUnframed(load, program.body(index), result.uses.graph)
+                    let body = program.body(index), graph = result.uses.graph
+                    leaves = try ([load] + others).allSatisfy { try isUnframed($0, body, graph) }
                         && isClosedInside(index, start, next, silent, &flow)
                 }
                 // What neither case makes a tail call can be a witness jump, which only its row proves.
@@ -851,8 +857,8 @@ struct SCBuilding {
 
     /// §3: whether a `BR` form has the target of a witness jump in a function that has released its frame.
     private func isWitnessJump(_ site: SCSite, _ flow: SCFlow) -> Bool {
-        guard case .load(let table, let offset, _) = flow.terms[site.target.term],
-              case .load(_, -8, _) = flow.terms[table], SCTerms.witnesses.contains(offset) else { return false }
+        guard case .load(let table, _, let offset, _) = flow.terms[site.target.term],
+              case .load(_, _, -8, _) = flow.terms[table], SCTerms.witnesses.contains(offset) else { return false }
         return site.released
     }
 

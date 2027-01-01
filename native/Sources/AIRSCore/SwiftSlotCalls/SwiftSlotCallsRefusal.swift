@@ -82,7 +82,7 @@ extension SCBuilding {
                 refusal.at = open.detail
             }
             return refusal
-        case .load(_, _, let at):
+        case .load(_, _, _, let at):
             if !sibling { return .init(by: "noSibling", at: at) }
         case .word(let at, _):
             if !sibling { return .init(by: "noSibling", at: at) }

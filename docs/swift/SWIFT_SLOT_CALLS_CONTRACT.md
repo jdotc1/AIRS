@@ -314,9 +314,9 @@ No other terms are joined, also none that is built on one of these, as `plus(t, 
 
 A *joined* term is one with a load that has several addresses, at any depth. Each rule of this contract and of D takes it for nothing known, with these exceptions alone:
 
-- a register move, a store to the frame and a load from it carry it; `ADD`, `SUB` and a load with it as the base give what the table below says; whether a term is built on the load at `p` asks whether `p` is one of the addresses;
-- a site whose `v` is joined is worked out by §4 to §8 as with one address, and of §5.3 (c) looks at `m` and the sources as for any row, where `m` is never joined, and (d) lists the reloads of the pointer and the table;
-- a branch whose `v` is joined is a call or a jump through a table as with one address, so it gives the function no other entry.
+- a register move, a store to the frame and a load from it carry it; every word of the table below that computes from one term, as `ADD`, `SUB`, `MOVK` and a load with it as the base, and a `PAC`, `AUT` or `XPAC` word, gives what is said there; whether a term is built on the load at `p` asks whether `p` is one of the addresses;
+- a site whose `v` is joined is worked out by §4 to §8 as with one address, and of §5.3 (c) looks at `m` and the sources as for any row, where `m` is never joined, and (d) lists the reloads as for any row; but no slot that holds a joined term is a spilled table of §8.1;
+- a branch whose `v` is joined is a call or a jump through a table as with one address, under the same conditions, so where these hold it gives the function no other entry.
 
 **Results of calls.** The `BL` at `p` is a word of the function whose flow is walked, never a word of a walk through a
 callee (D §4.3). Its target is the start of a function `h` of F that the flow does not walk through, or a stub of
@@ -1369,9 +1369,8 @@ compiler saved, whose address it gives to nobody, and it takes for granted that 
 5. **Cases.** Hand-made changes of small images break each condition of §5, each reason of §6 and each kind of other entry of §3 once.
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
    finds outside data; every one has one row.
-7. **Likely** (§8.1). No compiled image of the fixtures has one under `calleeKeepsFrame`, so the toolchain truth says nothing
-   about those; the five under `calleeKeepsSpills` and the nine under `storesKeepSpills`, all right,
-   are held against it, and the nine under `brIsTailCall` (§8.1) stand at no call through a table that it describes. Each case that has one says whether it is right, and these are counted apart, by assumption: under
+7. **Likely** (§8.1). In the compiled images of the fixtures the 13 under `calleeKeepsFrame`, the five under `calleeKeepsSpills` and the nine under `storesKeepSpills`, all right,
+   are held against the toolchain truth, and the nine under `brIsTailCall` (§8.1) stand at no call through a table that it describes. Each case that has one says whether it is right, and these are counted apart, by assumption: under
    `calleeKeepsFrame` six wrong and one right, under `brIsTailCall` one wrong and 16 right, under `calleeKeepsSpills` three wrong
    and five right, under `storesKeepSpills` one wrong and six right. That shows what an assumption does when it is false, and not
    how often it is.
