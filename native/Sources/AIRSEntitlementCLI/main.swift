@@ -6,7 +6,7 @@ import AIRSEntitlements
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments == ["--help"] {
-    do { try FileHandle.standardOutput.write(contentsOf: Data((ComparisonCommand.usage.replacingOccurrences(of: "entitlementdiff-cli", with: "airs-entitlements") + "\n\n" + EntitlementBatchCommand.usage + "\n\n" + ReviewPolicyCommand.usage + "\n\n" + PolicyAcknowledgementCommand.usage + "\n\n" + PortableProjectCommand.usage + "\n\n" + PortableSettledProjectCommand.usage + "\n\n" + SwiftMetadataCommand.usage + "\n\n" + SwiftFunctionMapCommand.usage + "\n\n" + SwiftStaticDataCommand.usage + "\n\n" + SwiftDispatchSlotsCommand.usage + "\n\n" + SwiftSlotCallsCommand.usage + "\n\n" + SwiftViewTreesCommand.usage + "\n\n" + SwiftCompareCommand.usage + "\n").utf8)) }
+    do { try FileHandle.standardOutput.write(contentsOf: Data((ComparisonCommand.usage.replacingOccurrences(of: "entitlementdiff-cli", with: "airs-entitlements") + "\n\n" + EntitlementBatchCommand.usage + "\n\n" + ReviewPolicyCommand.usage + "\n\n" + PolicyAcknowledgementCommand.usage + "\n\n" + PortableProjectCommand.usage + "\n\n" + PortableSettledProjectCommand.usage + "\n\n" + SwiftMetadataCommand.usage + "\n\n" + SwiftFunctionMapCommand.usage + "\n\n" + SwiftStaticDataCommand.usage + "\n\n" + SwiftDispatchSlotsCommand.usage + "\n\n" + SwiftSlotCallsCommand.usage + "\n\n" + SwiftViewTreesCommand.usage + "\n\n" + SwiftReferencesCommand.usage + "\n\n" + SwiftCompareCommand.usage + "\n").utf8)) }
     catch { exit(2) }
     exit(0)
 }
@@ -50,6 +50,7 @@ do {
         "swift-dispatch-slots": (SwiftDispatchSlotsCommand.usage, { try SwiftDispatchSlotsCommand(arguments:$0).run() }),
         "swift-slot-calls": (SwiftSlotCallsCommand.usage, { try SwiftSlotCallsCommand(arguments:$0).run() }),
         "swift-view-trees": (SwiftViewTreesCommand.usage, { try SwiftViewTreesCommand(arguments:$0).run() }),
+        "swift-references": (SwiftReferencesCommand.usage, { try SwiftReferencesCommand(arguments:$0).run() }),
         "swift-compare": (SwiftCompareCommand.usage, { try SwiftCompareCommand(arguments:$0).run() }),
     ]
     if let name = arguments.first, let command = swiftCommands[name] {

@@ -1,7 +1,7 @@
 # Contract: a complete Swift declaration grammar (roadmap 4.3 item 3)
 
-Status: contract only; nothing here is implemented yet. Written 2026-11-12 against main c4e9131.
-Tests are written from this contract by someone who has not seen the implementation.
+Status: implemented in Python; [version 2](DECLARATION_GRAMMAR_V2.md) adds to it. Written 2026-11-12 against main c4e9131.
+Tests were written from this contract by someone who has not seen the implementation.
 
 ## 1. Problem
 
