@@ -22,6 +22,8 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         }
         mutating func call(_ to: UInt64) { words.append(0x9400_0000 | relative(to)) }
         mutating func branch(_ to: UInt64) { words.append(0x1400_0000 | relative(to)) }
+        /// cbz x1, to
+        mutating func branchIf(_ to: UInt64) { words.append(0xb400_0001 | (relative(to) & 0x7_ffff) << 5) }
         mutating func place() { places.append(next); call(0x6000) }
         /// The result in x22, the metadata of T in x19 and of (T, T) in x20, a tuple base in x21.
         static func tuple() -> Function {
@@ -86,7 +88,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
                                            requirements: [], conditionalProtocols: [])
         let stubs: [UInt64: String] = [
             0x5000: "swift_getTupleTypeMetadata2", 0x5004: "swift_getWitnessTable", 0x5008: "swift_retain",
-            0x500c: "objc_msgSend", 0x5010: "_$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC", 0x6000: Self.initializer, 0x7000: Self.modifier,
+            0x500c: "objc_msgSend", 0x5014: "swift_getTupleTypeMetadata", 0x5010: "_$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC", 0x6000: Self.initializer, 0x7000: Self.modifier,
         ]
         let bytes = try Data(contentsOf: Self.folder.appendingPathComponent("images/slots-o.macho"))
         var read = try SwiftFunctionMapReader().readResolving(Array(bytes))
@@ -427,6 +429,121 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         var f = Function()
         f.emit(0xcb09_0015); f.emit(Self.mov(8, 21)); f.place(); f.emit(Self.ret)
         XCTAssertEqual(try outcomes(f), ["resultNotFollowed"])
+    }
+
+    /// §8.5: what a function of the image that is not read through writes and does not save is lost.
+    func testARegisterThatACalleeWritesIsLost() throws {
+        let skip: UInt32 = 0xb400_0040, write = Self.mov(21, 0)  // cbz x0 over the write of x21
+        var f = Function.tuple()
+        f.emit(Self.mov(0, 31)); f.call(0x4000); f.element(); f.consume(); f.emit(Self.ret)
+        // Before this rule the place was stated as element 0 of the tuple that x21 no longer names.
+        XCTAssertEqual(try outcomes(f, through: [skip, write]), ["usedByCall"])
+        // str x21, [sp, #-16]! and ldr x21, [sp], #16 around it.
+        XCTAssertEqual(try outcomes(f, through: [0xf81f_0ff5, skip, write, 0xf841_07f5]), ["slot 0 T"])
+    }
+
+    func testAStoreAtSPWithoutAFrameWritesTheCallers() throws {
+        let skip: UInt32 = 0xb400_0040, store: UInt32 = 0xf900_13e0  // cbz x0 over str x0, [sp, #0x20]
+        var f = Function.tuple()
+        f.element(); f.emit(Self.mov(0, 31)); f.call(0x4000); f.consume(); f.emit(Self.ret)
+        // Before this rule the place was stated as element 0, though the callee wrote over it.
+        XCTAssertEqual(try outcomes(f, through: [skip, store]), ["usedByCall"])
+        // sub sp, sp, #0x40 and add sp, sp, #0x40 around it.
+        XCTAssertEqual(try outcomes(f, through: [0xd101_03ff, skip, store, 0x9101_03ff]), ["slot 0 T"])
+    }
+
+    /// The number of elements in x21 over a call: with 1 the second element is none; a zero is no number.
+    func testAZeroInTheErrorRegister() throws {
+        for (count, expected) in [(UInt32(0), "slot 1"), (1, "notATupleElement"), (2, "slot 1")] {
+            var f = Function()
+            f.emit(0xd103_03ff, Self.mov(22, 8)); f.call(0x2000); f.emit(Self.mov(19, 0), 0xd280_0015 | count << 5)
+            f.call(0x500c); f.emit(Self.mov(1, 21)); f.call(0x5014); f.emit(Self.mov(20, 0), 0x9100_83f5)
+            f.base(); f.element(0x30); f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected], "\(count)")
+        }
+    }
+
+    func testWaysOutOfTheFunction() throws {
+        // Before these rules each was stated as the result, though one path leaves without it.
+        var f = Function()
+        f.branchIf(0x4000); f.place(); f.emit(Self.ret)
+        XCTAssertEqual(try outcomes(f), ["notATupleElement"])
+        f = Function()
+        f.place(); f.emit(0xb400_0040, Self.ret, Self.mov(9, 9))  // cbz x0 to a last word that runs on
+        XCTAssertEqual(try outcomes(f), ["notATupleElement"])
+        // A branch inside the function, and a call as the last word, which does not come back.
+        f = Function()
+        f.branchIf(0x1008); f.emit(Self.mov(9, 9)); f.place(); f.emit(Self.ret)
+        XCTAssertEqual(try outcomes(f), ["result"])
+        f = Function()
+        f.place(); f.emit(0xb400_0040, Self.ret); f.call(0x500c)
+        XCTAssertEqual(try outcomes(f), ["result"])
+    }
+
+    func testLostAddresses() throws {
+        let store: UInt32 = 0xf900_02ff  // str xzr, [x23]
+        // x23 is the first element's address on one path and the second's on the other: cbz x1; b.
+        func joined(_ first: Int, _ second: Int, _ more: [UInt32]) throws -> [String] {
+            var f = Function.tuple()
+            f.buffer(27); f.buffer(28); f.element()
+            f.emit(0xb400_0061, Self.mov(23, first), 0x1400_0002, Self.mov(23, second))
+            f.words += more
+            f.consume(); f.emit(Self.ret)
+            return try outcomes(f)
+        }
+        // Before this rule the place was stated, though one path wrote over it.
+        XCTAssertEqual(try joined(21, 26, [store]), ["usedByCall"])
+        XCTAssertEqual(try joined(27, 28, [store]), ["slot 0 T"])
+        // add x23, x23, x9: still an address there, which makes nothing unsafe.
+        XCTAssertEqual(try joined(21, 26, [Self.add(23, 23, 9)]), ["slot 0 T"])
+        // str x24, [sp, #0x40]; a call that is given sp+0x38; then ldr x23, [sp, #0x40].
+        for (more, expected) in [([store], "usedByCall"), ([], "slot 0 T")] {
+            var f = Function.tuple()
+            f.buffer(24); f.emit(0xf900_23f8, 0x9100_e3e0, Self.mov(1, 31)); f.call(0x5010)
+            f.emit(Self.mov(8, 24), Self.mov(0, 31)); f.place(); f.emit(0xf940_23f7)
+            f.words += more
+            f.witness(0x20, from: 24, to: 21, metadata: 19); f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected])
+        }
+    }
+
+    func testLoadsThatAreNotFollowed() throws {
+        // The place's address at sp+0x40, a copy at sp+0x50, a call that is given sp+0x50.
+        let copies: [([UInt32], String)] = [
+            ([0x3dc0_13e0, 0x3d80_17e0], "usedByCall"),                             // q0
+            ([0xb940_43e9, 0xb940_47ea, 0xb900_53e9, 0xb900_57ea], "usedByCall"),   // w9 and w10
+            ([0xf940_23e9, 0xf900_2be9], "usedByCall"),                             // x9, which is followed
+            ([0x3dc0_1be0, 0x3d80_17e0], "slot 0 T"),                               // q0 from sp+0x60
+        ]
+        for (copy, expected) in copies {
+            var f = Function.tuple()
+            f.buffer(24); f.emit(0xf900_23f8, Self.mov(8, 24), Self.mov(0, 31)); f.place()
+            f.words += copy
+            f.emit(0x9101_43e0, Self.mov(1, 31)); f.call(0x5010)
+            f.witness(0x20, from: 24, to: 21, metadata: 19); f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected], String(copy[0], radix: 16))
+        }
+    }
+
+    func testAWholeValueEndsWhatLiesInsideIt() throws {
+        // A take of the pair, and of its first element, from an address that is not known.
+        for (metadata, expected) in [(20, "writtenOver"), (19, "slot 1 T")] {
+            var f = Function.tuple()
+            f.element(0x30); f.witness(0x28, from: 27, to: 21, metadata: metadata); f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected], "\(metadata)")
+        }
+    }
+
+    func testAnAddressStoredOutsideReachesWhatComesLater() throws {
+        // str x24, [x27]; str x24, [sp, #0x60]; str q24, [x27], a vector register: then the place, and a call with x27.
+        for (store, expected) in [(UInt32(0xf900_0378), "usedByCall"), (0xf900_33f8, "slot 0 T"),
+                                  (0x3d80_0378, "slot 0 T")] {
+            var f = Function.tuple()
+            f.buffer(24); f.emit(store, Self.mov(8, 24), Self.mov(0, 31)); f.place()
+            f.emit(Self.mov(0, 27)); f.call(0x500c)
+            f.witness(0x20, from: 24, to: 21, metadata: 19); f.consume(); f.emit(Self.ret)
+            XCTAssertEqual(try outcomes(f), [expected], String(store, radix: 16))
+        }
     }
 
     // MARK: The programs

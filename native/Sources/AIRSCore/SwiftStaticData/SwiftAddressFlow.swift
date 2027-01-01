@@ -1238,10 +1238,13 @@ struct SDAddressFlow {
 
     // MARK: Calls
 
-    /// For the view trees: what a call of the function `index` does not keep of x19 to x28.
-    static func lostRegisters(_ program: SDProgram, _ index: Int, _ work: inout SMWork) throws -> UInt32 {
+    /// For the view trees: what a call of the function `index` does not keep of x19 to x28, and whether it loses
+    /// every slot.
+    static func lostRegisters(_ program: SDProgram, _ index: Int,
+                              _ work: inout SMWork) throws -> (registers: UInt32, slots: Bool) {
         var flow = SDAddressFlow(program)
-        return try flow.callee(index, &work).lost
+        let callee = try flow.callee(index, &work)
+        return (callee.lost, callee.losesSlots)
     }
 
     private mutating func callee(_ index: Int, _ work: inout SMWork) throws -> Callee {
@@ -1383,6 +1386,8 @@ struct SDAddressFlow {
         }
         for register in 0...18 { state.registers[register] = .unknown }
         state.registers[30] = .unknown
+        // A caller passes null in x21 to a callee that can throw.
+        if state.registers[21] == SDValue(tag: .constant, bits: 0) { state.registers[21] = .unknown }
         state.forgetSlotsAboveLow()
         if let known {
             var lost = known.lost

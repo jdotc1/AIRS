@@ -75,6 +75,33 @@ SEVEN = [movz(8, 7), store(8, 19, 16)]
 
 
 class ConditionTests(unittest.TestCase):
+    def test_a_function_with_branches_keeps_what_it_does_not_write_or_saves(self):
+        call, skip = ("bl", Code.HELPER), 0xB4000040  # CBZ x0 over one word
+        push, pop = 0xF81F0FF3, 0xF84107F3            # STR x19, [sp, #-16]!; LDR x19, [sp], #16
+        self.assertEqual(Code(24, SEVEN + [mov(0, 31), call], [skip, mov(19, 3), RET]).values("Swift.Int"),
+                         "notABoxAllocatedInThisBlock")
+        self.assertEqual(Code(24, SEVEN + [mov(0, 31), call], [push, skip, mov(19, 3), pop, RET]).values("Swift.Int"),
+                         ["0700000000000000"])
+        # 7 is kept at sp+16 over a call that stores there, without and with a frame of its own.
+        kept = [movz(8, 7), store(8, 31, 16), mov(0, 31), call, 0xF9400BE8, store(8, 19, 16)]
+        self.assertEqual(Code(24, kept, [skip, store(0, 31, 16), RET]).values("Swift.Int"), ["valueNotKnown"])
+        self.assertEqual(Code(24, kept, [0xD10083FF, skip, store(0, 31, 16), 0x910083FF, RET]).values("Swift.Int"),
+                         ["0700000000000000"])
+
+    def test_a_box_pointer_that_a_load_from_the_frame_takes_along(self):
+        # The pointer at sp+16 goes into memory that is not followed through q0, d0 or w9; x9 is followed.
+        kept = SEVEN + [store(19, 31, 16)]
+        for load, out in ((0x3DC007E0, 0x3D800040), (0xFD400BE0, 0xFD000040), (0xB94013E9, 0xB9000049)):
+            self.assertEqual(Code(24, kept + [load, out]).values("Swift.Int"), "computedWith")
+        self.assertEqual(Code(24, kept + [0xF86A6BE9]).values("Swift.Int"), "computedWith")  # ldr x9, [sp, x10]
+        self.assertEqual(Code(24, kept + [0xF9400BE9, store(9, 2, 0)]).values("Swift.Int"), "storedElsewhere")
+        self.assertEqual(Code(24, kept + [0x3DC00BE0, 0x3D800040]).values("Swift.Int"), ["0700000000000000"])
+
+    def test_a_zero_in_the_error_register(self):
+        for value, expected in ((0, "valueNotKnown"), (7, "0700000000000000")):
+            body = [movz(21, value), mov(0, 31), ("bl", OTHER), store(21, 19, 16)]
+            self.assertEqual(Code(24, body).values("Swift.Int"), [expected])
+
     def test_a_constant_and_a_retain_between(self):
         self.assertEqual(Code(24, SEVEN + [mov(0, 19), ("bl", RETAIN)]).values("Swift.Int"),
                          ["0700000000000000"])

@@ -12,9 +12,9 @@ import swift_view_trees_slots as S
 
 FIXTURES = ROOT / 'fixtures' / 'swift-view-trees'
 BASE = 0x1000
-BUTTON, TUPLE, OWN, MODIFIER, KEY = 0x9000, 0x9100, 0x9200, 0x9300, 0x9400
+BUTTON, TUPLE, OWN, MODIFIER, KEY, COUNTED = 0x9000, 0x9100, 0x9200, 0x9300, 0x9400, 0x9500
 NAMES = {BUTTON: '$s7SwiftUI6ButtonVfC', TUPLE: 'swift_getTupleTypeMetadata2',
-         MODIFIER: '$s7SwiftUI4ViewPAAE5modelyQrF',
+         MODIFIER: '$s7SwiftUI4ViewPAAE5modelyQrF', COUNTED: 'swift_getTupleTypeMetadata',
          KEY: '$s7SwiftUI18LocalizedStringKeyV13stringLiteralACSS_tcfC'}
 
 
@@ -294,6 +294,158 @@ class ListedLoadsAndStores(unittest.TestCase):
             self.assertEqual([element(o) for o in flow(body)], ['usedByCall', 'usedByCall'], hex(word))
         body = PAIR + SECOND + built(19) + built(21) + [mov(0, 31), 0xF9800040]    # prfm, a hint
         self.assertEqual([element(o) for o in flow(body)], [0, 1])
+
+
+def to(number, word=0x94000000):
+    """A `BL` to the function `number` after F; with another word, a `B` or a `CBZ`."""
+    return number, word
+
+
+def flow_with(body, *others, end=END, accessors=()):
+    """The flow of F, whose body can go to the functions `others`; `accessors` are the numbers of those
+    that are metadata accessors."""
+    items = FRAME + body + end
+    entries, at = [], BASE + 4 * len(items)
+    for other in others:
+        entries.append(at)
+        at += 4 * len(other)
+    items += [word for other in others for word in other]
+
+    def placed(number, word):
+        return lambda pc: word | (((entries[number] - pc) >> 2 & 0x7FFFF) << 5 if word >> 24 == 0xB4
+                                  else (entries[number] - pc) >> 2 & 0x3FFFFFF)
+
+    items = [(placed(*item),) if isinstance(item, tuple) and len(item) == 2 else item for item in items]
+    image = Words(items)
+    image.starts, image.startset = [BASE, *entries], {BASE, *entries}
+    image.accessors = {entries[number]: (0,) for number in accessors}
+    calls = [BASE + 4 * i for i, item in enumerate(items)
+             if isinstance(item, tuple) and item[0](BASE + 4 * i) == bl(BUTTON)[0](BASE + 4 * i)]
+    one = S.FunctionFlow(image, BASE, calls)
+    return [element(one.outcome(place)[0]) for place in calls]
+
+
+class CalleesThatAreNotReadThrough(unittest.TestCase):
+    """§8.5 in the slot flow: what such a function of the image writes and does not save is lost."""
+    WRITES = [cbz(0, 2), mov(21, 0), RET]                                    # x21, on one of its paths
+    SAVES = [0xF81F0FF5, cbz(0, 2), mov(21, 0), 0xF84107F5, RET]             # and str, ldr x21 around it
+    STORES = [cbz(0, 2), 0xF9000BE0, RET]                                    # str x0, [sp, #16]
+    MOVES = [0xD10083FF, cbz(0, 2), 0xF9000BE0, 0x910083FF, RET]             # with a frame of its own
+
+    def test_a_register_that_it_writes_is_lost(self):
+        # Before this rule the second button was stated as element 1, though x21 was another address.
+        body = PAIR + SECOND + built(19) + [mov(0, 31), to(0)] + built(21)
+        self.assertEqual(flow_with(body, self.WRITES), [0, 'usedByCall'])
+        self.assertEqual(flow_with(body, self.WRITES, accessors=[0]), [0, 'usedByCall'])
+        self.assertEqual(flow_with(body, [to(1, 0x14000000)], self.WRITES), [0, 'usedByCall'])
+        self.assertEqual(flow_with(body, self.SAVES), [0, 1])
+
+    def test_a_store_at_sp_without_a_frame_of_its_own_writes_the_callers(self):
+        # Before this rule the first button was stated as element 0, though its buffer was written over.
+        body = PAIR + SECOND + [buffer(), mov(8, 22), mov(0, 31), bl(BUTTON), mov(0, 31), to(0)] \
+            + witness(0x20, 19, 22) + built(21)
+        self.assertEqual(flow_with(body, self.STORES), ['usedByCall', 1])
+        self.assertEqual(flow_with(body, [to(1, 0x14000000)], self.STORES), ['usedByCall', 1])
+        self.assertEqual(flow_with(body, self.MOVES), [0, 1])
+
+
+class TheErrorRegister(unittest.TestCase):
+    def test_a_zero_in_it_is_not_known_after_a_call(self):
+        # The number of elements is in x21 over a call: with 1 the second element is none; a zero is no number.
+        for count, expected in ((0, 1), (1, 'notATupleElement'), (2, 1)):
+            body = [mov(23, 8), 0xD2800015 | count << 5, bl(OWN), mov(19, 23), mov(1, 21), bl(COUNTED), mov(20, 0)]
+            self.assertEqual(flow_with(body + SECOND + built(21)), [expected], count)
+
+
+class WaysOutOfTheFunction(unittest.TestCase):
+    def test_a_conditional_branch_out_of_it_is_an_exit(self):
+        # Before this rule the button was stated as the result, though one path leaves without it.
+        self.assertEqual(flow_with([to(0, 0xB4000001), bl(BUTTON)], [RET]), ['notATupleElement'])
+        self.assertEqual(flow_with([cbz(1, 2), mov(9, 9), bl(BUTTON)], [RET]), ['result'])
+
+    def test_running_on_into_the_next_function_is_an_exit(self):
+        self.assertEqual(flow_with([bl(BUTTON), cbz(0, 3)], [RET], end=END + [mov(9, 9)]), ['notATupleElement'])
+        # A call at the end does not come back.
+        self.assertEqual(flow_with([bl(BUTTON), cbz(0, 3)], [RET], end=END + [bl(OWN)]), ['result'])
+
+
+class LostAddresses(unittest.TestCase):
+    STORE = 0xF90002FF    # str xzr, [x23]
+
+    def test_two_paths_leave_one_of_two_addresses(self):
+        # Before this rule both were stated, though each path wrote over one of them.
+        body = PAIR + SECOND + built(19) + built(21)
+        self.assertEqual(flow_with(body + [cbz(1, 3), mov(23, 19), b(2), mov(23, 21), self.STORE]),
+                         ['usedByCall', 'usedByCall'])
+        elsewhere = [cbz(1, 3), buffer(23), b(2), add_imm(23, 31, 32), self.STORE]
+        self.assertEqual(flow_with(body + elsewhere), [0, 1])
+
+    def test_a_cell_that_a_call_may_have_written_can_still_hold_its_address(self):
+        # x22 is stored at sp+72 and points to sp+16, which the button's call is given; x23 is loaded from sp+72.
+        # Before this rule the first button was stated, though the store through x23 writes over it.
+        body = PAIR + SECOND + [buffer(), 0xF90027F6, mov(8, 22), mov(0, 31), bl(BUTTON), ldr(23, 31, 72),
+                                self.STORE] + witness(0x20, 19, 22) + built(21)
+        self.assertEqual(flow_with(body), ['usedByCall', 1])
+        body.remove(self.STORE)
+        self.assertEqual(flow_with(body), [0, 1])
+
+    def test_an_added_amount_leaves_it_in_its_region(self):
+        # x23 is lost in the frame; `add x23, x23, x9` does not make the frame unsafe.
+        body = PAIR + SECOND + [cbz(1, 3), buffer(23), b(2), add_imm(23, 31, 32), add(23, 23, 9)]
+        self.assertEqual(flow_with(body + built(19) + built(21)), [0, 1])
+
+    def test_a_loop_that_moves_an_address_comes_to_an_end(self):
+        body = PAIR + SECOND + [buffer(23), add_imm(23, 23, 8), cbz(1, -1)] + built(19) + built(21)
+        self.assertEqual(flow_with(body), [0, 1])
+
+
+class WholeValues(unittest.TestCase):
+    def test_a_whole_value_ends_what_lies_inside_it(self):
+        # Before this rule the button was stated as element 1 of a pair that is written as a whole after it.
+        body = PAIR + SECOND + built(21) + witness(0x28, 19, 24)
+        self.assertEqual(flow_with(body), ['writtenOver'])
+
+    def test_the_first_element_does_not_reach_the_second(self):
+        image = Words([])
+        helper = BASE + 0x800
+        pair = [mov(19, 8), 0xD280E001, bl(helper), mov(24, 0), mov(1, 24), mov(2, 24), bl(TUPLE), mov(20, 0)]
+        take = witness(0x28, 19, 25)
+        for metadata, expected in ((24, 1), (20, 'writtenOver')):    # of the element's type; of the pair's
+            take[2] = mov(2, metadata)
+            items = FRAME + pair + SECOND + built(21) + take + END
+            image = Words(items)
+            image.startset, image.starts = {BASE, helper}, [BASE, helper]
+            image.words += [0xD503201F] * (0x200 - len(image.words)) + [RET]
+            image.kinds, image.texts = {helper: True}, {0x700: ('T', None)}
+            place = next(BASE + 4 * i for i, item in enumerate(items)
+                         if isinstance(item, tuple) and item[0](BASE + 4 * i) == bl(BUTTON)[0](BASE + 4 * i))
+            self.assertEqual(element(S.FunctionFlow(image, BASE, [place]).outcome(place)[0]), expected)
+
+
+class AddressesStoredOutside(unittest.TestCase):
+    def test_a_value_that_comes_later_is_reached_too(self):
+        # Before this rule the first button was stated: the address of its buffer had been stored before it was made.
+        def body(store):
+            return PAIR + SECOND + [buffer(), store, mov(8, 22), mov(0, 31), bl(BUTTON), mov(0, 25), bl(OWN)] \
+                + witness(0x20, 19, 22) + built(21)
+
+        self.assertEqual(flow_with(body(0xF9000336)), ['usedByCall', 'usedByCall'])    # str x22, [x25]
+        self.assertEqual(flow_with(body(0xF90027F6)), [0, 1])                          # str x22, [sp, #72]
+        self.assertEqual(flow_with(body(0x3D800336)), [0, 1])                          # str q22, [x25]
+
+
+class LoadsThatAreNotFollowed(unittest.TestCase):
+    def test_an_address_in_a_cell_that_such_a_load_reads(self):
+        # stp x19, x21, [sp, #0x100]; a copy to sp+0x200; a call that is given sp+0x200.
+        keep, q, stored = 0xA91057F3, 0x3DC043E0, 0x3D8083E0                 # ldr, str q0
+        halves = [0xB94103E9, 0xB94107EA, 0xB90203E9, 0xB90207EA]            # w9 and w10
+        give = [add_imm(0, 31, 0x200), bl(OWN)]
+        body = PAIR + SECOND + built(19) + built(21)
+        both = ['usedByCall', 'usedByCall']
+        self.assertEqual(flow_with(body + [keep, q, stored] + give), both)
+        self.assertEqual(flow_with(body + [keep] + halves + give), both)
+        self.assertEqual(flow_with(body + [keep, 0xF94083E9, 0xF90103E9] + give), both)   # x9
+        self.assertEqual(flow_with(body + [0x3DC0C3E0, stored] + give), [0, 1])  # q0 from sp+0x300
 
 
 class UnlistedInitializers(unittest.TestCase):

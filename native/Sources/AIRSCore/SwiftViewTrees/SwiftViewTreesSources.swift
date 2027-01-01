@@ -96,6 +96,7 @@ struct SwiftViewTreeSources {
     private var named: [String: UInt64] = [:]
     private var values = Values()
     private var helpers: [UInt64: Bool] = [:]
+    private var losses: SwiftViewTreeLosses
     /// The states in front of the calls of the functions that were read, nil for a function that is not read.
     private var read: [Int: [Int: State]] = [:]
     private var refused: [Int: String] = [:]
@@ -103,6 +104,7 @@ struct SwiftViewTreeSources {
     init(program: SDProgram, types: [SwiftMetadataType]) {
         self.program = program
         self.types = types
+        losses = SwiftViewTreeLosses(program: program)
         // An accessor or a name of two descriptors names none.
         var shared = Set<UInt64>(), sharedNames = Set<String>()
         for type in types {
@@ -538,31 +540,17 @@ struct SwiftViewTreeSources {
         } else {
             forgetAboveLow(&state)
             if let target, let index = program.function(at: target) {
-                let body = program.body(index)
-                try resolver.work.add(body.instructions.count)
-                var written: UInt32 = 0, saved: UInt32 = 0
-                var stores = false, moves = false
-                for instruction in body.instructions where !instruction.isData {
-                    guard let effect = instruction.effect else { continue }
-                    written |= effect.writes
-                    if effect.writesSP { moves = true }
-                    if effect.kind == .store || effect.kind == .update {
-                        if effect.rn == 31 { stores = true }
-                        if effect.kind == .store && !effect.vector && effect.width == 8
-                            && (effect.rn == 29 || effect.rn == 31) {
-                            for register in effect.registers { saved |= 1 << UInt32(register) }
-                        }
-                    }
-                }
-                if body.holdsRefusedWord { (written, saved) = (.max, 0) }
-                for register in 19...28 where written & ~saved & (1 << UInt32(register)) != 0 {
+                let lost = try losses.of(index, &resolver.work)
+                for register in 19...28 where lost.registers >> UInt32(register) & 1 != 0 {
                     state.registers[register] = 0
                 }
-                if stores && !moves { state.cells = [:] }
+                if lost.frame { state.cells = [:] }
             }
         }
         for register in 0..<19 { state.registers[register] = 0 }
         state.registers[30] = 0
+        // A caller passes null in x21 to a callee that can throw.
+        if values.kinds[state.registers[21]] == .constant(0) { state.registers[21] = 0 }
         state.registers[0] = values.number(result)
     }
 

@@ -25,7 +25,8 @@ each one ends, what it refers to, from what evidence, and what stays unknown.
   Version 10 recognizes no further kind: in the flow a word of a callee that the flow walks through can give a `BR` its way back into
   the function as a word of the function itself can (§4.4). Version 9 named the words of the function only.
   Version 11 recognizes no further kind: after a call of a function with a refused word the flow keeps no register that this
-  function does not store, and no slot (§4.3). Version 10 took such a word to write nothing.
+  function does not store, and no slot (§4.3). Version 10 took such a word to write nothing. A zero in `x21`, the error register, is
+  not known after a call either.
   An address in anything else is `unknown`, and its bytes are part of an unclaimed range. A later model that recognizes more has its own
   identity.
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M
@@ -228,7 +229,10 @@ conditional branch that leaves the function. Its target decides, the first that 
    stores with the stack pointer as the base and none writes the stack pointer. An update stores but
    keeps no register. A refused word counts as one that writes each of `x19`–`x28`, and it makes every
    slot forgotten, also when a word writes the stack pointer. A function of at most 16 words with a
-   refused word is such a target, since 1 wants every word accepted. What is not named here is kept.
+   refused word is such a target, since 1 wants every word accepted. With any target or none, `x21`
+   becomes unknown when it held the value zero, however that was made: a caller passes null in it to a
+   callee that can throw, and the error may come back in it. Any other value in `x21` stays, since it
+   cannot be the error register at that call. What is not named here is kept.
    The order of the words does not count: a register that the function stores is kept, also when a
    word, refused or not, writes it after it was loaded back. This is a known limit. `x0` then holds
    `result(f, a)`, `f` the target of the call and `a` each `address(v)` of `x0`–`x7` before it; after a

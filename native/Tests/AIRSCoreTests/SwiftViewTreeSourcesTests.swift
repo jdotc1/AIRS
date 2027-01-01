@@ -151,6 +151,148 @@ final class SwiftViewTreeSourcesTests: XCTestCase {
         XCTAssertNil(try given([0xd28d_2900, 0xd280_0008, ret]).first?.strings[0])
     }
 
+    /// §8.5: the functions at 0x1000 and so on, the words of the last two as given.
+    private func program(_ main: [UInt32], _ first: [UInt32], _ second: [UInt32]) -> SDProgram {
+        let functions = [(UInt64(0x1000), main), (0x2000, [ret]), (0x3000, first), (0x4000, second)]
+        return SDProgram(starts: functions.map(\.0), body: { index in
+            let (start, words) = functions[index]
+            return SDBody(start: start, count: words.count, word: { words[$0] }, isData: { _ in false })
+        }, stubs: [:])
+    }
+
+    /// Sixteen words that do nothing, so that a function is not gone through.
+    private static let long = [UInt32](repeating: 0xd503_201f, count: 16)
+    /// str x0, [sp, #16], alone and with a frame of its own.
+    private static let stores: [[UInt32]] = [[0xf900_0be0], [0xd100_83ff, 0xf900_0be0, 0x9100_83ff]]
+
+    func testLiteralsOverAFunctionThatDoesNotKeepTheConvention() throws {
+        let image = try SMImage(Array(try Data(contentsOf: Self.folder.appendingPathComponent("images/stored-o.macho"))))
+        // "Hi" in two registers, `keep`, a call of the function at 0x3000, `back`, a call that is given x0 and x1.
+        func given(_ registers: (Int, Int), _ keep: [UInt32], _ back: [UInt32], _ first: [UInt32],
+                   _ second: [UInt32]) throws -> String? {
+            var main: [UInt32] = [0xd28d_2900 | UInt32(registers.0), 0xd2fc_4000 | UInt32(registers.1)] + keep
+            main.append(bl(0x1000 + UInt64(main.count) * 4, 0x3000))
+            main += back
+            main.append(bl(0x1000 + UInt64(main.count) * 4, 0x6000))
+            main.append(ret)
+            var literals = SwiftViewTreeLiterals(program: program(main, first, second), image: image,
+                                                 symbols: [0x6000: "called"])
+            var work = SMWork()
+            return try literals.calls(0x1000, wanted: ["called": [0]], &work).last?.strings[0]?.value
+        }
+        func branch(after words: [UInt32]) -> [UInt32] {
+            words + [0x1400_0000 | bl(0x3000 + UInt64(words.count) * 4, 0x4000) & 0x3ff_ffff]
+        }
+        // Kept at sp+16, over a function that stores there or that ends into one: stp and ldp of x0 and x1.
+        for (body, expected) in zip(Self.stores, [nil, "Hi"]) {
+            let callee = body + Self.long + [ret]
+            XCTAssertEqual(try given((0, 1), [0xa901_07e0], [0xa941_07e0], callee, [ret]), expected)
+            XCTAssertEqual(try given((0, 1), [0xa901_07e0], [0xa941_07e0], branch(after: Self.long), callee), expected)
+            // The first one has a frame of its own, is gone through and has given the frame back.
+            XCTAssertEqual(try given((0, 1), [0xa901_07e0], [0xa941_07e0],
+                                     branch(after: [0xa9be_4ff4, 0xa8c2_4ff4]), callee), expected)
+        }
+        // Kept in x19 and x20, which the first function saves and loads back; the second writes x19, or x21.
+        for (write, expected) in [(mov(19, 3), nil), (mov(21, 3), "Hi")] {
+            XCTAssertEqual(try given((19, 20), [], [mov(0, 19), mov(1, 20)],
+                                     branch(after: [0xa9be_4ff4, mov(19, 0), 0xa8c2_4ff4]), Self.long + [write, ret]),
+                           expected)
+        }
+    }
+
+    /// x21 over a call: when it held zero, it can hold an error.
+    func testAZeroInTheErrorRegister() throws {
+        let image = try SMImage(Array(try Data(contentsOf: Self.folder.appendingPathComponent("images/stored-o.macho"))))
+        var work = SMWork()
+        // A small string, "" or "code", with its first word in x21: movz and movk of x21; bl; mov x0, x21; movz x1.
+        for (low, high, second, expected) in [(0, 0, 0xe000, nil), (0x6f63, 0x6564, 0xe400, "code")]
+            as [(UInt32, UInt32, UInt32, String?)] {
+            let main = [0xd280_0015 | low << 5, 0xf2a0_0015 | high << 5, bl(0x1008, 0x7000), mov(0, 21),
+                        0xd2e0_0001 | second << 5, bl(0x1014, 0x6000), ret]
+            var literals = SwiftViewTreeLiterals(program: program(main, [ret], [ret]), image: image,
+                                                 symbols: [0x6000: "called"])
+            XCTAssertEqual(try literals.calls(0x1000, wanted: ["called": [0]], &work).last?.strings[0]?.value, expected)
+        }
+        // movz x21; bl; bl the accessor; add x9, x0, #constant; ldrsw x8, [x9, x21].
+        for (index, constant, expected) in [(0, 16, "offsetNotFromMetadata"), (16, 0, "T.f0")]
+            as [(UInt32, UInt32, String)] {
+            XCTAssertEqual(try outcome([0xd280_0015 | index << 5, bl(0x1004, 0x7000), bl(0x1008, 0x2000),
+                                        0x9100_0009 | constant << 10, 0xb8b5_6928, add(8, 26, 8), pair,
+                                        0x9400_1000, ret]), expected)
+        }
+        // A box in x19 that x21 is stored into after a call.
+        for (value, stated) in [(UInt32(0), false), (7, true)] {
+            let main = [0xd280_2000, 0xd280_0301, bl(0x1008, 0x5000), mov(19, 0), 0xd280_0015 | value << 5, mov(0, 31),
+                        bl(0x1018, 0x7000), 0xf900_0a75, mov(5, 19), bl(0x1024, 0x6000), ret]
+            let captures = SwiftViewTreeCaptures(program: program(main, [ret], [ret]), image: image,
+                                                 symbols: [0x5000: "_swift_allocObject", 0x6000: "_other"])
+            let found = try captures.values(function: 0x1000, site: 0x1024, context: 5, metadata: 0x100,
+                                            types: ["Swift.Int"], &work).first
+            var constant = false
+            if case .object(let fields) = found, case .string("constant") = fields["kind"] { constant = true }
+            XCTAssertEqual(constant, stated, "\(value)")
+        }
+    }
+
+    func testSourcesOverAFunctionThatDoesNotKeepTheConvention() throws {
+        let bytes = try Data(contentsOf: Self.folder.appendingPathComponent("images/stored-o.macho"))
+        // The address B + o at sp+16 or in x21 over a call of a function that ends into another.
+        func outcome(_ keep: UInt32, _ back: UInt32, _ last: [UInt32]) throws -> String {
+            let main = [bl(0x1000, 0x2000), ldrsw(8, 0, 16), add(8, 26, 8), keep, bl(0x1010, 0x3000), back, pair,
+                        0x9400_1000, ret]
+            let first = Self.long + [0x1400_0000 | bl(0x3040, 0x4000) & 0x3ff_ffff]
+            var sources = SwiftViewTreeSources(program: program(main, first, last + Self.long + [ret]), types: Self.types)
+            var read = try SwiftFunctionMapReader().readResolving(Array(bytes))
+            switch try sources.source(function: 0x1000, site: 0x101c, registers: (4, 5), &read.resolver) {
+            case .source(let found): return "\(found.type).\(found.field)"
+            case .unknown(let reason): return reason
+            }
+        }
+        for (body, expected) in zip(Self.stores, ["offsetNotFromMetadata", "T.f0"]) {
+            XCTAssertEqual(try outcome(0xf900_0be8, 0xf940_0be8, body), expected)
+        }
+        for (write, expected) in [(mov(21, 3), "notALoad"), (mov(22, 3), "T.f0")] {
+            XCTAssertEqual(try outcome(mov(21, 8), mov(8, 21), [write]), expected)
+        }
+    }
+
+    func testCapturesOverAFunctionThatDoesNotKeepTheConvention() throws {
+        let image = try SMImage(Array(try Data(contentsOf: Self.folder.appendingPathComponent("images/stored-o.macho"))))
+        // A box of metadata 0x100 and 24 bytes in x19, `body` with a call of 0x3000 for each zero, the box in x5.
+        func value(_ body: [UInt32], _ callee: [UInt32]) throws -> SMJSON? {
+            var main: [UInt32] = [0xd280_2000, 0xd280_0301, bl(0x1008, 0x5000), mov(19, 0), mov(0, 31)]
+            for word in body { main.append(word == 0 ? bl(0x1000 + UInt64(main.count) * 4, 0x3000) : word) }
+            main.append(mov(5, 19))
+            let site = 0x1000 + UInt64(main.count) * 4
+            main += [bl(site, 0x6000), ret]
+            let captures = SwiftViewTreeCaptures(program: program(main, callee, [ret]), image: image,
+                                                 symbols: [0x5000: "_swift_allocObject", 0x6000: "_other"])
+            var work = SMWork()
+            return try captures.values(function: 0x1000, site: site, context: 5, metadata: 0x100, types: ["Swift.Int"],
+                                       &work).first
+        }
+        func stated(_ value: SMJSON?) -> Bool {
+            if case .object(let fields) = value, case .string("constant") = fields["kind"] { return true }
+            return false
+        }
+        // The box pointer at sp+16 goes into memory that is not followed through q0, d0 or w9, or into x9 at [sp, x10].
+        let box: [UInt32] = [0xd280_00e8, 0xf900_0a68, 0xf900_0bf3]
+        for more in [[0x3dc0_07e0, 0x3d80_0040], [0xfd40_0be0, 0xfd00_0040], [0xb940_13e9, 0xb900_0049], [0xf86a_6be9]]
+            as [[UInt32]] {
+            XCTAssertFalse(stated(try value(box + more, [ret])), String(more[0], radix: 16))
+        }
+        XCTAssertTrue(stated(try value(box + [0x3dc0_0be0, 0x3d80_0040], [ret])))  // q0 from sp+32
+        let skip: UInt32 = 0xb400_0040, seven: UInt32 = 0xd280_00e8  // cbz x0 over one word; movz x8, #7
+        // The callee writes x19, without and with str x19, [sp, #-16]! and its load.
+        let kept = [seven, 0xf900_0a68, 0]
+        XCTAssertFalse(stated(try value(kept, [skip, mov(19, 3), ret])))
+        XCTAssertTrue(stated(try value(kept, [0xf81f_0ff3, skip, mov(19, 3), 0xf841_07f3, ret])))
+        // 7 at sp+16 over a callee that stores there, without and with a frame of its own.
+        let stored = [seven, 0xf900_0be8, 0, 0xf940_0be8, 0xf900_0a68]
+        XCTAssertFalse(stated(try value(stored, [skip, Self.stores[0][0], ret])))
+        XCTAssertTrue(stated(try value(stored, [0xd100_83ff, skip, 0xf900_0be0, 0x9100_83ff, ret])))
+    }
+
     /// §8.8: the register at c that a tail's 64-bit moves bring to a register of i.
     func testTheRegisterThatATailBringsAlong() {
         func origin(_ words: [UInt32]) -> Int? {

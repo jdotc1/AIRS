@@ -20,7 +20,7 @@ stored into it. A value is stated only when all of this holds, and is otherwise 
 A call to a function of the image that is one straight block, which is what the compiler's outliner
 makes at -Osize (a shared allocation, a shared run of moves or stores, under no calling convention),
 is read through with the same registers. Such a function that cannot be read ends the reading.
-A function with branches is taken to keep the registers that the calling convention says it keeps.
+A function with branches keeps what the literal reader says that it keeps (§8.5).
 A constant of 16 bytes that is loaded from the text segment is split into its words.
 
 A value says what the code stores. It does not say that the closure runs, or what a capture holds
@@ -135,8 +135,17 @@ class Run:
             return ('field', base[1], offset, width)
         return None
 
+    def unseen(self, base, offset, width, simd):
+        """A load takes a pointer out of the frame, and its register is not followed."""
+        for at, (size, value) in list(self.frame.items()):
+            if at < base[1] + offset + width and base[1] + offset < at + size \
+                    and (simd or (at, size) != (base[1] + offset, width)):
+                self.held(value, 'computedWith')
+
     def memory(self, load, base, offset, width, register, simd, place):
         if load:
+            if base and base[0] == 'sp':
+                self.unseen(base, offset, width, simd)
             if not simd:
                 self.set(register, self.load(base, offset, width))
                 return
@@ -222,8 +231,14 @@ class Run:
                     self.held(self.get(rd), 'storedElsewhere')
                 if any(v and v[0] == 'sp' for v in (self.regs.get(rn), self.regs.get(rm))):
                     self.frame.clear()
-            elif not simd:
-                self.set(rd, None)
+            else:
+                if any(v and v[0] == 'sp' for v in (self.regs.get(rn), self.regs.get(rm))):
+                    for _, kept in self.frame.values():  # it can be any of them
+                        self.held(kept, 'computedWith')
+                if simd:
+                    self.vector.pop(rd, None)
+                else:
+                    self.set(rd, None)
         elif word & 0x7F36FC00 == 0x1E260000:  # FMOV to a general register
             self.set(rd, None)
         elif word & 0x3A000000 == 0x28000000 and word >> 23 & 7 in (1, 2, 3):  # a pair
@@ -254,9 +269,11 @@ class Run:
         else:
             raise Lost
 
-    def call(self, name, target, place, literal, site=None):
+    def call(self, name, target, place, literal, site=None, lost=(), frame=False):
+        """`lost` and `frame`: what a function of the image does not keep (§8.5). One that can write its
+        caller's frame is given the address in `sp`."""
         bare = name.lstrip('_') if name else None
-        given = [self.regs.get(r) for r in ARGUMENTS]
+        given = [self.regs.get(r) for r in (*ARGUMENTS, *((31,) if frame else ()))]
         if bare in RETAINS:
             returned = self.regs.get(0) if 'etain' in bare else None
         else:
@@ -269,8 +286,10 @@ class Run:
             returned = ('result', place, bare, target)
         self.vector.clear()
         frame_given = self.frame_address_out or any(v and v[0] == 'sp' for v in given)
-        for register in (*range(19), 30):  # x19 to x29 are the callee's to keep
+        for register in (*range(19), 30, *lost):  # the callee's to keep: the others of x19 to x29
             self.regs.pop(register, None)
+        if self.regs.get(21) == ('k', 0):  # a caller passes null in it to a callee that can throw
+            del self.regs[21]
         if frame_given:
             self.frame.clear()
         if bare == ALLOCATION:
@@ -401,7 +420,9 @@ class Captures:
                     raise Lost  # it runs off its end
                 except Lost:
                     raise Unread from None
-        run.call(name, target, place, [run.regs.get(r) for r in range(3)], site)
+        lost, frame = ((), False) if number is None else \
+            (L.lost_registers(flow, target), L.loses_frame(flow, target))
+        run.call(name, target, place, [run.regs.get(r) for r in range(3)], site, lost, frame)
 
     def values(self, box: dict, types: list, layout=lambda name: None) -> list:
         """One record for each capture type of a box. `layout(name)` gives (size, alignment) of a type

@@ -670,6 +670,9 @@ class Flow:
                 refused or stores and not moves, refused)
         return found
 
+    def is_zero(self, value) -> bool:
+        return value == ('c', 0)
+
     def call(self, state: State, target, place: int, facts: Facts, depth=0):
         regs = state.regs
         if target is not None:
@@ -717,6 +720,8 @@ class Flow:
                     found = ('t', name[1])
         for r in [r for r in regs if r <= 18 or r == 30]:
             del regs[r]
+        if self.is_zero(regs.get(21)):  # a caller passes null in it to a callee that can throw
+            del regs[21]
         state.forget_above()
         if number is not None:
             lost, every, _ = self.summary(number)

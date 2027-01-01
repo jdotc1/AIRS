@@ -16,6 +16,7 @@ import struct
 
 import swift_static_data_reference as D
 import swift_view_trees_code as C
+import swift_view_trees_literals as L
 
 A = D.A
 
@@ -132,6 +133,32 @@ def shift(value, amount):
     return address(value[1], value[2] + amount, value[3])
 
 
+LOWEST = -1 << 63
+
+
+def lost_address(*values):
+    """('l', addresses): what is left of these values when it is not known which one stands somewhere:
+    one of their addresses, or something else. Of a region with more than one of them it is the lowest
+    address, which stands for the whole region. None when none of them is an address."""
+    held: dict = {}
+    for value in values:
+        for at in named(value):
+            held.setdefault(at[1], set()).add(at)
+    return ('l', frozenset(found.pop() if len(found) == 1 else address(region, LOWEST)
+                           for region, found in held.items())) if held else None
+
+
+def named(value) -> list:
+    """The address of a value, or every one that a lost address may be."""
+    if value and value[0] == 'a':
+        return [value]
+    return sorted(value[1], key=repr) if value and value[0] == 'l' else []
+
+
+def lost_shift(value, amount):
+    return 'l', frozenset(at if at[2] == LOWEST else shift(at, amount) for at in value[1])
+
+
 def is_tuple(text):
     """Whether a spelled name is one bracket from its first character to its last."""
     depth = 0
@@ -144,6 +171,8 @@ def is_tuple(text):
 
 class Image:
     """What the flow reads from the image beside the function's own words."""
+
+    calls = None  # the static data contract's flow over these words, made when a call first asks it
 
     def __init__(self, data: bytes, reader, types: list, modifiers=None):
         self.types_reader = reader  # M's reader, for mangled names
@@ -181,6 +210,13 @@ class Image:
     def end(self, function):
         i = bisect_right(self.starts, function)
         return self.starts[i] if i < len(self.starts) else self.base + 4 * len(self.words)
+
+    def lost_by_call(self, target):
+        """§8.5: (the registers of x19 to x28 that a call of a function of the image loses, whether it
+        can write the frame of its caller)."""
+        if self.calls is None:
+            self.calls = D.Flow(self.base, self.words, self.starts, self.data)
+        return L.lost_registers(self.calls, target), L.loses_frame(self.calls, target)
 
     def word(self, place):
         return self.words[(place - self.base) // 4]
@@ -238,7 +274,6 @@ class State:
     def __init__(self):
         self.regs: dict = {}
         self.cells: dict = {}   # address: the value that a store of a register left there
-        self.ghosts: dict = {}  # address of a cell a call may have written: the addresses it held
         self.live: dict = {}    # address: (place of the initializer, path, word that moved it there)
         self.tuples: dict = {}  # tuple base: metadata
         self.spent = self.written = frozenset()
@@ -248,7 +283,6 @@ class State:
     def copy(self):
         other = State()
         other.regs, other.cells = dict(self.regs), dict(self.cells)
-        other.ghosts = dict(self.ghosts)
         other.live, other.tuples = dict(self.live), dict(self.tuples)
         other.spent, other.written, other.dirty = self.spent, self.written, self.dirty
         other.unsafe = self.unsafe
@@ -256,16 +290,16 @@ class State:
 
     def meet(self, other, lost) -> bool:
         changed = False
-        for key in [k for k, v in self.regs.items() if other.regs.get(k) != v]:
-            del self.regs[key]
-            changed = True
-        for key in [k for k, v in self.cells.items() if other.cells.get(k) != v]:
-            del self.cells[key]
-            changed = True
-        for key, value in other.ghosts.items():
-            if not value <= self.ghosts.get(key, frozenset()):
-                self.ghosts[key] = self.ghosts.get(key, frozenset()) | value
-                changed = True
+        for mine, theirs in ((self.regs, other.regs), (self.cells, other.cells)):
+            for key in {*mine, *theirs}:
+                value = mine.get(key)
+                if value != theirs.get(key):
+                    left = lost_address(value, theirs.get(key))
+                    if left != value:
+                        changed = True
+                        mine.pop(key, None)
+                        if left:
+                            mine[key] = left
         for key, value in list(self.live.items()):
             theirs = other.live.get(key)
             if theirs is None or theirs[:2] != value[:2]:
@@ -311,7 +345,7 @@ class FunctionFlow:
         self.reasons = collections.defaultdict(set)    # place: reasons
         self.consumed = collections.defaultdict(set)   # place: {(point, metadata, element, path, moved)}
         self.results: dict = {}                        # exit: {place: (path, moved)}
-        self.exits: set = set()
+        self.exits: set = set()                        # exits; the end of F stands for running off it
         self.loads: dict = {}                          # (metadata key, k): lowest load of that offset
         self.regions: set = set()
         self.at = function
@@ -402,12 +436,20 @@ class FunctionFlow:
                 self.leave(state, place, given)
                 return []
             if kind == 'branch_if':
+                if not self.function <= effect.target < self.end:  # that side is a final `B`
+                    side, given = state.copy(), state.regs.get(8) == address('res')
+                    self.call(side, effect.target, place, 0)
+                    self.leave(side, place, given)
+                if place + 4 >= self.end:
+                    self.exits.add(self.end)
                 return [t for t in (effect.target, place + 4) if self.function <= t < self.end]
             self.word(state, what, effect, place, 0)
             place += 4
             if place in self.leaders:
                 return [place]
             if place >= self.end:
+                if kind != 'call' and what != D.BLR:  # it runs on into the next function
+                    self.exits.add(self.end)
                 return []
 
     def word(self, state, what, effect, place, depth):
@@ -482,11 +524,29 @@ class FunctionFlow:
         if value:
             self.lost(value[0], reason)
 
-    def put(self, state, at, value):
+    def covered(self, state, at, copied=None):
+        """A whole value, of the type `copied` when that is known, is written at `at`: every other value
+        that may lie inside it is gone. The first element of a tuple does not reach the others."""
+        tuple_ = state.tuples.get(at)
+        first = bool(tuple_ and tuple_[5] and copied and copied[0] == 'meta' and copied[4] == tuple_[5][0])
+        for place in list(state.live):
+            if place == at or place[1] != at[1] or place[3] == at[3] and place[2] < at[2]:
+                continue
+            more = list(place[3])
+            for term in at[3]:
+                if term not in more:
+                    break
+                more.remove(term)
+            else:
+                if not (first and any(m == tuple_[1] and k >= 0x30 and not (k - 0x20) % 16 for m, k in more)):
+                    self.drop(state, place, 'writtenOver')
+
+    def put(self, state, at, value, copied=None):
         """A value arrives at an address."""
         old = state.live.get(at)
         if old and old[0] != value[0]:
             self.lost(old[0], 'writtenOver')
+        self.covered(state, at, copied)
         self.write(state, at)
         if at[1] in state.unsafe:
             state.live.pop(at, None)
@@ -507,13 +567,14 @@ class FunctionFlow:
             state.dirty = True
 
     def reaches_outside(self, state, registers):
-        """A word with a result the model does not follow read these registers: a region whose
-        address one holds is unsafe until it is made again."""
+        """A word with a result the model does not follow read these registers."""
         for register in registers:
-            value = state.regs.get(register)
-            if value and value[0] == 'a':
-                self.given_away(state, value)
-                state.unsafe |= {value[1]}
+            self.escapes(state, state.regs.get(register))
+
+    def escapes(self, state, value):
+        """An address is where the flow does not follow it: its region is unsafe until it is made again."""
+        for at in self.given_away(state, value):
+            state.unsafe |= {at[1]}
 
     def overwrite(self, state, at, size):
         """Bytes are stored: every value whose first word they touch is gone."""
@@ -529,36 +590,61 @@ class FunctionFlow:
     def clobber(self, state):
         for register in (*range(19), 30):
             state.regs.pop(register, None)
+        if state.regs.get(21) == ('c', 0):  # a caller passes null in it to a callee that can throw
+            del state.regs[21]
+
+    def not_read_through(self, state, target):
+        """What a function of the image that is not read through loses beside that (§8.5). One that can
+        write its caller's frame receives the address in `sp`."""
+        if target in self.image.startset:
+            registers, frame = self.image.lost_by_call(target)
+            for register in registers:
+                state.regs.pop(register, None)
+            if frame:
+                self.taken(state, (31,))
 
     # ---- calls
     def received(self, state, registers):
-        given = [state.regs.get(r) for r in registers]
-        if registers is RECEIVED:
-            top = state.regs.get(31)
-            if top and top[0] == 'a':
-                for n in range(STACK_ARGUMENTS):
-                    given += self.held_in(state, shift(top, 8 * n))
-        return [v for v in given if v and v[0] == 'a']
+        given = [at for r in registers for at in named(state.regs.get(r))]
+        top = state.regs.get(31) if registers is RECEIVED else None
+        for n in range(STACK_ARGUMENTS) if top else ():
+            given += named(self.held_in(state, top, 8 * n))
+        return given
+
+    def held_in(self, state, value, offset):
+        """What a load of 8 bytes through an address or a lost one finds."""
+        if value[0] == 'a':
+            return state.cells.get(shift(value, offset))
+        return lost_address(*(held for at in value[1] for held in (
+            [one for cell, one in state.cells.items() if cell[1] == at[1]] if at[2] == LOWEST
+            else [state.cells.get(shift(at, offset))])))
 
     def written_by_call(self, state, at):
         """Whoever is given an address may write there: no cell of its region at or above it is
-        known afterwards. An address that stood in one is remembered, as one a callee can reach."""
+        known afterwards. An address that stood in one is a lost address."""
         for cell in [c for c in state.cells if c[1] == at[1] and not (c[3] == at[3] and c[2] < at[2])]:
-            held = state.cells.pop(cell)
-            if held[0] == 'a' and cell[1] == 'frame':
-                state.ghosts[cell] = state.ghosts.get(cell, frozenset()) | {held}
+            self.wipe(state, cell)
 
-    def held_in(self, state, at):
-        """The addresses that stand, or stood, in the cell at `at`."""
-        value = state.cells.get(at)
-        return ([value] if value and value[0] == 'a' else []) + sorted(state.ghosts.get(at, ()), key=repr)
+    def wipe(self, state, cell):
+        left = lost_address(state.cells.pop(cell, None))
+        if left:
+            state.cells[cell] = left
+
+    def through_lost(self, state, value):
+        """Something is stored through a lost address: anywhere in its regions."""
+        for at in named(value):
+            at = address(at[1], LOWEST)
+            self.given_away(state, at)
+            self.written_by_call(state, at)
+            if at[1] == 'res':
+                state.dirty = True
 
     def taken(self, state, registers):
         """A callee reads or writes what these registers point to."""
         metadata = [v[1] for v in (state.regs.get(r) for r in registers) if v and v[0] == 'meta']
         queue = self.received(state, registers)
         if registers is not RECEIVED:
-            for value in queue:
+            for value in [state.regs.get(r) for r in registers]:
                 if value in state.tuples and state.tuples[value][1] in metadata:
                     self.consume(state, value)
         seen = set()
@@ -571,9 +657,9 @@ class FunctionFlow:
             if value[1] == 'res':
                 state.dirty = True
             if value[1] == 'frame':  # an address in a frame cell that the callee can read
-                for cell in {*state.cells, *state.ghosts}:
+                for cell, held in state.cells.items():
                     if cell[1] == 'frame' and cell[2] >= value[2]:
-                        queue += self.held_in(state, cell)
+                        queue += named(held)
         for value in queue:
             self.written_by_call(state, value)
 
@@ -659,13 +745,16 @@ class FunctionFlow:
             self.taken(state, (0, 1))
             self.clobber(state)
             regs[0] = self.metadata(place, 'mangledName', found)
+            self.not_read_through(state, target)
         elif target in image.accessors:
             self.taken(state, image.accessors[target])
             self.clobber(state)
             regs[0] = self.metadata(place, 'call')
+            self.not_read_through(state, target)
         elif not (target in image.startset and depth < 3 and self.through(state, target, depth + 1)):
             self.taken(state, RECEIVED)
             self.clobber(state)
+            self.not_read_through(state, target)
 
     def loaded_back(self, place, effect):
         """Is every register of the store at `place` loaded from where it was put, before the body
@@ -705,17 +794,19 @@ class FunctionFlow:
 
     def exposed(self, at):
         """The addresses saved at or above `at` in its region, which whoever has `at` can read."""
-        return [held for cell, held in self.saves.items()
-                if cell[1] == at[1] and (not set(cell[3]) <= set(at[3]) or at[2] <= cell[2])]
+        return [one for cell, held in self.saves.items()
+                if cell[1] == at[1] and (not set(cell[3]) <= set(at[3]) or at[2] <= cell[2]) for one in named(held)]
 
     def given_away(self, state, value):
-        """An address leaves what the flow follows: its region's values are lost."""
-        queue, seen = [value], set()
+        """An address leaves what the flow follows: its region's values are lost, and those of the saved
+        addresses that whoever has it can read. Gives all these addresses."""
+        queue, seen = named(value), set()
         for one in queue:
             if one not in seen:
                 seen.add(one)
                 self.forget_region(state, one[1])
                 queue += self.exposed(one)
+        return seen
 
     def through(self, state, function, depth):
         """§8.4.2: outlined code, one straight run to its `RET` or final `B`."""
@@ -759,6 +850,10 @@ class FunctionFlow:
             self.clobber(state)
             return
         slot, x0, x1, x2 = target[2], regs.get(0), regs.get(1), regs.get(2)
+        if slot == 0x8 and x0 and x0[0] == 'l':
+            self.taken(state, (0,))
+        if slot in (0x10, 0x18, 0x20, 0x28) and x1 and x1[0] == 'l':
+            self.taken(state, (1,))
         if slot == 0x8 or slot in (0x10, 0x18, 0x20, 0x28):  # these read or write what they are given
             for given in (x0, x1):
                 for held in self.exposed(given) if given and given[0] == 'a' else ():
@@ -791,9 +886,10 @@ class FunctionFlow:
             if x0 and x0[0] == 'a':
                 self.written_by_call(state, x0)
                 if value:
-                    self.put(state, x0, (value[0], value[1], self.moving))
+                    self.put(state, x0, (value[0], value[1], self.moving), x2)
                 else:
                     self.drop(state, x0, 'writtenOver')
+                    self.covered(state, x0, x2)
                     self.write(state, x0)
                     if x0 == address('res'):
                         state.dirty = True
@@ -806,6 +902,8 @@ class FunctionFlow:
         else:
             self.taken(state, RECEIVED)
             self.clobber(state)
+            if slot in (0x10, 0x18, 0x20, 0x28) and x0 and x0[0] == 'l':
+                regs[0] = x0
 
     # ---- words
     def dynamic(self, state, place):
@@ -813,7 +911,7 @@ class FunctionFlow:
         self.regions.add(region)
         if len(self.regions) > REGION_LIMIT:
             raise Declined('flowLimit')
-        for table in (state.live, state.cells, state.ghosts, state.tuples):
+        for table in (state.live, state.cells, state.tuples):
             for key in [k for k in table if k[1] == region]:
                 del table[key]
         state.spent = frozenset(k for k in state.spent if k[1] != region)
@@ -855,6 +953,14 @@ class FunctionFlow:
                         if beyond or (other and other[1] != metadata[1]):
                             state.spent |= {base}  # no element of it counts
                         state.tuples[base] = metadata
+        if kind in ('add', 'add_shifted', 'add_extended') and word >> 31 and (rd != 31 or effect.writes_sp):
+            given = [regs.get(r) for r in sources(word, kind)]
+            if any(one and one[0] == 'l' for one in given):  # still an address there, or something else
+                value = lost_address(*given)
+                if kind == 'add':
+                    value = lost_shift(value, A._signed(effect.value & ((1 << 64) - 1), 64))
+                else:  # by an amount that is not known
+                    value = 'l', frozenset(address(at[1], LOWEST) for at in value[1])
         if value is None:
             self.reaches_outside(state, sources(word, kind))
         for register in effect.writes:
@@ -866,7 +972,8 @@ class FunctionFlow:
 
     def indexed(self, state, word, kind):
         """The address of a load or store at `[Xn, Xm]`: that of `ADD Xd, Xn, Xm` when one is an
-        address and the other a loaded offset and nothing shifts or extends; else none."""
+        address and the other a loaded offset and nothing shifts or extends; else one that is lost in its
+        region for a load and none for a store."""
         rn, rm = word >> 5 & 31, word >> 16 & 31
         one, two = state.regs.get(rn), state.regs.get(rm) if rm != 31 else None
         if word >> 13 & 7 == 3 and not word >> 12 & 1:
@@ -876,22 +983,49 @@ class FunctionFlow:
                     return address(base[1], base[2], tuple(sorted(base[3] + (term,), key=repr)))
         if kind == 'store':  # it can write anywhere in the region
             self.reaches_outside(state, (rn,) if rm == 31 else (rn, rm))
-        return None
+            return None
+        found = lost_address(one, two)
+        return found and ('l', frozenset(address(at[1], LOWEST) for at in found[1]))
+
+    def read_unseen(self, state, value, effect):
+        """A load from an address or a lost one takes an address out of a cell and gives a register that
+        does not hold it: a vector register, one of another width, or only a part of the cell."""
+        size, plain = len(effect.registers) * effect.width, effect.width == 8 and not effect.vector
+        for at in named(value):
+            for cell, held in list(state.cells.items()):
+                if cell[1] != at[1] or not named(held):
+                    continue
+                if at[2] == LOWEST:
+                    touched, followed = True, plain
+                else:
+                    touched = cell[3] == at[3] and cell[2] < at[2] + size and at[2] < cell[2] + 8
+                    followed = plain and not (cell[2] - at[2]) % 8
+                if touched and not followed:
+                    self.escapes(state, held)
 
     def memory(self, state, effect, place):
         regs = state.regs
         base = regs.get(effect.rn) if effect.rn is not None else None
         at = shift(base, effect.offset) if base and base[0] == 'a' and effect.offset is not None else None
+        lost = base if base and base[0] == 'l' else None
         word = self.image.word(place)
         if word & 0x3B200C00 == 0x38200800 and effect.kind in ('load', 'store'):
-            at = self.indexed(state, word, effect.kind)
+            at, lost = self.indexed(state, word, effect.kind), None
+            if at and at[0] == 'l':
+                at, lost = None, at
         loaded = {}
         if effect.kind == 'load':
+            self.read_unseen(state, at or lost and lost_shift(lost, effect.offset or 0), effect)
             for i, register in enumerate(effect.registers):
                 value = None
                 if at is not None:
-                    if effect.width == 8 and not effect.vector and at[1] not in state.unsafe:
-                        value = state.cells.get(shift(at, i * effect.width))
+                    if effect.width == 8 and not effect.vector:
+                        value = self.held_in(state, at, i * effect.width)
+                        if at[1] in state.unsafe:  # a store that nobody saw may have changed it
+                            value = lost_address(value)
+                elif lost:
+                    if effect.width == 8 and not effect.vector:
+                        value = lost_address(self.held_in(state, lost, (effect.offset or 0) + 8 * i))
                 elif base is not None and effect.offset is not None and not effect.vector:
                     offset = effect.offset + i * effect.width
                     if base[0] == 'meta' and offset == -8 and effect.width == 8:
@@ -906,16 +1040,16 @@ class FunctionFlow:
         elif at is not None:
             size = len(effect.registers) * effect.width if effect.kind == 'store' else max(effect.size, 1)
             self.overwrite(state, at, size)
-            for cell in [c for c in (*state.cells, *self.saves)  # a cell that is only partly written
+            for cell in [c for c in (*state.cells, *self.saves)
                          if c[1] == at[1] and c[3] == at[3] and c[2] < at[2] + size and at[2] < c[2] + 8]:
-                state.cells.pop(cell, None)
+                if at[2] <= cell[2] and cell[2] + 8 <= at[2] + size:
+                    state.cells.pop(cell, None)
+                else:  # a cell that is only partly written
+                    self.wipe(state, cell)
                 if cell in self.saves:  # another write to the place of a saved address
                     self.given_away(state, self.saves.pop(cell))
             for k in range(0, size, 8):
-                cell = shift(at, k)
-                if size - k >= 8:
-                    state.ghosts.pop(cell, None)
-                self.write(state, cell)
+                self.write(state, shift(at, k))
             if at[1] == 'res':
                 state.dirty = True
             top = self.entries[-1] if self.entries else None  # SP at the entry of the body read through
@@ -929,20 +1063,22 @@ class FunctionFlow:
                     if value is not None:
                         cell = shift(at, 8 * i)
                         state.cells[cell] = value
-                        if value[0] == 'a' and cell[1] != 'frame':  # stored outside the frame
+                        if named(value) and cell[1] != 'frame':  # stored outside the frame
                             if saving:
                                 self.saves[cell] = value
                             else:
-                                self.given_away(state, value)
-        elif effect.kind == 'store' and not effect.vector:
-            for register in effect.registers:
-                value = regs.get(register) if register != 31 else None
-                if value and value[0] == 'a':
-                    self.given_away(state, value)
+                                self.escapes(state, value)
+        elif effect.kind == 'store':
+            if not effect.vector:
+                for register in effect.registers:
+                    self.escapes(state, regs.get(register) if register != 31 else None)
+            self.through_lost(state, lost)
         for register in effect.writes:
             regs.pop(register, None)
         if effect.rn is not None and effect.step != 0 and base is not None:
-            if effect.step is not None and base[0] == 'a':
+            if base[0] == 'l':
+                regs[effect.rn] = lost_shift(base, effect.step or 0)
+            elif effect.step is not None and base[0] == 'a':
                 regs[effect.rn] = shift(base, effect.step)
             else:
                 regs.pop(effect.rn, None)

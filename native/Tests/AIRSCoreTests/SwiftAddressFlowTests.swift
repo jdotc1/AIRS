@@ -116,6 +116,21 @@ final class SwiftAddressFlowTests: XCTestCase {
         XCTAssertEqual(code.refused, 0)
     }
 
+    /// The count of a literal in x21 over a call: when it was zero, x21 can hold an error.
+    func testAZeroInTheErrorRegister() throws {
+        for (value, count) in [(0, nil), (7, 7)] as [(Int, UInt64?)] {
+            let words = [movz(21, value), bl(0x1004, 0x9200), adr(0, 0x100), mov(1, 21), bl(0x1010, 0x9100), ret]
+            var program = SDProgram(starts: [0x1000], body: { _ in
+                SDBody(start: 0x1000, count: words.count, word: { words[$0] }, isData: { _ in false })
+            }, stubs: [:])
+            program.literalStubs = [0x9100]
+            var work = SMWork()
+            let code = try SDAddressFlow.read(program, &work)
+            XCTAssertEqual(code.literals.map(\.address), [0x1108])
+            XCTAssertEqual(code.literals.map(\.count), [count])
+        }
+    }
+
     // MARK: Layouts
 
     func testLayoutsInRegisters() throws {

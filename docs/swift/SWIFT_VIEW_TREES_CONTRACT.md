@@ -247,7 +247,8 @@ register offset; `FMOV` to a general register; every vector modified immediate, 
 that is not known); add, subtract and
 logical operations on registers, `AND` and `EOR` of an immediate, bit fields and selects (the result is
 not known); the `PAC` instructions of one register, which keep an address. A box or frame pointer used
-by arithmetic is `computedWith`. A 32-bit write keeps the low half of a constant or address and no
+by arithmetic is `computedWith`; so is one in the frame that a vector load, a load of another width or
+place, or a load at a register offset from a frame address can take along. A 32-bit write keeps the low half of a constant or address and no
 pointer.
 
 A store through a box pointer writes the box. A store through a frame address writes the frame, and
@@ -263,14 +264,16 @@ levels: to its `RET`, or a final `B`, which is a call in turn. It may hold the a
 is then the address of the outer call. One allocating call twice is not modelled. A function that runs
 off its end or holds a word that is not modelled is `calleeNotRead`.
 
-Every other call forgets `x0` to `x18`, `x30` and the SIMD registers; `x19` to `x29` are taken to be
-kept. `swift_retain`, `objc_retain`, `swift_unknownObjectRetain`, `swift_bridgeObjectRetain` and their
-four releases (leading underscores aside) do nothing to a box, and the retains give `x0` back. For any
-other callee a box pointer in `x0` to `x8` or `x20` is `givenToACall`; so is a box pointer in the frame
-when one of those registers holds a frame address. The frame is forgotten once a frame address has
-been given or stored away. `swift_allocObject` gives a new box of metadata `x0` and size `x1`. The
-`String` initializer for literals with `x0` and `x1` constant gives the two halves of a `String` in
-`x0` and `x1`.
+Every other call forgets `x0` to `x18`, `x30` and the SIMD registers, a zero in `x21`, and of `x19`
+to `x28` what a function of the image loses by §8.5; the rest of `x19` to `x29` is kept. A function
+that loses the frame by §8.5 counts as given a frame address. `swift_retain`, `objc_retain`,
+`swift_unknownObjectRetain`, `swift_bridgeObjectRetain` and their four releases (leading underscores
+aside) do nothing to a box, and the retains give `x0` back. For any other callee a box pointer in
+`x0` to `x8` or `x20` is `givenToACall`; so is a box pointer in the frame when one of those
+registers holds a frame address, or the callee loses the frame. The frame is forgotten once a frame
+address has been given or stored away. `swift_allocObject` gives a new box of metadata `x0` and size
+`x1`. The `String` initializer for literals with `x0` and `x1` constant gives the two halves of a
+`String` in `x0` and `x1`.
 
 #### 8.4.3 Offsets
 
@@ -350,12 +353,23 @@ A `String` is proven from the two words in the register and the next one, or fro
 In every form the bytes are UTF-8 and agree with the ASCII flag. A word holds only when at most 64
 instructions form it, moves included, and the same ones on every path; a function with a `BR`, or with a block that no path reaches, gives
 none. The flow goes through the words of a short function as the static data contract does (its 4.3,
-rule 1, to the same depth), and so keeps what that function does not write. Any other call keeps
-`x19` to `x28` and the frame, except what outlined code writes (§8.6). A word that the closed list of
+rule 1, to the same depth), and so keeps what that function does not write. A word that the closed list of
 the static data contract refuses (its 4.2) has an effect that is not known: after it no register or
-frame word is known, a function that holds one, or ends by `B` into one that does, keeps none of `x19`
-to `x28`, and no key or register is
-followed across it (§8.6, §8.8), where it also counts as writing memory. The `word:`
+frame word is known, and no key or register is
+followed across it (§8.6, §8.8), where it also counts as writing memory.
+
+**What a call loses.** Any other call keeps `x19` to `x28` and the frame, except this. A function of
+the image loses what the static data contract says (its 4.3, rule 2): a register that it writes and
+does not store, and every frame word when it stores at `sp` and never moves `sp`. Beside its own
+losses it has those of the function that it ends into by a final `B`, and so on, as long as each has
+no other branch, return or trap. With a refused word in it, or in any function along its final `B`s,
+straight or not, it loses `x19` to `x28` and the frame. A register that a short function saves and
+loads back is still lost when the function that its final `B` leads to loses it. After every call
+that the flow does not go through, an import or a `BLR` too, a zero in `x21` is not known: a caller
+passes null in it to a callee that can throw, and the error may come back in it. Any other value in
+`x21` stays. The flows of §8.4, §8.6, §8.9 and §8.10 lose the same.
+
+The `word:`
 entries are the instructions that form the two words, moves included, ascending, then the address of
 the bytes for the large and initializer forms; for the initializer form they are those of `x0` and `x1`
 and the initializer's call, and later moves of its result are not listed. Only a 64-bit move, store
@@ -430,7 +444,7 @@ has `call:` c and, when c ≠ i, `through:` i after it. 8.7 orders by (c, i).
 On an `action` or `closure` row that has no `function`, except a row of an initializer that is not in
 the list (`unlistedInitializer`), which gets neither `source` nor `sourceUnknown`. The address flow of
 [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), over registers and frame cells (kept
-exactly as that flow keeps them, over calls too), proves on every path to c:
+as that flow keeps them, over calls too, less what a call loses by §8.5), proves on every path to c:
 
 1. the function register holds the word loaded from P and the context register the word loaded from P+8;
 2. P = B + o, B any value, o the offset added last: a 32-bit word loaded by `LDRSW` from M + k
@@ -471,7 +485,10 @@ The words of F. A block ends after every `B`, conditional branch, `RET`, trap an
 begins at every target inside F of a `B` or conditional branch. The reader declines F, for every row:
 `flowLimit` when F has more than 16,384 words; `functionNotRead` when a `BR` is reached, or when a
 word that is not reached is neither a `NOP`, a trap nor a data word. A path that ends in a trap or data
-word has no say. A `B` whose target is outside F is a call, then an exit. `RET` is an exit.
+word has no say. A `B` whose target is outside F is a call, then an exit. A conditional branch whose target is
+outside F is the same on its taken side, which has a state of its own. `RET` is an exit. The end of F
+behind a word that is no `B`, call, return or trap, or behind a conditional branch, is an exit without a
+result: the words run on into the next function.
 
 The work list is first in, first out, and starts with the entry block. After a block is evaluated, each
 successor (for a conditional branch the target, then the next word) takes the state if it has none,
@@ -492,7 +509,14 @@ different regions are disjoint. A **loaded offset** (M, k) is a 32-bit word load
 from metadata M. Two addresses are the same when region, constant and the multiset of loaded offsets
 are equal.
 
-A register holds nothing that is known, or: an address; a constant; metadata M; the value witness table
+A **lost address** is one of a set of addresses, at most one of each region, or something else. It is
+what is left when it is not known which address stands somewhere, or whether one still does. When two
+addresses of one region would be in the set, the whole region is named instead. A lost address proves
+nothing: no value arrives, moves or is consumed through it, it is no tuple base, and no metadata, offset or
+witness is found through it. Where a callee receives it, where it is stored outside the frame, or where a
+word reads it whose result is not followed, it counts as every address that it may be.
+
+A register holds nothing that is known, or: an address; a lost address; a constant; metadata M; the value witness table
 of M (the 8 bytes at M − 8); a witness (M, s), the 8 bytes at s of that table; a loaded offset (M, k).
 A **frame cell** or other 8-byte cell holds what an `STR`, `STP` or their forms of 64 bits stored there
 from a register.
@@ -533,7 +557,10 @@ Only these calls give metadata in `x0`:
 #### Words
 
 - `MOVZ`, `MOVN`, `MOVK`, `ADR`, `ADRP` give constants. A 64-bit `MOV` of a register copies what it
-  holds. A 64-bit `ADD` or `SUB` of an immediate moves an address by it; `ADD` also adds to a constant.
+  holds. A 64-bit `ADD` or `SUB` of an immediate moves an address by it, and each one of a lost address;
+  `ADD` also adds to a constant. Any other 64-bit `ADD` or `SUB` with a lost address as an operand, shifted
+  or extended too, gives a lost address that names the whole region of each address in its operands; none
+  of them becomes unsafe by it. The `SUB` that makes a dynamic region comes first.
 - A 64-bit `ADD` of two registers without a shift, one an address and one a loaded offset (M, k), in
   either order, gives the address with (M, k) added. **This is what makes a tuple**: when M is a tuple's
   metadata, k ≥ 0x30 and (k − 0x20) is a multiple of 16, the address before the addition is a tuple base
@@ -541,17 +568,27 @@ Only these calls give metadata in `x0`:
 - A load from a known address: a 64-bit general load gives what the cell holds; any other gives nothing
   known. A load through metadata M: at −8, 8 bytes, the value witness table; a 4-byte load at k > 0, the
   loaded offset (M, k). An 8-byte load at s through M's table: the witness (M, s).
+- A 64-bit general load through a lost address gives a lost address of every address that stands in a cell
+  it may read: the cell at its offset, or any cell of a region that is named as a whole. Any other load
+  through one gives nothing known. A load of a cell in an unsafe region leaves an address there a lost one.
+- A load whose result is not followed (a vector load, one of another width than 8 bytes, or one that takes
+  only part of a cell) reads the addresses that stand in the cells it touches: the region of each becomes
+  unsafe. The same through a lost address, for every cell it may read.
+- A store through a lost address loses every value of its regions (`usedByCall`), wipes their cells, and
+  makes the result region dirty if that is one of them. A **wiped** cell reads as nothing known, but an
+  address that stood in it stays there as a lost address.
 - A store to a known address: every live value whose first 8 bytes it overlaps is lost
-  (`writtenOver`); its cells are forgotten (each one that any of its bytes overlaps); a store into the result region makes it dirty; an element it
+  (`writtenOver`); its cells are forgotten (one that its bytes overlap only in part is wiped); a store into the result region makes it dirty; an element it
   writes is marked written. A 64-bit general store of a register then records what it holds in the
-  cell. An address stored into a cell that is not in the frame (a dynamic region counts as outside)
-  loses every value of the region it points into (`usedByCall`), and so does an address stored through
-  an unknown base. Two addresses overlap only when they have the same region and the same loaded
+  cell. An address stored into a cell that is not in the frame (a dynamic region counts as outside), or
+  stored through a base that is no known address, makes the region it points into **unsafe** from that word
+  on: whoever reads the place later reaches a value that comes later, too. The register of a vector store
+  is no general register and holds no address. Two addresses overlap only when they have the same region and the same loaded
   offsets.
 - A load or store at `[Xn, Xm]` without shift or extension names the address that `ADD Xd, Xn, Xm` would
   give: with an address and a loaded offset (M, k), it is one at that address with (M, k) added and
   follows the rule for a known address. With any other `Xm`, or with a shift or an extension, a load
-  gives nothing known and a store makes the region of each address in `Xn` and `Xm` **unsafe**, as the
+  is one through a lost address that names the whole region of each address in `Xn` and `Xm`, and a store makes the region of each address in `Xn` and `Xm` **unsafe**, as the
   `ADD` would. No such word makes a tuple base; only the `ADD` does.
 - **What a body that is read through saves.** In such a body (case 6 below), a 64-bit general store of
   `x19` to `x30` only, through `sp`, all of it below the `sp` with which the body was entered, loses
@@ -573,11 +610,11 @@ Only these calls give metadata in `x0`:
   registers it writes; a word whose effect is not modelled forgets `x0` to `x30`, and `sp` too when it
   writes `sp` back.
 - A word that reads a register holding an address and whose result is none of those above (`ADD` of an
-  address and a register that is no loaded offset, a shifted `ADD`, a 32-bit or logical operation, a
+  address that is not lost and a register that is no loaded offset, a shifted `ADD` of one, a 32-bit or logical operation, a
   select, a bit field, a move into a vector register; a word that is not modelled counts as reading every
   register, `sp` included) makes that address's region **unsafe**: its live
   values are lost (`usedByCall`), and a value that arrives in it later is lost at once, until the region
-  is made again (the frame and result region: for the rest of F). Its cells read as nothing known from
+  is made again (the frame and result region: for the rest of F). Its cells read as wiped ones from
   that word on, since a store through such a pointer may have changed them. Words that only set flags, loads,
   stores, hints, signing and authentication words and the `SUB` that makes a dynamic region are not such
   words.
@@ -593,14 +630,20 @@ beyond it is no element, and the base is spent. An address that is a tuple base 
 spent.
 
 A value that **arrives** at an address replaces what stood there (the other place's value is
-`writtenOver`) and writes it. A second write of an element address makes its tuple base spent.
+`writtenOver`) and writes it. A whole value that is written at an address, one that arrives or one that
+a copy or take writes without a value of a place, also ends (`writtenOver`) every other value that may lie
+inside it: each one in the region whose loaded offsets contain those of the address, except at the same
+loaded offsets below it. When the address is a tuple base of M and the type of the copy or take is that of
+M's element 0, both names read, the values at the elements from 1 on and below them stay. A second write of an element address makes its tuple base spent.
 
 A base is also spent when it is consumed, or taken from. It stays spent until its region is made again,
 or, for a base in the frame or result region, for the rest of F. A value of a spent base is no element.
 
 #### Calls
 
-Every call forgets `x0` to `x18` and `x30`, except what is said below. A callee **receives** the
+Every call forgets `x0` to `x18` and `x30`, except what is said below, and a zero in `x21`. A function of the
+image that is not read through, an accessor or the helper too, also loses what §8.5 says of `x19` to `x28`,
+and one that loses the frame there receives the address in `sp` beside its registers. A callee **receives** the
 registers listed for it. When it receives an address, every live value of that region is lost
 (`usedByCall`), whatever address of the region it was given, and the result region becomes dirty if
 that is the region. An address in a frame cell at or above a received frame address is received too, and so on from that
@@ -620,13 +663,11 @@ with their own convention are on no list. **When a listed callee receives a tupl
 metadata, the tuple is consumed first.**
 
 **What a call writes.** Whoever is given an address may write there. After a call, every cell of that
-region at or above a received address reads as nothing known (a cell whose loaded offsets differ from
-the address's counts as above it). So do the cells at or above `x8` after the place's own call and
+region at or above a received address is wiped (a cell whose loaded offsets differ from
+the address's counts as above it). So are the cells at or above `x8` after the place's own call and
 after a listed modifier (which also is given `x20`), and at or above `x0` after a copy, take or
-destroy. An address that stood in such a cell **of the frame** is remembered for one purpose: a later call that can
-reach the cell (one of the 8 cells at `sp`, or a cell at or above a frame address it receives) receives
-it too. A store by F of 8 bytes over the cell ends that, as does making a dynamic region again.
-Remembered addresses are united at a meet.
+destroy. A later call that can reach the cell receives the lost address in it like any other, until a
+store by F over the whole cell, or making a dynamic region again, ends that.
 
 **A place whose callee is not in the initializer table (8.2) is given no value:** its row states
 `slotUnknown: notProven`, and its call is a callee on no list. For such a symbol nobody knows that the
@@ -664,13 +705,16 @@ The cases, the first that applies:
   removes it from `x1` and spends `x1` if that is a tuple base. When no value arrives, what stood at
   `x0` is lost (`writtenOver`) and `x0` is written. The call gives `x0` back.
 - s = 0x30 or 0x38: a listed callee.
+- A lost address in `x0` or `x1` of a destroy, copy or take is received. A copy or take gives it back in
+  `x0`.
 
 Any other `BLR` is a callee on no list.
 
 #### Meet
 
 A register, cell or live value stays when both sides have it (a live value: same place and `path`, the
-lower moving word). A live value that does not stay is lost (`unlikeOnPaths`). Tuple bases, spent bases,
+lower moving word). Where the two sides of a register or cell differ and one of them is an address, a
+lost address of both sides is left. A live value that does not stay is lost (`unlikeOnPaths`). Tuple bases, spent bases,
 written elements, unsafe regions and dirty are united.
 
 #### Consumption, exits and what a row states
@@ -679,8 +723,9 @@ written elements, unsafe regions and dirty are united.
 if b was not already spent, the flow notes for its place the point (the word of F; for a word of a
 function read through, F's call), M, j, `path` and the moving word. b is spent.
 
-At each exit, every tuple base in the result region is consumed, at a final `B` only when `x8` held the
-result region's address before the call. Then, if a value is live at offset 0 of the result region, that
+At each exit, every tuple base in the result region is consumed, at a final `B` and on the taken side of
+a conditional branch out of F only when `x8` held the result region's address before the call, and at the
+end of F without a branch not at all. Then, if a value is live at offset 0 of the result region, that
 address is no tuple base and the region is not dirty, the exit has that result.
 
 **`slot`**, when the place has a consumption and all of them give the same M, j and `path`:

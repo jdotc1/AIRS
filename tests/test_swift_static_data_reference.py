@@ -219,6 +219,16 @@ class FlowTests(unittest.TestCase):
         words = [ADRP_X0, RET, load(1, 0), ADRP_X1, load(2, 1), RET]
         self.assertEqual(used(words), {(DATA, 'accessed', BASE + 16, 1)})
 
+    def test_a_zero_in_the_error_register(self):
+        # MOVZ x21; a call; the address in x0, x21 as the count: x21 can hold an error when it was zero.
+        for value, count in ((0, None), (7, 7)):
+            words = [0xD2800015 | value << 5, branch(1, BASE + 0x4000), ADRP_X0, add(0, 0, 8), move(1, 21), 0, RET]
+            words[5] = branch(5, STUB)
+            one = flow(words, symbol=R.STRING_LITERAL)
+            one.facts()
+            self.assertEqual({(entry[0], entry[1], entry[4]) for entry in one.literals},
+                             {(DATA + 8, 'literalCall', count)})
+
     def test_a_refused_word_and_a_stub_of_another_symbol(self):
         self.assertEqual(used([ADRP_X0, 0xD65F0FFF, load(1, 0), RET]), set())
         words = [ADRP_X0, 0, load(1, 0), RET]

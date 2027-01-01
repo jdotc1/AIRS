@@ -94,6 +94,44 @@ class LiteralTests(unittest.TestCase):
             else:
                 self.check(found, reason="notConstant")
 
+    def over(self, main, *others):
+        """What the last call but one word of `main` is given; a (number, word) goes to one of `others`."""
+        starts = [0]
+        for body in (main, *others):
+            starts.append(starts[-1] + len(body))
+        words = [word for body in (main, *others) for word in body]
+        words = [word[1] | (starts[1 + word[0]] - at) & 0x3FFFFFF if isinstance(word, tuple) else word
+                 for at, word in enumerate(words)]
+        reader = L.Literals(BASE, words, [BASE + 4 * start for start in starts[:-1]])
+        return reader.text(BASE + 4 * (len(main) - 2), 0)
+
+    def test_a_zero_in_the_error_register(self):
+        # The first word is in x21 over a call of a function of another image, which can leave an error there.
+        def over(text):
+            words = small(text)
+            first = [word | 21 for word in words[:4]]
+            return answer(first + [0x94000200, 0xAA1503E0] + words[4:])
+
+        self.check(over(b""), reason="notConstant")
+        self.check(over(b"code"), "code")
+
+    def test_a_tail_of_outlined_code_writes_the_frame(self):
+        # The string is kept at sp+16 over a call of a function that ends into one that stores there.
+        main = small(b"abc") + [0xA90107E0, (0, 0x94000000), 0xA94107E0, 0x94000100, RET]
+        first = [0xD503201F] * 16 + [(1, 0x14000000)]
+        self.check(self.over(main, first, [0xF9000BE0, *[0xD503201F] * 16, RET]), reason="notConstant")
+        moves = [0xD10083FF, 0xF9000BE0, 0x910083FF, *[0xD503201F] * 16, RET]  # with a frame of its own
+        self.check(self.over(main, first, moves), "abc")
+
+    def test_what_follows_a_function_that_loads_its_registers_back(self):
+        # The string is in x19 and x20; the called function saves both, loads them and branches on.
+        main = [w | 19 if w & 31 == 0 else w & ~31 | 20 for w in small(b"abc")]
+        main += [(0, 0x94000000), 0xAA1303E0, 0xAA1403E1, 0x94000100, RET]
+        first = [0xA9BE4FF4, 0xAA0003F3, 0xA8C24FF4, (1, 0x14000000)]
+        for written, expected in ((0xAA0303F3, None), (0xAA0303F5, "abc")):  # MOV x19, x3; MOV x21, x3
+            found = self.over(main, first, [0xD503201F] * 16 + [written, RET])
+            self.check(found, expected) if expected else self.check(found, reason="notConstant")
+
     def test_a_register_that_a_called_function_saves_and_loads_back(self):
         def bl(source, target):
             return 0x94000000 | (target - source) & 0x3FFFFFF
