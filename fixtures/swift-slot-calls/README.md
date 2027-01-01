@@ -214,9 +214,9 @@ the form of a value witness call; they are scored by themselves, never as proven
 | onone | indicated | 76 | 0 | 0 | 0 | 0 | 0 | 4 |
 | o | class | 14 | 0 | 27 | 0 | 13 | 0 | 0 |
 | o | protocolWitness | 20 | 0 | 29 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 366 | 0 | 409 | 0 | 0 | 0 | 5 |
+| o | valueWitness | 444 | 0 | 482 | 0 | 0 | 0 | 5 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| o | indicated | 86 | 0 | 0 | 0 | 0 | 0 | 1 |
+| o | indicated | 95 | 0 | 0 | 0 | 0 | 0 | 3 |
 | osize | class | 7 | 0 | 12 | 0 | 6 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 16 | 0 | 5 | 0 | 0 |
 | osize | valueWitness | 62 | 0 | 110 | 0 | 0 | 0 | 2 |
@@ -224,7 +224,7 @@ the form of a value witness call; they are scored by themselves, never as proven
 | osize | indicated | 62 | 0 | 0 | 0 | 0 | 0 | 6 |
 | arm64e | class | 34 | 0 | 6 | 0 | 13 | 0 | 3 |
 | arm64e | protocolWitness | 20 | 0 | 30 | 0 | 19 | 0 | 0 |
-| arm64e | valueWitness | 795 | 0 | 19 | 0 | 0 | 0 | 4 |
+| arm64e | valueWitness | 890 | 0 | 90 | 0 | 0 | 0 | 4 |
 | arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 39 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 35 | 0 | 0 | 0 | 0 |
@@ -250,22 +250,22 @@ open row of a slot has only `openReason`, which stands under `by` here.
 <!--refusals-->
 | `by` | Condition | `untracked` | `noTable` | Open `function` | Open slot | With `at` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `baseUnknown` |  | 0 | 0 | 0 | 1110 | 0 |
-| `callerUnknown` |  | 0 | 34 | 29 | 0 | 57 |
+| `baseUnknown` |  | 0 | 0 | 0 | 1193 | 0 |
+| `callerUnknown` |  | 0 | 36 | 29 | 0 | 59 |
 | `candidateUnknown` |  | 5 | 0 | 0 | 63 | 0 |
-| `contextNotSet` |  | 14 | 86 | 0 | 0 | 93 |
+| `contextNotSet` |  | 14 | 87 | 0 | 0 | 94 |
 | `exportedClass` |  | 0 | 0 | 0 | 14 | 0 |
-| `noRule` |  | 0 | 39 | 0 | 0 | 0 |
-| `noSibling` |  | 289 | 3 | 0 | 0 | 289 |
+| `noRule` |  | 0 | 41 | 0 | 0 | 0 |
+| `noSibling` |  | 299 | 3 | 0 | 0 | 299 |
 | `notInternal` | 1 | 0 | 28 | 11 | 0 | 30 |
 | `notInternal` | 2 | 0 | 50 | 76 | 0 | 0 |
 | `notInternal` | 5 | 0 | 0 | 3 | 0 | 0 |
-| `outsideImage` |  | 0 | 0 | 0 | 549 | 0 |
+| `outsideImage` |  | 0 | 0 | 0 | 639 | 0 |
 | `resultUnknown` |  | 12 | 0 | 0 | 0 | 12 |
 | `runtimeTable` |  | 0 | 0 | 0 | 88 | 0 |
-| `targetUnknown` |  | 64 | 0 | 0 | 0 | 0 |
+| `targetUnknown` |  | 72 | 0 | 0 | 0 | 0 |
 | `waysDiffer` |  | 0 | 0 | 0 | 8 | 0 |
-| all | | 384 | 240 | 119 | 1832 | 481 |
+| all | | 402 | 245 | 119 | 2005 | 494 |
 <!--/refusals-->
 
 ## Words of proven records
@@ -293,11 +293,12 @@ state their context by what their targets read, with `cases_v8.py` also `synthet
 `synthetic-restored-arm64e`, for registers that a walked callee restores or does not, with
 `cases_v9.py` also `synthetic-proofs` and `synthetic-proofs-arm64e`, for metadata by the name of an imported symbol and in
 the context of a box destroyer, with `cases_v12.py` to `cases_v14.py` also `synthetic-records`, for words of proven records and for
-`refusal`, and `cases.json`. Each of the <!--cases-->1030<!--/--> cases changes bytes of one of
+`refusal`, with `cases_v22.py` also `synthetic-parts` and
+`synthetic-parts-arm64e`, for value tables that the async context keeps, and `cases.json`. Each of the <!--cases-->1072<!--/--> cases changes bytes of one of
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->90<!--/--> images and each case, and for <!--copies-->2160<!--/--> copies of the images with a few bytes
+for each of the <!--images-->94<!--/--> images and each case, and for <!--copies-->2256<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph and the table of the refusals from the files. A second reader must give the same.
 
 ## Closures images

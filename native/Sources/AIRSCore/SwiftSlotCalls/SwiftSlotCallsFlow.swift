@@ -18,6 +18,8 @@ struct SCFlow {
         static let below = Int64.min / 2
         /// Bit n: the slot at 8 n still holds the argument that it held at the entry, and is not in `slots`.
         var arguments: UInt64 = 0
+        /// §8.1, `contextKeepsTables`: the slots of the async context; empty in every other reading.
+        var context = SCContextSlots()
 
         /// The bit of the slot at `offset`, or 0.
         static func argument(_ offset: Int64) -> UInt64 {
@@ -45,6 +47,7 @@ struct SCFlow {
 
         mutating func forgetAll() {
             registers = InlineArray<32, SCValue>(repeating: SCValue())
+            context = SCContextSlots()
             forgetSlots()
         }
 
@@ -81,7 +84,7 @@ struct SCFlow {
                     if registers[register] != unnumbered { registers[register] = unnumbered; changed = true }
                 } else if registers[register].term != 0, registers[register] != other.registers[register] {
                     let mine = registers[register].term, theirs = other.registers[register].term
-                    let term = mine == theirs ? mine : terms.join(mine, theirs)
+                    let term = mine == theirs ? mine : terms.merge(mine, theirs)
                     if term == 0 {
                         registers[register] = SCValue()
                         changed = true
@@ -126,7 +129,7 @@ struct SCFlow {
                     }
                     guard let match else { changed = true; continue }
                     if match.value.term != slot.value.term {
-                        let term = terms.join(slot.value.term, match.value.term)
+                        let term = terms.merge(slot.value.term, match.value.term)
                         if term == 0 { changed = true; continue }
                         if term != slot.value.term { slot.value.term = term; changed = true }
                     }
@@ -157,6 +160,7 @@ struct SCFlow {
                 }
             }
             if lowest < low { low = lowest; changed = true }
+            if !context.slots.isEmpty && context.meet(other.context, &reloads, &terms) { changed = true }
             return changed
         }
 
@@ -239,7 +243,7 @@ struct SCFlow {
     private var resolved: [UInt64: String?] = [:]
     private var records = false
     private var sites: [SCSite] = []
-    private(set) var reloads = SCReloads()
+    var reloads = SCReloads()
     private(set) var sources: [SCSource] = []
     private var sourcePositions: [SCSource: Int32] = [:]
     /// The call of the function that is being followed, also inside a short callee of it.
@@ -301,6 +305,8 @@ struct SCFlow {
     /// tables, and else the functions whose flow asked for a store that loses one.
     var keepsStores = false
     private(set) var stored = Set<Int>()
+    /// §8.1, `contextKeepsTables`: set for a reading of a part under the assumption, nil in every other.
+    var context: SCContextReading?
     /// §5.5: whether the states of the blocks of a run are kept, and those of the last one.
     var keepsStates = false
     private var held: (body: SDBody, states: [State?], leader: [Bool])?
@@ -544,6 +550,11 @@ struct SCFlow {
         for register in [0, 1, 2, 3, 4, 5, 6, 7, 20, 22] { entry.registers[register].term = terms.number(.arg(register)) }
         entry.registers[31].term = terms.number(.stack(0))
         entry.arguments = .max
+        if let reading = context {
+            entry.registers[22].term = terms.number(reading.returnPart ? .calledContext : .context(0))
+            entry.context = reading.start
+            context?.ways = []
+        }
         states[0] = entry
         mark(0)
         var unreached = 1
@@ -558,9 +569,11 @@ struct SCFlow {
                 let last = starts[at + 1] - 1
                 let shared = caseList(body, last, opened).map { listed[$0.key]! }
                 // Each case costs a meet of the whole state, and one table can have many branches.
-                if let shared { try resolver.work.add(values: shared.count * (32 + state.slots.count)) }
+                if let shared {
+                    try resolver.work.add(values: shared.count * (32 + state.slots.count + state.context.slots.count))
+                }
                 for to in shared ?? successors(body, last).map({ block[$0] }) {
-                    try resolver.work.add(32 + state.slots.count)
+                    try resolver.work.add(32 + state.slots.count + state.context.slots.count)
                     if states[to] == nil {
                         states[to] = state
                         mark(to)
@@ -768,7 +781,7 @@ struct SCFlow {
 
     private mutating func walk(_ body: SDBody, _ range: Range<Int>, _ state: inout State, _ leader: [Bool],
                                _ resolver: inout SMResolver) throws {
-        try resolver.work.add(range.count + state.slots.count)
+        try resolver.work.add(range.count + state.slots.count + state.context.slots.count)
         flagPlace = nil
         for position in range {
             let instruction = body.instructions[position]
@@ -811,6 +824,7 @@ struct SCFlow {
                 }))
             }
             if records, let effect = instruction.effect { leaves(body, position, effect, state) }
+            if records, context != nil, let effect = instruction.effect { noteContextWay(body, position, effect, state) }
             let symbol = imported(instruction, state)
             if records { uses(instruction, symbol, position, state) }
             try step(instruction, address, &state, &resolver)
@@ -843,6 +857,31 @@ struct SCFlow {
             }
         default: break
         }
+    }
+
+    /// §8.1, `contextKeepsTables`: a way out of the part, with the slots there.
+    private mutating func noteContextWay(_ body: SDBody, _ position: Int, _ effect: ARM64Effect, _ state: State) {
+        var jump = false
+        switch effect.kind {
+        case .return: break
+        case .branch, .branchIf:
+            guard let target = effect.target,
+                  body.index(of: target) == nil || effect.kind == .branch && target == body.address(0) else { return }
+        case .branchRegister: jump = true
+        default: return
+        }
+        let way = SCContextWay(at: body.address(position), jump: jump, slots: state.context,
+                               handed: handedContext(state))
+        context?.ways.append(way)
+    }
+
+    /// The offsets of the context addresses in x0 to x7 and x20.
+    private func handedContext(_ state: State) -> [Int64] {
+        var found: [Int64] = []
+        for register in [0, 1, 2, 3, 4, 5, 6, 7, 20] {
+            if case .context(let offset) = terms[state.registers[register].term] { found.append(offset) }
+        }
+        return found
     }
 
     /// §7: a CBZ or CBNZ of x21 stands behind the call in its block, with no call and no write of x21 between.
@@ -918,8 +957,9 @@ struct SCFlow {
         if terms.isJoined(source.term) { return SCValue() }
         let signed = Int64(bitPattern: change)
         switch terms[source.term] {
-        case .unknown, .aligned: return SCValue()
-        case .block: return SCValue(term: source.term)
+        case .unknown, .aligned, .calledContext: return SCValue()
+        case .block, .inContext: return SCValue(term: source.term)
+        case .context(let value): return SCValue(term: terms.number(.context(value &+ signed)))
         case .constant(let value): return SCValue(term: terms.number(.constant(value &+ change)))
         case .page(let value), .address(let value): return addressValue(value &+ change)
         case .stack(let value): return SCValue(term: terms.number(.stack(value &+ signed)))
@@ -977,10 +1017,13 @@ struct SCFlow {
         }
         for register in 0..<32 where isOld(state.registers[register]) { state.registers[register] = SCValue() }
         state.slots.removeAll { isOld($0.value) }
+        state.context.slots.removeAll { isOld($0.value) }
     }
 
     /// The value as a rule that asks for one sees it: of a frame address without its number nothing is known.
-    private func asked(_ value: SCValue) -> SCValue { value.term == SCTerms.frame ? SCValue() : value }
+    private func asked(_ value: SCValue) -> SCValue {
+        value.term == SCTerms.frame || context != nil && terms.isOfContext(value.term) ? SCValue() : value
+    }
 
     /// §3, selects: a 64-bit `CSEL`.
     private mutating func select(_ word: UInt32, _ state: inout State) -> SCValue {
@@ -1187,6 +1230,8 @@ struct SCFlow {
             }
         }
 
+        if context != nil { contextWords(word, state, &results) }
+
         // A register of the load of which nothing else is known holds a word of it.
         if loadsWords {
             for index in 0..<Int(effect.registerCount) {
@@ -1213,6 +1258,91 @@ struct SCFlow {
             if case .stack(let offset) = terms[value.term], result.register < 31, result.register != 29, !silent {
                 state.low = min(state.low, offset)
             }
+        }
+        // §8.1: the context of the called function gives its parent only before x22 is written.
+        if context != nil && effect.writes & (1 << 22) != 0 { forgetCalledContext(&state) }
+    }
+
+    private func forgetCalledContext(_ state: inout State) {
+        for register in 0..<31 where terms[state.registers[register].term] == .calledContext {
+            state.registers[register] = SCValue()
+        }
+        state.slots.removeAll { terms[$0.value.term] == .calledContext }
+    }
+
+    /// §8.1: an `AUT` keeps an address of the context; any other word that computes from one leaves it without its
+    /// number.
+    private mutating func contextWords(_ word: UInt32, _ state: State, _ results: inout Results) {
+        let rd = Int(word & 31)
+        guard rd != 31, !results.values.contains(where: { $0.register == rd }) else { return }
+        if word >> 16 == 0xdac1 {
+            guard terms.isContextAddress(state.registers[rd].term) else { return }
+            let operation = word >> 10 & 63
+            if operation < 16 && operation & 7 >= 4 { results.add(rd, state.registers[rd]) }
+            else { results.add(rd, SCValue(term: terms.number(.inContext))) }
+            return
+        }
+        var sources = SDAddressFlow.computes(word)
+        while sources != 0 {
+            if terms.isContextAddress(state.registers[sources.trailingZeroBitCount].term) {
+                results.add(rd, SCValue(term: terms.number(.inContext)))
+                return
+            }
+            sources &= sources - 1
+        }
+    }
+
+    /// §8.1, `contextKeepsTables`: what a load or a store does with the slots of the context.
+    private mutating func contextMemory(_ effect: ARM64Effect, _ word: UInt32, _ address: UInt64,
+                                        _ state: inout State, _ results: inout Results,
+                                        _ resolver: inout SMResolver) throws {
+        guard let rn = effect.rn.map(Int.init) else { return }
+        let base = terms[state.registers[rn].term]
+        let single = !effect.vector && effect.width == 8
+        if effect.kind == .load {
+            guard single, effect.registerCount <= 2, let displacement = effect.offset else { return }
+            for index in 0..<Int(effect.registerCount) where effect.register(index) != 31 {
+                if case .context(let from) = base {
+                    let slot = from &+ Int64(displacement) &+ Int64(index * 8)
+                    guard var value = state.context[slot] else { continue }
+                    value.kept[0] = reloads.adding(value.kept[0], slot: slot, load: address, stores: [])
+                    try resolver.work.add(values: reloads.taken())
+                    results.add(effect.register(index), value)
+                } else if base == .calledContext, Int64(displacement) &+ Int64(index * 8) == 0 {
+                    results.add(effect.register(index), SCValue(term: terms.number(.context(0))))
+                }
+            }
+            return
+        }
+        // A context address that is stored: no slot is set there.
+        if records && single {
+            for index in 0..<Int(effect.registerCount) {
+                let register = effect.register(index)
+                if register != 31, register != 22, case .context(let offset) = terms[state.registers[register].term] {
+                    context?.stored.insert(offset)
+                }
+            }
+        }
+        if effect.offset == nil && terms.isContextAddress(state.registers[Int(word >> 16 & 31)].term) {
+            state.context = SCContextSlots()
+        }
+        switch base {
+        case .inContext: state.context = SCContextSlots()
+        case .context(let from):
+            guard let displacement = effect.offset else { state.context = SCContextSlots(); return }
+            let offset = from &+ Int64(displacement)
+            state.context.remove(from: offset, bytes: Int(effect.size))
+            guard effect.kind == .store, single else { return }
+            for index in 0..<Int(effect.registerCount) where effect.register(index) != 31 {
+                let value = state.registers[effect.register(index)]
+                let slot = offset &+ Int64(index * 8)
+                guard terms.isContextTable(value.term), context?.isBanned(slot) == false else { continue }
+                state.context.set(value, at: slot)
+                context?.kept = true
+                if state.context.slots.count > SCContextReading.mostSlots { context?.limited = true }
+                try resolver.work.add(values: state.context.slots.count)
+            }
+        default: break
         }
     }
 
@@ -1247,7 +1377,7 @@ struct SCFlow {
         if !block && terms.contains(term, { if case .returned = $0 { true } else if case .either = $0 { true }
                                             else { false } }) { return SCValue() }
         switch terms[term] {
-        case .unknown, .block, .constant, .aligned:
+        case .unknown, .block, .constant, .aligned, .context, .inContext, .calledContext:
             return SCValue()
         case .address(let value):
             if let symbol = try bound(value &+ UInt64(bitPattern: offset), &resolver) {
@@ -1275,6 +1405,12 @@ struct SCFlow {
         let unnumbered = state.registers[rn].term == SCTerms.frame
         let base = asked(state.registers[rn])
         let single = !effect.vector && effect.width == 8
+        /// The base as the writeback of an address of the context moves it.
+        var contextBase: SCValue?
+        if context != nil {
+            if terms.isContextAddress(state.registers[rn].term) { contextBase = state.registers[rn] }
+            try contextMemory(effect, word, address, &state, &results, &resolver)
+        }
         var stack: Int64?
         if case .stack(let value) = terms[base.term] { stack = value }
         var framed = stack != nil || rn == 29 || rn == 31
@@ -1333,7 +1469,8 @@ struct SCFlow {
                     let offset = stack &+ Int64(displacement) &+ Int64(index * 8)
                     guard let slot = state.slot(offset) else { continue }
                     var value = slot.value
-                    if value.term == SCTerms.frame { results.add(effect.register(index), value); continue }
+                    // Under `contextKeepsTables` the reloads of a value are those from the context.
+                    if value.term == SCTerms.frame || context != nil { results.add(effect.register(index), value); continue }
                     value.kept[0] = reloads.adding(value.kept[0], slot: offset, load: address, stores: slot.stores)
                     try resolver.work.add(values: reloads.taken())
                     results.add(effect.register(index), value)
@@ -1367,7 +1504,8 @@ struct SCFlow {
         let overwritten = !writes && !effect.vector
             && (0..<Int(effect.registerCount)).contains { effect.register($0) == rn }
         if !overwritten, let change = effect.step {
-            value = unnumbered ? SCValue(term: SCTerms.frame) : sum(base, UInt64(bitPattern: Int64(change)))
+            value = unnumbered ? SCValue(term: SCTerms.frame)
+                : sum(contextBase ?? base, UInt64(bitPattern: Int64(change)))
         }
         results.add(rn, value)
     }
@@ -1533,6 +1671,13 @@ struct SCFlow {
     private mutating func call(_ target: UInt64?, symbol: String?, depth: Int, word: UInt64, linked: Bool,
                                chain: [UInt64],
                                _ state: inout State, _ resolver: inout SMResolver) throws {
+        // §8.1, `contextKeepsTables`: what a `BL` or `BLR` is handed, and it leaves x22 what it was.
+        if records && context != nil && linked {
+            let handed = handedContext(state)
+            context?.handed.formUnion(handed)
+        }
+        let own = context == nil ? SCValue() : state.registers[22]
+        defer { if context != nil { state.registers[22] = own } }
         // The stack probe keeps everything but these registers.
         if symbol == "__chkstk_darwin" {
             for register in [9, 16, 17, 30] { state.registers[register] = SCValue() }

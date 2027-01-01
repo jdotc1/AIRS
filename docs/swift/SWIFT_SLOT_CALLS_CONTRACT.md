@@ -1357,25 +1357,25 @@ function. Value tables, and witnesses loaded from them, are kept so. The flow of
 *Parts.* The parts are the functions of F that are an element of `asyncEntries`, `asyncReturns` or `asyncContinuations`: entry, return and continuation parts. When a function is in two of the
 lists, no row of the image has a `likely` of this assumption. Part A **leads to** B when B is a return or a continuation part and the flow of A has a use (D §4.5) that gives the address of B's start, or when a direct
 or conditional branch of A goes to the start of B, whatever part B is. The ways into B are **not known** when a pointer slot resolves to its start, when a function that is no part has such a use or branch, when
-§3 finds another entry of it, or when such a use is in code of no function. Where F finds the parts, a list of 32-bit distances, is no pointer slot.
+§3 finds another entry of it, when a `BL` of any function goes to its start, or when such a use or branch is in code of no function. A use is one of any kind that D §4.5 has. Where F finds the parts, a list of 32-bit distances, is no pointer slot.
 
 *Own context.* `context(k)` is the address `k` bytes into the async context of the function. In an entry or a continuation part `x22` holds `context(0)` at the start. In a return part it holds the context of the function that was
 called; a 64-bit load at 0 from it, before `x22` is written and by `x22` or a register that it was moved to, gives `context(0)`, and on `arm64e` the same load followed by an `AUT` of its register. `ADD` and `SUB` of a constant move `k`. A register move, a store to the
-frame and a load from it carry the term. Where paths have different `k`, or a word computes another address from it, the term is *in the context*, without a number. A `BL` or `BLR` leaves `x22` what it was.
+frame and a load from it carry the term. Where paths have different `k`, or only some of them have such an address, or a word computes another address from it, the term is *in the context*, without a number. A `BL` or `BLR` leaves `x22` what it was.
 
 *Slots.* A slot of the context is the 8 bytes at a `k`, with a spilled table as its term: `load(m, −8)` or `load(load(m, −8), o)` where `m` is `metadata(T)` in the sense of *Joined loads* (§3), joined terms included. A 64-bit store of such a term at `context(k)`, also one of the two of a pair, sets the slot.
-Any other store that covers a byte of it, by its base at `context(k)` and its size, makes it nothing known, and a store whose base or offset register is in the context without a number does so for every slot. A 64-bit load at `context(k)` gives the term of the slot. Every other store leaves the slots:
+Any other store that covers a byte of it, by its base at `context(k)` and its size, makes it nothing known, and a store does so for every slot when its base or offset register is in the context without a number, or when its base is `context(k)` and its offset is a register. A 64-bit load at `context(k)` gives the term of the slot. Every other store leaves the slots:
 that is the assumption. What makes a term in a register nothing known because a load or a call runs again (§3) does so in a slot, too. A callee that the flow walks through takes part in all this.
 
-*Slots that go out.* When, in any part, one of `x0` to `x7` or `x20` holds `context(d)` at a `BL`, `BLR` or a way out of the part, no slot at a `k` from `d` to less than `d + 40` is ever set in the parts that are joined with it by *leads to*, in either direction. The same goes for the slot at `d` when `context(d)` is stored anywhere. An address in the context without a number does not count,
+*Slots that go out.* When, in any part, one of `x0` to `x7` or `x20` holds `context(d)` at a `BL`, `BLR` or a way out of the part, no slot at a `k` from `d` to less than `d + 40` is ever set in the parts that are joined with it: by *leads to*, in either direction and over any number of parts, but not over a way into an entry part, which starts a context of its own. An async return is a way out here, too. The same goes for the slot at `d`, and for no other, when `context(d)` is stored anywhere from a register other than `x22`. An address in the context without a number does not count,
 and neither does `x22` itself.
 
 *From part to part.* The slots at the start of B are the meet, as at any place where paths meet, over every part that leads to it, and there over every way out: each `BR` form, each direct or conditional branch out of the part, and each `RET`, but not an async return (§3). An entry part, and a part
 whose ways in are not known, starts with no slot, whatever else leads to it. Everything else at the start of a part is as §3 says. The parts are read again until nothing changes, at first without the parts that were not read yet. A part that is never reached so starts with no slot.
-Parts joined by *leads to* that are more than 64, or that have more than 512 slots at one place, give no row.
+Parts joined in the sense of *Slots that go out* that are more than 64, or that have more than 512 slots at one place, give no row.
 
 *The row.* A row of a part that is `unknown` with the reason `untracked` or `untypedTable`, and that no other assumption gives a `likely`, is worked out again by §4 to §7, but not §5.3 and §5.5, with the term that this reading has for its `v`. When that gives the state `proven` with the `table` `valueWitness`, the row has the `likely`, with the
-keys as under `calleeKeepsFrame`, and with no `convention` and no `conventionReason`. `asyncContext` lists the loads from a slot by which `v` or its table came in the part of the site: `load` is the address of the load, `slot` is `k`, `value` is `target` or `table`; ascending by `load`. `importedAccessor` is true when the metadata is that of a symbol of another image (`baseSymbol`), and is left out otherwise.
+keys as under `calleeKeepsFrame`, but for two things: it has `loads` of its own, which can differ from those of the row, and no `convention` and no `conventionReason`. `asyncContext` lists the loads from a slot by which `v` or its table came in the part of the site: `load` is the address of the load, `slot` is `k`, `value` is `target` or `table`; ascending by `load`. `importedAccessor` is true when the metadata is that of a symbol of another image (`baseSymbol`), and is left out otherwise.
 The `loads` of the row can lie in other parts.
 
 The assumption is not checked, and it can be false. An outlined function that the flow does not walk through can store into the context of its caller. A callee can write through an address that it got earlier, or beyond 40 bytes in a large object that it was given. Metadata, class pointers, objects and witness tables are no slots here, because a
@@ -1410,10 +1410,10 @@ value that is passed `inout` over a wait can hold them, and the callee can put o
 5. **Cases.** Hand-made changes of small images break each condition of §5, each reason of §6 and each kind of other entry of §3 once.
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
    finds outside data; every one has one row.
-7. **Likely** (§8.1). In the compiled images of the fixtures the 13 under `calleeKeepsFrame`, the five under `calleeKeepsSpills` and the nine under `storesKeepSpills`, all right,
+7. **Likely** (§8.1). In the compiled images of the fixtures the 13 under `calleeKeepsFrame`, the five under `calleeKeepsSpills`, the nine under `storesKeepSpills` and the 68 under `contextKeepsTables`, all right,
    are held against the toolchain truth, and the nine under `brIsTailCall` (§8.1) stand at no call through a table that it describes. Each case that has one says whether it is right, and these are counted apart, by assumption: under
    `calleeKeepsFrame` six wrong and one right, under `brIsTailCall` one wrong and 16 right, under `calleeKeepsSpills` three wrong
-   and five right, under `storesKeepSpills` one wrong and six right. That shows what an assumption does when it is false, and not
+   and five right, under `storesKeepSpills` one wrong and seven right, under `contextKeepsTables` one wrong and 19 right. That shows what an assumption does when it is false, and not
    how often it is.
 
 ## 10. What the reader does not claim

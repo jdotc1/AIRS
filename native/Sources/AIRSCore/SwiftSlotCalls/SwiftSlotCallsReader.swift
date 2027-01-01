@@ -94,7 +94,7 @@ struct SCGround {
 
 /// What one reading of a function gave.
 /// A `likely` and the position of its row.
-private typealias SCLikely = (row: Int, likely: SwiftLikely)
+typealias SCLikely = (row: Int, likely: SwiftLikely)
 
 struct SCRead {
     var sites: [SCSite] = []
@@ -140,7 +140,10 @@ struct SCBuilding {
     /// What the plain `BR`s that can be open switches could lead to, and their anchors and tables.
     /// §3: what the last rows were made with: the functions with another entry, and of them those that a constant
     /// target through a register enters behind their start.
-    private var enteredFunctions = Set<Int>(), middledFunctions = Set<Int>()
+    private(set) var enteredFunctions = Set<Int>()
+    private var middledFunctions = Set<Int>()
+    /// §8.1, `contextKeepsTables`: the uses that give the address of the start of an async part.
+    private(set) var partUses: [SDCode.Use] = []
     var possible: [UInt64: (key: SCCaseKey, cases: Set<UInt64>)] = [:]
     /// The functions that are internal but for the other entries of their callers, with those callers.
     private var callers: [UInt64: Set<Int>] = [:]
@@ -308,6 +311,7 @@ struct SCBuilding {
         // The facts of the static data contract, with the larger table. Pointer slots are not given: a slot that
         // leads into a function would make the flow drop the uses that state addresses here.
         let code = try reader.read(&resolver)
+        partUses = try usesOfParts(code.uses)
         ownWords = try provenWords(pointers, symbols, pointerSlots)
         try findReceivers(program, end: end, data: data, uses: Array(code.uses), pointers: pointers,
                           pointerSlots: pointerSlots)
@@ -414,6 +418,8 @@ struct SCBuilding {
             stateLikely([found])
             contained = given + found
         }
+        // §8.1: the last, which contains none and is contained in none.
+        if let found = try contextLikely(reads, strict, ground, pointers, settled) { stateLikely([found]) }
         return result
     }
 
