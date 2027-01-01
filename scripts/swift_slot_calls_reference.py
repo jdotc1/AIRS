@@ -5364,7 +5364,7 @@ class Reader:
     def likely(self, flow, sites, calls, spills=False):
         """§8.1: [(row that is unknown, its `likely`)], under `calleeKeepsFrame`, or with `spills` under
         `calleeKeepsSpills`. Only the functions are read again that ask for a call to which the assumption matters,
-        by copies of this reader and its flow: neither is changed."""
+        by copies of this reader and its flow: neither is changed. None when the reading meets a limit."""
         numbers = flow.differing | flow.spilling if spills else flow.differing
         if not numbers or not any(row['state'] == 'unknown' and row['reason'] not in ('pointersNotRead', 'otherEntry')
                                   for row in calls):
@@ -5392,7 +5392,7 @@ class Reader:
                         more['assumption'] = SPILL_ASSUMPTION
                     found.append((row, more))
         except Refusal:
-            return []
+            return None  # a limit: nothing of this assumption
         return found
 
     def frame_back(self, flow, number, exits):
@@ -5706,11 +5706,14 @@ class Reader:
         # Every reading is of the rows as they are now; their keys are put on in this order (§8.1).
         frame, tail = self.likely(flow, sites, calls), self.likely_tail(flow, sites, calls)
         shared = self.shared_calls(flow, sites, calls)
-        spills = self.likely(flow, sites, calls, spills=True)
-        self.state_likely(document, (frame, tail))
+        # §8.1: `calleeKeepsSpills` gives nothing where `calleeKeepsFrame` gave, whether or not those keys
+        # stay, and nothing at all when that reading met a limit.
+        spills = [] if frame is None else self.likely(flow, sites, calls, spills=True) or []
+        given = {id(row) for row, _ in frame or ()}
+        self.state_likely(document, (frame or [], tail))
         self.state_ways(document, shared)
         self.state_likely(document, ([(row, more) for row, more in spills
-                                      if 'likely' not in row and 'ways' not in row],))
+                                      if id(row) not in given and 'ways' not in row],))
         return document
 
 
