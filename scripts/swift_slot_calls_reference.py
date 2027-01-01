@@ -43,7 +43,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v19'
+MODEL = 'swift-slot-calls-v20'
 FLOW_MODEL = 'swift-slot-flow-v12'
 
 # What §3 adds to D's instruction kinds.
@@ -1936,6 +1936,83 @@ class Reader:
                 or index in self.leaders
                 or W.names_register(word, register))
 
+    def page_sums(self, flow, number, immediates, forming):
+        """§3, where a page goes: the sums of each ADRP of the function with the 64-bit ADDs that its page
+        reaches, or with each ADD of the function where sight of the page is lost. `immediates` are those of
+        the ADDs that are not left out, `forming` the words that are."""
+        pages: dict = {}  # page: [(word behind an ADRP of it, its register)]
+        for index in range(flow.starts[number], flow.ends[number]):
+            word = flow.words[index]
+            if flow.ops[index][0] != D.DATA and W.is_adrp(word):
+                page = A.decode_effect(word, flow.base + 4 * index).value
+                pages.setdefault(page, []).append((index + 1, W.rd(word)))
+        found = set()
+        for page, places in pages.items():
+            reached = self.page_reach(flow, number, places, forming)
+            found.update((page + immediate) & MASK for immediate in (immediates if reached is None else reached))
+        return found
+
+    def page_reach(self, flow, number, places, forming):
+        """§3: the immediates of the ADDs that the page in `places`, [(word, register that holds it)], reaches,
+        or None when sight of it is lost."""
+        first, end = flow.starts[number], flow.ends[number]
+        reached, stack, seen = set(), list(places), set()
+        while stack:
+            at = stack.pop()
+            index, register = at
+            if register == 31 or at in seen:
+                continue
+            seen.add(at)
+            self.m.work(1)
+            # A register that the code behind a return or a jump out can read: x0-x8 and x19-x29.
+            left = register <= 8 or 19 <= register <= 29
+            if not first <= index < end:
+                if left:
+                    return None
+                continue
+            what, effect, written, writeback = flow.ops[index]
+            word = flow.words[index]
+            if what in (D.DATA, D.REFUSED):
+                return None
+            if what in (D.BL, D.BLR):
+                if what == D.BLR and reads_of_branch(word, effect, register):
+                    return None
+                if register <= 8 or register in (20, 22):
+                    return None
+                if register != 30:  # a callee can leave any other register as it was
+                    stack.append((index + 1, register))
+            elif what in (D.BR, D.RET):
+                if reads_of_branch(word, effect, register):
+                    return None
+                if what == D.BR and index in self.edges:
+                    stack.extend(((address - flow.base) // 4, register) for address in self.edges[index][1])
+                elif left:
+                    return None
+            elif what == D.B:
+                stack.append(((flow.ops[index][3] - flow.base) // 4, register))
+            else:
+                add = W.add_x_immediate(word)
+                if add is not None and add[1] == register:
+                    if index not in forming:
+                        reached.add(add[2])
+                elif W.moved_register_x(word) == register:
+                    stack.append((index + 1, W.rd(word)))
+                else:
+                    # PAC, AUT and XPAC have no effect of their own here: they change Rd.
+                    read = (W.rd(word), W.rn(word)) if effect is None else \
+                        tuple(D.source_registers(word, effect)) + W.hint_reads(word)
+                    only_base = (what == D.MEMORY and effect.rn == register and read.count(register) == 1
+                                 and effect.offset is not None and not writeback)
+                    if register in read and not only_base:
+                        return None
+                if what == D.TRAP:
+                    continue
+                if what == D.COND:
+                    stack.append(((flow.ops[index][3] - flow.base) // 4, register))
+                if register not in written or what == D.MEMORY and effect.vector and effect.rn != register:
+                    stack.append((index + 1, register))
+        return reached
+
     def prepare_receivers(self, flow):
         mapped = self.s.map
         methods: dict = {}  # function: [(class, element)]
@@ -2056,10 +2133,12 @@ class Reader:
             for page in pages:
                 for immediate in immediates:
                     named.add((page + immediate) & MASK)
-                    if immediate in counted:
-                        stated.add((page + immediate) & MASK)
-                        starts_given[number].add((page + immediate) & MASK)
                     given.update(leads_to((page + immediate) & MASK))
+            # §3: for "closed inside" an ADRP goes only with the ADDs that its page reaches.
+            if counted:
+                sums = self.page_sums(flow, number, counted, forming)
+                stated.update(sums)
+                starts_given[number].update(sums)
         uses = DataFlow(flow.base, flow.words, [flow.base + 4 * start for start in flow.starts], flow.data,
                         self.stubs.stub_symbol, self.bound_symbol).facts()[0]
         slots_to = {slot: found[1] for slot, found in self.entry_pointers() if found[0] == 'local'}
@@ -2077,6 +2156,7 @@ class Reader:
         for key in ('asyncEntries', 'asyncContinuations', 'asyncReturns'):
             self.declared.update(int(e['function'], 16) for e in mapped.get(key, ()) if 'function' in e)
         self.pointed, self.given = led_all, given
+        self.stated = stated
         ordered = sorted(stated)
         unread = self.unread = self.pointers_unread()
         self.m.work(len(ordered) + len(flow.starts) + len(self.edges) + len(flow.words))
@@ -2816,6 +2896,22 @@ class Reader:
                 flow.words[i] == FRAME_MARK and i not in flow.data for i in range(first, end))
         return found
 
+    def stretch_of(self, flow, index, number):
+        """§3: the first word of the stretch of the branch at `index`: its block, and each block in front that
+        ends in the one conditional branch by which the next one is reached."""
+        first = flow.starts[number]
+        block = self.block_of(flow, index, first)
+        into = None
+        # Without all the pointers, no address is known to be stated by nothing.
+        while (block > first and flow.ops[block - 1][0] == D.COND and not self.unread
+               and flow.base + 4 * block not in self.stated):
+            if into is None:
+                into = self.ways_into(flow, number)
+            if set(into.get(block, ())) != {block - 1}:
+                break
+            block = self.block_of(flow, block - 1, first)
+        return block
+
     def async_return(self, flow, index, number, v):
         """§3, async returns."""
         form, register, modifier = branch_form(flow.words[index])
@@ -2823,8 +2919,7 @@ class Reader:
             return False
         if not self.is_async(flow, number) or not self.frame_released(flow, index, number):
             return False
-        first = flow.starts[number]
-        block = self.block_of(flow, index, first)
+        block = self.stretch_of(flow, index, number)
         self.m.work(index - block + 1)
         target, before = register, index
         while True:

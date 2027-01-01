@@ -119,12 +119,12 @@ def build(G):
            0xAA1D03FD, str_(9, 29, 16), kept=True)
 
     # A loop around the jump, whose target is loaded whole from a table in the data: `spare` is its one word. The
-    # page of x11 and the offset of x12, which belong to nothing, are the sum probe+8: not closed inside (§3).
+    # page of x11 and the offset behind it, in x12, which nothing reads, are the sum probe+8: not closed inside (§3).
     def low(d, n, name, plus=0):
         return lambda pc, at: addi(d, n, at[name] + plus & 0xFFF)
 
     plain = G["IMAGES"][PLAIN]
-    looped = [STP, G["adrp"](11, "probe"), low(12, 12, "probe", 8), *call(), LDP, At("loop", cbz(0, "label")),
+    looped = [STP, G["adrp"](11, "probe"), low(12, 11, "probe", 8), *call(), LDP, At("loop", cbz(0, "label")),
               G["adrp"](9, "spare"), low(9, 9, "spare"), 0xF8605928, site(br(8), "br", G["other_entry"]()),
               At("label", 0x52800000), b("loop")]
     case("v15-jump-through-a-table-of-labels", "a pointer slot leads into the function, where the jump can land",

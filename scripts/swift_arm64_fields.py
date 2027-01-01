@@ -359,6 +359,17 @@ def computes(word):
     return sources
 
 
+def hint_reads(word):
+    """Hints: the registers that XPACLRI and the PAC and AUT words without register fields read, of X16, X17 and X30.
+    `source_registers` says none for them."""
+    if word & 0xFFFFF01F != 0xD503201F:
+        return ()
+    hint = word >> 5 & 127
+    if hint == 7 or 24 <= hint <= 31:
+        return (30,)
+    return (16, 17) if hint in (8, 10, 12, 14) else ()
+
+
 def source_registers(word, effect):
     """Every group: the general registers that the architecture gives a word as source operands, 31 for SP and the
     zero register alike. The registers of a call or a jump are none: such a word does not count as a read."""

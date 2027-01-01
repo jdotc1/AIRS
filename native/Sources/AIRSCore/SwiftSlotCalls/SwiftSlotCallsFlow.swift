@@ -373,20 +373,12 @@ struct SCFlow {
         return SCTerms.witnesses.contains(offset)
     }
 
-    private mutating func run(_ index: Int, _ resolver: inout SMResolver) throws -> [SCSite] {
-        let body = program.body(index)
-        sites = []
-        calls = []
-        used = []
-        sized = []
-        graph = SCGraph()
-        inCallee = false
-        served = []
-        spared = [:]
-        try resolver.work.add(body.instructions.count)
+    /// The blocks of a function, with the cases of its table jumps and of its open switches. `plain` are the
+    /// leaders that the words alone give.
+    private func blocks(_ body: SDBody, _ resolver: inout SMResolver) throws
+        -> (leader: [Bool], plain: [Bool], starts: [Int], block: [Int], listed: [SCCaseKey: [Int]],
+            opened: Set<UInt64>) {
         let count = body.instructions.count
-        if count == 0 { return sites }
-
         var leader = [Bool](repeating: false, count: count + 1)
         leader[0] = true
         for (position, instruction) in body.instructions.enumerated() {
@@ -448,6 +440,40 @@ struct SCFlow {
             if found == starts.count { break }
             opened = []
         }
+        return (leader, plain, starts, block, listed, opened)
+    }
+
+    /// The case positions of each table jump and open switch of a function, by the position of its `BR`.
+    func switches(_ body: SDBody, _ resolver: inout SMResolver) throws -> [Int: [Int]] {
+        let positions = body.instructions.indices.filter { isPlainJump(body, $0) }
+        var result: [Int: [Int]] = [:]
+        if positions.allSatisfy({ tableJumps[body.address($0)] == nil && possible[body.address($0)] == nil }) {
+            return result
+        }
+        let found = try blocks(body, &resolver)
+        for position in positions {
+            if let list = caseList(body, position, found.opened) { result[position] = found.listed[list.key] }
+        }
+        return result
+    }
+
+    private mutating func run(_ index: Int, _ resolver: inout SMResolver) throws -> [SCSite] {
+        let body = program.body(index)
+        sites = []
+        calls = []
+        used = []
+        sized = []
+        graph = SCGraph()
+        inCallee = false
+        served = []
+        spared = [:]
+        try resolver.work.add(body.instructions.count)
+        let count = body.instructions.count
+        if count == 0 { return sites }
+
+        let found = try blocks(body, &resolver)
+        let leader = found.leader, plain = found.plain, block = found.block, opened = found.opened
+        var starts = found.starts, listed = found.listed
         openSwitches.formUnion(opened)
         var targets = Self.branchTargets(body)
         targets.formUnion(listed.values.joined())
@@ -455,6 +481,7 @@ struct SCFlow {
         (checks, behind) = returnChecks(body, leader, Set(listed.values.joined()))
         isAsync = asynchronous.contains(body.address(0))
         returnsAsync = isAsync || body.instructions.contains { !$0.isData && $0.word == 0xb244_03bd }
+        stretches = returnsAsync ? stretchLeaders(body, Set(listed.values.joined()), opened) : []
         exits = []
         blockWords = []
         for position in 0..<count where SCStack.isBlockWord(body, position, plain) {
@@ -616,6 +643,12 @@ struct SCFlow {
     /// searches see them, in the function at hand.
     private var checks = Set<Int>()
     private var behind: [Bool] = []
+    /// The leaders of the stretches of an async return (§3), in an async function.
+    private var stretches: [Bool] = []
+    /// Every address that the image states, ascending, as *closed inside* reads it, and whether the pointers
+    /// are all read.
+    var stated: [SCStated] = []
+    var entriesReadable = false
 
     /// §3, the check of the return address: the positions of its words where the backward searches pass them
     /// over, and the blocks as those searches see them.
@@ -644,6 +677,52 @@ struct SCFlow {
             for position in first + 1...min(first + 4, count) { open[position] = false }
         }
         return (words, open)
+    }
+
+    /// §3, the stretch: the leaders of `behind` without those of a block that only the conditional branch in
+    /// front of it leads to and whose address nothing states.
+    private func stretchLeaders(_ body: SDBody, _ cases: Set<Int>, _ opened: Set<UInt64>) -> [Bool] {
+        var result = behind
+        var entered = cases
+        for (position, instruction) in body.instructions.enumerated() where !instruction.isData {
+            guard let effect = instruction.effect, effect.kind == .branch || effect.kind == .branchIf,
+                  let target = effect.target, let at = body.index(of: target), at != position + 1 else { continue }
+            entered.insert(at)
+        }
+        // With pointers that are not all read, the image can state any address.
+        if !entriesReadable { return result }
+        var silent: Set<UInt64>?
+        for position in body.instructions.indices.dropFirst() where behind[position] && !entered.contains(position) {
+            let before = body.instructions[position - 1]
+            guard !before.isData, before.effect?.kind == .branchIf else { continue }
+            if silent == nil {
+                var words = Set<UInt64>()
+                for instruction in body.instructions.indices {
+                    let address = body.address(instruction)
+                    if isPlainJump(body, instruction) && (tableJumps[address] != nil || opened.contains(address)) {
+                        SCFormingWords.add(body, address, to: &words)
+                    }
+                }
+                silent = words
+            }
+            if !isStated(body.address(position), silent!) { result[position] = false }
+        }
+        return result
+    }
+
+    /// Whether a statement other than of the words in `silent` names the address.
+    private func isStated(_ address: UInt64, _ silent: Set<UInt64>) -> Bool {
+        var low = 0, high = stated.count
+        while low < high {
+            let middle = (low + high) / 2
+            if stated[middle].address < address { low = middle + 1 } else { high = middle }
+        }
+        while low < stated.count, stated[low].address == address {
+            let words = stated[low].words
+            if words.isEmpty || !words.allSatisfy(silent.contains) { return true }
+            low += 1
+        }
+        return false
     }
 
     private func pointerJump(_ body: SDBody, _ site: Int, _ leader: [Bool], _ resolver: inout SMResolver) throws -> UInt64? {
@@ -706,7 +785,7 @@ struct SCFlow {
                     if case .stack(0) = terms[state.registers[31].term] { site.stackAtStart = true }
                     site.inAsync = returnsAsync
                     site.asyncReturn = returnsAsync && site.released
-                        && SCStack.asyncReturn(body, position, behind, checks, arm64e: arm64e)
+                        && SCStack.asyncReturn(body, position, stretches, checks, arm64e: arm64e)
                 }
                 if !site.isJump { site.errorTested = try tested(body, position, leader, &resolver) }
                 sites.append(site)

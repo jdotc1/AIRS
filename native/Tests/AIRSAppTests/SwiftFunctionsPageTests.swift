@@ -38,7 +38,7 @@ final class SwiftFunctionsPageTests: XCTestCase {
 
     @MainActor
     func testRowsAreTheListedAndTheCallingFunctionsAndTheNumbersAreTheDocuments() async throws {
-        let read = try read("closures-o")
+        let read = try read("origins-macos11")
         let model = await model(read)
         let content = try XCTUnwrap(model.content)
         let expected = Set(read.names.addresses).union(read.calls.calls.map(\.function))
@@ -64,7 +64,7 @@ final class SwiftFunctionsPageTests: XCTestCase {
 
     @MainActor
     func testProvenLikelyUnknownAndOtherKeepTheFunctionsWithSuchACall() async throws {
-        let read = try read("closures-o")
+        let read = try read("origins-macos11")
         let model = await model(read)
         func callers(_ keeps: (SwiftSlotCalls.Call) -> Bool) -> Set<UInt64> {
             Set(read.calls.calls.filter(keeps).map(\.function))
@@ -170,7 +170,7 @@ final class SwiftFunctionsPageTests: XCTestCase {
 
     func testALikelyReadingStandsApartFromWhatIsUnknown() throws {
         var seen = 0, open = 0
-        for image in ["closures-o", "classes-o-macos11", "tails-o", "tails-arm64e"] {
+        for image in ["origins-macos11", "moved-o", "stacks-onone", "passing-o"] {
             let read = try read(image)
             for call in read.calls.calls {
                 let block = SwiftFunctionDetail.block(call, names: read.names)
@@ -373,7 +373,7 @@ final class SwiftFunctionsPageTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("swift-functions-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let read = try read("closures-o")
+        let read = try read("origins-macos11")
         let library = try self.read("callers-o")
         let store = AIRSTheme.makeStore()
         let audit = AuditWorkspace(recents: SettingsReviewRecents(), supportRoot: root, preferences: .standard)
