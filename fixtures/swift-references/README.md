@@ -20,6 +20,11 @@ is not read.
 `images/opaque-*.macho` are `sources/Opaque.swift` (`some` results) for arm64 and arm64e, and `opaque.json` says
 where the unstripped builds put their opaque type, anonymous and extension descriptors.
 
+`images/gaps-*.macho` are `sources/Gaps.swift` and `images/gaps-alone-*.macho` are `sources/GapsAlone.swift`:
+`some` results that only code refers to, unused ones, extensions and anonymous contexts, for the same four builds.
+`gaps.json` says where the unstripped builds put the descriptors, modules included. `python3 build.py --output FOLDER
+--gaps --install` makes only these.
+
 `images/coro-*.macho` are `sources/Coro.swift` and `sources/CoroBase.swift` (`yielding` accessors, whose pointers
 are 16 bytes), and `coro.json` says where the unstripped builds put their function pointers.
 

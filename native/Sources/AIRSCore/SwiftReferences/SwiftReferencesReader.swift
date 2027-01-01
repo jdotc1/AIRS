@@ -24,8 +24,9 @@ public struct SwiftReferencesReader: Sendable {
                      rootsSource: String? = nil) throws -> SwiftReferencesDocument {
         let metadata = SMReading(try SMImage(image), pointerVersion: 2)
         func document(_ reading: SRReading) throws -> SwiftReferencesDocument {
-            try SwiftReferencesDocument(image: metadata.result.image.json, records: try reading.walk(roots),
-                                        reading: reading, rootsSource: roots.isEmpty ? nil : rootsSource, limits: limits)
+            try SwiftReferencesDocument(
+                image: metadata.result.image.json, records: try reading.walk(roots), reading: reading,
+                rootsSource: roots.isEmpty ? nil : rootsSource, limits: limits)
         }
         let reading = try SRReading(metadata.image, metadata.resolver.pointers, limits)
         do {

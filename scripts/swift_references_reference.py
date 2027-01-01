@@ -1959,6 +1959,7 @@ class References:
             if self.doubtful(r) or \
                     position < len(self.fixed) and self.fixed[position] < r.end:
                 return found, 'layout'
+            # None: the word is null. -1: in another image.
             parent = int(r.rows[4].get('address', '-1'), 16) if 4 in r.rows else None
             # The name of an anonymous context itself, behind its generic context, is an ordinary string.
             own = r.length - 4 if kind == 'anonymousDescriptor' and flags & 0x10000 else None

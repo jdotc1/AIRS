@@ -836,6 +836,7 @@ class GapTests(unittest.TestCase):
         name_of = int(next(row['address'] for row in document['references']
                            if int(row['record'], 16) == final and row['offset'] == int(listed[final]['end'], 16) - final - 4), 16)
         other = last('anonymousDescriptor')
+        imported = next(int(row['slot'], 16) for row in document['references'] if 'slot' in row and 'symbol' in row)
         cases = {
             'a type, which has a list': ([(opaque, image.u32(opaque) & ~0x1F | 17)], 'kind'),
             'a flag that is not read': ([(extension, image.u32(extension) | 0x10000)], 'flags'),
@@ -847,6 +848,8 @@ class GapTests(unittest.TestCase):
                                            'name'),
             'an empty name': ([(name_of & ~3, 0), ((name_of & ~3) + 4, 0)], 'name'),
             'a module with a parent': ([(module + 4, extension - module - 4)], 'context'),
+            'a module with a parent in another image': ([(module + 4, imported + 1 - module - 4)], 'context'),
+            'a parent in another image': ([(anonymous + 4, imported + 1 - anonymous - 4)], 'context'),
             'a parent that is no context': ([(anonymous + 4, 8 - 4)], 'context'),
             'a parent outside the image': ([(anonymous + 4, -1 << 30)], 'layout'),
             'an extension in an extension': ([(extension + 4, -4)], 'context'),
@@ -907,6 +910,16 @@ class GapTests(unittest.TestCase):
         self.assertEqual(self.reasons(self.changed('generics', wrong(parent))), ['flags'])
         self.assertEqual(self.reasons(self.changed('generics', moved, wrong(parent))), ['flags', 'context'])
         self.assertEqual(self.reasons(self.changed('generics', moved, wrong(runs[1][-1]))), ['flags'])
+
+    def test_a_gap_behind_a_record_without_an_end_is_declined(self):
+        document = R.read_image(self.data['generics'])
+        image, gap = R.M.Image(self.data['generics']), self.gap(document)
+        start = min(a for a, e in gap.items() if e['kind'] in self.SUFFIXES.values())
+        front = max(int(e['address'], 16) for e in document['records']
+                    if e.get('root') != 'gap' and e.get('section') == '__TEXT,__constg_swiftt' and int(e['address'], 16) < start)
+        found = self.changed('generics', (front, image.u32(front) | 0x100))
+        self.assertIn('boundary', self.reasons(found))
+        self.assertNotIn(start, self.gap(found))
 
     def test_roots_come_first_and_a_wrong_one_declines_the_gaps(self):
         name = 'gaps-arm64-o'
