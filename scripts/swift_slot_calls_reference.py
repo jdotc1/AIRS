@@ -1979,7 +1979,7 @@ class Reader:
                     return None
                 if register <= 8 or register in (20, 22):
                     return None
-                if not (register <= 18 or register == 30):
+                if register != 30:  # a callee can leave any other register as it was
                     stack.append((index + 1, register))
             elif what in (D.BR, D.RET):
                 if reads_of_branch(word, effect, register):
@@ -2641,14 +2641,16 @@ class Reader:
             found |= front
         return found
 
-    def led_inside(self, flow):
-        """§3 (2), §5.5: the functions that a signed 32-bit word outside the code words, those of the pointer
-        slots included, leads into behind their start, from its own address alone. Read once for an image."""
-        found = self.words_inside
+    def led_inside(self, flow, own=False):
+        """§3: the functions that a signed 32-bit word outside the code leads into behind their start. With `own`, as
+        §5.5 asks: from its own address alone, and the words of the pointer slots too."""
+        found = None if own else self.words_inside
         if found is None:
             starts = [flow.base + 4 * start for start in flow.starts]
             ends = [flow.base + 4 * end for end in flow.ends]
             found = set()
+            if not own:
+                self.words_inside = found
 
             class Inside:
                 def __contains__(_, target):
@@ -2657,8 +2659,7 @@ class Reader:
                         found.add(number)
                     return False
 
-            self.word_led(Inside(), from_base=False)
-            self.words_inside = found
+            self.word_led(Inside(), () if own else dict(self.entry_pointers()), from_base=not own)
         return found
 
     def ways_into(self, flow, number):
@@ -5467,7 +5468,7 @@ class Reader:
         other.m.worked = 0
         found = []
         try:
-            inside = other.slots_inside(again) | other.led_inside(again)
+            inside = other.slots_inside(again) | other.led_inside(again, True)
             for number, places in sorted(rows.items()):
                 if number in inside:
                     continue
