@@ -4,7 +4,7 @@ The [slot contract](SWIFT_DISPATCH_SLOTS_CONTRACT.md) says what stands in the di
 Swift image. This contract says which instructions call through such a table: which kind of table, which
 offset, and which functions can be reached. It covers arm64 and arm64e.
 
-- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v22`, flow `swift-slot-flow-v13`.
+- Document kind `airs.swift-slot-calls`, schema 1, model `swift-slot-calls-v23`, flow `swift-slot-flow-v13`.
 - Model v14 follows the stack pointer of a callee to tell whether it writes its caller's frame (§3), and adds `likely`
   under `calleeKeepsFrame` (§8.1). Model v15 adds `likely` under `brIsTailCall` (§8.1). Model v16 keeps an address of the frame without its number where paths differ (D §4.2).
   In the images of this folder it gave rows to `passing` at arm64e (8 rows) and at arm64 `-O` (5), and two
@@ -25,6 +25,9 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
 - Model v21 keeps a word of a value witness table where two paths loaded it at two places (§3, *Joined loads*), for calls that §5.5 does not prove.
   **A change of form:** an element of `loads` can have `also`. A row that v20 states keeps its `ways`, its `convention` and its `role`.
 - Model v22 adds `likely` under `contextKeepsTables` (§8.1), for calls in the later parts of async functions. The flow is that of v21, and every other statement of v21 stays.
+- Model v23 finds an async return behind a place where paths meet (§3, *stretches*), and takes fewer words of the data for an address inside a function
+  (§3, *Words that lead behind a start*). So fewer functions have another entry, and §5.5 reads more of them. The flow is that of v21. A row that v22 proves stays proven, with the same table, offset and targets;
+  one whose `v` is joined can gain `ways`, and then has no `also`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -155,8 +158,9 @@ All of §5.3 (a) to (c) must hold for its own row, with an `origin` other than `
 A `BR` form whose term is no `import` and no `address` is an **async return** when all of this holds (its row
 comes before the lines of §4, whatever the term is):
 
-1. The function is async and has released its frame there (as for a witness jump).
-2. **The load.** Looking backwards from the branch in its *stretch*, beginning with the target register
+1. The function is async, and it stores `x29` and `x30` nowhere, or in each stretch one of the last 16 words in front of the `BR` loads both again, with no branch, call or return
+   between it and the `BR`.
+2. **The load.** Looking backwards from the branch in each of its *stretches*, beginning with the target register
    and led on by 64-bit register moves and `PAC`, `AUT` and `XPAC` words as for a pointer jump, the search ends at
    `LDR Xt, [Xb, #8]` (64-bit, unsigned offset) or `LDR Xt, [Xb, #8]!` (64-bit, pre-indexed), or at the same load
    as one half of a pair: `LDP Xt, Xo, [Xb, #8]` or `LDP Xo, Xt, [Xb]` (64-bit, signed offset), with `Xo` neither
@@ -170,10 +174,11 @@ comes before the lines of §4, whatever the term is):
 4. In an arm64 image the form is `br`. In an arm64e image it is `braa`, and the last write of its modifier
    register in the stretch is `MOVK Xm, #0xD707, LSL #48`.
 
-The **stretch** is the instruction block of the branch and, as often as this holds, the block in front of it: the word in front of the first word of the stretch is a
-conditional branch of the function, it is the only word with an edge to that first word (a direct branch, a fall-through, a case of a table jump or of an open switch), and
-nothing states the address of that first word, as *closed inside* below asks of an address. Whoever comes to the branch then ran every word of the stretch in order: the check of the
-stack that compilers write between the load and the jump ends in such a branch. In 2 and 3 a conditional branch is no call and writes no register.
+The **stretches** are the ways back from the branch. An *edge* goes to the first word of a block from a direct branch, a conditional branch, a fall-through, or a case of a table jump or of an open switch.
+A stretch is at first the instruction block of the branch. Where 1 to 4 ask for a word that it does not have, it goes back over each edge that comes to its first word, and there is one stretch for each of them. Nothing may state the
+address of that first word, as *closed inside* below asks of an address. 1 to 4 hold for every stretch, each by itself: the registers, the moves and the form of the load can be others in each. There is no async return when a stretch would go back from the start of the function, from a word without an edge,
+over a block that it has already or over more than 12 blocks, or when there are more than 16 stretches. Whoever comes to the branch then ran one of the stretches, every word of it in order. The check of the
+stack that compilers write between the load and the jump ends in a conditional branch, and a part that can end in two ways often shares its last words. In 2 and 3 a conditional branch is no call and writes no register.
 
 Row: `state` `notSlot`, `reason` `asyncReturn`, `tailCall` true, and `loads` as for any row, also when the context is a `word`. The jump gives its function no other entry.
 The other causes of another entry stay, and `otherEntry` comes first.
@@ -213,8 +218,11 @@ word, named by its base (`SP` or `x29`) and offset, that some path last stored s
 A word of the frame whose slot the flow does not know can be a sum that was spilled, so (1) takes none.
 
 (2) No address inside the function can be such a value: the function is closed inside (below), and no signed 32-bit word
-outside the code and the pointer slots leads into it behind its start, read as in condition 3 of §5.2 (the sum of the
-word and its address, or, for a word of no proven record, of the word and `imageBase`).
+outside the code and the pointer slots *leads behind its start*, counted from its own address or, when it is a word of no proven record, from `imageBase`.
+
+*Words that lead behind a start.* The words are those of condition 3 of §5.2, but in a section named `__swift5_typeref` only those at a multiple of 4 that are not inside a name. A word leads behind the start of a function when the sum is an address in the function, is not its start, and is a multiple of 4:
+an instruction stands nowhere else, and (2) speaks of a target that is the sum itself. *Names* are read in such a section from its first byte on. Zeros are passed over. At any other byte a name begins: a byte from `0x01` to `0x17` has 4 more bytes behind it, whatever they are (a symbolic reference), a byte from `0x21` to `0x7E`
+and `0xFF` stand alone, and a zero ends the name and belongs to it. Where another byte stands in such a place, or the section ends before the zero, what began there is no name, and the next one is looked for behind the next zero that follows its beginning. A word is inside a name when all its four bytes belong to one. The compiler writes other small records in this section, too, and their words count.
 
 (3) It leaves as a tail call does. The stack pointer holds what it held at the start. For `x29`, `x30` and each of
 `x19`-`x28` that a word of the function stores with `SP` or `x29` as base, on every path back from the `BR` the last word
@@ -1066,8 +1074,8 @@ blocks with an edge to `M` are its *ways*; two edges from one block are one way.
 - a block of the chain, or a way, is not reached from the first block along the edges;
 - the function has another entry (§3); or
 - the pointers of the image were not all read, or a pointer slot of the image, or a signed 32-bit word outside the code words
-  taken as a distance from its own address and from nothing else, leads into the function behind its start: something that this flow does not see could enter there. The words are those of the
-  sections that condition 3 of §5.2 reads, and those of the pointer slots too.
+  taken as a distance from its own address and from nothing else, leads behind the start of the function (§3): something that this flow does not see could enter there. The words are those
+  that §3 names, and those of the pointer slots too.
 
 **Each way.** The state that the flow passes from the way to `M`, when nothing changes any more, runs through the chain up to
 the site by the rules of §3. The row is then worked out by §4 to §7 as if the site had been reached with that state.
@@ -1090,7 +1098,7 @@ count together, at most 16. Where one place is refused, or one way is in the end
 | `openReason` | when `closed` is false: that of the ways that are open when they have the same one, else `waysDiffer` |
 | `basis` | that of the ways when they have the same one, else `ways` |
 | `base`, `bases`, `baseSymbol`, `baseReason`, `exact` | when all of these are the same for every way, as there; else only `baseReason` `waysDiffer` |
-| `convention`, `conventionReason` | the same; else `conventionReason` `waysDiffer` |
+| `convention`, `conventionReason` | the same; else, when the row had a joined `v` and a `convention` as it stood, that one; else `conventionReason` `waysDiffer` |
 | `role` | when `conventionReason` is `waysDiffer` and every way has a `convention` with this one `role` |
 | `loads` | when they are the same for every way, else left out |
 | `self`, `errorCleared`, `errorTested`, `tailCall` | what the row had |
