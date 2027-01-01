@@ -985,7 +985,8 @@ lines above. A pair is *out of kept memory* when one of these holds for the func
    known of the memory.
 
 `B` stands for conditional branches too. The functions of 1 and 3 are the least sets that these lines give. The *base* is the
-term that the base register of the load holds in front of it; for an `either` a line holds when it holds for one of its arms, at any
+term that the base register of the load holds in front of it, and for a load in a callee that is walked through, in front of it on that walk, so that one
+load can have another base at each of the calls that lead through it; for an `either` a line holds when it holds for one of its arms, at any
 depth. And *a load of the pair* is a load of any arm that is a pair by a
 line with `loaded`. The rule asks what is known of the memory and never what the words look like: a pair out of kept memory can be a stored function value that lives over a suspension, and its row
 is then as open as it was before v17.
