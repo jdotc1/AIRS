@@ -185,6 +185,28 @@ def added(word: int):
     return None
 
 
+def stored_registers(word, effect):
+    """The general registers that a store or an update reads: its base, an index register, and its data."""
+    d, a, m = word & 31, word >> 10 & 31, word >> 16 & 31
+    found = [effect.rn]
+    if effect.offset is None or effect.step is None:  # a register offset, or a step by a register
+        found.append(m)
+    if effect.kind == 'store':
+        if not effect.vector:
+            found.extend(effect.registers)
+    elif word >> 27 & 7 == 7:  # an atomic memory operation
+        found.append(m)
+    elif word >> 23 & 1:  # CAS
+        found.extend((m, d))
+    elif not word >> 21 & 1:  # STXR
+        found.append(d)
+    elif word >> 30 < 2:  # CASP
+        found.extend((m, m + 1, d, d + 1))
+    else:  # STXP
+        found.extend((d, a))
+    return tuple(found)
+
+
 def read_registers(word, effect):
     """The registers that a word may read: at least those that it reads."""
     if effect is None:
@@ -203,18 +225,14 @@ def read_registers(word, effect):
         return (n,)  # ADD and SUB of an immediate
     if word & 0x1F800000 == 0x13000000:
         return (n, d) if word & 0x60000000 == 0x20000000 else (n,)  # a bitfield move; BFM keeps bits of Rd
-    if kind == 'store' and word & 0x3A000000 == 0x28000000:
-        return (n, d, a)  # STP
-    if kind == 'store' and (word & 0x3B000000 == 0x39000000 or word & 0x3B200C00 == 0x38000000):
-        return (n, d)  # STR and STUR with an immediate
+    if kind in ('store', 'update'):
+        return stored_registers(word, effect)
     if kind == 'constant':
         return (d,) if word & 0x7F800000 == 0x72800000 else ()
     if kind == 'move':
         return (effect.rm,)
     if kind in ('call', 'call_register', 'branch_register', 'return'):
         return (0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 20) + (() if effect.rn is None else (effect.rn,))
-    if kind in ('store', 'update'):
-        return (n, m, d, a)
     if kind == 'load':
         return (n, m) if word & 0x3B200C00 == 0x38200800 else (n,)
     if kind in ('add', 'logical'):
@@ -922,7 +940,10 @@ class Flow(D.Flow):
             for i in range(self.starts[number], self.ends[number]):
                 what, effect, writes, _ = self.ops[i]
                 word = self.words[i]
-                if what == D.DATA or effect is None:
+                if what == D.DATA:
+                    continue
+                if effect is None:  # a refused word may read anything; signing reads its registers
+                    found = found and what != D.REFUSED and register not in writes and register != word >> 5 & 31
                     continue
                 constant = effect.kind == 'add' and effect.rn == register and (
                     effect.rd != register)
@@ -936,7 +957,7 @@ class Flow(D.Flow):
                 elif effect.kind in ('call', 'call_register', 'branch_register', 'return'):
                     found = found and effect.rn != register
                 elif effect.kind in ('store', 'update'):
-                    found = found and (based or register not in (word & 31, word >> 10 & 31, effect.rn) or
+                    found = found and (based or register not in read_registers(word, effect) or
                                        (not moved and effect.kind == 'store' and effect.rn in (29, 31)
                                         and register in effect.registers))
                 elif register in read_registers(word, effect):

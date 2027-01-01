@@ -362,6 +362,12 @@ without reading it comes before any word that reads `x8` or a part of it, any ca
 such call. So, when the flow of a function has ended, each witness call by which an address did not lower `low` must have a row with a `convention`; if some have none, the flow of the functions with such calls is done once more, in which every call of theirs reads `x8`, and with it all that follows from it, what callers pass (§5.2) included. This is repeated until every such call has one. This is no circle: at the first call in a run
 of the function that would not be a value witness, all that the flow holds there comes from calls that were.
 
+**Base registers.** The word `MOV Xa, SP`, with `Xa` one of `x19` and `x23` to `x28`, does not lower `low` when `Xa` is a base register of the function. It is one when every word of the function that is not data is one of these:
+`MOV Xa, SP` itself; a load that writes `Xa` as one of the registers that it loads, with `SP` or `x29` as base; a load or store with `Xa` as its base, with a constant offset, without writeback and without `Xa` among the registers that it transfers; an `ADD` or `SUB`
+with a constant that reads `Xa` and writes another register; a store with `SP` or `x29` as base before the first `MOV Xa, SP`, which saves what the caller had; a call other than a `BLR` through `Xa`; or a word that neither writes `Xa` nor reads it.
+A refused word is none of these. An atomic, a compare-and-swap or a store-exclusive is no load or store here. A store reads its base, its index register or the register that it steps by, and the general registers that it stores: the fields of its word that hold an immediate,
+an extension or a vector register name none. An atomic, a compare-and-swap or a store-exclusive reads the base and each general register whose value it takes.
+
 **Arguments on the stack.** At the entry of the function the slot at each such `d` holds `stackArg(d)`. It is a slot as any other: a store there replaces the term, a store that cannot be placed, a word that the table of effects refuses and a call after an address at or below it was made
 forget it. An 8-byte load of a general register gives the term; a load of another size, or at another offset, gives nothing known. The area belongs to the function that is called, so its caller does not change it while the function runs. §5.1 and §5.2 say nothing about a `stackArg`: it
 is neither the context nor something that callers are asked for. For §5.3 it is a value like `arg(r)`.

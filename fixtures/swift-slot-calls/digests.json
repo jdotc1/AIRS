@@ -97,6 +97,8 @@
 "frame-base-in-x19":"2969417b56c10bf628430afb9d6a7ac6acbc82e8d3b13cf23ce764e7cb755cc8",
 "frame-base-in-x20":"db7c5e7a24205d49c5c1e1d8111540f258e987952d91604c558994c63dbc62cb",
 "frame-base-stored-behind-the-copy":"e16da88dd0a21a57a7f4e8800e883128ed629aae137f076e9ba7360d067e703e",
+"frame-base-beside-a-store-with-an-immediate":"c1cedbf85254829a16bc09126b7dcc181225e63ad507b697983c130a1d04a925",
+"frame-base-as-the-index-of-a-store":"c11e511e95b589517ba053a03d0fc883e74a4e8edf505beea683fa49fd410223",
 "stack-block":"69ba6f645133cf71eca20a76ad93eb9cd0c89008c7b1f2f8ad23828ed43b9a2c",
 "sub-that-is-no-block":"ac88e72acf350012baab1dd048f93b665ff83aeab2f54a6f3ce838109aed5402",
 "add-and-sub-of-an-immediate":"a1cbecfb68691a97444503b51f3f39ed48b486118edefa1a1a1e1afc8cf2f7b0",
