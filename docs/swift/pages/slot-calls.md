@@ -48,6 +48,11 @@ The first line counts 67 sites: 39 `proven`, 7 `function`, 2 `indicated`, 4 `not
     function.
 - The checks compare rows of the compiled fixtures with the compiler's SIL and IR. A wrong proven
   row fails the tests.
+- On AIRS's own app, 33,879 `proven` rows agree with the compiler and none disagrees; 5,878 more could
+  not be tied to it.
+- **Known fault:** 3 of 1,419 `function` rows checked there are wrong. Each has `pair` `loaded`, and its
+  two words are neighbours in the context of an async function, where unrelated values lie side by
+  side. Do not rely on such a row.
 
 ## What it declines, and how it says so
 
