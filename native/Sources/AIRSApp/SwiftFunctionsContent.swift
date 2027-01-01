@@ -413,7 +413,8 @@ struct SwiftFunctionDetail: Equatable, Sendable {
 
     /// What a call of a value table does and where its type comes from. An indicated row claims neither.
     private static func operation(_ call: SwiftSlotCalls.Call, names: SwiftFunctionNames) -> [SwiftCallLine] {
-        let isProven = call.convention != nil
+        // Where the paths into a call differ in the convention, a role stands only when each of them has it.
+        let isProven = call.convention != nil || !call.ways.isEmpty && call.role != nil
         var lines: [SwiftCallLine] = []
         if let role = call.convention?.role ?? call.role {
             let words = SwiftCallWords.operation(role) ?? "does \(role)"
@@ -457,6 +458,9 @@ struct SwiftFunctionDetail: Equatable, Sendable {
         if call.closed == false, let reason = call.openReason {
             lines.append(SwiftCallLine(text: openness(reason, detail: call.openDetail,
                                                       isListed: !call.targets.isEmpty || !call.symbols.isEmpty)))
+        }
+        if !call.ways.isEmpty {
+            lines.append(SwiftCallLine(text: "This call is reached on \(call.ways.count) paths."))
         }
         lines += operation(call, names: names)
         var why: [String] = []
