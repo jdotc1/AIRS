@@ -44,6 +44,7 @@ struct SSBuilding {
     /// Elements of lists and bytes of the strings of the image, so that an image is refused early.
     private var items = 0
     private var strings = 0
+    var sectionsOfSegment: [Int: [SMSection]] = [:]
     private var typeIndex: [UInt64: Int] = [:]
     private var protocolIndex: [UInt64: Int] = [:]
     private var supers: [Int: SSSuper] = [:]
@@ -67,6 +68,7 @@ struct SSBuilding {
         for (index, type) in metadata.types.enumerated() { typeIndex[type.address] = index }
         for (index, item) in metadata.protocols.enumerated() { protocolIndex[item.address] = index }
         points = .init(repeating: [], count: metadata.types.count)
+        sectionsOfSegment = Dictionary(grouping: resolver.image.sections, by: \.segment)
     }
 
     mutating func document() throws -> SwiftDispatchSlots {
@@ -195,7 +197,9 @@ struct SSBuilding {
                     : metadata.image.pointers.declined != nil ? "pointersNotRead" : "notFound"
             }
             if type.kind != "class" { try valueKeys(&row, index, generic: generic) }
-            try count(1 + row.metadata.count, row.valueWitnessSymbol)
+            else { try runtimeKeys(&row, index) }
+            try count(1 + row.metadata.count, row.valueWitnessSymbol, row.runtimeName, row.privateDiscriminator,
+                      row.enclosing)
             result.counts.types[row.reason ?? "metadata", default: 0] += 1
             result.types.append(row)
         }

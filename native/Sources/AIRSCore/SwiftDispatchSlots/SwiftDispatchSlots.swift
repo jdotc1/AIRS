@@ -16,6 +16,11 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
         public var valueWitnessTable: UInt64?
         public var valueWitnessSymbol: String?
         public var valueWitnessReason: String?
+        public var runtimeName: String?
+        public var runtimeNameReason: String?
+        public var runtimeNameDetailReason: String?
+        public var privateDiscriminator: String?
+        public var enclosing: String?
 
         var json: SMJSON {
             var b = SMBuilder()
@@ -23,6 +28,9 @@ public struct SwiftDispatchSlots: Equatable, Sendable {
             b.list("metadata", metadata) { .string("0x" + String($0, radix: 16)) }
             b.text("reason", reason); b.address("valueWitnessTable", valueWitnessTable)
             b.text("valueWitnessSymbol", valueWitnessSymbol); b.text("valueWitnessReason", valueWitnessReason)
+            b.text("runtimeName", runtimeName); b.text("runtimeNameReason", runtimeNameReason)
+            b.text("runtimeNameDetailReason", runtimeNameDetailReason)
+            b.text("privateDiscriminator", privateDiscriminator); b.text("enclosing", enclosing)
             return b.json
         }
     }

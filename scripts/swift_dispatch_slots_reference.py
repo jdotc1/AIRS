@@ -67,6 +67,179 @@ def held(function: dict):
     return 'null', {'empty': True}, None
 
 
+# §3.5
+STANDARD = frozenset('abdfiPpqQRrSuVv')
+DEPTH_LIMIT = 64
+
+
+class NameParser:
+    """The old-style runtime name of a class. Declined('nameGrammar') for anything that is not read."""
+
+    def __init__(self, text: str):
+        self.text, self.at, self.depth = text, 0, 0
+        self.path: list = []
+        self.discriminator = self.enclosing = None
+
+    def parse(self):
+        if not self.text.isascii() or not self.text.startswith('_Tt'):
+            self.fail()
+        self.at = 3
+        bound = self.take('G')
+        if not self.take('C'):
+            self.fail()
+        self.nominal(True)
+        if bound:
+            self.type()
+            while not self.take('_'):
+                self.type()
+        if self.at != len(self.text):
+            self.fail()
+
+    def fail(self):
+        raise Declined('nameGrammar')
+
+    def peek(self) -> str:
+        return self.text[self.at:self.at + 1]
+
+    def take(self, character: str) -> bool:
+        if self.peek() != character:
+            return False
+        self.at += 1
+        return True
+
+    def digits(self) -> str:
+        start = self.at
+        while '0' <= self.peek() <= '9':
+            self.at += 1
+        return self.text[start:self.at]
+
+    def index(self):
+        self.digits()
+        if not self.take('_'):
+            self.fail()
+
+    def identifier(self) -> str:
+        length = self.digits()
+        if not length or length[0] == '0' or len(length) > 6 or int(length) > len(self.text) - self.at:
+            self.fail()
+        start = self.at
+        self.at += int(length)
+        return self.text[start:self.at]
+
+    def declared(self, on_path: bool) -> str:
+        if self.take('P'):
+            discriminator = self.identifier()
+            if on_path:
+                if len(discriminator) != 33 or discriminator[0] != '_' \
+                        or any(c not in '0123456789ABCDEF' for c in discriminator[1:]):
+                    self.fail()
+                self.discriminator = discriminator
+        elif self.take('L'):
+            self.index()
+        return self.identifier()
+
+    def nominal(self, on_path: bool):
+        """context declared"""
+        self.context(on_path)
+        name = self.declared(on_path)
+        if on_path:
+            self.path.append(name)
+
+    def enter(self):
+        self.depth += 1
+        if self.depth > DEPTH_LIMIT:
+            self.fail()
+
+    def context(self, on_path: bool):
+        self.enter()
+        start = self.at
+        if self.take('s'):
+            if on_path:
+                self.path.append('Swift')
+        elif '0' <= self.peek() <= '9':
+            name = self.identifier()
+            if on_path:
+                self.path.append(name)
+        elif self.take('C') or self.take('V') or self.take('O'):
+            self.nominal(on_path)
+        else:
+            self.take('Z')
+            if not self.take('F'):
+                self.fail()
+            self.function(on_path)
+            if on_path:
+                self.enclosing = self.text[start:self.at]
+        self.depth -= 1
+
+    def function(self, on_path: bool):
+        self.context(on_path)
+        if self.take('U'):
+            self.index()
+            self.type()
+        elif self.take('c') or self.take('C'):
+            self.type()
+        elif not (self.take('d') or self.take('D')):
+            if not self.take('g'):
+                self.take('s')
+            self.declared(on_path)
+            self.type()
+
+    def type(self):
+        self.enter()
+        if self.take('S'):
+            if self.peek() in STANDARD:
+                self.at += 1
+            else:
+                self.index()
+        elif self.take('C') or self.take('V') or self.take('O'):
+            self.nominal(False)
+        elif self.take('G'):
+            self.type()
+            self.type()
+            while not self.take('_'):
+                self.type()
+        elif self.take('T') or self.take('t'):
+            while not self.take('_'):
+                if '0' <= self.peek() <= '9':
+                    self.identifier()
+                self.type()
+        elif self.take('F'):
+            self.take('z')
+            self.take('Z')
+            self.type()
+            self.type()
+        elif self.take('R') or self.take('M'):
+            self.type()
+        elif self.take('P'):
+            while not self.take('_'):
+                self.protocol()
+        else:
+            self.fail()
+        self.depth -= 1
+
+    def protocol(self):
+        if self.take('S'):
+            self.index()
+            if self.peek() in ('P', 'L') or '0' <= self.peek() <= '9':
+                self.declared(False)
+        else:
+            self.nominal(False)
+
+
+def name_detail(name: str, stated) -> dict:
+    """§3.5: what a runtime name says, for a type that M names `stated`."""
+    if not name.startswith('_Tt'):
+        return {}
+    parser = NameParser(name)
+    try:
+        parser.parse()
+        if '.'.join(parser.path) != stated:
+            raise Declined('nameDisagrees')
+    except Declined as error:
+        return {'runtimeNameDetailReason': error.reason}
+    return {'privateDiscriminator': parser.discriminator, 'enclosing': parser.enclosing}
+
+
 class Reader:
     def __init__(self, data: bytes):
         # F reads M first: an image that either refuses is refused here with the same code.
@@ -241,6 +414,46 @@ class Reader:
             self.reasons[address] = reason
 
     # §3 Classes -----------------------------------------------------------------
+
+    def section_holds(self, address: int, size: int, data: bool) -> bool:
+        """Whether one section holds the mapped range, outside __TEXT for data."""
+        segment = self.image.segment_of(address, size)
+        if segment is None or data and segment.name == b'__TEXT':
+            return False
+        self.m.work(len(segment.sections))
+        return any(start <= address and address + size <= start + length for _, start, length in segment.sections)
+
+    def name_at(self, a: int) -> str:
+        """§3.5, the checks at one address point."""
+        ro = self.fixups.resolve(a + 32)[1] & ~7
+        if ro % 8:
+            raise Declined('misalignedAddress')
+        if not self.section_holds(ro, 72, True):
+            raise Declined('classDataNotInSection')
+        if self.image.u32(ro) & 1:
+            raise Declined('metaclassData')
+        kind, target = self.fixups.resolve(ro + 24)
+        if kind != 'local':
+            raise Declined('nameNotLocal')
+        name = self.m.c_string(target)
+        if not name:
+            raise Declined('emptyName')
+        if not self.section_holds(target, len(name.encode('utf-8')) + 1, False):
+            raise Declined('nameNotInSection')
+        return name
+
+    def runtime_name(self, address: int) -> dict:
+        if not self.metadata_of[address]:
+            return {'runtimeNameReason': self.reasons[address]}
+        try:
+            names = {self.name_at(a) for a in self.metadata_of[address]}
+            if len(names) != 1:
+                raise Declined('severalNames')
+        except Declined as error:
+            return {'runtimeNameReason': error.reason}
+        name = names.pop()
+        self.m.work(len(name.encode('utf-8')))
+        return {'runtimeName': name, **name_detail(name, self.types[address].get('name'))}
 
     def superclass(self, address: int):
         """(next class or None, outside or None); Declined when M declined the superclass."""
@@ -849,6 +1062,8 @@ class Reader:
                      'reason': self.reasons[address]}
             if known['kind'] != 'class':
                 entry.update(self.value_type(address))
+            else:
+                entry.update(self.runtime_name(address))
             label = self.reasons[address] or 'metadata'
             type_counts[label] = type_counts.get(label, 0) + 1
             types.append(compact(entry))

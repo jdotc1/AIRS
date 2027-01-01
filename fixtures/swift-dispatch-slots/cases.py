@@ -378,6 +378,9 @@ ORDER = {
 
 def document(model):
     lists = {name: sorted(getattr(model, name).values(), key=ORDER[name]) for name in LISTS}
+    # §3.5: no hand-made image has a section that holds a class_ro_t, so a class with metadata has no name there.
+    lists["types"] = [dict(row, runtimeNameReason="classDataNotInSection" if "metadata" in row else row["reason"])
+                      if row["kind"] == "class" else row for row in lists["types"]]
     types: dict = {}
     for row in lists["types"]:
         name = "metadata" if "metadata" in row else row["reason"]
@@ -388,7 +391,7 @@ def document(model):
         for row in lists[name]:
             found.setdefault(row[key], {"proven": 0, "unknown": 0})[row["state"]] += 1
         counts[name] = found
-    return {"kind": "airs.swift-dispatch-slots", "schemaVersion": 1, "model": "swift-dispatch-slots-v3",
+    return {"kind": "airs.swift-dispatch-slots", "schemaVersion": 1, "model": "swift-dispatch-slots-v4",
             "metadataModel": "swift-runtime-metadata-v1", "functionModel": "swift-function-map-v1",
             "pointerModel": "swift-metadata-pointer-v2", "sections": model.sections, "counts": counts, **lists}
 

@@ -7,15 +7,16 @@ AIRS finds the tables that the image holds and what stands in every word of them
 
 - Document kind `airs.swift-dispatch-slots`, schema 1, model `swift-dispatch-slots-v4`. Version 3 reads the
   tables of an image that states its pointers as opcodes, as a linker writes for older systems; for an image with chained fixups only the names of the models change.
-  Version 4 lists the words of the generic witness table patterns whose protocol is in another image, and the
-  witnesses of resilient conformances that are data (§4).
+  Version 4 lists the words of the generic witness table patterns whose protocol is in another image and the
+  witnesses of resilient conformances that are data (§4), and states the name under which the Objective-C runtime
+  knows a class, with what that name says (§3.5).
 - It builds on [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M here, and
   on [SWIFT_FUNCTION_MAP_CONTRACT.md](SWIFT_FUNCTION_MAP_CONTRACT.md), called F. The image and its
   refusals, limits, pointers and the form of a document are those of M. What an entry of a table holds,
   and the methods, overrides and witnesses that descriptors list, are those of F. An image that M or F
   refuses is refused here with the same code.
 - Layout authority: `include/swift/ABI/{Metadata,MetadataValues}.h` and `ValueWitness.def` at
-  `swift-6.4.4-RELEASE`, confirmed against compiler output for the owned fixtures.
+  `swift-6.4.4-RELEASE`, and `runtime/objc-runtime-new.h` of objc4 at `objc4-951.7`, confirmed against compiler output for the owned fixtures.
 - Two readers implement it without sharing code. For any input, both must give the same document bytes
   or the same refusal code, unless one of them refuses with `workLimit` (M §3.1).
 
@@ -190,6 +191,59 @@ A word that several rules name has the first of: the fixed role, a method slot, 
 no `role` and only its content (§6). A role outside the extent
 gives no slot.
 
+### 3.5 Runtime names
+
+The object of `types` of a class with `metadata` says under which name the runtime knows the class. In an image
+without debug information this is where two private classes of one name differ.
+
+**The name.** At each address point `a`, the pointer slot at `a + 32` resolves to a local address (§2). Without
+its low three bits (`FAST_FLAGS_MASK`) that is the address `r` of a `class_ro_t`. `runtimeName` is stated when,
+for every address point, each step holds, and the names are equal:
+
+| Check | Otherwise `runtimeNameReason` |
+| --- | --- |
+| `r` is a multiple of 8. | `misalignedAddress` |
+| The 72 bytes at `r` are mapped in one section of a segment other than `__TEXT`. | `classDataNotInSection` |
+| `RO_META`, bit 0 of the u32 at `r`, is clear. | `metaclassData` |
+| The pointer slot at `r + 24` resolves (M §4.2) to a local address `n`. | the reason of M, or `nameNotLocal` for an imported symbol |
+| The string at `n` is read as M §5 reads a name, and is not empty. | `unmappedAddress`, `invalidText` or `emptyName` |
+| The string with its zero byte lies in one section. | `nameNotInSection` |
+
+The first address point, in ascending order, that fails a check gives the reason. Two address points with
+different names give `severalNames`. A class without `metadata` has its `reason` as `runtimeNameReason`.
+A class that the runtime builds has no `class_ro_t` that this model looks for, also where its pattern holds one.
+
+**What the name says.** Only a name that begins with `_Tt` says more; any other, such as one given by
+`@objc(Name)`, stands alone. Such a name is read by the grammar below, all of it:
+
+```
+name      "_Tt" ( "C" context declared | "G" "C" context declared type+ "_" )
+context   "s" | identifier | ("C" | "V" | "O") context declared | ["Z"] "F" context function
+function  "U" index type | ("c" | "C") type | "d" | "D" | ("g" | "s") declared type | declared type
+declared  "P" identifier identifier | "L" index identifier | identifier
+type      "S" standard | "S" index | ("C" | "V" | "O") context declared | "G" type type+ "_"
+          | ("T" | "t") ([identifier] type)* "_" | "F" ["z"] ["Z"] type type | ("R" | "M") type
+          | "P" protocol* "_"
+protocol  "S" index [declared] | context declared
+index     digit* "_"
+standard  one of a b d f i P p q Q R r S u V v
+```
+
+An `identifier` is a decimal length without a leading zero and that many bytes. The name is ASCII, and no more
+than 64 productions stand in one another. In `protocol`, `declared` follows an index when a digit, `P` or `L`
+does. The *path* of a name is what its first `context` and `declared` go through, the contexts of the types
+excepted. Then:
+
+1. A name that the grammar does not read is `nameGrammar`.
+2. The modules (`s` is `Swift`) and the names of the classes, structs and enums of the path, outermost first and
+   joined with `.`, must be the `name` of the type in M's `types`. Otherwise `nameDisagrees`.
+3. `privateDiscriminator` is the first identifier of the innermost `P` of the path, which must be `_` and 32
+   characters `0`–`9`, `A`–`F` (else `nameGrammar`). It is left out when the path has no `P`.
+4. `enclosing` is the text of the innermost `F` entity of the path, from its `Z` or `F`, as it stands. It is left
+   out when the path has none. Nothing is demangled from it.
+
+When 1 or 2 fails, `runtimeNameDetailReason` says so, `runtimeName` stands, and neither key is stated.
+
 ## 4. Witness tables
 
 **In the image.** An object of M's `conformances` with `witnessTable` has a table of the kind
@@ -346,7 +400,8 @@ A slot that is not a word (a runtime table, or without an offset) has the conten
 document  kind! schemaVersion! model! metadataModel! functionModel! pointerModel! image! sections! counts! types!
           tables! slots!
 counts    types! tables! slots!
-type      address! kind! metadata reason valueWitnessTable valueWitnessSymbol valueWitnessReason
+type      address! kind! metadata reason valueWitnessTable valueWitnessSymbol valueWitnessReason runtimeName
+          runtimeNameReason runtimeNameDetailReason privateDiscriminator enclosing
 table     address! kind! state! reason provisional dynamic unread start end type typeSymbol typeName chain chainBroken
           outside conformance protocol protocolSymbol privateWords types size stride flags extraInhabitants words wordsReason
 word      index! address! content! reason function symbol target value empty
@@ -361,7 +416,7 @@ slot      table! tableKind! state! reason provisional offset role index declarin
 | `pointerModel` | `swift-metadata-pointer-v2`, also for an image with chained fixups; `functionModel` stays `swift-function-map-v1` |
 | `pointers` of `image` | as the static data contract ([SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md) §7) writes them: the `encoding` can be `opcodes`, and `declined` says that no slot of the image was read, and why |
 | `sections` | M's objects for `__swift5_types`, `__swift5_types2`, `__swift5_protos` and `__swift5_proto`, so that a record which M declined is seen |
-| `types` | one object for each object of M's `types`, in its order; `metadata` lists the address points, ascending |
+| `types` | one object for each object of M's `types`, in its order; `metadata` lists the address points, ascending; the last five keys are of classes only (§3.5) |
 | `state` of a table | `proven`, or `unknown` with `reason`. An `unknown` table has no other keys than `address`, `kind`, `state`, `reason`, and those of its identity: `type`, `chain`, `chainBroken` and `outside` of a class table; `conformance` and those of the protocol and the type of a witness table, and `privateWords`, `words` and `wordsReason` of a pattern of §4 |
 | `start` | of a table of the kind `class`, where the metadata begins. Any other table begins at `address` |
 | `end` | of the kinds `class`, `protocolWitness` and `valueWitness` |
