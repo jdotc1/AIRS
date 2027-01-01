@@ -192,6 +192,11 @@ IMAGES += tuple(
     Image(f"joined-{suffix}", "Joined.swift", "Joined", OPTIMIZED, target)
     for suffix, target in (("o", TARGET), ("arm64e", ARM64E))
 )
+# Value witness calls behind a suspension, through a table that the async context kept.
+IMAGES += tuple(
+    Image(f"suspended-{suffix}", "Suspended.swift", "Suspended", OPTIMIZED, target)
+    for suffix, target in (("o", TARGET), ("arm64e", ARM64E))
+)
 BY_NAME = {image.name: image for image in IMAGES}
 
 

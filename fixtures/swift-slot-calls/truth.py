@@ -461,6 +461,137 @@ def chain_of(origin: tuple) -> list:
     return []
 
 
+# ------------------------------------------ what the async context keeps (suspended-*)
+class Contexts:
+    """A value witness table, or a witness, that a later part of an async function loads from the async context.
+    It is stated only when every store of the parts of that function at that place of the context stores such a
+    thing, and no part hands the address of that place to anyone. Value names prove nothing here."""
+
+    NAME = r"%(?:\x22[^\x22]*\x22|[\w.$-]+)"
+
+    def __init__(self, ir: IR, text: str) -> None:
+        self.ir, self.parts, current = ir, {}, None
+        for line in text.splitlines():
+            if line.startswith("define "):
+                name = re.search(r'@(?:"([^"]+)"|([\w.$]+))\(', line)
+                context = re.search(r"swiftasync [^%]*(%[\w.]+)", line)
+                current = (name[1] or name[2], context[1] if context else None, {}, [])
+            elif line == "}" and current:
+                self.parts[current[0]] = current[1:]
+                current = None
+            elif current:
+                line = line.split(", !")[0].strip()
+                if match := re.match(rf"^({self.NAME}) = (.*)$", line):
+                    current[2][match[1]] = match[2]
+                if "#dbg_" not in line and "@llvm.lifetime" not in line:
+                    current[3].append(line)
+        self.families = defaultdict(list)
+        for name, (context, values, body) in self.parts.items():
+            if context:
+                self.families[base_function(name)].append(name)
+        self.stores, self.handed = {}, {}
+        for family, names in self.families.items():
+            stores, handed = defaultdict(list), set()
+            for name in names:
+                _, values, body = self.parts[name]
+                for line in body:
+                    store = re.match(rf"store (?:volatile )?(.+?) ([^ ,]+), ptr ({self.NAME})", line)
+                    if store and (place := self.place(name, store[3])) is not None:
+                        # A store of another width than a pointer covers what it may reach.
+                        exact = store[1] in ("ptr", "i64")
+                        for at in [place] if exact else range(place - 7, place + 64):
+                            stores[at].append((name, store[2] if exact else ""))
+                    if copy := re.search(rf"@llvm\.mem(?:cpy|move|set)\.[\w.]+\(ptr [^%@]*({self.NAME}), [^,]*?[^,]+, i64 (?:noundef )?([%\w.]+)", line):
+                        if (place := self.place(name, copy[1])) is not None:
+                            handed.update(range(place, place + (int(copy[2]) if copy[2].isdigit() else 1 << 16)))
+                    rest = line
+                    if match := re.match(rf"^({self.NAME}) = (.*)$", line):
+                        rest = match[2]
+                    if rest.startswith("getelementptr"):
+                        continue
+                    if rest.startswith("load "):
+                        continue
+                    if store:
+                        rest = f"{store[1]} {store[2]}"
+                    for value in re.findall(self.NAME, rest):
+                        if (place := self.place(name, value)) is not None and value != self.parts[name][0]:
+                            handed.add(place)
+            self.stores[family], self.handed[family] = stores, handed
+
+    def place(self, part: str, address: str) -> int | None:
+        """The offset in the context of the function that the part belongs to, of an address in the part."""
+        context, values, _ = self.parts[part]
+        base, offset = self.ir.address(address, values)
+        if offset is None:
+            return None
+        if re.search(r"TQ\d+_$", part):  # a return part gets the context of the callee: its own is the parent there
+            loaded = re.match(rf"load ptr, ptr ({self.NAME})", values.get(base, ""))
+            return offset if loaded and self.ir.address(loaded[1], values) == (context, 0) else None
+        return offset if base == context else None
+
+    def proves(self, part: str, value: str, seen: frozenset) -> set | None:
+        """{("table", source)} when the value is a value witness table, {("witness", offset, source)} when it is a
+        witness out of one, None when the IR does not prove either. A value in a cycle adds nothing."""
+        _, values, _ = self.parts[part]
+        value = self.ir.strip(value, values)
+        if (part, value) in seen:
+            return set()
+        seen |= {(part, value)}
+        text = values.get(value, "")
+        if text.startswith("phi ptr "):
+            found = [self.proves(part, item, seen) for item in re.findall(rf"\[ ({self.NAME}), ", text)]
+            if not found or None in found or len(re.findall(r"\[ ", text)) != len(found):
+                return None
+            return set().union(*found)
+        if not (match := re.match(rf"load (?:ptr|i64), ptr ({self.NAME})", text)):
+            return None
+        if (place := self.place(part, match[1])) is not None:
+            family = base_function(part)
+            stored = self.stores[family].get(place, [])
+            if not stored or place in self.handed[family]:
+                return None
+            found = [self.proves(other, item, seen) if item.startswith("%") else None for other, item in stored]
+            return None if None in found else set().union(*found)
+        base, offset = self.ir.address(match[1], values)
+        if offset == -8:
+            return {("table", self.source(part, base))}
+        if offset in VALUE_WITNESSES:
+            tables = self.proves(part, base, seen)
+            if tables and all(item[0] == "table" for item in tables):
+                return {("witness", offset, item[1]) for item in tables}
+        return None
+
+    def source(self, part: str, metadata: str) -> tuple:
+        _, values, _ = self.parts[part]
+        metadata = self.ir.strip(metadata, values)
+        text = values.get(metadata, "")
+        if match := re.match(r"extractvalue %swift\.metadata_response (%[\w.-]+), 0", text):
+            text = values.get(match[1], "")
+        if match := re.match(r"(?:tail )?call [^@]*@(?:\x22([^\x22]+)\x22|([\w.$]+))\((.*)", text):
+            symbol = match[1] or match[2]
+            if symbol.endswith("Ma"):
+                return ("accessor", symbol)
+            if mangled := re.search(r"@\x22?(\$s[^\x22 ,)]+M[dD])", match[3]):
+                return ("symbol", mangled[1])
+        return ("other", "kept in the context")
+
+    def apply(self, lines: list) -> None:
+        for name, calls in self.ir.calls.items():
+            if name not in self.parts or not self.parts[name][0]:
+                continue
+            for call in calls:
+                callee = re.search(rf"\s({self.NAME})\(", lines[call["text"]].split("call ", 1)[1])
+                if value_witness(call["origin"]) is not None or not callee:
+                    continue
+                found = self.proves(name, callee[1], frozenset())
+                if not found or any(item[0] != "witness" for item in found) or len({item[1] for item in found}) != 1:
+                    continue
+                offset = next(iter(found))[1]
+                sources = {item[2] for item in found}
+                call["origin"] = ("load", ("load", ("param",), -8), offset)
+                call["source"] = sources.pop() if len(sources) == 1 else ("other", "the stores differ")
+
+
 # ------------------------------------------ one source line to each IR call
 LABEL = 1_000_000
 
@@ -989,6 +1120,8 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
     text = (folder / f"{name}.ll").read_text(errors="replace")
     ir = IR(text, tables_truth.Module(text), origins)
     sil = SIL((folder / f"{name}.sil").read_text(errors="replace"))
+    if name.startswith("suspended-"):
+        Contexts(ir, text).apply(text.split("\n"))
     tables = tables_truth.image_truth(folder, name)["tables"]
     code = [(start, start + size) for start, size, segment, section in linked.sections
             if (segment, section) == ("__TEXT", "__text")]
