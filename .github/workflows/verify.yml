@@ -77,7 +77,7 @@ jobs:
   native:
     name: Swift source tests on macOS 27 arm64
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,12 +120,6 @@ jobs:
           xcrun --show-sdk-version > build/verification/macos-sdk.txt
           sw_vers > build/verification/macos.txt
           git rev-parse HEAD > build/verification/source-revision.txt
-      - name: Build both release executables
-        id: native_build
-        run: |
-          set -o pipefail
-          xcrun swift build --package-path native --configuration release --product AIRSApp -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=300 -Xswiftc -Xfrontend -Xswiftc -warn-long-function-bodies=300 2>&1 | tee build/verification/native-app-build.log
-          xcrun swift build --package-path native --configuration release --product airs-entitlements -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=300 -Xswiftc -Xfrontend -Xswiftc -warn-long-function-bodies=300 2>&1 | tee build/verification/native-cli-build.log
       - name: Run sequential native tests
         id: native_tests
         env:
@@ -136,7 +130,6 @@ jobs:
       - name: Record native qualification scope and visible skips
         if: always()
         env:
-          NATIVE_BUILD_OUTCOME: ${{ steps.native_build.outcome }}
           NATIVE_TEST_OUTCOME: ${{ steps.native_tests.outcome }}
         run: |
           python3 -I -B - <<'PY'
@@ -150,9 +143,8 @@ jobs:
           lines = log.read_text(encoding='utf-8', errors='replace').splitlines() if log.exists() else []
           skipped = [line for line in lines if 'skipp' in line.lower()]
           receipt = {
-              'schema_version': 1,
+              'schema_version': 2,
               'scope': 'native-source-tests',
-              'build_step_outcome': os.environ['NATIVE_BUILD_OUTCOME'],
               'test_step_outcome': os.environ['NATIVE_TEST_OUTCOME'],
               'private_runtime_qualification': 'not_requested',
               'packaged_app_qualification': 'not_requested',
@@ -173,6 +165,52 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-macos-27-arm64-source-verification
+          path: build/verification/
+          if-no-files-found: error
+          retention-days: 14
+
+  native_release:
+    name: Swift release build on macOS 27 arm64
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode 27.3 or newer from the runner
+        run: |
+          # The pinned Lumen release is built and tested with Xcode 27.3.
+          developer_dir="$(xcode-select -p)"
+          version="$(DEVELOPER_DIR="$developer_dir" xcodebuild -version)"; version="${version%%$'\n'*}"
+          case "$version" in
+            "Xcode 27."[3-9]*) ;;
+            *)
+              candidate="$(ls -d /Applications/Xcode_27.[3-9]*.app 2>/dev/null | sort -V | tail -n 1)"
+              if [ -n "$candidate" ]; then
+                developer_dir="$candidate/Contents/Developer"
+                version="$(DEVELOPER_DIR="$developer_dir" xcodebuild -version)"; version="${version%%$'\n'*}"
+              fi
+              ;;
+          esac
+          case "$version" in
+            "Xcode 27."[3-9]*) ;;
+            *) echo "::error::expected Xcode 27.3 or newer, found $version at $developer_dir"; exit 1 ;;
+          esac
+          echo "Selected $version at $developer_dir"
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+      - name: Build both release executables
+        run: |
+          set -o pipefail
+          mkdir -p build/verification
+          test "$(uname -m)" = arm64
+          xcrun swift build --package-path native --configuration release --product AIRSApp -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=300 -Xswiftc -Xfrontend -Xswiftc -warn-long-function-bodies=300 2>&1 | tee build/verification/native-app-build.log
+          xcrun swift build --package-path native --configuration release --product airs-entitlements -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=300 -Xswiftc -Xfrontend -Xswiftc -warn-long-function-bodies=300 2>&1 | tee build/verification/native-cli-build.log
+      - name: Retain the build logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-macos-27-arm64-release-build
           path: build/verification/
           if-no-files-found: error
           retention-days: 14
