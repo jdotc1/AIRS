@@ -248,7 +248,15 @@ struct SMOpcodes {
         let binding: Int32
     }
     /// A symbol, as a range of the file without its zero byte, and an addend.
-    private struct Binding { let name: Range<Int>, addend: UInt64 }
+    private struct Binding {
+        let name: Range<Int>, addend: UInt64
+        /// The library ordinal and the weak flag of the import; nil where none is stated.
+        let source: Source?
+        /// Made by the weak bind stream, which states no library.
+        let isWeakBind: Bool
+    }
+    /// For the reference reader; nothing else reads it.
+    struct Source { let ordinal: Int128, weak: Bool }
     private enum Stream { case rebase, bind, lazy, weak }
     private struct Unreadable: Error {}
 
@@ -270,11 +278,32 @@ struct SMOpcodes {
         }
         fixups.sort { ($0.address, $0.order) < ($1.address, $1.order) }
         var kept = 0
-        for index in fixups.indices where index + 1 == fixups.count || fixups[index + 1].address != fixups[index].address {
-            fixups[kept] = fixups[index]
+        // What the binds of one address have said, in their order: a weak bind of the same name leaves it.
+        var source: Source?
+        for index in fixups.indices {
+            let here = fixups[index]
+            let before = index > 0 && fixups[index - 1].address == here.address ? fixups[index - 1].binding : -1
+            if here.binding < 0 {
+                source = nil
+            } else if !bindings[Int(here.binding)].isWeakBind {
+                source = bindings[Int(here.binding)].source
+            } else if before < 0 || !same(bindings[Int(before)].name, bindings[Int(here.binding)].name, image) {
+                source = nil
+            }
+            guard index + 1 == fixups.count || fixups[index + 1].address != here.address else { continue }
+            fixups[kept] = here
+            if here.binding >= 0, bindings[Int(here.binding)].isWeakBind, let source {
+                let binding = bindings[Int(here.binding)]
+                fixups[kept] = .init(address: here.address, order: here.order, binding: Int32(bindings.count))
+                bindings.append(.init(name: binding.name, addend: binding.addend, source: source, isWeakBind: true))
+            }
             kept += 1
         }
         fixups.removeSubrange(kept...)
+    }
+
+    private func same(_ first: Range<Int>, _ second: Range<Int>, _ image: SMImage) -> Bool {
+        first == second || image.bytes[first].elementsEqual(image.bytes[second])
     }
 
     private mutating func read(_ stream: Range<Int>, _ kind: Stream, _ image: SMImage, _ left: inout Int) throws {
@@ -285,6 +314,7 @@ struct SMOpcodes {
         var address: UInt64 = 0, addend: UInt64 = 0
         /// The entry of `bindings` for the symbol and addend in force, once a fixup has used them.
         var binding: Int32?
+        var ordinal: Int128 = 0, weak = false
 
         /// ULEB128 or SLEB128 of at most 10 bytes; bits above the 64th are dropped.
         func number(signed: Bool = false) throws -> UInt64 {
@@ -310,7 +340,9 @@ struct SMOpcodes {
                 guard let name else { throw Unreadable() }
                 if binding == nil {
                     binding = Int32(bindings.count)
-                    bindings.append(.init(name: name, addend: addend))
+                    bindings.append(.init(name: name, addend: addend,
+                                          source: kind == .weak ? nil : .init(ordinal: ordinal, weak: weak),
+                                          isWeakBind: kind == .weak))
                 }
                 index = binding!
             }
@@ -332,11 +364,22 @@ struct SMOpcodes {
             if kind != .rebase {
                 // The binds have opcodes of their own; the others do what a rebase opcode does.
                 switch opcode {
-                case 0x10, 0x30: continue
-                case 0x20: _ = try number(); continue
+                case 0x10:
+                    ordinal = Int128(immediate)
+                    binding = nil
+                    continue
+                case 0x30:
+                    ordinal = immediate == 0 ? 0 : Int128(immediate | 0xf0) - 0x100
+                    binding = nil
+                    continue
+                case 0x20:
+                    ordinal = Int128(try number())
+                    binding = nil
+                    continue
                 case 0x40:
                     guard let end = image.bytes[at..<stream.upperBound].firstIndex(of: 0) else { throw Unreadable() }
                     name = at..<end
+                    weak = image.bytes[at - 1] & 1 != 0
                     binding = nil
                     at = end + 1
                     continue
@@ -373,6 +416,21 @@ struct SMOpcodes {
             default: throw Unreadable()
             }
         }
+    }
+
+    /// What the loader writes at `address`: nil when no fixup can be told, and for a rebase no name.
+    func stated(_ address: UInt64) -> (name: Range<Int>?, addend: UInt64, source: Source?)? {
+        var low = 0, high = fixups.count
+        while low < high {
+            let middle = (low + high) / 2
+            if fixups[middle].address < address { low = middle + 1 } else { high = middle }
+        }
+        guard low < fixups.count, fixups[low].address == address,
+              low == 0 || address - fixups[low - 1].address >= 8,
+              low + 1 == fixups.count || fixups[low + 1].address - address >= 8 else { return nil }
+        guard fixups[low].binding >= 0 else { return (nil, 0, nil) }
+        let binding = bindings[Int(fixups[low].binding)]
+        return (binding.name, binding.addend, binding.source)
     }
 
     /// The slot is aligned and mapped.
