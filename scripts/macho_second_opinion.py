@@ -104,12 +104,14 @@ def ours(data):
 def signed_slots(image, fixups, addresses):
     references = load('swift_references_reference')
     reader = object.__new__(references.References)
-    reader.image, reader.fixups, reader.slots = image, fixups, {}
+    reader.image, reader.fixups, reader.slots, reader.libraries = image, fixups, {}, ()
     reader.fixed = sorted(addresses)
     found = {}
     for address in addresses:
         value = reader.slot(address)
-        found['0x%x' % address] = 'declined' if value is None else value
+        # Who an import is taken from is not compared.
+        found['0x%x' % address] = 'declined' if value is None else {
+            key: value[key] for key in ('address', 'high8', 'symbol', 'addend', 'auth') if key in value}
     return found
 
 

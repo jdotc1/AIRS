@@ -849,11 +849,20 @@ class ChainThatRaisesTests(unittest.TestCase):
 
 class CompiledImageTests(unittest.TestCase):
     def test_every_record_of_a_compiled_image_is_complete(self):
-        """The incomplete records of the fixtures are all in hand-made images."""
+        """The other incomplete records are in hand-made images, but for the two tables in each `Client` image of the
+        instantiators: their protocol is in another image, so their length is not known (§2.5)."""
+        imported = []
         for path in images():
             if not hand_made(path) and path.name != 'old-pointers.macho':
+                open_ended = [e for e in read(path)[1]['records'] if not e['complete']]
+                if path.parts[-3] == 'swift-static-data-instantiator' and open_ended:
+                    imported.append(path.stem)
+                    self.assertEqual([(e['kind'], e['reasons']) for e in open_ended],
+                                     [('witnessTable', ['noEnd:importedProtocol'])] * 2, path.name)
+                    continue
                 with self.subTest(path.name):
-                    self.assertEqual([e for e in read(path)[1]['records'] if not e['complete']], [])
+                    self.assertEqual(open_ended, [])
+        self.assertEqual(imported, ['o-arm64e', 'o', 'onone-arm64e', 'onone', 'osize'])
 
 
 class ChangedCopyTests(unittest.TestCase):
