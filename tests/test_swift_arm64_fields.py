@@ -642,8 +642,18 @@ def _word_access(row):
     return False, int(row.name == 'ldr'), _offset_of(inside)
 
 
+# What the hints without register fields read, by the names of the architecture.
+HINT_READS = {
+    7: (30,),  # XPACLRI
+    8: (16, 17), 10: (16, 17), 12: (16, 17), 14: (16, 17),  # PACIA1716, PACIB1716, AUTIA1716, AUTIB1716
+    24: (30,), 25: (30,), 26: (30,), 27: (30,),  # PACIAZ, PACIASP, PACIBZ, PACIBSP
+    28: (30,), 29: (30,), 30: (30,), 31: (30,),  # AUTIAZ, AUTIASP, AUTIBZ, AUTIBSP
+}
+
+
 # One expectation for each function of the module that takes a word alone.
 EXPECTED = {
+    'hint_reads': lambda row: HINT_READS.get(value(row.ops[0]), ()) if row.name == 'hint' else (),
     'rd': _rd, 'rn': _rn, 'ra': _ra, 'rm': _rm, 'is_x_form': _is_x_form,
     'is_adrp': lambda row: row.name == 'adrp',
     'is_adr': lambda row: row.name == 'adr',
@@ -823,6 +833,10 @@ class SwiftArm64FieldTests(unittest.TestCase):
                         wrong.append(f'{row.word:08x} {row.name} {row.text}: {said!r}, expected {wanted!r}')
                 self.assertEqual(len(wrong), 0, f'{len(wrong)} words, first {wrong[:1]}')
                 self.assertGreater(len(found), 1, 'the recorded words have no word of this group')
+
+    def test_every_hint(self):
+        for hint in range(128):
+            self.assertEqual(W.hint_reads(0xD503201F | hint << 5), HINT_READS.get(hint, ()), hint)
 
     def test_the_scale_of_a_table_load(self):
         for word, scaled in ASSEMBLED.items():
