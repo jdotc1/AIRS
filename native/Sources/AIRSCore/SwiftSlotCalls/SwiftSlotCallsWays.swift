@@ -1,23 +1,24 @@
 /// §5.5, ways into a shared call: a row of which nothing is known where paths meet is worked out once for each
 /// way into that place. No flow and no fact of the finished run changes.
 
-/// The place of a site: the blocks with an edge to the block `M` where paths meet, and the chain of blocks from
-/// `M` to that of the site, which each have one block with an edge to them.
+/// The place in front of a block: the blocks with an edge to the block `M` where paths meet, and the chain of
+/// blocks from `M` through that block, which each have one block with an edge to them, to the end of `tail`.
 private struct SCMeeting {
     let ways: [Int]
     let chain: [Int]
 
-    init?(_ graph: SCGraph, at position: Int) {
+    init?(_ graph: SCGraph, from last: Int, before tail: [Int]) {
         // Two edges from one block are one way.
         var before = [[Int]](repeating: [], count: graph.successors.count)
         for (from, next) in graph.successors.enumerated() {
             for to in next where before[to].last != from { before[to].append(from) }
         }
-        var block = graph.block(at: position)
-        var back = [block], seen: Set<Int> = [block]
+        var block = last
+        var back = [block], seen = Set(tail)
+        guard seen.insert(block).inserted, tail.count < 12 else { return nil }
         while before[block].count == 1 {
             block = before[block][0]
-            guard seen.insert(block).inserted, back.count < 12 else { return nil }
+            guard seen.insert(block).inserted, tail.count + back.count < 12 else { return nil }
             back.append(block)
         }
         guard (2...16).contains(before[block].count), !seen.contains(0) else { return nil }
@@ -26,7 +27,7 @@ private struct SCMeeting {
             for to in graph.successors[at] where reached.insert(to).inserted { waiting.append(to) }
         }
         ways = before[block]
-        chain = back.reversed()
+        chain = back.reversed() + tail
         guard chain.allSatisfy(reached.contains), ways.allSatisfy(reached.contains) else { return nil }
     }
 
@@ -100,23 +101,41 @@ extension SCBuilding {
             let graph = reads[index].uses.graph
             guard let at = program.body(index).index(of: old.address) else { continue }
             try resolver.work.add(values: SCMeeting.cost(graph))
-            guard let meeting = SCMeeting(graph, at: at) else { continue }
+            guard let meeting = SCMeeting(graph, from: graph.block(at: at), before: []) else { continue }
             if current != index {
                 try Task.checkCancellation()
                 _ = try flow.function(index, strict: strict.contains(index), &resolver)
                 current = index
             }
-            var rows: [(at: UInt64, row: SwiftSlotCalls.Call)] = []
-            for way in meeting.ways {
-                guard var site = try flow.site(at: old.address, from: way, through: meeting.chain, &resolver)
+            var rows: [(at: UInt64, then: [UInt64], row: SwiftSlotCalls.Call)] = []
+            /// The ways in the order in which they are read, those that others took the place of included; and
+            /// the number of those that remain.
+            var pending = meeting.ways.map { (way: $0, chain: meeting.chain, then: [Int]()) }
+            var remaining = pending.count, read = 0
+            func last(_ block: Int) -> UInt64 { program.body(index).address(graph.end(of: block) - 1) }
+            while read < pending.count {
+                let (way, chain, behind) = pending[read]
+                read += 1
+                guard var site = try flow.site(at: old.address, from: way, through: chain, &resolver)
                 else { break }
                 let open = flow.openSwitches.contains(site.address)
                 if site.isJump && !open { findAsync(&site, ground.asyncPointers, flow) }
                 let row = try row(site, start, open: open, reads[index].uses, &flow)
-                guard row.state == "proven" else { break }
-                rows.append((program.body(index).address(graph.end(of: way) - 1), row))
+                if row.state == "proven" {
+                    rows.append((last(way), behind.map(last), row))
+                    continue
+                }
+                // Ways behind a way: one of which nothing is known is looked at from further back.
+                guard row.state == "unknown", row.reason == "untracked" else { break }
+                try resolver.work.add(values: SCMeeting.cost(graph))
+                guard let further = SCMeeting(graph, from: way, before: chain),
+                      remaining - 1 + further.ways.count <= 16 else { break }
+                remaining += further.ways.count - 1
+                pending += further.ways.map { (way: $0, chain: further.chain, then: [way] + behind) }
             }
-            if rows.count == meeting.ways.count, let row = Self.joined(old, rows) {
+            // By the address of the way, then by those that it took the place of.
+            rows.sort { $0.at != $1.at ? $0.at < $1.at : $0.then.lexicographicallyPrecedes($1.then) }
+            if rows.count == remaining, let row = Self.joined(old, rows) {
                 found.append((position, row))
             }
         }
@@ -141,8 +160,9 @@ extension SCBuilding {
     }
 
     /// The row of what is proven on every way, each with the row of that way, ascending by the address of the
-    /// way; nil when the ways do not call through one table in one way.
-    private static func joined(_ old: SwiftSlotCalls.Call, _ ways: [(at: UInt64, row: SwiftSlotCalls.Call)])
+    /// way and then by `then`; nil when the ways do not call through one table in one way.
+    private static func joined(_ old: SwiftSlotCalls.Call,
+                               _ ways: [(at: UInt64, then: [UInt64], row: SwiftSlotCalls.Call)])
         -> SwiftSlotCalls.Call? {
         let rows = ways.map(\.row)
         let first = rows[0]
@@ -161,7 +181,11 @@ extension SCBuilding {
         call.offset = first.offset
         call.discriminator = first.discriminator
         call.record = first.record
-        var each = ways.map { SwiftSlotCalls.Way(at: $0.at) }
+        var each = ways.map { way -> SwiftSlotCalls.Way in
+            var each = SwiftSlotCalls.Way(at: way.at)
+            each.then = way.then
+            return each
+        }
         /// Gives each way its own value of a key that the ways do not share.
         func apart<Value: Equatable>(_ value: KeyPath<SwiftSlotCalls.Call, Value>,
                                      _ key: WritableKeyPath<SwiftSlotCalls.Way, Value>) {

@@ -108,6 +108,9 @@ enum SwiftCallWords {
         case "calleeKeepsFrame": "a called function leaves this one's stack frame alone"
         case "brIsTailCall": "a jump through a register leaves this function for good"
         case "calleeKeepsSpills": "a called function does not change this one's stack frame or the value tables saved in it"
+        case "storesKeepSpills":
+            "a called function does not change this one's stack frame or the value tables saved in it, "
+                + "and a store through an address that is not known does not overwrite such a table"
         default: nil
         }
     }

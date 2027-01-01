@@ -7,6 +7,9 @@ public struct SwiftLikely: Equatable, Sendable {
     public static let tailAssumption = "brIsTailCall"
     /// The third, which contains the first: a call also leaves the spilled tables of the frame.
     public static let spillAssumption = "calleeKeepsSpills"
+    /// The fourth, which contains the third: nor does a store through an address that is not known to be of the
+    /// frame write a spilled table.
+    public static let storeAssumption = "storesKeepSpills"
 
     /// The assumption under which the keys stand.
     public let by: String

@@ -272,7 +272,10 @@ struct SCBuilding {
         }
     }
 
-    mutating func document() throws -> SwiftSlotCalls {
+    /// What the readings of the functions start from, made before the first of them: in a method of its own, so
+    /// that what it needs on the stack is free again when they run. A thread that reads can have a small stack.
+    private mutating func prepare() throws
+        -> (ground: SCGround, flow: SCFlow, pointers: [(slot: UInt64, target: UInt64)]) {
         try index()
         var symbols: [UInt64: String] = [:]
         var pointers: [(slot: UInt64, target: UInt64)] = []
@@ -324,7 +327,7 @@ struct SCBuilding {
         let witnessRanges = tables.protocolWitness.keys.sorted().compactMap { address in
             tables.protocolWitness[address]!.compactMap { tables.all[$0].end }.min().map { (start: address, end: $0) }
         }
-        var flow = SCFlow(program: program, accessors: accessors, stubs: reader.stubSymbols, metadata: points,
+        let flow = SCFlow(program: program, accessors: accessors, stubs: reader.stubSymbols, metadata: points,
                           classes: Set(metadata.types.filter { $0.kind == "class" }.map(\.address)),
                           witnesses: witnessRanges, tableJumps: tableJumps,
                           possible: possible.mapValues { (key: $0.key, targets: $0.cases.sorted()) },
@@ -339,8 +342,15 @@ struct SCBuilding {
         let asyncPointers = asynchronousRecords(program)
 
         let others = try otherEntries(program, end: end, data: data)
-        let ground = SCGround(program: program, end: end, data: data, asyncPointers: asyncPointers, others: others,
-                              stubSymbols: reader.stubSymbols)
+        return (SCGround(program: program, end: end, data: data, asyncPointers: asyncPointers, others: others,
+                         stubSymbols: reader.stubSymbols), flow, pointers)
+    }
+
+    mutating func document() throws -> SwiftSlotCalls {
+        let prepared = try prepare()
+        let ground = prepared.ground, pointers = prepared.pointers
+        let program = ground.program, end = ground.end, data = ground.data
+        var flow = prepared.flow
         var reads: [SCRead] = []
         for index in program.starts.indices {
             progress?(.init(step: "functions", done: index + 1, total: program.starts.count))
@@ -356,11 +366,20 @@ struct SCBuilding {
         let settled = flow
         let callee = try calleeLikely(reads, strict, ground, settled)
         let tail = try tailLikely(reads, ground, pointers, &flow)
-        stateLikely([callee, tail])
+        stateLikely([callee ?? [], tail])
         // §5.5, then the reading that contains that of `calleeKeepsFrame`, for the rows that both leave alone.
         try stateWays(reads, strict, ground, pointers, flow)
-        let spill = try calleeLikely(reads, strict, ground, settled, spills: true, without: Set(callee.map(\.row)))
-        stateLikely([spill])
+        // The readings that contain the first, each for the rows that those before it leave alone. Each gives
+        // nothing when one that it contains met a limit. One call site keeps this frame small: the readings
+        // run deep, and a thread that reads can have a small stack.
+        var contained = callee
+        for assumption in [SwiftLikely.spillAssumption, SwiftLikely.storeAssumption] {
+            guard let given = contained, let found = try calleeLikely(reads, strict, ground, settled,
+                                                                      assumption: assumption,
+                                                                      without: Set(given.map(\.row))) else { break }
+            stateLikely([found])
+            contained = given + found
+        }
         return result
     }
 
@@ -579,16 +598,19 @@ struct SCBuilding {
         return rows
     }
 
-    /// §8.1: beside each unknown row, what it states under the assumption of the static data contract §7.1, or,
-    /// with `spills`, under that of `calleeKeepsSpills`. Only the functions are read again that asked for a call to
-    /// which it matters, in copies of the reader and its flow. A limit met there gives none of them. The rows at
+    /// §8.1: beside each unknown row, what it states under `assumption`: that of the static data contract §7.1,
+    /// `calleeKeepsSpills` or `storesKeepSpills`. Only the functions are read again that asked for a call or a
+    /// store to which it matters, in copies of the reader and its flow. A limit met there gives nil. The rows at
     /// the positions of `without` are given none.
     private func calleeLikely(_ reads: [SCRead], _ strict: Set<Int>, _ ground: SCGround,
-                              _ flow: SCFlow, spills: Bool = false,
-                              without skipped: Set<Int> = []) throws -> [SCLikely] {
+                              _ flow: SCFlow, assumption: String = SwiftLikely.assumption,
+                              without skipped: Set<Int> = []) throws -> [SCLikely]? {
+        let spills = assumption != SwiftLikely.assumption, stores = assumption == SwiftLikely.storeAssumption
         var asking = flow.program.asked.functions
         if spills { asking.formUnion(flow.spilled) }
-        guard !asking.isEmpty, !flow.program.asked.limited else { return [] }
+        if stores { asking.formUnion(flow.stored) }
+        if flow.program.asked.limited { return nil }
+        if asking.isEmpty { return [] }
         // A row of an unread image or of another entry gets none.
         let without: Set<String> = ["pointersNotRead", "otherEntry"]
         let wanted = Set(result.calls.indices.filter {
@@ -601,6 +623,7 @@ struct SCBuilding {
         again.program.assuming = true
         again.program.asked = SDAsked()
         again.keepsSpills = spills
+        again.keepsStores = stores
         other.resolver.work = SMWork()
         other.passed = [:]
         other.returnedValues = [:]
@@ -618,7 +641,7 @@ struct SCBuilding {
             }
             given = try other.settle(&readings, &strictly, ground, &again, wanted: wanted)
         } catch is SwiftMetadataRefusal {
-            return []
+            return nil
         }
         var rows: [UInt64: SwiftSlotCalls.Call] = [:]
         for call in given where call.state != "unknown" { rows[call.address] = call }
@@ -627,7 +650,7 @@ struct SCBuilding {
             guard let row = rows[result.calls[position].address],
                   let more = SwiftLikely(beside: result.calls[position].json, row.json,
                                          apart: ["state", "reason", "refusal", "conventionReason"],
-                                         assumption: spills ? SwiftLikely.spillAssumption : SwiftLikely.assumption)
+                                         assumption: assumption)
             else { continue }
             found.append((position, more))
         }

@@ -304,6 +304,8 @@ final class SwiftFunctionsPageTests: XCTestCase {
         XCTAssertEqual(missing, [])
         XCTAssertNotNil(SwiftCallWords.assumption(SwiftLikely.assumption))
         XCTAssertNotNil(SwiftCallWords.assumption(SwiftLikely.tailAssumption))
+        XCTAssertNotNil(SwiftCallWords.assumption(SwiftLikely.spillAssumption))
+        XCTAssertNotNil(SwiftCallWords.assumption(SwiftLikely.storeAssumption))
     }
 
     @MainActor

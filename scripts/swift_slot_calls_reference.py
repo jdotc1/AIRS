@@ -43,7 +43,7 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v18'
+MODEL = 'swift-slot-calls-v19'
 FLOW_MODEL = 'swift-slot-flow-v12'
 
 # What §3 adds to D's instruction kinds.
@@ -110,6 +110,7 @@ FRAME_MARK = 0xB24403BD  # ORR X29, X29, #0x1000000000000000: the word of an asy
 NOP = 0xD503201F
 TAIL_ASSUMPTION = 'brIsTailCall'  # §8.1
 SPILL_ASSUMPTION = 'calleeKeepsSpills'  # §8.1
+STORE_ASSUMPTION = 'storesKeepSpills'  # §8.1
 CHAIN_LIMIT, WAY_LIMIT = 12, 16  # §5.5
 BASE_KEYS = ('base', 'bases', 'baseSymbol', 'baseReason', 'exact')
 # §5.5: where the ways differ in a key of a group, each of `ways` states all that it has of the group.
@@ -416,6 +417,8 @@ class Flow(D.Flow):
         super().__init__(base, words, starts, data, reader.stubs.stub_symbol)
         self.spills = False  # whether the flow is that of `calleeKeepsSpills`
         self.spilling: set = set()  # functions in which a call loses a spilled table that it is not handed
+        self.stores = False  # with `spills`: whether the flow is that of `storesKeepSpills`
+        self.storing: set = set()  # functions in which a store that is not known to be of the frame loses a spilled table
         self.watch: frozenset = frozenset()  # §5.5: the blocks whose edges are watched
         self.entering: dict = {}  # (block, watched block): the state that passes
         self.starting = frozenset(starts)
@@ -715,6 +718,18 @@ class Flow(D.Flow):
             return None
         return self.base + 4 * other
 
+    def framed_store(self, state, effect, number, place):
+        """§8.1: whether the base of a store is SP or x29, or the base or an offset register holds an address
+        of the frame, with or without its number."""
+        if effect.rn in (29, 31):
+            return True
+        word = self.words[(place - self.base) // 4]
+        held = [state.regs.get(effect.rn)]
+        # A register offset, or the post-index register of a structure; 31 is no register there.
+        if (number and effect.step is None or W.is_register_offset(word)) and W.rm(word) != 31:
+            held.append(state.regs.get(W.rm(word)))
+        return any(term is not None and term[0] in ('s', 'maybe') for term in held)
+
     def memory(self, state, effect, writes, number, place, facts):
         regs, kind, rn, offset = state.regs, effect.kind, effect.rn, effect.offset
         eights = kind == 'load' and not effect.vector and effect.width == 8 and len(effect.registers) <= 2
@@ -757,7 +772,17 @@ class Flow(D.Flow):
             if step is not None:
                 state.set(rn, base)
         elif kind != 'load':
+            # §8.1: a store whose registers are not known to hold an address of the frame forgets every slot
+            # above `low`. Under `storesKeepSpills` the spilled tables stay.
+            spared = {}
+            if not self.framed_store(state, effect, number, place):
+                spared = {d: t for d, t in state.slots.items() if spilled_table(t)}
             super().memory(state, effect, writes, number, place, facts)
+            spared = {d: t for d, t in spared.items() if d not in state.slots}
+            if self.stores:
+                state.slots.update(spared)
+            elif spared:
+                self.storing.add(self.running)
         else:
             results = []
             word = self.words[(place - self.base) // 4]
@@ -5221,10 +5246,11 @@ class Reader:
             self.evidence(flow)
 
     # §5.5 Ways into a shared call
-    def place_of_ways(self, flow, number, index, order, before, reached):
-        """(the chain of blocks from `M` to that of the site, the ways into `M`), or None."""
-        first = flow.starts[number]
-        chain = [order[bisect_right(order, index) - 1]]
+    def place_of_ways(self, flow, number, chain, before, reached):
+        """(`chain` with the blocks from `M` put in front, the ways into `M`), or None."""
+        first, chain = flow.starts[number], list(chain)
+        if len(chain) > CHAIN_LIMIT or chain[0] in chain[1:]:
+            return None
         while len(before.get(chain[0], ())) == 1:
             block = next(iter(before[chain[0]]))
             if block in chain or len(chain) == CHAIN_LIMIT:
@@ -5234,6 +5260,30 @@ class Reader:
         if not ways or len(ways) > WAY_LIMIT or first in chain or not reached.issuperset(chain + ways):
             return None
         return chain, ways
+
+    def rows_of_ways(self, flow, number, index, place, limits, before, reached):
+        """§5.5: [(at, then, row of the way)] for the ways into `place`, a way that is `untracked` replaced by
+        those behind it; None when a place is refused or a way is not proven."""
+        given, count, pending = [], len(place[1]), [(*place, ())]
+        while pending:
+            chain, ways, then = pending.pop()
+            for way in ways:
+                at = flow.base + 4 * (limits[way] - 1)
+                found = self.way_row(flow, number, index, chain, way, self.other)
+                if found['state'] == 'proven':
+                    given.append((at, then, found))
+                    continue
+                if found['state'] != 'unknown' or found['reason'] != 'untracked':
+                    return None
+                behind = self.place_of_ways(flow, number, [way, *chain], before, reached)
+                if behind is None:
+                    return None
+                # Every way that remains ends in one row or more: the limit holds for all together.
+                count += len(behind[1]) - 1
+                if count > WAY_LIMIT:
+                    return None
+                pending.append((*behind, (at, *then)))
+        return sorted(given, key=lambda way: way[:2])
 
     def way_row(self, flow, number, index, chain, way, other):
         """The row of the site when it is reached through `chain` from the way `way`."""
@@ -5265,8 +5315,8 @@ class Reader:
 
     @staticmethod
     def joined(row, ways):
-        """§5.5: the row that [(at, row of the way)] prove together, or None."""
-        given = [found for _, found in ways]
+        """§5.5: the row that [(at, then, row of the way)] prove together, or None."""
+        given = [found for _, _, found in ways]
         absent = object()
 
         def same(key):
@@ -5302,7 +5352,9 @@ class Reader:
         if 'loads' in given[0] and same('loads'):
             new['loads'] = given[0]['loads']
         differing = [key for group in WAY_KEYS if not all(map(same, group)) for key in group]
-        new['ways'] = [{'at': hexadecimal(at), **{key: g[key] for key in differing if key in g}} for at, g in ways]
+        new['ways'] = [{'at': hexadecimal(at),
+                        **({'then': [hexadecimal(word) for word in then]} if then else {}),
+                        **{key: g[key] for key in differing if key in g}} for at, then, g in ways]
         return new
 
     def shared_calls(self, flow, sites, calls):
@@ -5340,22 +5392,20 @@ class Reader:
                         pending.append(successor)
                 placed = []
                 for index, row in places:
-                    place = other.place_of_ways(again, number, index, order, before, reached)
+                    site = [order[bisect_right(order, index) - 1]]
+                    place = other.place_of_ways(again, number, site, before, reached)
                     if place:
-                        placed.append((index, row, *place))
+                        placed.append((index, row, place))
                 if not placed:
                     continue
-                again.watch, again.entering = frozenset(chain[0] for _, _, chain, _ in placed), {}
+                # Every meeting place is watched: a way can lead back to any of them.
+                again.watch = frozenset(block for block, into in before.items() if len(into) > 1)
+                again.entering = {}
                 again.run(number)
                 again.watch = frozenset()
-                for index, row, chain, ways in placed:
-                    given = []
-                    for way in ways:
-                        at = again.base + 4 * (limits[way] - 1)
-                        given.append((at, other.way_row(again, number, index, chain, way, other.other)))
-                        if given[-1][1]['state'] != 'proven':
-                            break
-                    new = other.joined(row, given)
+                for index, row, place in placed:
+                    given = other.rows_of_ways(again, number, index, place, limits, before, reached)
+                    new = given and other.joined(row, given)
                     if new:
                         found.append((row, new))
         except Refusal:
@@ -5363,11 +5413,14 @@ class Reader:
         return found
 
     # §8.1 Likely
-    def likely(self, flow, sites, calls, spills=False):
+    def likely(self, flow, sites, calls, spills=False, stores=False):
         """§8.1: [(row that is unknown, its `likely`)], under `calleeKeepsFrame`, or with `spills` under
-        `calleeKeepsSpills`. Only the functions are read again that ask for a call to which the assumption matters,
+        `calleeKeepsSpills`, and with `stores` too under `storesKeepSpills`. Only the functions are read again that
+        ask for a call or a store to which the assumption matters,
         by copies of this reader and its flow: neither is changed. None when the reading meets a limit."""
         numbers = flow.differing | flow.spilling if spills else flow.differing
+        if stores:
+            numbers = numbers | flow.storing
         if not numbers or not any(row['state'] == 'unknown' and row['reason'] not in ('pointersNotRead', 'otherEntry')
                                   for row in calls):
             return []
@@ -5375,6 +5428,7 @@ class Reader:
         for name in ('context_memo', 'transparent_memo', 'users_memo', 'takes_memo', 'tails', 'predecessors'):
             setattr(other, name, type(getattr(self, name))())
         again.reader, again.keeps, again.spills, again.losses = other, True, spills, {}
+        again.stores = stores
         other.m.worked = 0
         found = []
         try:
@@ -5391,7 +5445,7 @@ class Reader:
                 more = D.likely(row, given, ('state', 'reason', 'refusal', 'conventionReason'))
                 if more:
                     if spills:
-                        more['assumption'] = SPILL_ASSUMPTION
+                        more['assumption'] = STORE_ASSUMPTION if stores else SPILL_ASSUMPTION
                     found.append((row, more))
         except Refusal:
             return None  # a limit: nothing of this assumption
@@ -5708,14 +5762,17 @@ class Reader:
         # Every reading is of the rows as they are now; their keys are put on in this order (§8.1).
         frame, tail = self.likely(flow, sites, calls), self.likely_tail(flow, sites, calls)
         shared = self.shared_calls(flow, sites, calls)
-        # §8.1: `calleeKeepsSpills` gives nothing where `calleeKeepsFrame` gave, whether or not those keys
-        # stay, and nothing at all when that reading met a limit.
-        spills = [] if frame is None else self.likely(flow, sites, calls, spills=True) or []
+        # §8.1: `calleeKeepsSpills` gives nothing where `calleeKeepsFrame` gave, and `storesKeepSpills` nothing
+        # where either gave, whether or not those keys stay; nor anything when such a reading met a limit.
+        spills = None if frame is None else self.likely(flow, sites, calls, spills=True)
+        stores = None if spills is None else self.likely(flow, sites, calls, spills=True, stores=True)
         given = {id(row) for row, _ in frame or ()}
         self.state_likely(document, (frame or [], tail))
         self.state_ways(document, shared)
-        self.state_likely(document, ([(row, more) for row, more in spills
-                                      if id(row) not in given and 'ways' not in row],))
+        for found in (spills, stores):
+            self.state_likely(document, ([(row, more) for row, more in found or ()
+                                          if id(row) not in given and 'ways' not in row],))
+            given.update(id(row) for row, _ in found or ())
         return document
 
 
