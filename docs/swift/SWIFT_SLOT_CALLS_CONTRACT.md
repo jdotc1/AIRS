@@ -1038,7 +1038,7 @@ Whoever reaches the site came into `M` last by one of its ways and then ran thes
 | `role` | when `conventionReason` is `waysDiffer` and every way has a `convention` with this one `role` |
 | `loads` | when they are the same for every way, else left out |
 | `self`, `errorCleared`, `errorTested`, `tailCall` | what the row had |
-| `ways` | one object for each way, ascending by `at`, the address of the last word of its block. It has each key of this table but `role`, `self`, `errorCleared`, `errorTested` and `tailCall` that is not the same for every way, with its value there |
+| `ways` | one object for each way, ascending by `at`, the address of the last word of its block. It has each key of this table but `role`, `self`, `errorCleared`, `errorTested` and `tailCall` that is not the same for every way, with its value there. The base keys count as one here: where one of them differs, each way has all that it has. So do `convention` and `conventionReason`, and `closed` and `openReason` |
 
 **Limits.** This section counts its work by itself, from 0. When it meets a limit, or the document with its rows and the `likely` of
 `calleeKeepsFrame` and `brIsTailCall` is over one, every row stays as it was, its `likely` included.
