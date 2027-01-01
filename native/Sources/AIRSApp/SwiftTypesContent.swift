@@ -271,7 +271,7 @@ struct SwiftTypesContent: Sendable {
     func entry(_ id: String) -> SwiftInterfaceEntry? { positions[id].map { interface.entries[$0] } }
 
     var summary: String {
-        func some(_ count: Int, _ word: String) -> String { "\(count) \(word)\(count == 1 ? "" : "s")" }
+        func some(_ count: Int, _ word: String) -> String { "\(count.formatted()) \(word)\(count == 1 ? "" : "s")" }
         let document = interface.document
         let counts = "\(some(document.types.count, "type")), \(some(document.protocols.count, "protocol")) and \(some(document.conformances.count, "conformance"))."
         return [counts, declined.sentence].compactMap { $0 }.joined(separator: " ")

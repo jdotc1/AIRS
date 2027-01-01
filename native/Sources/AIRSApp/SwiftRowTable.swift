@@ -1,5 +1,7 @@
 import AppKit
 import SwiftUI
+import LumenUI
+import LumenTokens
 
 /// A list of one column as an AppKit table. A new set of rows is loaded at once, without comparing it with the
 /// old one, and only the rows on screen are made and measured. The table looks as `Table` draws it: inset
@@ -22,9 +24,15 @@ struct SwiftRowTable<ID: Hashable, Cell: View>: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> NSScrollView { context.coordinator.make() }
+    func makeNSView(context: Context) -> NSScrollView {
+        context.coordinator.accent = NSColor(context.environment.lumenPalette[.accentFilled])
+        return context.coordinator.make()
+    }
 
-    func updateNSView(_ view: NSScrollView, context: Context) { context.coordinator.apply(self) }
+    func updateNSView(_ view: NSScrollView, context: Context) {
+        context.coordinator.accent = NSColor(context.environment.lumenPalette[.accentFilled])
+        context.coordinator.apply(self)
+    }
 
     /// The page gives the list its size; the rows do not.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
@@ -34,6 +42,8 @@ struct SwiftRowTable<ID: Hashable, Cell: View>: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         private var parent: SwiftRowTable
+        /// The theme's color of a selected row.
+        var accent: NSColor?
         private var shownVersion: Int?
         private var shownReveals = 0
         /// Set while the table is changed from here, so that the change is not taken for the person's.
@@ -89,6 +99,12 @@ struct SwiftRowTable<ID: Hashable, Cell: View>: NSViewRepresentable {
                 // After this update: a table that was just made has no size yet.
                 Task { @MainActor [weak self] in self?.reveal() }
             }
+        }
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let view = SwiftAccentRowView()
+            view.accent = accent
+            return view
         }
 
         /// The highlight follows the identity, wherever its row now stands.
@@ -166,51 +182,52 @@ struct SwiftRowTable<ID: Hashable, Cell: View>: NSViewRepresentable {
 }
 
 /// Titled groups of rows as one numbered list: each group's title, then its rows.
-struct SwiftSectionLines<Row: Identifiable & Sendable>: Sendable where Row.ID == Int {
+struct SwiftSectionLines<Row: Identifiable & Sendable>: Sendable where Row.ID: Sendable {
     enum ID: Hashable, Sendable {
         case section(String)
-        case row(Int)
+        case row(Row.ID)
     }
 
-    let sections: [(title: String, rows: [Row])]
+    /// A group without a title has no line of its own.
+    let sections: [(title: String?, rows: [Row])]
     let version: Int
     let count: Int
     /// The number of each group's title.
     private let starts: [Int]
 
-    init(_ sections: [(title: String, rows: [Row])], _ version: Int) {
+    init(_ sections: [(title: String?, rows: [Row])], _ version: Int) {
         self.sections = sections
         self.version = version
         var starts: [Int] = []
         var count = 0
         for section in sections {
             starts.append(count)
-            count = count.advanced(by: section.rows.count.advanced(by: 1))
+            count = count.advanced(by: section.rows.count.advanced(by: section.title == nil ? 0 : 1))
         }
         self.starts = starts
         self.count = count
     }
 
     /// The row on a line, or no row where a group's title stands.
-    func line(_ number: Int) -> (title: String, row: Row?) {
+    func line(_ number: Int) -> (title: String?, row: Row?) {
         var low = 0, high = starts.count
         while high - low > 1 {
             let middle = (low + high) / 2
             if starts[middle] <= number { low = middle } else { high = middle }
         }
-        let inside = number - starts[low] - 1
+        let inside = number - starts[low] - (sections[low].title == nil ? 0 : 1)
         return (sections[low].title, inside < 0 ? nil : sections[low].rows[inside])
     }
 
     func id(_ number: Int) -> ID {
         let found = line(number)
-        return found.row.map { .row($0.id) } ?? .section(found.title)
+        return found.row.map { .row($0.id) } ?? .section(found.title ?? "")
     }
 
     func number(of id: ID) -> Int? {
         guard case .row(let sought) = id else { return nil }
         for (section, start) in zip(sections, starts) {
-            if let place = section.rows.firstIndex(where: { $0.id == sought }) { return start + 1 + place }
+            if let place = section.rows.firstIndex(where: { $0.id == sought }) { return start + (section.title == nil ? 0 : 1) + place }
         }
         return nil
     }
@@ -227,6 +244,18 @@ struct SwiftSectionTitle: View {
             .frame(height: 20)
             // A group stands apart from the one above it.
             .padding(.top, isFirst ? 0 : 20)
+    }
+}
+
+/// A selected row of the focused list in the theme's color rather than the system's. Without focus it keeps
+/// the system's gray.
+final class SwiftAccentRowView: NSTableRowView {
+    var accent: NSColor?
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard isEmphasized, let accent else { return super.drawSelection(in: dirtyRect) }
+        accent.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 10, dy: 0), xRadius: 8, yRadius: 8).fill()
     }
 }
 

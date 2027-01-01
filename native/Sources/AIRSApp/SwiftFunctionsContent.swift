@@ -62,7 +62,9 @@ struct SwiftFunctionRow: Identifiable, Equatable, Sendable {
 /// The rows of one group, which stand side by side in `SwiftFunctionsContent.rows`.
 struct SwiftFunctionGroup: Equatable, Sendable {
     let id: String
+    /// The short name under the header, and what stands in its second line: the module and what encloses it.
     let title: String
+    var about: String?
     let rows: Range<Int>
 }
 
@@ -112,10 +114,14 @@ struct SwiftFunctionsContent: Sendable {
             var row: SwiftFunctionRow
             let group: String
             let title: String
+            var about: String?
+            var module: [UInt8] = []
+            var isOwn = false
             /// Types first, then the parts of async functions, then the rest.
             let rank: Int
             let order: Int
         }
+        let ownModules = Set(names.typeModules)
         var made: [Made] = []
         made.reserveCapacity(addresses.count)
         for address in addresses {
@@ -142,7 +148,12 @@ struct SwiftFunctionsContent: Sendable {
                                        search: search.joined(separator: "\n").lowercased())
             if let owned = places.first(where: { $0.owner != nil }), let owner = owned.owner,
                first?.owner != nil {
-                made.append(Made(row: row, group: owned.ownerID ?? owner, title: owner, rank: 0, order: owned.order))
+                let module = Self.module(of: owner)
+                let name = SwiftTypesName(SwiftTypesName.inModule(owner, module))
+                let about = [module, name.outer].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                made.append(Made(row: row, group: owned.ownerID ?? owner, title: name.short,
+                                 about: about.isEmpty ? nil : about, module: module.map { Array($0.utf8) } ?? [],
+                                 isOwn: module.map(ownModules.contains) ?? false, rank: 0, order: owned.order))
             } else if let first {
                 made.append(Made(row: row, group: Self.asyncGroup, title: Self.asyncGroup, rank: 1,
                                  order: first.order))
@@ -152,6 +163,9 @@ struct SwiftFunctionsContent: Sendable {
         }
         made.sort {
             if $0.rank != $1.rank { return $0.rank < $1.rank }
+            // The modules of the image's own types come first, then modules go by name, as on the Types page.
+            if $0.isOwn != $1.isOwn { return $0.isOwn }
+            if $0.module != $1.module { return $0.module.lexicographicallyPrecedes($1.module) }
             if $0.group != $1.group {
                 let compared = $0.title.compare($1.title, options: [.caseInsensitive, .numeric])
                 return compared == .orderedSame ? $0.group < $1.group : compared == .orderedAscending
@@ -162,7 +176,7 @@ struct SwiftFunctionsContent: Sendable {
         var groups: [SwiftFunctionGroup] = []
         var start = 0
         for index in made.indices where index + 1 == made.count || made[index + 1].group != made[index].group {
-            groups.append(SwiftFunctionGroup(id: made[index].group, title: made[index].title,
+            groups.append(SwiftFunctionGroup(id: made[index].group, title: made[index].title, about: made[index].about,
                                              rows: start..<(index + 1)))
             start = index + 1
         }
@@ -174,6 +188,17 @@ struct SwiftFunctionsContent: Sendable {
         position.reserveCapacity(rows.count)
         for (index, row) in rows.enumerated() { position[row.id] = index }
         self.position = position
+    }
+
+    /// The module of a full type name: its first part, or the module of the extension that declares it.
+    static func module(of name: String) -> String? {
+        let mark = "(extension in "
+        if name.hasPrefix(mark) {
+            let rest = name.dropFirst(mark.count)
+            return rest.firstIndex(of: ")").map { String(rest[..<$0]) }
+        }
+        let head = name.prefix { $0 != "<" }
+        return head.firstIndex(of: ".").map { String(head[..<$0]) }
     }
 
     /// An unknown call with a likely reading counts as unknown and as likely, never as proven.
@@ -222,7 +247,7 @@ struct SwiftFunctionsContent: Sendable {
                     try step()
                     guard keeps(rows[index]) else { continue }
                     if !any {
-                        items.insert(SwiftFunctionItem(id: .group(group.id), title: group.title,
+                        items.insert(SwiftFunctionItem(id: .group(group.id), title: group.title, subtitle: group.about,
                                                        isCollapsed: folded), at: header)
                         any = true
                     }

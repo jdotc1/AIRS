@@ -89,7 +89,7 @@ struct SwiftTypesDetailColumn: View {
                     Button("Show in Views & Buttons") {
                         workspace.session.follow(.view(address), from: .type(detail.fullName))
                     }
-                    .buttonStyle(.link)
+                    .buttonStyle(SwiftLinkStyle())
                 }
                 Text("The image records the type of this view's body. Texts, sizes and colors are not part of a type.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -224,14 +224,12 @@ private struct SwiftTypesOutline: View {
         if let link = node.link {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 role
-                Button(node.title) { select(link) }.buttonStyle(.link)
+                Button(node.title) { select(link) }.buttonStyle(SwiftLinkStyle())
                     .lineLimit(1).truncationMode(.middle).help(node.title)
                 detail.lineLimit(1).truncationMode(.middle).help(node.detail ?? node.title)
             }
         } else {
-            Text("\(role)\(node.title)\(detail)")
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            SwiftTypeText(node.title, lead: node.role.map { $0 + "  " } ?? "", tail: node.detail.map { "  " + $0 } ?? "")
         }
     }
 }

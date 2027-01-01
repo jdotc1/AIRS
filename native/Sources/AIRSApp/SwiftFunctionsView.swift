@@ -162,7 +162,7 @@ private struct SwiftFunctionsList: View {
                             .font(.callout).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
-                        Button("Show All") { model.typeFilter = nil }.buttonStyle(.link)
+                        Button("Show All") { model.typeFilter = nil }.buttonStyle(SwiftLinkStyle())
                     }
                 }
             }
@@ -204,8 +204,13 @@ private struct SwiftFunctionCell: View {
             HStack(spacing: Lumen.Space.s3) {
                 Image(systemName: item.isCollapsed ? "chevron.right" : "chevron.down")
                     .font(.caption).foregroundStyle(.secondary).frame(width: 12)
-                Text(item.title).fontWeight(.semibold).lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).fontWeight(.semibold).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    if let about = item.subtitle {
+                        Text(about).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                }
             }
             .padding(.vertical, Lumen.Space.s3)
             .help(item.title)
@@ -322,10 +327,12 @@ private struct SwiftFunctionHead: View {
                 }
             }
             ForEach(detail.owners) { owner in
-                Button("Show type \(owner.name) ›") {
+                // The title has the name, which can be long.
+                Button(detail.owners.count == 1 ? "Show its type ›" : "Show type \(owner.name) ›") {
                     session.follow(.type(owner.typeName), from: .function(detail.address))
                 }
-                .buttonStyle(.link)
+                .buttonStyle(SwiftLinkStyle())
+                .multilineTextAlignment(.leading)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -371,7 +378,7 @@ private struct SwiftCallBlockView: View {
                         Button("\(line.text) ›") {
                             session.follow(.function(target), from: function.map { .function($0) })
                         }
-                        .buttonStyle(.link)
+                        .buttonStyle(SwiftLinkStyle())
                         .multilineTextAlignment(.leading)
                     } else {
                         Text(line.text)

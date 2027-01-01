@@ -70,6 +70,9 @@ public struct SwiftFunctionNames: Sendable {
         entries = found
     }
 
+    /// The modules of the types that the image describes.
+    public var typeModules: [String] { metadata.types.compactMap(\.module) }
+
     /// Every function that an entry of a table holds, ascending.
     public var addresses: [UInt64] { entries.keys.sorted() }
 

@@ -10,7 +10,15 @@ enum SwiftTypesExport: Sendable {
 @Observable @MainActor
 final class SwiftTypesWorkspace {
     private(set) var content: SwiftTypesContent?
-    private(set) var groups: [SwiftTypesGroup] = []
+    private(set) var groups: [SwiftTypesGroup] = [] {
+        didSet {
+            // One module needs no header.
+            let titled = groups.count > 1
+            lines = SwiftSectionLines(groups.map { (titled ? $0.title : nil, $0.rows) }, lines.version + 1)
+        }
+    }
+    /// The modules' names and entries as the list numbers them.
+    private(set) var lines = SwiftSectionLines<SwiftTypesRow>([], 0)
     private(set) var detail: SwiftTypesDetail?
     /// Grows when the page itself chose the selection, which the list then scrolls to.
     private(set) var reveals = 0

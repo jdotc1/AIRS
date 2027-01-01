@@ -327,23 +327,23 @@ private struct AIRSWindowToolbar: ToolbarContent {
                         Button("Interface as Swift Text…") { navigation.swiftTypes.chooseExport(.interface) }
                         Button("Evidence as JSON…") { navigation.swiftTypes.chooseExport(.evidence) }
                     } label: {
-                        Label("Export", systemImage: "square.and.arrow.up")
+                        HStack(spacing: 5) { Image(systemName: "square.and.arrow.up"); Text("Export") }.fixedSize()
                     }
                     .disabled(navigation.swiftTypes.isBusy || navigation.swiftTypes.content == nil || fileOpen.blocksActions)
                 } else if navigation.showsSwiftFlow {
-                    Button("Export", systemImage: "square.and.arrow.up", action: navigation.swiftFlow.chooseExport)
+                    Button(action: navigation.swiftFlow.chooseExport) { HStack(spacing: 5) { Image(systemName: "square.and.arrow.up"); Text("Export") }.fixedSize() }
                         .disabled(navigation.swiftFlow.isBusy || navigation.swiftFlow.report == nil || fileOpen.blocksActions)
                 } else if navigation.showsEntitlements {
                     Menu {
                         Button("Complete JSON…", action: entitlements.chooseExport)
                         Button("Text Summary…", action: entitlements.chooseTextExport)
                     } label: {
-                        Label("Export", systemImage: "square.and.arrow.up")
+                        HStack(spacing: 5) { Image(systemName: "square.and.arrow.up"); Text("Export") }.fixedSize()
                     }
                     .disabled(entitlements.isBusy || fileOpen.blocksActions || entitlements.model.report == nil ||
                               navigation.destination(audit: audit, entitlements: entitlements) != .entitlements)
                 } else {
-                    Button("Export", systemImage: "square.and.arrow.up", action: audit.exportCurrentReport)
+                    Button(action: audit.exportCurrentReport) { HStack(spacing: 5) { Image(systemName: "square.and.arrow.up"); Text("Export") }.fixedSize() }
                         .disabled(audit.isBusy || fileOpen.blocksActions || audit.report == nil ||
                                   navigation.destination(audit: audit, entitlements: entitlements) != .audit)
                 }
@@ -405,7 +405,7 @@ private struct SwiftExportMenu: View {
                 .disabled(session.data.value == nil)
             }
         } label: {
-            Label("Export", systemImage: "square.and.arrow.up")
+            HStack(spacing: 5) { Image(systemName: "square.and.arrow.up"); Text("Export") }.fixedSize()
         }
         .disabled(session.isBusy)
     }

@@ -109,9 +109,9 @@ struct SwiftPageLineView: View {
                 Text(line.text + "  ›").multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(.link)
+            .buttonStyle(SwiftLinkStyle())
         } else {
-            Text(line.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            SwiftTypeText(line.text)
         }
     }
 }
@@ -151,7 +151,7 @@ struct SwiftViewsBrowser: View {
                     Spacer(minLength: 0)
                     if !content.declined.isEmpty {
                         Button("Details") { showsDeclined = true }
-                            .buttonStyle(.link)
+                            .buttonStyle(SwiftLinkStyle())
                             .popover(isPresented: $showsDeclined, arrowEdge: .bottom) {
                                 SwiftViewsDeclinedView(declined: content.declined)
                             }
@@ -218,7 +218,7 @@ struct SwiftViewsBrowser: View {
 
 /// One line of the list: a group's title or a root.
 private struct SwiftViewsCell: View {
-    let line: (title: String, row: SwiftViewsContent.Root?)
+    let line: (title: String?, row: SwiftViewsContent.Root?)
     let isFirst: Bool
 
     var body: some View {
@@ -227,7 +227,7 @@ private struct SwiftViewsCell: View {
                 .padding(.vertical, Lumen.Space.s2)
                 .help(root.fullName)
         } else {
-            SwiftSectionTitle(title: line.title, isFirst: isFirst)
+            SwiftSectionTitle(title: line.title ?? "", isFirst: isFirst)
         }
     }
 }
@@ -320,9 +320,9 @@ struct SwiftViewsDetailColumn: View {
                     .help(detail.root.fullName)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Show type ›") { follow(.type(SwiftPageText.withoutArguments(detail.root.fullName))) }
-                    .buttonStyle(.link)
+                    .buttonStyle(SwiftLinkStyle())
                 if let address = detail.root.address {
-                    Button("Show body ›") { follow(.function(address)) }.buttonStyle(.link)
+                    Button("Show body ›") { follow(.function(address)) }.buttonStyle(SwiftLinkStyle())
                 }
             }
             if detail.isShared {
@@ -349,7 +349,7 @@ struct SwiftViewsDetailColumn: View {
                             SwiftPageLineView(line: action.keeps[$0], follow: follow)
                         }
                         if !action.position.isEmpty {
-                            Text(action.position).foregroundStyle(.secondary)
+                            SwiftTypeText(action.position).foregroundStyle(.secondary)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -406,16 +406,13 @@ private struct SwiftViewsOutline: View {
                 HStack(alignment: .firstTextBaseline, spacing: Lumen.Space.s4) {
                     if let role = node.role { Text(role).foregroundStyle(.secondary) }
                     if let route = node.route {
-                        Button(node.title + "  ›") { follow(route) }.buttonStyle(.link).help(node.help)
+                        Button(node.title + "  ›") { follow(route) }.buttonStyle(SwiftLinkStyle()).help(node.help)
                     } else {
-                        Text(node.title).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true).help(node.help)
+                        SwiftTypeText(node.title).help(node.help)
                     }
                 }
                 if let note = node.note {
-                    Text(note).font(.caption).foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    SwiftTypeText(note).font(.caption).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

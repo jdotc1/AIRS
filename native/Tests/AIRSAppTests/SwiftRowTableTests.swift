@@ -125,7 +125,7 @@ final class SwiftRowTableTests: XCTestCase {
         let bytes = try Data(contentsOf: SwiftMetadataPageFixtures.folder("swift-view-trees/images")
             .appendingPathComponent("views-o.macho"))
         let model = SwiftViewsModel()
-        await model.load(try SwiftViewTreesReader().read(bytes))
+        await model.load(try SwiftViewTreesReader().read(Array(bytes)))
         await model.waitUntilSettled()
         let lines = model.lines
         XCTAssertEqual(lines.count, model.shown.count + lines.sections.count)

@@ -117,7 +117,7 @@ struct SwiftDataBrowser: View {
                 Spacer(minLength: 0)
                 if !content.provenCounts.isEmpty {
                     Button("By kind") { showsKinds = true }
-                        .buttonStyle(.link)
+                        .buttonStyle(SwiftLinkStyle())
                         .popover(isPresented: $showsKinds, arrowEdge: .bottom) {
                             SwiftDataKindsView(entries: content.provenCounts)
                         }
@@ -129,23 +129,37 @@ struct SwiftDataBrowser: View {
         }
     }
 
+    /// In one line where it fits; a narrow window gets the kind, which has long names, on a line of its own.
     private func controls(_ content: SwiftDataContent) -> some View {
-        HStack(spacing: Lumen.Space.s6) {
-            Picker("Show:", selection: $model.show) {
-                ForEach(SwiftDataContent.Show.allCases) { Text($0.title).tag($0) }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Lumen.Space.s6) {
+                showChoice
+                Spacer(minLength: Lumen.Space.s4)
+                kindChoice(content).fixedSize()
             }
-            .pickerStyle(.segmented)
-            .fixedSize()
-            Spacer(minLength: Lumen.Space.s4)
-            // Only the proven records have a kind to choose by.
-            if model.show == .text || model.show == .records {
-                Picker("Kind:", selection: $model.kind) {
-                    Text("All").tag(String?.none)
-                    ForEach(content.kinds, id: \.self) {
-                        Text(SwiftReasonWords.word(SwiftReasonWords.recordKinds, $0)).tag(String?.some($0))
-                    }
+            VStack(alignment: .leading, spacing: Lumen.Space.s4) {
+                showChoice
+                kindChoice(content).frame(maxWidth: 360, alignment: .leading)
+            }
+        }
+    }
+
+    private var showChoice: some View {
+        Picker("Show:", selection: $model.show) {
+            ForEach(SwiftDataContent.Show.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .fixedSize()
+    }
+
+    /// Only the proven records have a kind to choose by.
+    @ViewBuilder private func kindChoice(_ content: SwiftDataContent) -> some View {
+        if model.show == .text || model.show == .records {
+            Picker("Kind:", selection: $model.kind) {
+                Text("All").tag(String?.none)
+                ForEach(content.kinds, id: \.self) {
+                    Text(SwiftReasonWords.word(SwiftReasonWords.recordKinds, $0)).tag(String?.some($0))
                 }
-                .fixedSize()
             }
         }
     }
@@ -282,7 +296,7 @@ struct SwiftDataDetailColumn: View {
 
 /// One line of the list: a group's title or a record.
 private struct SwiftDataCell: View {
-    let line: (title: String, row: SwiftDataContent.Row?)
+    let line: (title: String?, row: SwiftDataContent.Row?)
     let isFirst: Bool
 
     var body: some View {
@@ -299,7 +313,7 @@ private struct SwiftDataCell: View {
             .truncationMode(.tail)
             .padding(.vertical, Lumen.Space.s2)
         } else {
-            SwiftSectionTitle(title: line.title, isFirst: isFirst)
+            SwiftSectionTitle(title: line.title ?? "", isFirst: isFirst)
         }
     }
 }
