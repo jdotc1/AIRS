@@ -1329,8 +1329,23 @@ class FunctionFlow:
                 queue += self.exposed(one)
         return seen
 
+    def moves_sp_by_an_unknown_amount(self, function):
+        """Does the straight run at `function` set `sp` by anything but `ADD` or `SUB` of an immediate to `sp` or
+        `x29`, or the writeback of a load or store?"""
+        for place in range(function, self.image.end(function), 4):
+            what, effect = self.image.decode(place)
+            if what == D.RET or effect is not None and effect.kind in ('return', 'branch'):
+                break
+            if effect is not None and effect.writes_sp and effect.kind not in ('load', 'store', 'update') \
+                    and not (effect.kind == 'add' and effect.rd == 31 and effect.rn in (29, 31)
+                             and effect.value is not None):
+                return True
+        return False
+
     def through(self, state, function, depth):
         """§8.4.2: outlined code, one straight run to its `RET` or final `B`."""
+        if self.moves_sp_by_an_unknown_amount(function):
+            return False
         trial = state.copy()
         outer = self.entries, self.saves
         self.entries, self.saves = self.entries + (state.regs.get(31),), dict(self.saves)
