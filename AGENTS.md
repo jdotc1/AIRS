@@ -185,6 +185,9 @@ remain in force. Its rules:
   provenance text. Use repository-relative names, neutral fixture paths or generic
   wording, and do not print matching credential bytes in reports. Keep required
   licenses and legitimate third-party attribution.
+- Acknowledge every other project whose code is reused, in the same change that brings the
+  code: its name, link and license in `THIRD_PARTY_NOTICES.md`, and its license text beside
+  the code and in the packaged app.
 - Keep machine-specific locations in ignored local configuration or the execution
   environment, with documented portable defaults. Do not store local paths in GitHub
   repository variables or public CI definitions. A redaction must not leave an empty
