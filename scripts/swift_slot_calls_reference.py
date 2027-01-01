@@ -40,8 +40,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = D.MASK
 
 KIND = 'airs.swift-slot-calls'
-MODEL = 'swift-slot-calls-v12'
-FLOW_MODEL = 'swift-slot-flow-v8'
+MODEL = 'swift-slot-calls-v13'
+FLOW_MODEL = 'swift-slot-flow-v9'
 
 # What §3 adds to D's instruction kinds.
 ZERO, MOVK, SXTW, SUM, SUM_SIGNED, AND, PAC = range(100, 107)
@@ -1076,14 +1076,14 @@ class Flow(D.Flow):
                 del regs[22]
         for r in [r for r in regs if r <= 18 or r == 30]:
             del regs[r]
-        state.forget_above()
         number = None if target is None else self.function.get(target)
+        lost, every, refused, _, through = D.NOTHING if number is None else self.lost_by_call(target)
+        if through:
+            state.low = D.BELOW
+        state.forget_above()
         if number is not None:
-            if number not in self.summaries:
-                self.reader.m.work(self.ends[number] - self.starts[number])
-            lost, every = self.summary(number)
             for r in lost:
-                if r not in (21, 22):
+                if r not in (21, 22) or refused:
                     regs.pop(r, None)
             if every:
                 state.slots.clear()

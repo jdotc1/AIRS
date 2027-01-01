@@ -1,4 +1,4 @@
-/// Slot flow `swift-slot-flow-v8` (contract §3): the blocks, order, meet, stack slots and calls of the
+/// Slot flow `swift-slot-flow-v9` (contract §3): the blocks, order, meet, stack slots and calls of the
 /// static data flow with other values.
 
 struct SCFlow {
@@ -144,8 +144,6 @@ struct SCFlow {
     }
 
     private struct Callee {
-        let lost: UInt32
-        let losesSlots: Bool
         let short: SDBody?
         /// The registers of x19 to x29 that it restores, asked of those that the flow walks through.
         let restores: UInt32
@@ -1172,22 +1170,12 @@ struct SCFlow {
         if let known = callees[index] { return known }
         let body = program.body(index)
         try resolver.work.add(body.instructions.count)
-        var written: UInt32 = 0, saved: UInt32 = 0
-        var storesAtSP = false, writesSP = false
         var short = !body.instructions.isEmpty && body.instructions.count <= 16
         var callCount = 0
         for (position, instruction) in body.instructions.enumerated() {
             let last = position == body.instructions.count - 1
             if instruction.isData { short = false; continue }
             guard let effect = instruction.effect else { short = false; continue }
-            written |= effect.writes
-            if effect.writesSP { writesSP = true }
-            if effect.kind == .store || effect.kind == .update {
-                if effect.rn == 31 { storesAtSP = true }
-                if effect.kind == .store, !effect.vector, effect.width == 8, effect.rn == 29 || effect.rn == 31 {
-                    for index in 0..<Int(effect.registerCount) { saved |= 1 << UInt32(effect.register(index)) }
-                }
-            }
             switch effect.kind {
             case .call, .callRegister: callCount += 1
             case .return: if !last { short = false }
@@ -1200,8 +1188,7 @@ struct SCFlow {
         }
         if body.instructions.last?.isData == true || callCount > 1 { short = false }
         let restores = short ? try SCRestores(program: program, stubs: stubs).registers(body, &resolver) : 0
-        let result = Callee(lost: written & ~saved & 0x1ff8_0000, losesSlots: storesAtSP && !writesSP,
-                            short: short ? body : nil, restores: restores)
+        let result = Callee(short: short ? body : nil, restores: restores)
         callees[index] = result
         return result
     }
@@ -1353,15 +1340,17 @@ struct SCFlow {
         } else {
             for register in 0...18 { state.registers[register] = SCValue() }
             state.registers[30] = SCValue()
+            let loss = try index.map { try program.losses($0, &resolver.work) }
+            if loss?.throughFrame == true { state.low = State.below }  // the frame lies below x29 and above it
             state.forgetSlotsAboveLow()
-            if let known {
-                // x21 and x22 have their own rules, below.
-                var lost = known.lost & ~(1 << 21 | 1 << 22)
+            if let loss {
+                // x21 and x22 have their own rules, below, unless a word of the callee is refused.
+                var lost = loss.refused ? loss.registers : loss.registers & ~(1 << 21 | 1 << 22)
                 while lost != 0 {
                     state.registers[lost.trailingZeroBitCount] = SCValue()
                     lost &= lost - 1
                 }
-                if known.losesSlots { state.forgetSlots() }
+                if loss.frame { state.forgetSlots() }
             }
             if let row { state.registers[0] = row.value }
             if depth == 0, !inCallee, let target { try results(target, index, &state, &resolver) }

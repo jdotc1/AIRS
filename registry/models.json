@@ -120,5 +120,5 @@
   "swift_import_effect_admission_model": "swift-import-effect-admission-v1",
   "swift_indirect_target_shape_model": "swift-indirect-target-shape-v1",
   "swift_value_witness_admission_model": "swift-value-witness-admission-v1",
-  "swift_view_trees_model": "swift-view-trees-v2"
+  "swift_view_trees_model": "swift-view-trees-v3"
 }

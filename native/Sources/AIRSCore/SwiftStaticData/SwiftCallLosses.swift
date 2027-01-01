@@ -1,0 +1,209 @@
+/// What a call of a function of the image does not keep (§4.3, rule 2): its own losses, those of the functions
+/// that it ends into by `B`, and those of the functions that these call; and the registers of x19 to x29 that it, or
+/// a function that it reaches, reads of the caller. The compiler's outliner makes functions that do not keep the
+/// calling convention. Each function is decoded for this once in an image.
+final class SDCallLosses {
+    struct Loss: Equatable {
+        /// The registers of x19 to x28 that are lost, one bit each.
+        var registers: UInt32 = 0
+        /// Whether the call can write the frame of its caller without being given an address in it.
+        var frame = false
+        /// Whether a word of the function, or one along its final `B`s, is refused.
+        var refused = false
+        /// The registers of x19 to x29 that the call receives, one bit each.
+        var received: UInt32 = 0
+        /// Whether it can write through the x29 that it receives: every slot.
+        var throughFrame = false
+    }
+
+    /// What the words of one function say.
+    private struct Facts {
+        /// Its own losses.
+        var loss = Loss()
+        /// The registers that it stores, and those that it writes only by loading them back from the frame.
+        var saved: UInt32 = 0, loaded: UInt32 = 0
+        var holdsRefusedWord = false
+        /// Whether no word but the last is a branch, a return or a trap.
+        var straight = true
+        /// The function that the final `B` leads to.
+        var next: Int?
+        /// The registers of x19 to x29 that its words read without a store of the register in it, and bit 30 when
+        /// x29 is one of them and not as the base of a load.
+        var read: UInt32 = 0
+        /// The functions that its calls and branches lead to, and those of them that it calls.
+        var leads = Set<Int>(), calls = Set<Int>()
+    }
+
+    /// What a function and all that it reaches read, as `Facts.read` has it, and what it and all that it calls lose.
+    private struct Reach: Equatable {
+        var read: UInt32 = 0, lost: UInt32 = 0
+    }
+
+    /// x19 to x28.
+    static let registers: UInt32 = 0x1ff8_0000
+    /// x19 to x29.
+    private static let kept: UInt32 = 0x3ff8_0000
+
+    private var losses: [Int: Loss] = [:]
+    private var ends: [Int: Loss] = [:]
+    private var facts: [Int: Facts] = [:]
+    private var shorts: [Int: SDBody?] = [:]
+    private var reached: [Int: Reach] = [:]
+
+    /// The loss of a call of the function `index`.
+    func of(_ index: Int, _ program: SDProgram, _ work: inout SMWork) throws -> Loss {
+        if let known = losses[index] { return known }
+        let reach = try reaches(index, program, &work)
+        var loss = try toTheEnd(index, program, &work)
+        loss.registers = reach.lost
+        loss.received = reach.read & Self.kept
+        loss.throughFrame = reach.read >> 30 & 1 != 0
+        losses[index] = loss
+        return loss
+    }
+
+    /// The loss of the function `index` and its final `B`s alone.
+    private func toTheEnd(_ index: Int, _ program: SDProgram, _ work: inout SMWork) throws -> Loss {
+        if let known = ends[index] { return known }
+        var loss = Loss()
+        var next: Int? = index
+        var seen = Set<Int>()
+        var straight = true
+        var saved: UInt32 = 0
+        while let current = next, seen.insert(current).inserted {
+            try work.add(1)
+            let found = try facts(current, program, &work)
+            // Behind a function with another branch only one with a refused word counts.
+            if straight || found.holdsRefusedWord {
+                // What a function before this one stored comes back in the epilogue that they share.
+                loss.registers |= found.loss.registers & ~(saved & found.loaded)
+                saved |= found.saved
+                loss.frame = loss.frame || found.loss.frame
+            }
+            loss.refused = loss.refused || found.holdsRefusedWord
+            straight = straight && found.straight
+            next = found.next
+        }
+        ends[index] = loss
+        return loss
+    }
+
+    /// What the function `index` and all that it reaches read and lose, without the registers that a function
+    /// before on the way, or the one itself, has stored: the least solution over those functions.
+    private func reaches(_ index: Int, _ program: SDProgram, _ work: inout SMWork) throws -> Reach {
+        if let known = reached[index] { return known }
+        var open: [(index: Int, stored: UInt32, leads: Set<Int>, calls: Set<Int>)] = []
+        var found: [Int: Reach] = [:]
+        var pending = [index]
+        while let current = pending.popLast() {
+            if found[current] != nil || reached[current] != nil { continue }
+            let own = try facts(current, program, &work)
+            // Behind a function that stores them all nothing is open.
+            let leads = own.saved & Self.kept == Self.kept ? [] : own.leads
+            try work.add(1 + leads.count)
+            found[current] = Reach(read: own.read, lost: try toTheEnd(current, program, &work).registers)
+            let goesOn = own.straight ? own.next.map { Set([$0]) } ?? [] : []
+            // A function that stores x29 has one of its own.
+            open.append((current, own.saved | (own.saved >> 29 & 1) << 30, leads, own.calls.union(goesOn)))
+            pending += leads
+        }
+        var changed = true
+        while changed {
+            changed = false
+            for (current, stored, leads, calls) in open.reversed() {
+                try work.add(1 + leads.count)
+                var reach = found[current] ?? Reach()
+                for other in leads {
+                    guard let behind = found[other] ?? reached[other] else { continue }
+                    reach.read |= behind.read & ~stored
+                    if calls.contains(other) { reach.lost |= behind.lost & ~stored }
+                }
+                if reach != found[current] {
+                    found[current] = reach
+                    changed = true
+                }
+            }
+        }
+        reached.merge(found) { known, _ in known }
+        return found[index] ?? Reach()
+    }
+
+    /// The registers of x19 to x29 that a word reads, where an 8-byte store into the frame reads its base only.
+    private static func reads(_ word: UInt32, _ effect: ARM64Effect) -> UInt32 {
+        let base = (1 as UInt32) << (word >> 5 & 31)
+        if effect.kind == .branchRegister || effect.kind == .callRegister || effect.kind == .store && !effect.vector
+            && effect.width == 8 && (effect.rn == 29 || effect.rn == 31) { return base & kept }
+        // The fields that can name a source; those of a CASP name pairs.
+        let pairs = (1 as UInt32) << (word & 31) | 1 << (word >> 16 & 31)
+        var named = (base | pairs | pairs << 1 | 1 << (word >> 10 & 31)) & kept, found: UInt32 = 0
+        while named != 0 {
+            let register = named.trailingZeroBitCount
+            named &= named - 1
+            if SCOperands.reads(word, register) { found |= 1 << UInt32(register) }
+        }
+        return found
+    }
+
+    /// Whether x29 is the base of this load and nothing else in it.
+    private static func loadsFromFrame(_ word: UInt32, _ effect: ARM64Effect) -> Bool {
+        effect.kind == .load && effect.rn == 29 && !(word & 0x3b20_0c00 == 0x3820_0800 && word >> 16 & 31 == 29)
+    }
+
+    /// The body of a function that the flow goes through (§4.3, rule 1). Each function is decoded for this once.
+    func short(_ index: Int, _ program: SDProgram, charge: (Int) throws -> Void) rethrows -> SDBody? {
+        if let known = shorts[index] { return known }
+        try charge(program.wordCount(index))
+        let body = program.body(index)
+        let found = SDAddressFlow.isShort(body) ? body : nil
+        shorts[index] = .some(found)
+        return found
+    }
+
+    private func facts(_ index: Int, _ program: SDProgram, _ work: inout SMWork) throws -> Facts {
+        if let known = facts[index] { return known }
+        try work.add(program.wordCount(index))
+        let instructions = program.body(index).instructions
+        var found = Facts()
+        var written: UInt32 = 0, saved: UInt32 = 0, other: UInt32 = 0, read: UInt32 = 0
+        var storesAtSP = false, writesSP = false
+        for (position, instruction) in instructions.enumerated() where !instruction.isData {
+            guard let effect = instruction.effect else {  // it can write every register and every slot
+                found.holdsRefusedWord = true
+                written = .max
+                other = .max
+                read = Self.kept | 1 << 30
+                continue
+            }
+            let reads = Self.reads(instruction.word, effect)
+            read |= reads
+            if reads >> 29 & 1 != 0, !Self.loadsFromFrame(instruction.word, effect) { read |= 1 << 30 }
+            if effect.kind == .call || effect.kind == .branch || effect.kind == .branchIf,
+               let target = effect.target, let other = program.function(at: target) {
+                found.leads.insert(other)
+                if effect.kind == .call { found.calls.insert(other) }
+            }
+            written |= effect.writes
+            let framed = !effect.vector && effect.width == 8 && (effect.rn == 29 || effect.rn == 31)
+            if !(effect.kind == .load && framed) { other |= effect.writes }
+            if effect.writesSP { writesSP = true }
+            let last = position == instructions.count - 1
+            switch effect.kind {
+            case .store, .update:
+                if effect.rn == 31 { storesAtSP = true }
+                if effect.kind == .store, framed {
+                    for register in effect.registers { saved |= 1 << UInt32(register) }
+                }
+            case .branch where last: found.next = effect.target.flatMap { program.function(at: $0) }
+            case .branch, .branchIf, .branchRegister, .return, .trap: if !last { found.straight = false }
+            default: break
+            }
+        }
+        found.loss = Loss(registers: written & ~saved & Self.registers,
+                          frame: found.holdsRefusedWord || storesAtSP && !writesSP)
+        found.read = read & ~(saved | (saved >> 29 & 1) << 30)
+        found.saved = saved
+        found.loaded = written & ~other
+        facts[index] = found
+        return found
+    }
+}

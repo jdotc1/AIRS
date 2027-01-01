@@ -1,4 +1,4 @@
-/// What the flow of `swift-slot-flow-v8` holds and what it says about each indirect branch.
+/// What the flow of `swift-slot-flow-v9` holds and what it says about each indirect branch.
 
 /// A register or stack slot: a term and what is carried beside it. Lane n of each of the three belongs to the
 /// term n steps into it; a term has at most 8 steps. None of them is part of a term.

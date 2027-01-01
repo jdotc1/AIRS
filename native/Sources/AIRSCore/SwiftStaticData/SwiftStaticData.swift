@@ -5,8 +5,8 @@ import Foundation
 public struct SwiftStaticData: Equatable, Sendable {
     public static let kind = "airs.swift-static-data"
     public static let schemaVersion = 1
-    public static let model = "swift-static-data-v10"
-    public static let flowModel = "swift-address-flow-v8"
+    public static let model = "swift-static-data-v11"
+    public static let flowModel = "swift-address-flow-v9"
     public static let pointerModel = "swift-metadata-pointer-v2"
 
     /// What was read of the code; only `declined` when it was not read.

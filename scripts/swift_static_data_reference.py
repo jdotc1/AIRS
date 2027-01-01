@@ -37,8 +37,8 @@ compact, hexadecimal = M.compact, M.hexadecimal
 MASK = (1 << 64) - 1
 
 KIND = 'airs.swift-static-data'
-MODEL = 'swift-static-data-v10'
-FLOW_MODEL = 'swift-address-flow-v8'
+MODEL = 'swift-static-data-v11'
+FLOW_MODEL = 'swift-address-flow-v9'
 
 LC_FUNCTION_STARTS, LC_DATA_IN_CODE = 0x26, 0x29
 CSTRING_LITERALS, SYMBOL_STUBS = 2, 8
@@ -333,6 +333,31 @@ def source_registers(word, effect):
     return (n, *given)
 
 
+KEPT = 0x3FF80000  # x19 to x29
+LOST = 0x1FF80000 << 32  # x19 to x28 in the upper half of what `Flow.reaches` gives
+NOTHING = (), False, False, (), False  # what the call of no function of the image loses and receives
+
+
+def kept_reads(word, what, effect):
+    """§4.3, rule 2: the registers of x19 to x29 that a word reads, where an 8-byte store into the frame
+    reads its base only, and 30 when x29 is one of them and not as the base of a load."""
+    if what == DATA:
+        return ()
+    if what == REFUSED:
+        return range(19, 31)
+    if what in (BR, BLR) or (effect is not None and effect.kind == 'store' and not effect.vector
+                             and effect.width == 8 and effect.rn in (29, 31)):
+        read = (word >> 5 & 31,)
+    elif effect is None:  # PAC, AUT and XPAC change Rd
+        read = (word & 31, word >> 5 & 31)
+    else:
+        read = source_registers(word, effect)
+    found = [r for r in read if 19 <= r <= 29]
+    if 29 in found and not (effect is not None and effect.kind == 'load' and effect.rn == 29 and read.count(29) == 1):
+        found.append(30)
+    return found
+
+
 CHECK_WORD = 0xCA1E07D0  # EOR X16, X30, X30, LSL #1 of a check of the return address
 
 
@@ -442,6 +467,9 @@ class Flow:
         self.memo: dict = {}
         self.shorts: dict = {}
         self.summaries: dict = {}
+        self.losses: dict = {}  # by target
+        self.reach_memo: dict = {}  # number: what the function reads and writes, with all that it reaches
+        self.endings: dict = {}  # number: (target of its final `B`, whether it has no other branch)
         self.givers = None  # §4.4: the functions that hand out their return address
         self.entries = None  # §4.4: {number of a function: the words that are entered another way}
         self.refused = 0
@@ -649,13 +677,34 @@ class Flow:
             self.shorts[target] = found
         return found
 
+    def charge(self, words):
+        """Called before so many words are read for a call; a reader with a limit counts them."""
+
     def summary(self, number):
-        """(registers of x19-x28 that are lost, whether every slot is)."""
+        """(registers of x19-x28 that are lost, whether every slot is, whether a word is refused, the
+        registers that are stored, those of the lost ones that are only loaded back from the frame, the
+        registers that are read, as `kept_reads` has them, the functions that the words lead to, those of
+        them that are called)."""
         found = self.summaries.get(number)
         if found is None:
-            written, saved, stores, moves = set(), set(), False, False
-            for what, effect, writes, _ in self.ops[self.starts[number]:self.ends[number]]:
+            start, end = self.starts[number], self.ends[number]
+            self.charge(end - start)
+            written, saved, stores, moves, refused = set(), set(), False, False, False
+            other = set()  # written by another word than such a load
+            read, leads, calls = set(), set(), set()
+            for index in range(start, end):
+                what, effect, writes, target = self.ops[index]
+                read.update(kept_reads(self.words[index], what, effect))
+                if what in (B, BL, COND) and target in self.function:
+                    (calls if what == BL else leads).add(self.function[target])
+                if what == REFUSED:  # it can write every register and every slot
+                    refused = True
+                    written.update(range(19, 29))
+                    other.update(range(19, 29))
                 written.update(writes)
+                if not (effect and effect.kind == 'load' and not effect.vector and effect.width == 8
+                        and effect.rn in (29, 31)):
+                    other.update(writes)
                 moves = moves or bool(effect and effect.writes_sp)
                 if effect and effect.kind in ('store', 'update'):
                     stores = stores or effect.rn == 31
@@ -663,8 +712,89 @@ class Flow:
                             and effect.rn in (29, 31)):
                         saved.update(effect.registers)
             found = self.summaries[number] = (
-                tuple(r for r in range(19, 29) if r in written and r not in saved), stores and not moves)
+                tuple(r for r in range(19, 29) if r in written and r not in saved),
+                refused or stores and not moves, refused, saved, written - other, read, leads | calls, calls)
         return found
+
+    def reaches(self, number):
+        """§4.3, rule 2, a bit each: what the function and all that it calls or goes on to read of x19 to
+        x29; bit 30, whether that is x29 and not as the base of a load; and 32 bits higher what the function
+        and those that it calls lose of x19 to x28. What a function before on the way, or the one itself, has
+        stored is left out. The least solution over the functions that are reached."""
+        if number in self.reach_memo:
+            return self.reach_memo[number]
+        open_, pending = {}, [number]  # number: (its own part, what it lets through, its ways and their bits)
+        while pending:
+            one = pending.pop()
+            if one in open_ or one in self.reach_memo:
+                continue
+            _, _, _, saved, _, read, leads, calls = self.summary(one)
+            stored = sum(1 << r for r in saved if 19 <= r <= 29)
+            through = ~(stored | (stored & 1 << 29) << 1 | stored << 32)
+            lost = self.lost_to_the_end(self.base + 4 * self.starts[one])[0]
+            own = (sum(1 << r for r in read) | sum(1 << r + 32 for r in lost)) & (through | LOST)
+            final, alone = self.endings[one]
+            goes_on = {self.function.get(final)} if alone else set()
+            ways = [(other, -1 if other in calls or other in goes_on else ~LOST) for other in leads]
+            open_[one] = own, through, ways if stored != KEPT else ()
+            pending += [other for other, _ in open_[one][2]]
+        found, changed = {one: own for one, (own, _, _) in open_.items()}, True
+        while changed:
+            self.charge(len(open_))
+            changed = False
+            for one, (_, through, ways) in reversed(open_.items()):
+                value = found[one]
+                for other, bits in ways:
+                    value |= (found[other] if other in found else self.reach_memo[other]) & bits & through
+                if value != found[one]:
+                    found[one], changed = value, True
+        self.reach_memo.update(found)
+        return found[number]
+
+    def ended_into(self, target, straight=False):
+        """The number of the function at `target` and of each one that it ends into by `B`; with
+        `straight`, only as long as the function has no other branch, return or trap."""
+        seen = set()
+        while (number := self.function.get(target)) is not None and number not in seen:
+            seen.add(number)
+            yield number
+            if number not in self.endings:
+                ops = self.ops[self.starts[number]:self.ends[number]]
+                self.endings[number] = (ops[-1][3] if ops and ops[-1][0] == B else None,
+                                        not any(op[0] in (B, COND, BR, RET, TRAP) for op in ops[:-1]))
+            target, alone = self.endings[number]
+            if target is None or straight and not alone:
+                break
+
+    def lost_to_the_end(self, target):
+        """(registers, whether every slot, whether a word is refused) as `lost_by_call` has them, of the
+        function at `target` and its final `B`s alone."""
+        lost, every, refused, stored = set(), False, False, set()
+        straight = set(self.ended_into(target, straight=True))
+        for number in self.ended_into(target):
+            registers, slots, unknown, saved, loaded = self.summary(number)[:5]
+            refused = refused or unknown
+            if number not in straight and not unknown:
+                continue
+            lost.update(r for r in registers if not (r in stored and r in loaded))
+            every, stored = every or slots, stored | saved
+        return lost, every, refused
+
+    def lost_by_call(self, target):
+        """§4.3, rule 2: (registers of x19 to x28 that a call of the function at `target` loses, whether
+        it loses every slot, whether a word of it or along its final `B`s is refused, the registers of
+        x19 to x29 that it receives, whether it can write through x29)."""
+        found = self.losses.get(target)
+        if found is None:
+            number = self.function.get(target)
+            reached = 0 if number is None else self.reaches(number)
+            _, every, refused = self.lost_to_the_end(target)
+            found = self.losses[target] = (tuple(r for r in range(19, 29) if reached >> r + 32 & 1), every, refused,
+                                           tuple(r for r in range(19, 30) if reached >> r & 1), bool(reached >> 30 & 1))
+        return found
+
+    def is_zero(self, value) -> bool:
+        return value == ('c', 0)
 
     def call(self, state: State, target, place: int, facts: Facts, depth=0):
         regs = state.regs
@@ -713,9 +843,13 @@ class Flow:
                     found = ('t', name[1])
         for r in [r for r in regs if r <= 18 or r == 30]:
             del regs[r]
+        if self.is_zero(regs.get(21)):  # a caller passes null in it to a callee that can throw
+            del regs[21]
+        lost, every, _, _, through = NOTHING if number is None else self.lost_by_call(target)
+        if through:  # the frame lies below x29 and above it
+            state.low = BELOW
         state.forget_above()
         if number is not None:
-            lost, every = self.summary(number)
             for r in lost:
                 regs.pop(r, None)
             if every:

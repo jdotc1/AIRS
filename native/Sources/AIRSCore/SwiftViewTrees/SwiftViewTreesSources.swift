@@ -499,10 +499,9 @@ struct SwiftViewTreeSources {
     // MARK: Calls
 
     /// The words of the function at `target` when the address flow goes through it.
-    private func short(_ target: UInt64) -> SDBody? {
+    private func short(_ target: UInt64, _ work: inout SMWork) throws -> SDBody? {
         guard let index = program.function(at: target) else { return nil }
-        let body = program.body(index)
-        return SDAddressFlow.isShort(body) ? body : nil
+        return try program.short(index, &work)
     }
 
     /// What a call leaves: nothing known in x0 to x18 and x30, the cells that the address flow keeps, and in x0
@@ -521,7 +520,7 @@ struct SwiftViewTreeSources {
             }
         }
         // A call that the flow goes through leaves what its own words leave, each call inside at its own address.
-        if let target, depth < 4, let body = short(target) {
+        if let target, depth < 4, let body = try short(target, &resolver.work) {
             for (position, instruction) in body.instructions.enumerated() {
                 try resolver.work.add(values: 1 + state.cells.count)
                 let kind = instruction.effect?.kind
@@ -538,31 +537,18 @@ struct SwiftViewTreeSources {
         } else {
             forgetAboveLow(&state)
             if let target, let index = program.function(at: target) {
-                let body = program.body(index)
-                try resolver.work.add(body.instructions.count)
-                var written: UInt32 = 0, saved: UInt32 = 0
-                var stores = false, moves = false
-                for instruction in body.instructions where !instruction.isData {
-                    guard let effect = instruction.effect else { continue }
-                    written |= effect.writes
-                    if effect.writesSP { moves = true }
-                    if effect.kind == .store || effect.kind == .update {
-                        if effect.rn == 31 { stores = true }
-                        if effect.kind == .store && !effect.vector && effect.width == 8
-                            && (effect.rn == 29 || effect.rn == 31) {
-                            for register in effect.registers { saved |= 1 << UInt32(register) }
-                        }
-                    }
-                }
-                if body.holdsRefusedWord { (written, saved) = (.max, 0) }
-                for register in 19...28 where written & ~saved & (1 << UInt32(register)) != 0 {
+                let lost = try program.viewLosses(index, &resolver.work)
+                if lost.throughFrame { state.low = Self.below }
+                for register in 19...28 where lost.registers >> UInt32(register) & 1 != 0 {
                     state.registers[register] = 0
                 }
-                if stores && !moves { state.cells = [:] }
+                if lost.frame { state.cells = [:] }
             }
         }
         for register in 0..<19 { state.registers[register] = 0 }
         state.registers[30] = 0
+        // A caller passes null in x21 to a callee that can throw.
+        if values.kinds[state.registers[21]] == .constant(0) { state.registers[21] = 0 }
         state.registers[0] = values.number(result)
     }
 

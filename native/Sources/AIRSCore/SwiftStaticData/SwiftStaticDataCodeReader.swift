@@ -89,6 +89,7 @@ struct SDCodeReader {
                           isData: { !dataWords.isEmpty && dataWords[first / 4 + $0] })
         }, stubs: stubs, allocators: allocators, initializers: initializers, layouts: layouts, taskStarts: taskStarts,
            taskAllocations: taskAllocations, symbols: symbols)
+        program.end = codeEnd
         program.slotTargets = slotTargets
         program.number = { address, width in
             guard image.isMapped(address, width), let at = try? image.offset(address, width) else { return nil }

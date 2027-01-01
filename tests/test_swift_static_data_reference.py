@@ -204,6 +204,61 @@ class FlowTests(unittest.TestCase):
             found = used(words, starts=(0, 5))
             self.assertEqual((DATA, 'accessed', BASE + 12, 19) in found, kept, callee)
 
+    def test_a_call_loses_what_the_functions_lose_that_the_callee_ends_into(self):
+        long, skip, refused = [0xD503201F] * 16, 0xB4000040, 0xFFFFFFFF  # CBZ x0 over one word
+        keeps = [ADRP_X0, move(19, 0), 0, load(1, 19), RET], 19
+        stores = [ADRP_X0, store(0, 31, 16), 0, load(2, 31, 16), load(1, 2), RET], 2
+        for (main, base), first, last, kept in (
+                (keeps, long, [move(19, 0), RET], False), (keeps, long, [move(21, 0), RET], True),
+                (keeps, long, [store(19, 31), move(19, 0), RET], True),
+                # An epilogue that functions share loads back what the first one stored, and nothing else.
+                (keeps, [store(19, 31)] + long, [load(19, 31), RET], True), (keeps, long, [load(19, 31), RET], False),
+                (keeps, [store(19, 31)] + long, [move(19, 0), RET], False),
+                (stores, long, [store(0, 31, 16), RET], False),
+                (stores, long, [0xD10083FF, store(0, 31, 16), 0x910083FF, RET], True),
+                # Behind a function with another branch only a refused word counts.
+                (keeps, [skip, 0xD503201F], [move(19, 0), RET], True), (keeps, [skip, 0xD503201F], [refused, RET], False)):
+            second = len(main) + len(first) + 1
+            words = main + first + [0] + long + last
+            words[2], words[second - 1] = branch(2, BASE + 4 * len(main)), branch(second - 1, BASE + 4 * second, False)
+            found = used(words, starts=(0, len(main), second))
+            self.assertEqual((DATA, 'accessed', BASE + 4 * (len(main) - 2), base) in found, kept, (first, last))
+
+    def test_a_call_receives_and_loses_what_the_functions_that_it_reaches_read_and_write(self):
+        long, frame, kept = [0xD503201F] * 16, 0x910003FD, 0xA9BF7BFD  # add x29, sp, #0; stp x29, x30, [sp, #-16]!
+        writes, through = move(19, 0), store(0, 29, 16)
+        x19 = [ADRP_X0, move(19, 0), 0, load(1, 19), RET], 19
+        slot = [frame, ADRP_X0, 0, load(2, 31, 16), load(1, 2), RET], 2
+        slot[0].insert(2, store(0, 31, 16))
+        for (main, base), first, last, expected in (
+                (x19, [], [writes], False), (x19, [store(19, 31)], [writes], True), (x19, [], [store(19, 31), writes], True),
+                (x19, [], [move(21, 0)], True),
+                # A store through x29, or a word that forms another address from it.
+                (slot, [], [through], False), (slot, [kept], [through], True), (slot, [], [kept, through], True),
+                (slot, [], [0xD10083A0], False), (slot, [through], [], False), (slot, [], [0xFFFFFFFF], False),
+                (slot, [], [0xD61F03A0], False), (slot, [], [0xD61F0260], True),  # br x29, br x19
+                (slot, [], [load(0, 29, 16)], True)):  # a load writes nothing there
+            # BL, B or CBZ x0 leads from the first to the second. A register is lost over a BL only.
+            for link in (0x94000000, 0x14000000, 0xB4000000) if base == 2 else (0x94000000,):
+                at = main.index(0)
+                start = len(main) + len(first)
+                second = start + 2 + len(long)
+                leads = link | (18 << 5 if link == 0xB4000000 else 18)
+                words = main + first + [leads] + long + [RET] + last + long + [RET]
+                words[at] = branch(at, BASE + 4 * len(main))
+                found = used(words, starts=(0, len(main), second))
+                self.assertEqual((DATA, 'accessed', BASE + 4 * (len(main) - 2), base) in found, expected,
+                                 (first, last, hex(link)))
+
+    def test_functions_that_call_each_other(self):
+        # The second one writes x19 and calls the first again.
+        long = [0xD503201F] * 16
+        words = [ADRP_X0, move(19, 0), branch(2, BASE + 20), load(1, 19), RET]
+        words += long + [branch(21, BASE + 92), RET] + long + [move(19, 0), branch(40, BASE + 20), RET]
+        flowing = flow(words, (0, 5, 23))
+        self.assertNotIn((DATA, 'accessed', BASE + 12, 19), flowing.facts()[0])
+        self.assertEqual([flowing.lost_by_call(BASE + 4 * at)[0] for at in (5, 23)], [(19,), (19,)])
+
     def test_the_flow_goes_through_a_short_function(self):
         words = [ADRP_X0, 0, load(1, 0), RET, add(0, 0, 8), RET]
         words[1] = branch(1, BASE + 16)
@@ -218,6 +273,16 @@ class FlowTests(unittest.TestCase):
         # A block after RET starts with nothing known.
         words = [ADRP_X0, RET, load(1, 0), ADRP_X1, load(2, 1), RET]
         self.assertEqual(used(words), {(DATA, 'accessed', BASE + 16, 1)})
+
+    def test_a_zero_in_the_error_register(self):
+        # MOVZ x21; a call; the address in x0, x21 as the count: x21 can hold an error when it was zero.
+        for value, count in ((0, None), (7, 7)):
+            words = [0xD2800015 | value << 5, branch(1, BASE + 0x4000), ADRP_X0, add(0, 0, 8), move(1, 21), 0, RET]
+            words[5] = branch(5, STUB)
+            one = flow(words, symbol=R.STRING_LITERAL)
+            one.facts()
+            self.assertEqual({(entry[0], entry[1], entry[4]) for entry in one.literals},
+                             {(DATA + 8, 'literalCall', count)})
 
     def test_a_refused_word_and_a_stub_of_another_symbol(self):
         self.assertEqual(used([ADRP_X0, 0xD65F0FFF, load(1, 0), RET]), set())

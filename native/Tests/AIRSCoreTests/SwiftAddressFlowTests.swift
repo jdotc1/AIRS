@@ -116,6 +116,75 @@ final class SwiftAddressFlowTests: XCTestCase {
         XCTAssertEqual(code.refused, 0)
     }
 
+    /// The count of a literal in x21 over a call: when it was zero, x21 can hold an error.
+    func testACallLosesWhatTheFunctionsLoseThatTheCalleeEndsInto() throws {
+        let long = [UInt32](repeating: nop, count: 16)
+        // An address in x19 or at sp+16 over a call of the function at 0x2000, which ends into the one at 0x3000.
+        let keeps = [adr(19, 0x100), bl(0x1004, 0x2000), probe(19), ret]
+        let stores = [adr(8, 0x100), str(8, 31, 16), bl(0x1008, 0x2000), ldr(19, 31, 16), probe(19), ret]
+        let cases: [(main: [UInt32], first: [UInt32], last: [UInt32], kept: Bool)] = [
+            (keeps, long, [mov(19, 0), ret], false), (keeps, long, [mov(21, 0), ret], true),
+            (keeps, long, [str(19, 31), mov(19, 0), ret], true),
+            // An epilogue that functions share loads back what the first one stored, and nothing else.
+            (keeps, [str(19, 31)] + long, [ldr(19, 31), ret], true), (keeps, long, [ldr(19, 31), ret], false),
+            (keeps, [str(19, 31)] + long, [mov(19, 0), ret], false),
+            (stores, long, [str(0, 31, 16), ret], false),
+            (stores, long, [sub(31, 31, 32), str(0, 31, 16), add(31, 31, 32), ret], true),
+            // Behind a function with another branch only a refused word counts.
+            (keeps, [cbz(0, 8), nop], [mov(19, 0), ret], true), (keeps, [cbz(0, 8), nop], [refused, ret], false),
+        ]
+        for (number, one) in cases.enumerated() {
+            let first = one.first + [b(0x2000 + UInt64(one.first.count * 4), 0x3000)]
+            let code = try read([(0x1000, one.main), (0x2000, first), (0x3000, long + one.last)])
+            XCTAssertEqual(used(code, one.main.count - 2), one.kept ? [0x1100] : [], "\(number)")
+        }
+    }
+
+    func testACallReceivesAndLosesWhatTheFunctionsThatItReachesReadAndWrite() throws {
+        let long = [UInt32](repeating: nop, count: 16), kept: UInt32 = 0xa9bf_7bfd  // stp x29, x30, [sp, #-16]!
+        let writes = mov(19, 0), through = str(0, 29, 16)
+        let x19 = [adr(19, 0x100), bl(0x1004, 0x2000), probe(19), ret]
+        let slot = [add(29, 31, 0), adr(8, 0x100), str(8, 31, 16), bl(0x100c, 0x2000), ldr(19, 31, 16), probe(19), ret]
+        let cases: [(main: [UInt32], first: [UInt32], last: [UInt32], kept: Bool)] = [
+            (x19, [], [writes], false), (x19, [str(19, 31)], [writes], true), (x19, [], [str(19, 31), writes], true),
+            (x19, [], [mov(21, 0)], true),
+            // A store through x29, or a word that forms another address from it.
+            (slot, [], [through], false), (slot, [kept], [through], true), (slot, [], [kept, through], true),
+            (slot, [], [0xd100_83a0], false), (slot, [through], [], false), (slot, [], [refused], false),
+            (slot, [], [0xd61f_03a0], false), (slot, [], [0xd61f_0260], true),  // br x29, br x19
+            (slot, [], [ldr(0, 29, 16)], true),  // a load writes nothing there
+        ]
+        for (number, one) in cases.enumerated() {
+            let at = 0x2000 + UInt64(one.first.count * 4)
+            // BL, B or CBZ x0 leads from the first to the second. A register is lost over a BL only.
+            let ways = [bl(at, 0x3000), b(at, 0x3000), cbz(0, Int(0x3000 - at))]
+            for leads in one.main.count > 4 ? ways : [ways[0]] {
+                let code = try read([(0x1000, one.main), (0x2000, one.first + [leads] + long + [ret]),
+                                     (0x3000, one.last + long + [ret])])
+                XCTAssertEqual(used(code, one.main.count - 2), one.kept ? [one.main.count > 4 ? 0x1104 : 0x1100] : [],
+                               "\(number) \(leads)")
+            }
+        }
+        // Two functions that call each other; the second one writes x19.
+        let code = try read([(0x1000, x19), (0x2000, long + [bl(0x2040, 0x3000), ret]),
+                             (0x3000, long + [writes, bl(0x3044, 0x2000), ret])])
+        XCTAssertEqual(used(code, 2), [])
+    }
+
+    func testAZeroInTheErrorRegister() throws {
+        for (value, count) in [(0, nil), (7, 7)] as [(Int, UInt64?)] {
+            let words = [movz(21, value), bl(0x1004, 0x9200), adr(0, 0x100), mov(1, 21), bl(0x1010, 0x9100), ret]
+            var program = SDProgram(starts: [0x1000], body: { _ in
+                SDBody(start: 0x1000, count: words.count, word: { words[$0] }, isData: { _ in false })
+            }, stubs: [:])
+            program.literalStubs = [0x9100]
+            var work = SMWork()
+            let code = try SDAddressFlow.read(program, &work)
+            XCTAssertEqual(code.literals.map(\.address), [0x1108])
+            XCTAssertEqual(code.literals.map(\.count), [count])
+        }
+    }
+
     // MARK: Layouts
 
     func testLayoutsInRegisters() throws {

@@ -66,7 +66,7 @@ enum AnalysisModels {
     static let swiftImportEffectAdmission = "swift-import-effect-admission-v1"
     static let swiftIndirectTargetShape = "swift-indirect-target-shape-v1"
     static let swiftValueWitnessAdmission = "swift-value-witness-admission-v1"
-    static let swiftViewTrees = "swift-view-trees-v2"
+    static let swiftViewTrees = "swift-view-trees-v3"
     static let swiftBroadNativePairs: [(model: String, profile: String)] = [
         (model: "swift-broad-error-flow-v1", profile: "broad-v1"),
         (model: "swift-broad-error-flow-large-v1", profile: "broad-large-v1"),

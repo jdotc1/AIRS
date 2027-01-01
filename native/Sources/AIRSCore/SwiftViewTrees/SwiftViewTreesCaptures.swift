@@ -216,15 +216,17 @@ struct SwiftViewTreeCaptures {
     private func call(_ target: UInt64?, at address: UInt64, outer: UInt64, level: Int, _ run: inout Run,
                       _ work: inout SMWork) throws {
         let symbol = target.flatMap { symbols[$0] }
-        if symbol == nil, level < 3, let target, let index = program.function(at: target) {
+        var lost = SDCallLosses.Loss()
+        if symbol == nil, let target, let index = program.function(at: target) {
+            try work.add(program.wordCount(index))
             let body = program.body(index)
-            try work.add(body.instructions.count)
             let outlined = body.instructions.allSatisfy { instruction in
                 guard let effect = instruction.effect else { return true }
                 if effect.kind == .branchIf { return false }
                 return !(effect.kind == .branch && effect.target.flatMap { body.index(of: $0) } != nil)
             }
             if outlined {
+                if level > 2 { throw Lost() }
                 run.state.registers[30] = .unknown
                 for (position, instruction) in body.instructions.enumerated() {
                     if instruction.isData { throw Lost() }
@@ -241,25 +243,32 @@ struct SwiftViewTreeCaptures {
                 }
                 throw Lost()
             }
+            lost = try program.viewLosses(index, &work)
         }
 
         let name = symbol.map { String($0.drop { $0 == "_" }) }
         let before = run.state.registers
         let retain = name.map(Self.retains.contains) ?? false
         if !retain && !(name.map(Self.releases.contains) ?? false) {
-            var framed = false
-            for register in [0, 1, 2, 3, 4, 5, 6, 7, 8, 20] {
+            var framed = lost.frame  // §8.5: it is given the address in sp
+            let received = (19...29).filter { lost.received >> UInt32($0) & 1 != 0 }
+            for register in [0, 1, 2, 3, 4, 5, 6, 7, 8, 20] + received {
                 Self.escape(before[register], "givenToACall", &run)
                 if case .frame = before[register] { framed = true }
             }
-            if framed {
-                for slot in run.state.frame.values { Self.escape(slot.value, "givenToACall", &run) }
-                run.state.given = true
-            }
+            if framed { run.state.given = true }
         }
-        if run.state.given { run.state.frame = [:] }
+        if run.state.given {  // whoever is called may have found a box there
+            for slot in run.state.frame.values { Self.escape(slot.value, "givenToACall", &run) }
+            run.state.frame = [:]
+        }
         for register in 0...18 { run.state.registers[register] = .unknown }
+        for register in 19...28 where lost.registers >> UInt32(register) & 1 != 0 {
+            run.state.registers[register] = .unknown
+        }
         run.state.registers[30] = .unknown
+        // A caller passes null in x21 to a callee that can throw.
+        if run.state.registers[21] == .constant(0) { run.state.registers[21] = .unknown }
         run.state.vectors = [Value](repeating: .unknown, count: 32)
         if retain {
             run.state.registers[0] = before[0]
@@ -313,7 +322,7 @@ struct SwiftViewTreeCaptures {
             for source in sources {
                 let value = read(source)
                 Self.escape(value, "computedWith", &run)
-                if case .frame = value { run.state.given = true; run.state.frame = [:] }
+                if case .frame = value { run.state.given = true }
             }
             if rd != 31 { run.state.registers[rd] = .unknown }
             return true
@@ -361,7 +370,7 @@ struct SwiftViewTreeCaptures {
             }
             if !wide { result = narrow(result) }
             if flags { Self.escape(source, "computedWith", &run) }
-            if flags, case .frame = source { run.state.given = true; run.state.frame = [:] }
+            if flags, case .frame = source { run.state.given = true }
             if flags {
                 if rd != 31 { run.state.registers[rd] = .unknown }
             } else if rd != 31 {
@@ -453,7 +462,17 @@ struct SwiftViewTreeCaptures {
             let index = Int(word >> 16 & 31)
             let values = [rn == 31 ? run.state.stack : run.state.registers[rn],
                           index == 31 ? .constant(0) : run.state.registers[index]]
-            if values.contains(where: { if case .frame = $0 { return true }; return false }) { run.state.frame = [:] }
+            if values.contains(where: { if case .frame = $0 { return true }; return false }) {
+                // It can be any pointer in it.
+                for slot in run.state.frame.values {
+                    Self.escape(slot.value, "computedWith", &run)
+                    if case .frame = slot.value { run.state.given = true }
+                }
+                for register in [rn, index] where register != 31 {
+                    if case .frame = run.state.registers[register] { run.state.given = true }
+                }
+                if !load { run.state.frame = [:] }
+            }
             for value in values { Self.escape(value, "computedWith", &run) }
             if load {
                 if vector { run.state.vectors[rt] = .unknown } else if rt != 31 { run.state.registers[rt] = .unknown }
@@ -535,7 +554,16 @@ struct SwiftViewTreeCaptures {
             var value = Value.unknown
             switch base {
             case .frame(let offset):
-                if let slot = run.state.frame[offset], slot.width == width { value = slot.value }
+                if !vector, let slot = run.state.frame[offset], slot.width == width {
+                    value = slot.value
+                } else {
+                    // A pointer that a vector register or a part of it takes along is not followed.
+                    for (at, slot) in run.state.frame
+                    where at < offset &+ Int64(width) && offset < at &+ Int64(slot.width) {
+                        Self.escape(slot.value, "computedWith", &run)
+                        if case .frame = slot.value { run.state.given = true }
+                    }
+                }
             case .argument(let source, nil, _): value = .argument(source, offset: 0, width: width)
             case .argument(let source, let offset?, 0): value = .argument(source, offset: offset, width: width)
             case .address(let address):
@@ -583,14 +611,13 @@ struct SwiftViewTreeCaptures {
             }
         case .box(let number, let offset):
             Self.escape(held, "storedInAnObject", &run)
-            if case .frame = held { run.state.given = true; run.state.frame = [:] }
+            if case .frame = held { run.state.given = true }
             for part in parts {
                 run.boxes[number].stores.append(Store(offset: offset &+ Int64(part.offset), width: part.width,
                                                       value: part.value, at: site))
             }
         default:
             Self.moveOut(held, &run)
-            if run.state.given { run.state.frame = [:] }
         }
     }
 

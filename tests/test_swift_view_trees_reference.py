@@ -478,6 +478,21 @@ class UnknownWordTests(unittest.TestCase):
             made[0x1128:0x112C] = word.to_bytes(4, "little")  # over the retain between the two calls
             self.assertEqual(tied(made), [], hex(word))
 
+    def test_no_box_is_kept_over_a_function_that_holds_one(self):
+        """LDRAA x10, [x12] in a called function, over which the caller holds the address of a box. Version 2 stated
+        the box 0x10000c2c8 of this action, its one capture of the type Stored.Row and the forwarder 0x1000065b8."""
+        data = (FIXTURES / "images" / "stored-o.macho").read_bytes()
+
+        def action(image):
+            return [{key: row.get(key) for key in ("function", "box", "captures", "forwarder")}
+                    for row in V.read_image(bytes(image))["rows"]
+                    if row["kind"] == "action" and "call:0x1000012f0" in row["evidence"]]
+
+        self.assertEqual([row["box"] for row in action(data)], ["0x10000c2c8"])
+        made = bytearray(data)
+        made[16908:16912] = (0xF820058A).to_bytes(4, "little")
+        self.assertEqual(action(made), [{"function": "0x1000065b8", "box": None, "captures": "unknown", "forwarder": None}])
+
 
 class ViewTreeReaderTests(unittest.TestCase):
     def test_the_model_is_the_registered_one(self):

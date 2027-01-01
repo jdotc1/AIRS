@@ -71,6 +71,30 @@ class WordTests(unittest.TestCase):
         self.assert_source(read(plain("maybe")), "M.T0", "maybe", True)
         self.assert_source(read(plain("run", 1)), "M.T1", "run")
 
+    def test_a_zero_in_the_error_register(self):
+        # MOVZ x21; a call; ADD x9 to the metadata; LDRSW x8, [x9, x21].
+        def over(index, constant):
+            return read([0xD2800015 | index << 5, OUTSIDE, ("a", 0), 0x91000009 | constant << 10, 0xB8B56928, ADD, LDP])
+
+        offset = 4 * FIELD["run"]
+        self.assert_unknown(over(0, offset), "metadataNotProven")
+        self.assert_source(over(offset, 0), "M.T0", "run")
+
+    def test_a_tail_of_outlined_code_writes_the_frame(self):
+        # The address is kept at sp+16 over a call of a function that ends into one that stores there.
+        def over(last):
+            main = [0x94000000 | 10, ldrsw(8, 0, FIELD["run"]), ADD, 0xF9000BE8, 0x94000000 | 7, 0xF9400BE8, LDP,
+                    OUTSIDE, RET, RET]
+            words = main + [RET] + [0xD503201F] * 16 + [0x14000001] + last
+            words[4] = 0x94000000 | 11 - 4
+            reader = S.Sources(BASE, words, [BASE, BASE + 40, BASE + 44, BASE + 44 + 68],
+                               types=[{**entry(0), "accessor": hex(BASE + 40)}])
+            return reader.of(BASE + 28, BASE + 28, 4, 5)
+
+        nops = [0xD503201F] * 16
+        self.assert_unknown(over([0xF9000BE0, *nops, RET]), "offsetNotFromMetadata")
+        self.assert_source(over([0xD10083FF, 0xF9000BE0, 0x910083FF, *nops, RET]), "M.T0", "run")
+
     def two_paths(self, first, second):
         # CBZ x19 to the second; the first ends with a branch over it to the call.
         return [0xB4000000 | (len(first) + 2) << 5 | 19, *first, 0x14000000 | len(second) + 1, *second]
