@@ -384,7 +384,8 @@ conformances. It gives no verdict, is not a profile, and changes no audit result
    references and to what, which are values or zero at run time, which the reader does not
    understand, and whether that account is all of the record
    ([contract](swift/SWIFT_REFERENCES_CONTRACT.md)). The core module and a reference reader give the
-   same bytes. It has no command line yet.
+   same bytes. Version 2 also reads the context descriptors that only code refers to, in the gaps between the
+   listed ones, and marks them as an inference. It has no command line yet.
 
 Items 3, 5, 6, 7 and 8 are document kinds of their own, each with its own contract, owned fixtures
 and two readers.

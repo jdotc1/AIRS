@@ -457,7 +457,8 @@ class RootTests(unittest.TestCase):
         # The record of the root is allowed, and no claim of it.
         limit, R.M.ITEM_LIMIT = R.M.ITEM_LIMIT, count + 1
         try:
-            self.assertEqual(reader.add_given(), set())
+            reader.add_given()
+            self.assertEqual(reader.level, {})
         finally:
             R.M.ITEM_LIMIT = limit
         self.assertEqual([root['reason'] for root in reader.declined], ['limit'])
@@ -739,6 +740,215 @@ class ContextsWithoutAListTests(unittest.TestCase):
                 self.assertLessEqual(made, opaque)
             found += len(made)
         self.assertGreater(found, 0)
+
+
+class GapTests(unittest.TestCase):
+    """§2.23, against where the unstripped builds of Gaps.swift and GapsAlone.swift put the descriptors."""
+
+    SUFFIXES = {**ContextsWithoutAListTests.SUFFIXES, 'MXM': 'moduleDescriptor'}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.truth = json.loads((FIXTURES / 'swift-references/gaps.json').read_text())
+        cls.data = {name: (FIXTURES / f'swift-references/images/{name}.macho').read_bytes() for name in cls.truth}
+        # Two gaps, with names that lead to types of the section.
+        cls.data['generics'] = (FIXTURES / 'swift-runtime-metadata/images/generics.macho').read_bytes()
+
+    def kinds(self, name):
+        return {int(s['address'], 16): next(kind for suffix, kind in self.SUFFIXES.items() if s['symbol'].endswith(suffix))
+                for s in self.truth[name]}
+
+    def changed(self, name, *changes):
+        """A copy with words changed, each (address, word), and its document."""
+        data, image = bytearray(self.data[name]), R.M.Image(self.data[name])
+        for address, word in changes:
+            struct.pack_into('<I', data, offset_of(image, address), word & 0xFFFFFFFF)
+        return R.read_image(bytes(data))
+
+    def gap(self, document):
+        return {int(e['address'], 16): e for e in document['records'] if e.get('root') == 'gap'}
+
+    def reasons(self, document):
+        return [gap['reason'] for gap in document.get('gapsDeclined', [])]
+
+    def test_every_descriptor_of_the_unstripped_builds_is_listed_and_no_other(self):
+        self.assertEqual(len(self.truth), 8)
+        tally = collections.Counter()
+        for name, symbols in sorted(self.truth.items()):
+            kinds, document = self.kinds(name), R.read_image(self.data[name])
+            records = {int(e['address'], 16): e for e in document['records']}
+            for symbol in symbols:
+                address = int(symbol['address'], 16)
+                with self.subTest(name, symbol=symbol['symbol']):
+                    entry = records[address]
+                    self.assertEqual((entry['kind'], entry['complete']), (kinds[address], True), entry)
+                    limit = next(start + length for segment in R.M.Image(self.data[name]).segments
+                                 for _, start, length in segment.sections if start <= address < start + length)
+                    after = min(int(symbol['next'], 16), limit) if symbol['next'] else limit
+                    self.assertTrue(after - 3 <= int(entry['end'], 16) <= after, entry)
+            found = {address: entry['kind'] for address, entry in self.gap(document).items()
+                     if entry['kind'] in self.SUFFIXES.values()}
+            self.assertLessEqual(found.items(), kinds.items())
+            self.assertNotIn('gapsDeclined', document)
+            tally.update(found.values())
+        self.assertEqual(sorted(tally), sorted(self.SUFFIXES.values()))
+
+    def test_no_gap_of_a_compiled_image_is_declined_and_the_rest_of_the_document_stays(self):
+        gaps = 0
+        for path in images():
+            reader = R.References(path.read_bytes())
+            document = reader.document()
+            without = R.References(path.read_bytes(), read_gaps=False).document()
+            listed = {address: entry['address'] for address, entry in self.gap(document).items()}
+            with self.subTest(path.name):
+                if not hand_made(path) and path.name != 'changed.macho':
+                    self.assertNotIn('gapsDeclined', document)
+                self.assertEqual([e for e in document['records'] if e.get('root') != 'gap'], without['records'])
+                self.assertEqual([row for row in document['references'] if row['record'] not in listed.values()],
+                                 without['references'])
+                self.assertEqual(without['gaps'], 'notRead')
+            gaps += bool(listed)
+        self.assertGreater(gaps, 40)
+
+    def test_the_inverted_protocols_of_an_opaque_type_are_two_bytes_and_padding(self):
+        """Made by hand: the installed compiler states them as conditions. The last name makes room."""
+        name = 'gaps-arm64-o'
+        image, document = R.M.Image(self.data[name]), R.read_image(self.data[name])
+        address, entry = next((a, e) for a, e in self.gap(document).items()
+                              if e['kind'] == 'opaqueTypeDescriptor' and image.u32(a) >> 16 > 1)
+        flags, end = image.u32(address), int(entry['end'], 16)
+        found = self.changed(name, (address, flags - 0x10000 | 0x20), (end - 4, 1))
+        self.assertEqual(self.reasons(found), [])
+        changed = self.gap(found)[address]
+        self.assertEqual((int(changed['end'], 16), changed['complete']), (end - 2, True))
+        self.assertEqual(set(self.gap(found)) - set(self.gap(document)), set())
+        found = self.changed(name, (address, flags - 0x10000 | 0x20), (end - 4, 1 << 16))
+        self.assertEqual(self.reasons(found), ['padding'])
+
+    def test_a_gap_with_one_wrong_descriptor_is_declined_as_a_whole(self):
+        name = 'gaps-alone-arm64-o'  # one gap, the whole section
+        image, document = R.M.Image(self.data[name]), R.read_image(self.data[name])
+        listed = self.gap(document)
+        first = lambda kind: next(a for a, e in sorted(listed.items()) if e['kind'] == kind)
+        last = lambda kind: next(a for a, e in sorted(listed.items(), reverse=True) if e['kind'] == kind)
+        module, extension = first('moduleDescriptor'), first('extensionDescriptor')
+        anonymous, opaque, final = first('anonymousDescriptor'), first('opaqueTypeDescriptor'), last('opaqueTypeDescriptor')
+        name_of = int(next(row['address'] for row in document['references']
+                           if int(row['record'], 16) == final and row['offset'] == int(listed[final]['end'], 16) - final - 4), 16)
+        other = last('anonymousDescriptor')
+        imported = next(int(row['slot'], 16) for row in document['references'] if 'slot' in row and 'symbol' in row)
+        cases = {
+            'a type, which has a list': ([(opaque, image.u32(opaque) & ~0x1F | 17)], 'kind'),
+            'a flag that is not read': ([(extension, image.u32(extension) | 0x10000)], 'flags'),
+            'flags of a module': ([(module, 0x40)], 'flags'),
+            'one name too many': ([(final, image.u32(final) + 0x10000)], 'overshoot'),
+            'more names than bytes': ([(opaque, image.u32(opaque) | 0xFFFF0000)], 'layout'),
+            'a generic flag that is not read': ([(anonymous + 12, image.u32(anonymous + 12) | 1 << 19)], 'layout'),
+            'a name outside its section': ([(int(listed[final]['end'], 16) - 4, module + 8 - (int(listed[final]['end'], 16) - 4))],
+                                           'name'),
+            'a name of a module inside the section': ([(module + 8, opaque + 4 - module - 8)], 'name'),
+            'an empty name': ([(name_of & ~3, 0), ((name_of & ~3) + 4, 0)], 'name'),
+            'a module with a parent': ([(module + 4, extension - module - 4)], 'context'),
+            'a module with a parent in another image': ([(module + 4, imported + 1 - module - 4)], 'context'),
+            'a parent in another image': ([(anonymous + 4, imported + 1 - anonymous - 4)], 'context'),
+            'a parent that is no context': ([(anonymous + 4, 8 - 4)], 'context'),
+            'a parent outside the image': ([(anonymous + 4, -1 << 30)], 'layout'),
+            'an extension in an extension': ([(extension + 4, -4)], 'context'),
+            'parents in a circle': ([(anonymous + 4, other - anonymous - 4), (other + 4, anonymous - other - 4)], 'context'),
+        }
+        for case, (changes, reason) in cases.items():
+            with self.subTest(case):
+                found = self.changed(name, *changes)
+                self.assertEqual(self.reasons(found), [reason])
+                self.assertEqual(self.gap(found), {})
+                spans = [gap for section in found['sections'] if section['section'] == '__TEXT,__constg_swiftt'
+                         for gap in section.get('uncovered', [])]
+                self.assertEqual(spans, [])  # no record starts in it
+
+    def test_a_section_that_ends_inside_a_descriptor_or_with_more_than_padding(self):
+        name = 'gaps-alone-arm64-o'
+        data = self.data[name]
+        at = data.index(b'__constg_swiftt\0') + 40
+        size = struct.unpack_from('<Q', data, at)[0]
+        for change, reason in ((-4, 'overshoot'), (4, None), (8, None)):
+            copy = bytearray(data)
+            struct.pack_into('<Q', copy, at, size + change)
+            with self.subTest(change):
+                found = R.read_image(bytes(copy))
+                self.assertEqual(self.gap(found), {})
+                self.assertEqual(len(self.reasons(found)), 1)
+                if reason:
+                    self.assertEqual(self.reasons(found), [reason])
+
+    def test_a_reference_into_the_middle_of_a_descriptor_declines(self):
+        document = R.read_image(self.data['generics'])
+        gap, records = self.gap(document), {e['address']: e for e in document['records']}
+        row = next(row for row in document['references'] if int(row['record'], 16) in gap
+                   and gap[int(row['record'], 16)]['kind'] == 'mangledName'
+                   and records.get(row.get('address'), {}).get('section') == '__TEXT,__constg_swiftt')
+        place, target = int(row['record'], 16) + row['offset'], int(row['address'], 16)
+        for distance in (0, 2, 4):
+            with self.subTest(distance):
+                found = self.changed('generics', (place, target + distance - place))
+                self.assertEqual('context' in self.reasons(found), distance != 0)
+                self.assertEqual(int(row['record'], 16) in self.gap(found), distance == 0)
+
+    def test_a_gap_falls_with_the_gap_that_holds_its_parent(self):
+        gap = self.gap(R.read_image(self.data['generics']))
+        image, runs, end = R.M.Image(self.data['generics']), [], None
+        for address, entry in sorted(gap.items()):
+            if entry['kind'] in self.SUFFIXES.values():
+                if end is None or address - end > 3:
+                    runs.append([])
+                runs[-1].append(address)
+                end = int(entry['end'], 16)
+        self.assertEqual(len(runs), 2)
+        parent = next(a for a in runs[0] if gap[a]['kind'] == 'anonymousDescriptor')
+        child = runs[1][0]
+        moved = (child + 4, parent - child - 4)
+        wrong = lambda address: (address, image.u32(address) | 0x100)
+        self.assertEqual(self.reasons(self.changed('generics', moved)), [])
+        self.assertEqual(self.reasons(self.changed('generics', wrong(parent))), ['flags'])
+        self.assertEqual(self.reasons(self.changed('generics', moved, wrong(parent))), ['flags', 'context'])
+        self.assertEqual(self.reasons(self.changed('generics', moved, wrong(runs[1][-1]))), ['flags'])
+
+    def test_a_gap_behind_a_record_without_an_end_is_declined(self):
+        document = R.read_image(self.data['generics'])
+        image, gap = R.M.Image(self.data['generics']), self.gap(document)
+        start = min(a for a, e in gap.items() if e['kind'] in self.SUFFIXES.values())
+        front = max(int(e['address'], 16) for e in document['records']
+                    if e.get('root') != 'gap' and e.get('section') == '__TEXT,__constg_swiftt' and int(e['address'], 16) < start)
+        found = self.changed('generics', (front, image.u32(front) | 0x100))
+        self.assertIn('boundary', self.reasons(found))
+        self.assertNotIn(start, self.gap(found))
+
+    def test_roots_come_first_and_a_wrong_one_declines_the_gaps(self):
+        name = 'gaps-arm64-o'
+        document = R.read_image(self.data[name])
+        gap = self.gap(document)
+        address = next(a for a, e in gap.items() if e['kind'] == 'opaqueTypeDescriptor')
+        found = R.read_image(self.data[name], [(address, 'opaqueTypeDescriptor')])
+        entry = next(e for e in found['records'] if int(e['address'], 16) == address)
+        self.assertEqual(entry['root'], 'given')
+        self.assertEqual({e['address'] for e in found['records']}, {e['address'] for e in document['records']})
+        found = R.read_image(self.data[name], [(address + 4, 'cString')])
+        self.assertEqual(set(self.reasons(found)), {'otherRecord'})
+        self.assertEqual(self.gap(found), {})
+
+    def test_the_limit_leaves_out_all_gaps_and_refuses_nothing(self):
+        for name in ('gaps-arm64-o', 'gaps-alone-arm64-o'):
+            data, limit = self.data[name], R.M.ITEM_LIMIT
+            reader = R.References(data, read_gaps=False)
+            without = reader.document()
+            try:
+                R.M.ITEM_LIMIT = reader.count
+                with self.subTest(name):
+                    self.assertEqual(R.read_image(data), without)
+                R.M.ITEM_LIMIT = reader.count - 1
+                with self.subTest(name), self.assertRaisesRegex(R.Refusal, 'documentLimit'):
+                    R.read_image(data)
+            finally:
+                R.M.ITEM_LIMIT = limit
 
 
 class CoroutinePointerTests(unittest.TestCase):

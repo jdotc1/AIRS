@@ -101,6 +101,15 @@ final class SRRecord {
     }
 }
 
+/// What a record rests on: the image, a root of the consumer (§1.1), or the layout of a gap (§2.23).
+enum SRLevel: Int { case stated, given, gap }
+
+/// A gap between context descriptors that is not read as descriptors.
+struct SRDeclinedGap {
+    let address: SRAddress, size: SRAddress
+    let reason: String
+}
+
 /// A given root that cannot be a record.
 struct SRDeclinedRoot {
     let address: SRAddress

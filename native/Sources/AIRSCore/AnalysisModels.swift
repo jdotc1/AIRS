@@ -68,7 +68,7 @@ enum AnalysisModels {
     static let swiftValueWitnessAdmission = "swift-value-witness-admission-v1"
     static let swiftViewTrees = "swift-view-trees-v6"
     static let swiftMetadata = "swift-runtime-metadata-v2"
-    static let swiftReferences = "swift-references-v1"
+    static let swiftReferences = "swift-references-v2"
     static let swiftBroadNativePairs: [(model: String, profile: String)] = [
         (model: "swift-broad-error-flow-v1", profile: "broad-v1"),
         (model: "swift-broad-error-flow-large-v1", profile: "broad-large-v1"),

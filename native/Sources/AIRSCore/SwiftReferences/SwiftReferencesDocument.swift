@@ -4,7 +4,7 @@ import Foundation
 public struct SwiftReferencesDocument: Equatable, Sendable {
     public static let kind = "airs.swift-references"
     public static let schemaVersion = 1
-    public static let model = "swift-references-v1"
+    public static let model = "swift-references-v2"
 
     public let records: Int
     public let complete: Int
@@ -42,6 +42,20 @@ public struct SwiftReferencesDocument: Equatable, Sendable {
         if !reading.fixupsKnown {
             out.raw(",\"fixups\":")
             out.string("notRead")
+        }
+        if !reading.readsGaps { out.raw(",\"gaps\":\"notRead\"") }  // §4: not counted
+        if !reading.gapsDeclined.isEmpty {
+            out.raw(",\"gapsDeclined\":[")
+            for (position, gap) in reading.gapsDeclined.enumerated() {
+                if position > 0 { out.raw(",") }
+                out.raw("{\"address\":")
+                out.string(srHex(gap.address))
+                out.raw(",\"reason\":")
+                out.string(gap.reason)
+                out.raw(",\"size\":\(gap.size)}")
+                try out.require(limits)
+            }
+            out.raw("]")
         }
         out.raw(",\"image\":")
         image.write(into: &out.bytes)
@@ -83,9 +97,9 @@ public struct SwiftReferencesDocument: Equatable, Sendable {
                 }
                 out.raw("]")
             }
-            if reading.given.contains(r.address) {
+            if let level = reading.levels[r.address], level != .stated {
                 out.raw(",\"root\":")
-                out.string("given")
+                out.string(level == .given ? "given" : "gap")
             }
             if let section = reading.section(r.address), !section.isEmpty {
                 out.raw(",\"section\":")
