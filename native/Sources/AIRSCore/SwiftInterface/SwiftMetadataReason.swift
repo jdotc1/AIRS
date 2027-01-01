@@ -79,6 +79,12 @@ public enum SwiftMetadataReason {
         "emptyName": "a name that is empty",
         "extendedType": "the extended type cannot be named",
         "contextChain": "the chain of enclosing declarations is broken",
+        "anonymousScope": "the image does not say whether generic parameters belong to it or to a function around it",
+        "outerCount": "the number of generic parameters around it is not known",
+        "importedContext": "declared in another image",
+        "noMangledName": "the image does not store its mangled name",
+        "nameNotRead": "a mangled name that AIRS does not read as a type",
+        "noPrivateName": "not named as a private declaration",
         // Types and generic signatures
         "typeRecordKind": "a type record of an unknown kind",
         "importedTypeRecord": "a type record that points to another image",
