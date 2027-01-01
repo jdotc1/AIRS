@@ -118,6 +118,8 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var discriminator: Int?
         public var symbol: String?
         public var target: UInt64?
+        /// §8.1: of an unknown row, what it states under the assumption.
+        public var likely: SwiftLikely?
 
         var json: SMJSON {
             var b = SMBuilder()
@@ -147,6 +149,7 @@ public struct SwiftSlotCalls: Equatable, Sendable {
             b.text("conventionReason", conventionReason); b.text("record", record); b.flag("self", isSelf)
             b.flag("errorCleared", errorCleared); b.flag("errorTested", errorTested)
             b.number("discriminator", discriminator); b.text("symbol", symbol); b.address("target", target)
+            if let likely { b.put("likely", likely.json) }
             return b.json
         }
     }
@@ -179,15 +182,19 @@ public struct SwiftSlotCalls: Equatable, Sendable {
         public var functionClosed = 0
         public var functionOpen = 0
         public var functionComplete = 0
+        /// §8.1: the rows with a `likely`; in the counts above they are unknown.
+        public var likely = 0
 
         var json: SMJSON {
             func map(_ values: [String: Int]) -> SMJSON { .object(values.mapValues { .integer(UInt64($0)) }) }
-            return .object(["sites": .integer(UInt64(sites)), "outsideFunctions": .integer(UInt64(outsideFunctions)),
+            var values: [String: SMJSON] = ["sites": .integer(UInt64(sites)), "outsideFunctions": .integer(UInt64(outsideFunctions)),
                             "state": map(state), "reason": map(reason), "table": map(table),
                             "closed": .integer(UInt64(closed)), "open": .integer(UInt64(open)),
                             "function": map(function), "functionClosed": .integer(UInt64(functionClosed)),
                             "functionOpen": .integer(UInt64(functionOpen)),
-                            "functionComplete": .integer(UInt64(functionComplete))])
+                            "functionComplete": .integer(UInt64(functionComplete))]
+            if likely > 0 { values["likely"] = .integer(UInt64(likely)) }
+            return .object(values)
         }
     }
 
