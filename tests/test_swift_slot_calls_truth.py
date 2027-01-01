@@ -30,9 +30,11 @@ class SlotCallTruthTests(unittest.TestCase):
             for row in T.document_of(name)['calls']:
                 likely = row.get('likely', {})
                 if likely.get('assumption') in found:
-                    # The compiler names no table at a gap, nor at a witness that it kept itself and calls as a
-                    # pointer (the beside images).
-                    if row['address'] in gaps or records[row['address']].get('kind') == 'function':
+                    # In the beside images the compiler keeps value witnesses itself and calls them as pointers, so
+                    # its IR names no table there.
+                    if name.startswith('passing-beside-') and (
+                            row['address'] in gaps or records[row['address']].get('kind') == 'function'):
+                        self.assertEqual(likely['table'], 'valueWitness', (name, row['address']))
                         continue
                     record = records[row['address']]
                     found[likely['assumption']] += 1

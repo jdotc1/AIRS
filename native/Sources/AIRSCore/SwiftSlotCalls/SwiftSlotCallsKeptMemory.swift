@@ -39,20 +39,55 @@ extension SCBuilding {
         return found
     }
 
-    /// The loads of a loaded pair `v` and `x`, those of each arm of a select or a meet that is one.
-    func loadsOfPair(_ v: Int32, _ x: Int32, _ start: UInt64, _ flow: SCFlow) -> [SCPairLoad] {
+    /// The loads of a loaded pair `v` and `x` at the word `at`, those of each arm of a select or a meet that is
+    /// one.
+    mutating func loadsOfPair(_ v: Int32, _ x: Int32, _ start: UInt64, _ flow: SCFlow, at: Int,
+                              _ context: SCPairs) throws -> [SCPairLoad] {
         switch (flow.terms[v], flow.terms[x]) {
         case (.load(let base, _, _, let p), .load(_, _, _, let r)):
             let kinds = flow.baseKinds(base)
             return [SCPairLoad(at: p, kinds: kinds), SCPairLoad(at: r, kinds: kinds)]
         case (.word(let p, _), .word(let r, _)):
-            let noted = flow.keptNotes[start]?.bases
-            return [SCPairLoad(at: p, kinds: noted?[p] ?? []), SCPairLoad(at: r, kinds: noted?[r] ?? [])]
+            let notes = flow.keptNotes[start]
+            return [SCPairLoad(at: p, kinds: try wordKinds(p, before: at, context, notes)),
+                    SCPairLoad(at: r, kinds: try wordKinds(r, before: at, context, notes))]
         case (.either(_, _, let a, let b), .either(_, _, let c, let d)):
-            return loadsOfPair(a, c, start, flow) + loadsOfPair(b, d, start, flow)
+            return try loadsOfPair(a, c, start, flow, at: at, context)
+                + loadsOfPair(b, d, start, flow, at: at, context)
         default:
             return []
         }
+    }
+
+    /// What the base said of the word that the load at `load` gave, on the ways to the word `at`: each way takes
+    /// it from the walk, or the load of its own, that gave the word last.
+    private mutating func wordKinds(_ load: UInt64, before at: Int, _ context: SCPairs,
+                                    _ notes: SCKeptNotes?) throws -> SCBaseKinds {
+        guard let notes else { return [] }
+        let body = context.body, graph = context.graph
+        var found: SCBaseKinds = []
+        var seen = [Bool](repeating: false, count: graph.starts.count)
+        var waiting = [(block: graph.block(at: at), end: at)]
+        while let (block, end) = waiting.popLast() {
+            var given = false
+            var position = end - 1
+            while position >= graph.starts[block] {
+                try resolver.work.add(1)
+                let place = body.address(position)
+                if place == load || notes.walks[place]?.contains(where: { $0.contains(load) }) == true {
+                    found.formUnion(notes.bases[place]?[load] ?? [])
+                    given = true
+                    break
+                }
+                position -= 1
+            }
+            if given { continue }
+            for from in context.before[block] where !seen[from] {
+                seen[from] = true
+                waiting.append((from, graph.end(of: from)))
+            }
+        }
+        return found
     }
 
     /// Whether the pair of these loads is out of kept memory for the function at `start`. Clauses 4 and 5 ask its
@@ -77,10 +112,11 @@ extension SCBuilding {
     /// The same for the pair of a site, asked where no search for pairs is at hand.
     mutating func isOutOfKeptMemory(_ site: SCSite, _ body: SDBody, _ start: UInt64, _ uses: SCUses,
                                     _ flow: SCFlow) throws -> Bool {
+        guard let at = uses.graph.position(of: site.address) else { return false }
+        let context = SCPairs(body: body, graph: uses.graph, before: try predecessors(uses.graph))
         var known: [Int: SCLastWrites] = [:]
-        return try isOutOfKeptMemory(loadsOfPair(site.target.term, site.x20, start, flow),
-                                     SCPairs(body: body, graph: uses.graph, before: predecessors(uses.graph)),
-                                     start, &known)
+        let loads = try loadsOfPair(site.target.term, site.x20, start, flow, at: at, context)
+        return try isOutOfKeptMemory(loads, context, start, &known)
     }
 
     /// The blocks that lead to each block, made once for the refusals of a function.

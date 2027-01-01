@@ -39,6 +39,8 @@ MEANINGS = {
                          'beside it.',
     'untracked noRule': 'No rule says what a target of this kind can be.',
     'noTable noRule': 'The target is from no table, and no rule reads a value of its kind.',
+    'untracked contextNotSet': 'The target and `x20` were loaded side by side from memory where the function may keep '
+                               'unrelated values, and `x20` is also used otherwise.',
     'noTable contextNotSet': 'The target and `x20` stand side by side, but `x20` is also used otherwise, so they '
                              'are not read as a function value.',
     'noTable notInternal 1': 'The target is an argument, and the function is declared or its address is taken, so '

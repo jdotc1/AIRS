@@ -30,7 +30,8 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
   one whose `v` is joined can gain `ways`, and then has no `also`. A joined row that had a `convention` as it stood keeps it where v22 said `waysDiffer`.
 - Model v25 corrects wrong `function` rows of v17 to v24. In memory where a function keeps its own values from one of its parts to
   the next, unrelated words stand side by side, so a loaded pair counts there only when `x20` is set for this call (§5.4). Other loaded
-  pairs say with `contextAlsoRead` that it is not.
+  pairs say with `contextAlsoRead` that it is not. Compared with the compiler this takes 89 of 1,069 right loaded pairs
+  in an application and 188 of 736 in a set of packages, 87 of 93 in their async functions.
 - Model v24 (flow `swift-slot-flow-v14`) takes the page of an `ADRP` everywhere only to the `ADD`s that it reaches (§3, *Where a page goes*), so more functions are internal (§5.2); knows `swift_getOpaqueTypeMetadata` and `…2` as functions that give metadata (§3);
   and has the row `notSlot` with the reason `accessorResume` for the call that ends an access through the coroutine accessor of another image (§3, §4).
 - Model v26 says how every authenticated call is signed: the key `signed` and `counts.signed` (§8.2). The flow is that of v25. And a function that only
@@ -988,12 +989,13 @@ lines above. A pair is *out of kept memory* when one of these holds for the func
 4. The base of a load of the pair is an address in the frame of `g` of which the flow has lost the number (D §4.2), or nothing is
    known of it and some way leads to the load from a word that is no load, writes the base register and reads `SP` or `x29`, with no other
    write of that register between. A `word` is not nothing known here.
-5. Some way from the start of `g` leads to a load of the pair without a word that writes its base register, and that register
+5. Some way from the start of `g` leads to a load of the pair in `g` itself without a word that writes its base register, and that register
    is none of `x0` to `x8`, `x20` and `x22`. Such a function was cut out of others and works on their registers, so nothing is
    known of the memory.
 
 `B` stands for conditional branches too. The functions of 1 and 3 are the least sets that these lines give. The *base* is the
-term that the base register of the load holds in front of it; for an `either` a line holds when it holds for one of its arms, at any
+term that the base register of the load holds in front of it, and for a load in a callee that is walked through, in front of it on that walk, so that one
+load can have another base at each of the calls that lead through it. A base that holds a number, `zero` included, counts as one of which nothing is known; for an `either` a line holds when it holds for one of its arms, at any
 depth. And *a load of the pair* is a load of any arm that is a pair by a
 line with `loaded`. The rule asks what is known of the memory and never what the words look like: a pair out of kept memory can be a stored function value that lives over a suspension, and its row
 is then as open as it was before v17.
@@ -1657,7 +1659,8 @@ rows with `signed`; the other rows of `counts.sites` are branches of which no au
   things that a function happens to pass so look the same. Kept memory (§5.4) is the one place where a compiler does so as a
   rule. `contextAlsoRead` marks the rows that rest on the layout alone. Without it a row
   out of kept memory can still be wrong, when a function calls a pointer that it kept and hands its neighbour over in `x20` for it
-  alone, as with a kept witness beside `self`.
+  alone, as with a kept witness beside `self`. And line 5 of kept memory asks only for loads in the function itself: a pair that a callee
+  loads, one that is walked through and was cut out of the function too, is not seen to come from a register that nobody wrote.
 - A receiver rests on the Swift calling convention and the four checks of §5, not on a proof of every caller.
 - An open set says nothing about how large the true set is.
 - That a callee stays above an address in the middle of an array that it is given is what compilers write; it is not shown.

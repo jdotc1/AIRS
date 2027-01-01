@@ -419,14 +419,19 @@ def drop(state, tags, p):
 
 class State(D.State):
     # via: {register or ('slot', d): frozenset of what the value came through}
-    __slots__ = ('via',)
+    # bases: {p: what the base register of the load at p held in front of it}, of the loads in callees that the way
+    # walked through (§5.4, kept memory); None where ways with different ones meet
+    __slots__ = ('via', 'bases')
 
     def __init__(self, regs=None, slots=None, low=None, via=None):
         super().__init__(regs, slots, low)
         self.via = {} if via is None else via
+        self.bases = {}
 
     def copy(self):
-        return State(self.regs.copy(), self.slots.copy(), self.low, self.via.copy())
+        found = State(self.regs.copy(), self.slots.copy(), self.low, self.via.copy())
+        found.bases = self.bases.copy()
+        return found
 
     def meet(self, other) -> bool:
         # §3, joined loads: two loads that differ in their addresses alone become one term on both sides
@@ -452,9 +457,16 @@ class State(D.State):
             if given is not None:
                 theirs_joined[name] = given
         if theirs_joined:
+            held_bases = other.bases
             other = State(theirs_joined.get('regs', other.regs), theirs_joined.get('slots', other.slots),
                           other.low, other.via)
+            other.bases = held_bases
         changed = super().meet(other) or joined
+        for place, found in other.bases.items():
+            if place not in self.bases:
+                self.bases[place], changed = found, True
+            elif self.bases[place] is not None and self.bases[place] != found:
+                self.bases[place], changed = None, True
         far = {r for r, t in self.regs.items() if t == D.MAYBE}
         far |= {('slot', d) for d, t in self.slots.items() if t == D.MAYBE}
         for key in far:
@@ -599,8 +611,9 @@ class Flow(D.Flow):
         self.chain: list = []  # the BLs of the walks that are open
         self.exits: dict = {}  # address of a return: what x0 and x1 hold there
         self.framed: set = set()  # loads of 8-byte registers whose base held a frame address
-        # start of a function: {p: what the base register of the load at p holds in front of it} (§5.4)
+        # start of a function: {p: what the base register of its load at p holds in front of it} (§5.4)
         self.bases: dict = {}
+        self.site_bases: dict = {}  # address of a branch: the `bases` of the state there
         self.extended: set = set()  # starts of the functions that read the async flags (§5.4)
         self.block_first = 0  # the first word of the instruction block that the flow reads
         self.limit = None
@@ -986,7 +999,10 @@ class Flow(D.Flow):
         step = effect.step if number else None
         far = kind == 'load' and self.maybe_memory(state, effect, number, place)
         if eights:
-            self.bases.setdefault(self.home, {})[place] = base
+            if self.walking:
+                state.bases[place] = base
+            else:
+                self.bases.setdefault(self.home, {})[place] = base
             if not self.walking and base is not None and base[0] in ('p', 'a') and offset is not None \
                     and self.words[(place - self.base) // 4] & 0xFFC00000 == 0xF9400000 \
                     and self.reader.binding((base[1] + offset) & MASK) == ASYNC_FLAGS:
@@ -1821,7 +1837,7 @@ class Flow(D.Flow):
         self.strict_now = number in self.strict
         while True:
             self.home = first
-            for held in (self.sites, self.reached, self.calls, self.used, self.exits, self.signed):
+            for held in (self.sites, self.reached, self.site_bases, self.calls, self.used, self.exits, self.signed):
                 for place in range(first, end, 4):
                     held.pop(place, None)
             self.bases.pop(first, None)
@@ -1879,6 +1895,7 @@ class Flow(D.Flow):
             if what != D.DATA and W.is_branch_register_group(words[index]) and branch_form(words[index]):
                 self.sites[base + 4 * index] = {r: t for r, t in state.regs.items() if t != D.MAYBE}
                 self.reached[base + 4 * index] = dict(state.via)
+                self.site_bases[base + 4 * index] = dict(state.bases)
                 if self.notes is not None:
                     self.sign_branch(state, index)
             if what in D.BRANCHES or what == D.DATA:
@@ -2025,8 +2042,10 @@ class ContextState(State):
         self.came = {} if came is None else came
 
     def copy(self):
-        return ContextState(self.regs.copy(), self.slots.copy(), self.low, self.via.copy(), self.context.copy(),
-                            self.came.copy())
+        found = ContextState(self.regs.copy(), self.slots.copy(), self.low, self.via.copy(), self.context.copy(),
+                             self.came.copy())
+        found.bases = self.bases.copy()
+        return found
 
     def meet(self, other) -> bool:
         # Addresses of the context with different `k`, or on only some paths, are one in it without a number.
@@ -2065,6 +2084,7 @@ class ContextFlow(Flow):
     def entry_state(self, number):
         state = super().entry_state(number)
         start = ContextState(state.regs, state.slots, context=dict(self.starting_context))
+        start.bases = state.bases
         start.regs[22] = ('callee',) if self.part_kinds[number] == 'return' else ('ctx', 0)
         return start
 
@@ -5610,16 +5630,18 @@ class Reader:
         return None
 
     def pair_loads(self, flow, v, x):
-        """§5.4: the addresses of the loads of the `loaded` pairs that `v` and `x`, which are siblings, are."""
+        """§5.4: the loads of the `loaded` pairs that `v` and `x`, which are siblings, are, each as (its address, the
+        term of its base); the term is absent for a word, which does not state it."""
         if v[0] == 'either':
             if x[0] == 'either':
                 for one, two in zip(v[3:], x[3:]):
                     yield from self.pair_loads(flow, one, two)
         elif self.sibling_line(flow, v, x) == 'loaded':
-            if v[0] == 'load':
-                yield from (*places(v[3]), *places(x[3]))
-            else:
-                yield from (*places(v[1]), *places(x[1]))
+            for term in (v, x):
+                if term[0] == 'load':
+                    yield from ((place, term[1]) for place in places(term[3]))
+                else:
+                    yield from ((place,) for place in places(term[1]))
 
     def kept_functions(self, flow, starts, rests):
         """§5.4, kept memory, clauses 1 and 3: the starts of the functions that keep an async context and of those
@@ -5666,33 +5688,37 @@ class Reader:
             pending += before.get(i, ())
         return writes, from_start
 
-    def kept_clause(self, flow, number, v, x):
+    def kept_clause(self, flow, number, index, v, x):
         """§5.4, kept memory: the number of the first clause by which the `loaded` pair `v`, `x` is out of it,
         else None."""
         start = flow.base + 4 * flow.starts[number]
         if start in self.async_keepers:
             return 1
-        places_of = sorted(set(self.pair_loads(flow, v, x)))
-        held = flow.bases.get(start, {})
-        bases = [held.get(place) for place in places_of]
+        own = flow.bases.get(start, {})
+        walked = flow.site_bases.get(flow.base + 4 * index, {})
+        first, end = flow.base + 4 * flow.starts[number], flow.base + 4 * flow.ends[number]
+        places_of, bases = [], []
+        for place, *base in sorted(set(self.pair_loads(flow, v, x)), key=repr):
+            places_of.append(place)
+            bases.append(base[0] if base else (own if first <= place < end else walked).get(place))
         if any(base is not None and any(t[:2] == ('arg', 22) for t in innermosts(base)) for base in bases):
             return 2
-        unknown = [base is None or is_joined(base) for base in bases]
+        unknown = [base is None or is_joined(base) or base[0] in ('c', 'zero') for base in bases]
         if start in self.coroutine_rests and any(
                 nothing or any(t[0] == 'word' or t[:2] == ('arg', 0) for t in innermosts(base))
                 for base, nothing in zip(bases, unknown)):
             return 3
-        # Clauses 4 and 5 go back from each load to the writes of its base register.
+        if any(base is not None and any(arm[0] == D.MAYBE[0] for arm in arms(base)) for base in bases):
+            return 4
+        # The rest of clause 4 and clause 5 go back from each load of `g` to the writes of its base register.
         ways = []
         for place, base, nothing in zip(places_of, bases, unknown):
-            index = (place - flow.base) // 4
-            if not flow.starts[number] <= index < flow.ends[number]:
+            load = (place - flow.base) // 4
+            if not flow.starts[number] <= load < flow.ends[number]:
                 continue  # a load of a callee that the flow walks through
-            register = W.rn(flow.words[index])
-            ways.append((base, nothing, register, self.ways_back(flow, number, index, register)))
-        for base, nothing, _, (writes, _) in ways:
-            if base is not None and any(arm[0] == D.MAYBE[0] for arm in arms(base)):
-                return 4
+            register = W.rn(flow.words[load])
+            ways.append((base, nothing, register, self.ways_back(flow, number, load, register)))
+        for _, nothing, _, (writes, _) in ways:
             # A pointer that is reloaded from the frame is no address of the frame.
             if nothing and any(flow.ops[i][1].kind not in ('load', 'update')
                                and reads_frame(flow.words[i], flow.ops[i][1]) for i in writes):
@@ -6081,7 +6107,7 @@ class Reader:
                 # §5.4: out of memory that keeps no values of a function, the second word of a loaded pair is
                 # where a context belongs, whatever else reads it. Every other pair asks that x20 is set.
                 alone = self.x20_set(flow, index, number, raw, x)
-                if alone or pair[1] == 'loaded' and self.kept_clause(flow, number, raw, x) is None:
+                if alone or pair[1] == 'loaded' and self.kept_clause(flow, number, index, raw, x) is None:
                     found = {'call': 'swift', 'context': 'x20', 'pair': pair[1]}
                     if not alone:
                         found['contextAlsoRead'] = True
@@ -6117,7 +6143,7 @@ class Reader:
         x, mark = regs.get(20), mark_of(v)
         siblings = self.siblings(flow, v, x)
         if siblings and not witness_form(v) \
-                and (siblings[1] != 'loaded' or self.kept_clause(flow, number, v, x) is not None):
+                and (siblings[1] != 'loaded' or self.kept_clause(flow, number, index, v, x) is not None):
             unset = self.x20_unset(flow, index, number, v, x)
             if unset is not None:
                 return compact({'by': 'contextNotSet',
@@ -6509,7 +6535,7 @@ class Reader:
         state = flow.entering[way, chain[0]].copy()
         # The facts of the words that run now are thrown away: the row is worked out over those of the final run.
         names = ('sites', 'reached', 'calls', 'exits', 'accessed', 'used', 'stacked', 'walked', 'framed', 'taken',
-                 'crossed', 'spared', 'bases')
+                 'crossed', 'spared', 'bases', 'site_bases')
         kept = {name: getattr(flow, name) for name in names}
         for name, held in kept.items():
             setattr(flow, name, type(held)())
@@ -6524,14 +6550,15 @@ class Reader:
             for name, held in kept.items():
                 setattr(flow, name, held)
         place = flow.base + 4 * index
-        held = flow.sites.get(place), flow.reached.get(place)
+        held = flow.sites.get(place), flow.reached.get(place), flow.site_bases.get(place)
         flow.sites[place] = {r: t for r, t in state.regs.items() if t != D.MAYBE}
         flow.reached[place] = dict(state.via)
+        flow.site_bases[place] = dict(state.bases)
         self.way_joined = self.joined_target(flow, index, flow.sites[place])
         try:
             return self.row(flow, index, number, other)
         finally:
-            flow.sites[place], flow.reached[place] = held[0] or {}, held[1] or {}
+            flow.sites[place], flow.reached[place], flow.site_bases[place] = (found or {} for found in held)
 
     @staticmethod
     def joined(row, ways, was_joined):
