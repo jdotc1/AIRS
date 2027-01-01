@@ -1,0 +1,4901 @@
+{
+ "model": "swift-view-trees-v2",
+ "image": "orchard-o",
+ "module": "Orchard",
+ "app": {
+  "type": "Orchard.OrchardApp",
+  "witness": "0x10000c83c",
+  "body": null,
+  "scenes": [
+   {
+    "index": 0,
+    "kind": "WindowGroup",
+    "title": null,
+    "id": null,
+    "closure": null,
+    "modifiers": [],
+    "content": [
+     {
+      "kind": "view",
+      "name": "ScrollView",
+      "literals": [],
+      "labels": {},
+      "captures": [],
+      "modifiers": [],
+      "type": "ScrollView",
+      "passes": [],
+      "closure": "0x10000b6e4",
+      "children": [
+       {
+        "kind": "view",
+        "name": "ListShelf",
+        "literals": [],
+        "labels": {},
+        "captures": [],
+        "modifiers": [],
+        "type": "ListShelf",
+        "passes": []
+       },
+       {
+        "kind": "view",
+        "name": "FormShelf",
+        "literals": [],
+        "labels": {},
+        "captures": [],
+        "modifiers": [],
+        "type": "FormShelf",
+        "passes": []
+       },
+       {
+        "kind": "view",
+        "name": "GridShelf",
+        "literals": [],
+        "labels": {},
+        "captures": [],
+        "modifiers": [],
+        "type": "GridShelf",
+        "passes": []
+       },
+       {
+        "kind": "view",
+        "name": "ScrollShelf",
+        "literals": [],
+        "labels": {},
+        "captures": [],
+        "modifiers": [],
+        "type": "ScrollShelf",
+        "passes": []
+       },
+       {
+        "kind": "view",
+        "name": "GroupShelf",
+        "literals": [],
+        "labels": {},
+        "captures": [],
+        "modifiers": [],
+        "type": "GroupShelf",
+        "passes": []
+       },
+       {
+        "kind": "view",
+        "name": "ToolShelf",
+        "literals": [],
+        "labels": {},
+        "captures": [],
+        "modifiers": [],
+        "type": "ToolShelf",
+        "passes": []
+       },
+       {
+        "kind": "view",
+        "name": "NestShelf",
+        "literals": [],
+        "labels": {},
+        "captures": [],
+        "modifiers": [],
+        "type": "NestShelf",
+        "passes": []
+       },
+       {
+        "kind": "view",
+        "name": "SiblingShelf",
+        "literals": [],
+        "labels": {},
+        "captures": [],
+        "modifiers": [],
+        "type": "SiblingShelf",
+        "passes": []
+       },
+       {
+        "kind": "view",
+        "name": "SameShelf",
+        "literals": [],
+        "labels": {},
+        "captures": [],
+        "modifiers": [],
+        "type": "SameShelf",
+        "passes": []
+       },
+       {
+        "kind": "view",
+        "name": "AloneShelf",
+        "literals": [],
+        "labels": {},
+        "captures": [],
+        "modifiers": [],
+        "type": "AloneShelf",
+        "passes": []
+       },
+       {
+        "kind": "view",
+        "name": "OddShelf",
+        "literals": [],
+        "labels": {},
+        "captures": [],
+        "modifiers": [],
+        "type": "OddShelf",
+        "passes": []
+       },
+       {
+        "kind": "view",
+        "name": "PairPanel",
+        "literals": [],
+        "labels": {},
+        "captures": [],
+        "modifiers": [],
+        "type": "PairPanel",
+        "passes": []
+       }
+      ]
+     }
+    ],
+    "forwarder": "0x10000d330",
+    "passes": []
+   }
+  ],
+  "dropped": []
+ },
+ "views": [
+  {
+   "type": "Orchard.Banner",
+   "witness": null,
+   "body": null,
+   "parameters": [
+    "Content"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": null,
+     "children": [
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [
+        {
+         "name": "font",
+         "literals": []
+        }
+       ],
+       "type": "Text",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "content",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Content"
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": null,
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "modifiers": [
+        "font"
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "content",
+       "type": "Content"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Orchard.PairPanel",
+   "witness": "0x100003bcc",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [
+      "12"
+     ],
+     "labels": {
+      "spacing": "12"
+     },
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100001e40",
+     "children": [
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": "0x100002644",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [
+          "Pairs"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Text",
+         "passes": [
+          [
+           "Text",
+           "",
+           "Pairs"
+          ]
+         ]
+        },
+        {
+         "kind": "view",
+         "name": "Spacer",
+         "literals": [],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Spacer",
+         "passes": []
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Return Result"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [
+          {
+           "name": "disabled",
+           "literals": []
+          }
+         ],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Return Result"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "PairPanel"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000fb5c",
+          "captures": [
+           "self"
+          ]
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Close Comparison"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [
+          {
+           "name": "disabled",
+           "literals": []
+          }
+         ],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Close Comparison"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "PairPanel"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000fb6c",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "Choose one finding from each report."
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [
+        {
+         "name": "font",
+         "literals": []
+        }
+       ],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "Choose one finding from each report."
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [
+        "16"
+       ],
+       "labels": {
+        "spacing": "16"
+       },
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": "0x100002c00",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [
+          "baseline ",
+          ""
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Text",
+         "passes": []
+        },
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [
+          "current ",
+          ""
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Text",
+         "passes": []
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": "0x100002f2c",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Add Pair"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [
+          {
+           "name": "disabled",
+           "literals": []
+          }
+         ],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Add Pair"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "PairPanel"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000fa5c",
+          "captures": [
+           "self"
+          ]
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [
+          "",
+          " selected pairs"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Text",
+         "passes": []
+        },
+        {
+         "kind": "view",
+         "name": "Spacer",
+         "literals": [],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Spacer",
+         "passes": []
+        },
+        {
+         "kind": "if",
+         "then": [
+          {
+           "kind": "view",
+           "name": "ProgressView",
+           "literals": [],
+           "labels": {},
+           "captures": [],
+           "modifiers": [
+            {
+             "name": "controlSize",
+             "literals": []
+            }
+           ],
+           "type": "ProgressView",
+           "passes": []
+          },
+          {
+           "kind": "view",
+           "name": "Button",
+           "literals": [
+            "Cancel Pairing"
+           ],
+           "labels": {},
+           "captures": [
+            "self"
+           ],
+           "modifiers": [
+            {
+             "name": "disabled",
+             "literals": []
+            }
+           ],
+           "type": "Button",
+           "passes": [
+            [
+             "Button",
+             "",
+             "Cancel Pairing"
+            ]
+           ],
+           "action": {
+            "captured": [
+             {
+              "name": "self",
+              "type": "PairPanel"
+             }
+            ],
+            "form": "closure",
+            "address": null,
+            "forwarder": "0x10000fb4c",
+            "captures": [
+             "self"
+            ]
+           }
+          }
+         ],
+         "else": []
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Compare Pairs"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [
+          {
+           "name": "disabled",
+           "literals": []
+          }
+         ],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Compare Pairs"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "PairPanel"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000fb3c",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "kind": "if",
+       "then": [
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [],
+         "labels": {},
+         "captures": [],
+         "modifiers": [
+          {
+           "name": "textSelection",
+           "literals": []
+          }
+         ],
+         "type": "Text",
+         "passes": []
+        }
+       ],
+       "else": []
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack",
+       "literals": [
+        "12"
+       ]
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100001e40",
+     "count": 5,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "Choose one finding from each report."
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "Choose one finding from each report."
+        ]
+       ],
+       "modifiers": [
+        "font"
+       ]
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack",
+       "literals": [
+        "16"
+       ]
+      },
+      {
+       "index": 3,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      },
+      {
+       "index": 4,
+       "kind": "if"
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": "0x100002644",
+     "count": 4,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "Pairs"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "Pairs"
+        ]
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Spacer",
+       "type": "Spacer"
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Return Result"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Return Result"
+        ]
+       ],
+       "modifiers": [
+        "disabled"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000fb5c"
+       }
+      },
+      {
+       "index": 3,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Close Comparison"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Close Comparison"
+        ]
+       ],
+       "modifiers": [
+        "disabled"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000fb6c"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/2",
+     "function": "0x100002c00",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "baseline ",
+        ""
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "current ",
+        ""
+       ]
+      }
+     ]
+    },
+    {
+     "group": "body/0/3",
+     "function": "0x100002f2c",
+     "count": 5,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Add Pair"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Add Pair"
+        ]
+       ],
+       "modifiers": [
+        "disabled"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000fa5c"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "",
+        " selected pairs"
+       ]
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Spacer",
+       "type": "Spacer"
+      },
+      {
+       "index": 3,
+       "kind": "if"
+      },
+      {
+       "index": 4,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Compare Pairs"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Compare Pairs"
+        ]
+       ],
+       "modifiers": [
+        "disabled"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000fb3c"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/3/3/then",
+     "function": "0x100002f2c",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "ProgressView",
+       "type": "ProgressView",
+       "modifiers": [
+        "controlSize"
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Cancel Pairing"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Cancel Pairing"
+        ]
+       ],
+       "modifiers": [
+        "disabled"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000fb4c"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/4/then",
+     "function": "0x100001e40",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "modifiers": [
+        "textSelection"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Orchard.ListShelf",
+   "witness": "0x1000041a8",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "List",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "List",
+     "passes": [],
+     "closure": "0x100003c1c",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Pick Apple"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Pick Apple"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "ListShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000ed24",
+        "captures": [
+         "self"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Pick Pear"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Pick Pear"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "ListShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000ee90",
+        "captures": [
+         "self"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "note"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "note"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Pick Plum"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Pick Plum"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "ListShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000eee8",
+        "captures": [
+         "self"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "List",
+       "type": "List"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100003c1c",
+     "count": 4,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Pick Apple"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Pick Apple"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000ed24"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Pick Pear"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Pick Pear"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000ee90"
+       }
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "note"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "note"
+        ]
+       ]
+      },
+      {
+       "index": 3,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Pick Plum"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Pick Plum"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000eee8"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Orchard.FormShelf",
+   "witness": "0x100004ca8",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "Form",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Form",
+     "passes": [],
+     "closure": "0x100004208",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Section",
+       "literals": [
+        "First"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Section",
+       "passes": [
+        [
+         "Section",
+         "",
+         "First"
+        ]
+       ],
+       "closure": "0x100004958",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Prune East"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Prune East"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "FormShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f2b4",
+          "captures": [
+           "self"
+          ]
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Prune West"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Prune West"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "FormShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f2c4",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Section",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Section",
+       "passes": [],
+       "closure": null,
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Prune Alone"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Prune Alone"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "FormShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f27c",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Water Trees"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [
+        {
+         "name": "disabled",
+         "literals": []
+        }
+       ],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Water Trees"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "FormShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f28c",
+        "captures": [
+         "self"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Form",
+       "type": "Form"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100004208",
+     "count": 3,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Section",
+       "type": "Section",
+       "literals": [
+        "First"
+       ],
+       "passes": [
+        [
+         "Section",
+         "",
+         "First"
+        ]
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Section",
+       "type": "Section"
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Water Trees"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Water Trees"
+        ]
+       ],
+       "modifiers": [
+        "disabled"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f28c"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": "0x100004958",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Prune East"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Prune East"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f2b4"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Prune West"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Prune West"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f2c4"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/1",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Prune Alone"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Prune Alone"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f27c"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Orchard.GridShelf",
+   "witness": "0x1000057a0",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "Grid",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "Grid",
+     "passes": [],
+     "closure": "0x100004d08",
+     "children": [
+      {
+       "kind": "view",
+       "name": "GridRow",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "GridRow",
+       "passes": [],
+       "closure": "0x100005150",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Cell North"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Cell North"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "GridShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f300",
+          "captures": [
+           "self"
+          ]
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Cell South"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Cell South"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "GridShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f310",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "GridRow",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "GridRow",
+       "passes": [],
+       "closure": "0x1000054a0",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [
+          "x"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Text",
+         "passes": [
+          [
+           "Text",
+           "",
+           "x"
+          ]
+         ]
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Cell East"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Cell East"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "GridShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f2f0",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Grid Footer"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Grid Footer"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "GridShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f2e0",
+        "captures": [
+         "self"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Grid",
+       "type": "Grid"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100004d08",
+     "count": 3,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "GridRow",
+       "type": "GridRow"
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "GridRow",
+       "type": "GridRow"
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Grid Footer"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Grid Footer"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f2e0"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": "0x100005150",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Cell North"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Cell North"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f300"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Cell South"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Cell South"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f310"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/1",
+     "function": "0x1000054a0",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "x"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "x"
+        ]
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Cell East"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Cell East"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f2f0"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Orchard.ScrollShelf",
+   "witness": "0x100005b70",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "ScrollView",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "ScrollView",
+     "passes": [],
+     "closure": "0x1000057fc",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Scroll Up Row"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Scroll Up Row"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "ScrollShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f334",
+        "captures": [
+         "self"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Scroll Down Row"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Scroll Down Row"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "ScrollShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f344",
+        "captures": [
+         "self"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "ScrollView",
+       "type": "ScrollView"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x1000057fc",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Scroll Up Row"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Scroll Up Row"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f334"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Scroll Down Row"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Scroll Down Row"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f344"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Orchard.GroupShelf",
+   "witness": "0x10000658c",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100005be8",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Group",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [
+        {
+         "name": "disabled",
+         "literals": []
+        }
+       ],
+       "type": "Group",
+       "passes": [],
+       "closure": "0x100006224",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Graft Left"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Graft Left"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "GroupShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f380",
+          "captures": [
+           "self"
+          ]
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Graft Right"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Graft Right"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "GroupShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f390",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Group",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Group",
+       "passes": [],
+       "closure": null,
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Graft Single"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Graft Single"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "GroupShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f360",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Divider",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Divider",
+       "passes": []
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Graft After"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Graft After"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "GroupShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f370",
+        "captures": [
+         "self"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100005be8",
+     "count": 4,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Group",
+       "type": "Group",
+       "modifiers": [
+        "disabled"
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Group",
+       "type": "Group"
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Divider",
+       "type": "Divider"
+      },
+      {
+       "index": 3,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Graft After"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Graft After"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f370"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": "0x100006224",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Graft Left"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Graft Left"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f380"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Graft Right"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Graft Right"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f390"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/1",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Graft Single"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Graft Single"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f360"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Orchard.ToolShelf",
+   "witness": "0x100007044",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [
+      {
+       "name": "toolbar",
+       "literals": [],
+       "closure": "0x1000065dc",
+       "children": [
+        {
+         "kind": "view",
+         "name": "ToolbarItem",
+         "literals": [],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "ToolbarItem",
+         "passes": [],
+         "closure": "0x1000068c0",
+         "children": [
+          {
+           "kind": "view",
+           "name": "Button",
+           "literals": [
+            "Tool Primary"
+           ],
+           "labels": {},
+           "captures": [
+            "self"
+           ],
+           "modifiers": [
+            {
+             "name": "disabled",
+             "literals": []
+            }
+           ],
+           "type": "Button",
+           "passes": [
+            [
+             "Button",
+             "",
+             "Tool Primary"
+            ]
+           ],
+           "action": {
+            "captured": [
+             {
+              "name": "self",
+              "type": "ToolShelf"
+             }
+            ],
+            "form": "closure",
+            "address": null,
+            "forwarder": "0x10000f588",
+            "captures": [
+             "self"
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "kind": "view",
+         "name": "ToolbarItemGroup",
+         "literals": [],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "ToolbarItemGroup",
+         "passes": [],
+         "closure": "0x100006ad4",
+         "children": [
+          {
+           "kind": "view",
+           "name": "Button",
+           "literals": [
+            "Tool Zoom In"
+           ],
+           "labels": {},
+           "captures": [
+            "self"
+           ],
+           "modifiers": [],
+           "type": "Button",
+           "passes": [
+            [
+             "Button",
+             "",
+             "Tool Zoom In"
+            ]
+           ],
+           "action": {
+            "captured": [
+             {
+              "name": "self",
+              "type": "ToolShelf"
+             }
+            ],
+            "form": "closure",
+            "address": null,
+            "forwarder": "0x10000f54c",
+            "captures": [
+             "self"
+            ]
+           }
+          },
+          {
+           "kind": "view",
+           "name": "Button",
+           "literals": [
+            "Tool Zoom Out"
+           ],
+           "labels": {},
+           "captures": [
+            "self"
+           ],
+           "modifiers": [],
+           "type": "Button",
+           "passes": [
+            [
+             "Button",
+             "",
+             "Tool Zoom Out"
+            ]
+           ],
+           "action": {
+            "captured": [
+             {
+              "name": "self",
+              "type": "ToolShelf"
+             }
+            ],
+            "form": "closure",
+            "address": null,
+            "forwarder": "0x10000f55c",
+            "captures": [
+             "self"
+            ]
+           }
+          },
+          {
+           "kind": "view",
+           "name": "Button",
+           "literals": [
+            "Tool Zoom Reset"
+           ],
+           "labels": {},
+           "captures": [
+            "self"
+           ],
+           "modifiers": [
+            {
+             "name": "help",
+             "literals": [
+              "Explains the control"
+             ]
+            }
+           ],
+           "type": "Button",
+           "passes": [
+            [
+             "Button",
+             "",
+             "Tool Zoom Reset"
+            ],
+            [
+             "help",
+             "",
+             "Explains the control"
+            ]
+           ],
+           "action": {
+            "captured": [
+             {
+              "name": "self",
+              "type": "ToolShelf"
+             }
+            ],
+            "form": "closure",
+            "address": null,
+            "forwarder": "0x10000f56c",
+            "captures": [
+             "self"
+            ]
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "type": "VStack",
+     "passes": [],
+     "closure": null,
+     "children": [
+      {
+       "kind": "view",
+       "name": "Text",
+       "literals": [
+        "body"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "Text",
+       "passes": [
+        [
+         "Text",
+         "",
+         "body"
+        ]
+       ]
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack",
+       "modifiers": [
+        "toolbar"
+       ]
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "body"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "body"
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Orchard.NestShelf",
+   "witness": "0x100008100",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "HStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "HStack",
+     "passes": [],
+     "closure": "0x10000718c",
+     "children": [
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": "0x100007618",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Inner One"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Inner One"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "NestShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f5f4",
+          "captures": [
+           "self"
+          ]
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Inner Two"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Inner Two"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "NestShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f604",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Outer Middle"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Outer Middle"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "NestShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f5b4",
+        "captures": [
+         "self"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": "0x100007984",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [
+          "t"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Text",
+         "passes": [
+          [
+           "Text",
+           "",
+           "t"
+          ]
+         ]
+        },
+        {
+         "kind": "view",
+         "name": "HStack",
+         "literals": [],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "HStack",
+         "passes": [],
+         "closure": "0x100007db8",
+         "children": [
+          {
+           "kind": "view",
+           "name": "Button",
+           "literals": [
+            "Deep One"
+           ],
+           "labels": {},
+           "captures": [
+            "self"
+           ],
+           "modifiers": [],
+           "type": "Button",
+           "passes": [
+            [
+             "Button",
+             "",
+             "Deep One"
+            ]
+           ],
+           "action": {
+            "captured": [
+             {
+              "name": "self",
+              "type": "NestShelf"
+             }
+            ],
+            "form": "closure",
+            "address": null,
+            "forwarder": "0x10000f5d4",
+            "captures": [
+             "self"
+            ]
+           }
+          },
+          {
+           "kind": "view",
+           "name": "Button",
+           "literals": [
+            "Deep Two"
+           ],
+           "labels": {},
+           "captures": [
+            "self"
+           ],
+           "modifiers": [],
+           "type": "Button",
+           "passes": [
+            [
+             "Button",
+             "",
+             "Deep Two"
+            ]
+           ],
+           "action": {
+            "captured": [
+             {
+              "name": "self",
+              "type": "NestShelf"
+             }
+            ],
+            "form": "closure",
+            "address": null,
+            "forwarder": "0x10000f5e4",
+            "captures": [
+             "self"
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Deep After"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Deep After"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "NestShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f5c4",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x10000718c",
+     "count": 3,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Outer Middle"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Outer Middle"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f5b4"
+       }
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": "0x100007618",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Inner One"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Inner One"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f5f4"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Inner Two"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Inner Two"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f604"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/2",
+     "function": "0x100007984",
+     "count": 3,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "t"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "t"
+        ]
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Deep After"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Deep After"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f5c4"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/2/1",
+     "function": "0x100007db8",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Deep One"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Deep One"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f5d4"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Deep Two"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Deep Two"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f5e4"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Orchard.SiblingShelf",
+   "witness": "0x100008a20",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100008150",
+     "children": [
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": "0x100008390",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Twin A1"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Twin A1"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "SiblingShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f640",
+          "captures": [
+           "self"
+          ]
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Twin A2"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Twin A2"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "SiblingShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f650",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": "0x1000086d8",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Twin B1"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Twin B1"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "SiblingShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f620",
+          "captures": [
+           "self"
+          ]
+         }
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Twin B2"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Twin B2"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "SiblingShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f630",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100008150",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": "0x100008390",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Twin A1"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twin A1"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f640"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Twin A2"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twin A2"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f650"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/1",
+     "function": "0x1000086d8",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Twin B1"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twin B1"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f620"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Twin B2"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twin B2"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f630"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Orchard.SameShelf",
+   "witness": "0x100009ce4",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "HStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "HStack",
+     "passes": [],
+     "closure": "0x100008a70",
+     "children": [
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Kind One"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [
+        {
+         "name": "disabled",
+         "literals": []
+        }
+       ],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind One"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "SameShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f66c",
+        "captures": [
+         "self"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Kind Two"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [
+        {
+         "name": "disabled",
+         "literals": []
+        }
+       ],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Two"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "SameShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f67c",
+        "captures": [
+         "self"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Kind Three"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [
+        {
+         "name": "help",
+         "literals": [
+          "Explains the control"
+         ]
+        }
+       ],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Three"
+        ],
+        [
+         "help",
+         "",
+         "Explains the control"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "SameShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f68c",
+        "captures": [
+         "self"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Kind Four"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [
+        {
+         "name": "buttonStyle",
+         "literals": []
+        }
+       ],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Four"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "SameShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f69c",
+        "captures": [
+         "self"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Kind Five"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [
+        {
+         "name": "keyboardShortcut",
+         "literals": [
+          "j"
+         ]
+        }
+       ],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Five"
+        ],
+        [
+         "keyboardShortcut",
+         "",
+         "j"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "SameShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f6ac",
+        "captures": [
+         "self"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Kind Six"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Six"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "SameShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f6bc",
+        "captures": [
+         "self"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Kind Seven"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [
+        {
+         "name": "disabled",
+         "literals": []
+        }
+       ],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Seven"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "SameShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f6cc",
+        "captures": [
+         "self"
+        ]
+       }
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Kind Eight"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [
+        {
+         "name": "disabled",
+         "literals": []
+        },
+        {
+         "name": "help",
+         "literals": [
+          "Explains the control"
+         ]
+        },
+        {
+         "name": "font",
+         "literals": []
+        }
+       ],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Eight"
+        ],
+        [
+         "help",
+         "",
+         "Explains the control"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "SameShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f6dc",
+        "captures": [
+         "self"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100008a70",
+     "count": 8,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Kind One"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind One"
+        ]
+       ],
+       "modifiers": [
+        "disabled"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f66c"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Kind Two"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Two"
+        ]
+       ],
+       "modifiers": [
+        "disabled"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f67c"
+       }
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Kind Three"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Three"
+        ],
+        [
+         "help",
+         "",
+         "Explains the control"
+        ]
+       ],
+       "modifiers": [
+        "help"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f68c"
+       }
+      },
+      {
+       "index": 3,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Kind Four"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Four"
+        ]
+       ],
+       "modifiers": [
+        "buttonStyle"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f69c"
+       }
+      },
+      {
+       "index": 4,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Kind Five"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Five"
+        ],
+        [
+         "keyboardShortcut",
+         "",
+         "j"
+        ]
+       ],
+       "modifiers": [
+        "keyboardShortcut"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f6ac"
+       }
+      },
+      {
+       "index": 5,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Kind Six"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Six"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f6bc"
+       }
+      },
+      {
+       "index": 6,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Kind Seven"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Seven"
+        ]
+       ],
+       "modifiers": [
+        "disabled"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f6cc"
+       }
+      },
+      {
+       "index": 7,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Kind Eight"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Kind Eight"
+        ],
+        [
+         "help",
+         "",
+         "Explains the control"
+        ]
+       ],
+       "modifiers": [
+        "disabled",
+        "help",
+        "font"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f6dc"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Orchard.AloneShelf",
+   "witness": "0x10000a658",
+   "body": null,
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x100009d50",
+     "children": [
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": null,
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Solo Row"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [
+          {
+           "name": "disabled",
+           "literals": []
+          }
+         ],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Solo Row"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "AloneShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000ffd4",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "kind": "if",
+       "then": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Solo Branch"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Solo Branch"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "AloneShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f710",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ],
+       "else": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Solo Other"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [
+          {
+           "name": "disabled",
+           "literals": []
+          }
+         ],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Solo Other"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "AloneShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f6f8",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "GroupBox",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "GroupBox",
+       "passes": [],
+       "closure": "0x10000a53c",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Solo Box"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Solo Box"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "AloneShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f720",
+          "captures": [
+           "self"
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x100009d50",
+     "count": 3,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      },
+      {
+       "index": 1,
+       "kind": "if"
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "GroupBox",
+       "type": "GroupBox"
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": null,
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Solo Row"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Solo Row"
+        ]
+       ],
+       "modifiers": [
+        "disabled"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000ffd4"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/1/then",
+     "function": "0x100009d50",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Solo Branch"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Solo Branch"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f710"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/1/else",
+     "function": "0x100009d50",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Solo Other"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Solo Other"
+        ]
+       ],
+       "modifiers": [
+        "disabled"
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f6f8"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/2",
+     "function": "0x10000a53c",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Solo Box"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Solo Box"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f720"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "Orchard.OddShelf",
+   "witness": "0x10000b6a8",
+   "body": "0x10000a6a8",
+   "literals": [
+    "Spare Seed",
+    "Twice Seed",
+    "Twice Seed",
+    "Beside Seed",
+    "Beside Seed"
+   ],
+   "content": [
+    {
+     "kind": "view",
+     "name": "VStack",
+     "literals": [],
+     "labels": {},
+     "captures": [],
+     "modifiers": [],
+     "type": "VStack",
+     "passes": [],
+     "closure": "0x10000a9d0",
+     "children": [
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": "0x10000b2c4",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Twice Seed"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Twice Seed"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "OddShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f74c",
+          "captures": [
+           "self"
+          ]
+         },
+         "local": true
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Beside Seed"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Beside Seed"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "OddShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f75c",
+          "captures": [
+           "self"
+          ]
+         },
+         "local": true
+        }
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "HStack",
+       "literals": [],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "HStack",
+       "passes": [],
+       "closure": "0x10000b438",
+       "children": [
+        {
+         "kind": "view",
+         "name": "Text",
+         "literals": [
+          "m"
+         ],
+         "labels": {},
+         "captures": [],
+         "modifiers": [],
+         "type": "Text",
+         "passes": [
+          [
+           "Text",
+           "",
+           "m"
+          ]
+         ]
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Beside Seed"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Beside Seed"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "OddShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f75c",
+          "captures": [
+           "self"
+          ]
+         },
+         "local": true
+        },
+        {
+         "kind": "view",
+         "name": "Button",
+         "literals": [
+          "Twice Seed"
+         ],
+         "labels": {},
+         "captures": [
+          "self"
+         ],
+         "modifiers": [],
+         "type": "Button",
+         "passes": [
+          [
+           "Button",
+           "",
+           "Twice Seed"
+          ]
+         ],
+         "action": {
+          "captured": [
+           {
+            "name": "self",
+            "type": "OddShelf"
+           }
+          ],
+          "form": "closure",
+          "address": null,
+          "forwarder": "0x10000f74c",
+          "captures": [
+           "self"
+          ]
+         },
+         "local": true
+        }
+       ]
+      },
+      {
+       "kind": "call",
+       "name": "helper",
+       "literals": [
+        "x"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "",
+       "passes": [
+        [
+         "helper",
+         "",
+         "x"
+        ]
+       ]
+      },
+      {
+       "kind": "call",
+       "name": "helper",
+       "literals": [
+        "y"
+       ],
+       "labels": {},
+       "captures": [],
+       "modifiers": [],
+       "type": "",
+       "passes": [
+        [
+         "helper",
+         "",
+         "y"
+        ]
+       ]
+      },
+      {
+       "kind": "view",
+       "name": "Button",
+       "literals": [
+        "Odd Last"
+       ],
+       "labels": {},
+       "captures": [
+        "self"
+       ],
+       "modifiers": [],
+       "type": "Button",
+       "passes": [
+        [
+         "Button",
+         "",
+         "Odd Last"
+        ]
+       ],
+       "action": {
+        "captured": [
+         {
+          "name": "self",
+          "type": "OddShelf"
+         }
+        ],
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f930",
+        "captures": [
+         "self"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "discarded": [
+    {
+     "kind": "view",
+     "name": "Button",
+     "literals": [
+      "Spare Seed"
+     ],
+     "labels": {},
+     "captures": [
+      "self"
+     ],
+     "modifiers": [],
+     "type": "Button",
+     "passes": [
+      [
+       "Button",
+       "",
+       "Spare Seed"
+      ]
+     ],
+     "action": {
+      "captured": [
+       {
+        "name": "self",
+        "type": "OddShelf"
+       }
+      ],
+      "form": "closure",
+      "address": null,
+      "forwarder": "0x10000f73c",
+      "captures": [
+       "self"
+      ]
+     }
+    }
+   ],
+   "groups": [
+    {
+     "group": "body",
+     "function": "0x10000a6a8",
+     "count": 1,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "VStack",
+       "type": "VStack"
+      }
+     ]
+    },
+    {
+     "group": "body/0",
+     "function": "0x10000a9d0",
+     "count": 5,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "HStack",
+       "type": "HStack"
+      },
+      {
+       "index": 2,
+       "kind": "call",
+       "name": "helper",
+       "literals": [
+        "x"
+       ],
+       "passes": [
+        [
+         "helper",
+         "",
+         "x"
+        ]
+       ]
+      },
+      {
+       "index": 3,
+       "kind": "call",
+       "name": "helper",
+       "literals": [
+        "y"
+       ],
+       "passes": [
+        [
+         "helper",
+         "",
+         "y"
+        ]
+       ]
+      },
+      {
+       "index": 4,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Odd Last"
+       ],
+       "passes": [
+        [
+         "Button",
+         "",
+         "Odd Last"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f930"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/0",
+     "function": "0x10000b2c4",
+     "count": 2,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Twice Seed"
+       ],
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twice Seed"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f74c"
+       }
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Beside Seed"
+       ],
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "Beside Seed"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f75c"
+       }
+      }
+     ]
+    },
+    {
+     "group": "body/0/1",
+     "function": "0x10000b438",
+     "count": 3,
+     "elements": [
+      {
+       "index": 0,
+       "kind": "view",
+       "name": "Text",
+       "type": "Text",
+       "literals": [
+        "m"
+       ],
+       "passes": [
+        [
+         "Text",
+         "",
+         "m"
+        ]
+       ]
+      },
+      {
+       "index": 1,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Beside Seed"
+       ],
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "Beside Seed"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f75c"
+       }
+      },
+      {
+       "index": 2,
+       "kind": "view",
+       "name": "Button",
+       "type": "Button",
+       "literals": [
+        "Twice Seed"
+       ],
+       "local": true,
+       "passes": [
+        [
+         "Button",
+         "",
+         "Twice Seed"
+        ]
+       ],
+       "action": {
+        "form": "closure",
+        "address": null,
+        "forwarder": "0x10000f74c"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "unplaced": [
+  [
+   "Button",
+   "",
+   "Helper Seed"
+  ]
+ ]
+}

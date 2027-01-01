@@ -1,6 +1,6 @@
 # SwiftUI view trees: images and truth
 
-Eight small programs of our own, and what the compiler says about their views. The images are data:
+Nine small programs of our own, and what the compiler says about their views. The images are data:
 nothing here loads or runs them.
 
 | Program | Module | Holds |
@@ -13,9 +13,10 @@ nothing here loads or runs them.
 | `sources/Paths.swift` | `Paths` | values that depend on the path to a call (one of two actions, one of two titles), a title stored before another button is made, `String` titles, a type nested in a generic type, an own `VStack`, a protocol's default body |
 | `sources/Slots.swift` | `Slots` | places among neighbours: equal buttons, other views between, a branch, two tuples of one type, a value used twice, thrown away, swapped, copied and overwritten, `ForEach`, a closure called twice, one element alone, and literals that are not what a node shows |
 | `sources/Stored.swift` | `Stored` | actions held by stored properties (optional, nested, generic, twin types, constant offsets), a wrapper closure, calls that end alike, a call in a loop, two actions by two paths |
+| `sources/Orchard.swift` | `Orchard` | large builders: menus, sheets, switches and many buttons among modifiers, whose stack probe is called through a slot |
 
 `images/` holds the stripped copies, for macOS 27: `arm64` at `-Onone`, `-O` and `-Osize`, and
-`arm64e` at `-O`. `manifest.json` states the compiler, the options and the digest of each.
+`arm64e` at `-O`; `orchard` at `-O` for `arm64` and `arm64e` only. `manifest.json` states the compiler, the options and the digest of each.
 
 ```
 python3 build.py --output FOLDER --install
@@ -87,6 +88,11 @@ The truth is the source's. It does not say which tuple instance or buffer the co
 merged or given a shared tail, what a container does with its closure, or which of two values is shown.
 
 `scripts/swift_view_trees_captures.py` states what the code stores into the box of a closure's captures.
+
+## Truth of `Orchard`
+
+`build.py --programs orchard` builds it at `-O` for `arm64` and `arm64e`, and `truth.py --modules Orchard` writes
+its truth, which states `groups` as that of `Slots` does.
 
 ## Text rows
 

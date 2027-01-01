@@ -425,6 +425,49 @@ VERSION_2 = {
 PLACED_SOURCE, PLACED_FUNCTION = ("stored-osize", "source", True), ("stored-osize", "function", True)
 
 
+# The images of version 4. Their stack probe is called through a slot, their own functions read only some of what
+# they are handed, and a modifier is written beside a result. The rows with a `slot` and with a `result`, and the
+# slots whose title stands at that place in the source.
+VERSION_4 = {"orchard-o": (46, 2, 16), "orchard-arm64e": (15, 2, 12)}
+# Where the comparison with the source does not know what the type says: the modifiers that `controlSize`,
+# `disabled` and `font` leave, and the title of a section, which is a `Text` of its own.
+NOT_COMPARED = ("_EnvironmentKeyWritingModifier", "_EnvironmentKeyTransformModifier", "Orchard.FormShelf/0/0/")
+
+
+class VersionFourTests(unittest.TestCase):
+    def test_slots_are_where_the_source_puts_them(self):
+        for name, placed in VERSION_4.items():
+            document = V.read_image((FIXTURES / "images" / f"{name}.macho").read_bytes())
+            self.assertEqual(document["declined"], [], name)
+            self.assertEqual([one for one in compare(name).wrong if not any(k in one for k in NOT_COMPARED)], [], name)
+            rows = document["rows"]
+            truth = json.loads((FIXTURES / "truth" / f"{name}.json").read_text())
+            groups = [group for view in truth["views"] for group in view.get("groups", [])]
+            titles = {row["parent"]: row["value"] for row in rows if row["kind"] == "literal" and "parent" in row}
+            checked = 0
+            for row in rows:
+                if "slot" not in row:
+                    continue
+                title, function = titles.get(row["id"]), int(row["slot"]["function"], 16)
+                indexes = set()
+                for group in groups:
+                    for one in group["elements"]:
+                        if title not in (one.get("literals") or ()) or not group["function"] \
+                                or int(group["function"], 16) != function:
+                            continue
+                        # §8.12: the only child of an `if` is placed as the `if` in the block around it
+                        parts = group["group"].split("/")
+                        alone = (row["slot"].get("conditional") and parts[-1] in ("then", "else")
+                                 and len(group["elements"]) == 1 and row["slot"]["elementType"].startswith(
+                                     ("SwiftUI._ConditionalContent<", "Swift.Optional<")))
+                        indexes.add(int(parts[-2]) if alone else one["index"])
+                if indexes:
+                    checked += 1
+                    self.assertIn(row["slot"]["element"], indexes, (name, title))
+            self.assertEqual((sum("slot" in row for row in rows), sum("result" in row for row in rows), checked),
+                             placed, name)
+
+
 class VersionTwoTests(unittest.TestCase):
     def test_no_row_of_the_new_images_is_wrong(self):
         for name in VERSION_2:

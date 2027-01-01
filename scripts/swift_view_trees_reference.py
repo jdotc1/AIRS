@@ -15,7 +15,7 @@ import swift_metadata_reference as M
 import swift_view_trees_code as C
 import swift_view_trees_slots as S
 
-MODEL = 'swift-view-trees-v4'
+MODEL = 'swift-view-trees-v6'
 ROW_LIMIT = 1_000_000
 TYPE_DEPTH_LIMIT = 64
 TYPE_TEXT_LIMIT = 65_536
