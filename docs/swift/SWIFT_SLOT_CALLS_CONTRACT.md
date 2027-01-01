@@ -1062,7 +1062,7 @@ first: when the document with them is over a limit, that assumption's keys are t
 bears on the other is that `brIsTailCall` is left out when the document holds its keys alone but not those of both.
 
 **`calleeKeepsFrame`.** A call can lose more than version 11 of the static data saw: a function on its way writes its caller's frame, or replaces a
-register of `x19` to `x28`, without the signs that version 11 looked for. That can be only because the distance of a store
+register of `x19` to `x28`, without the signs that version 11 looked for. That can be only because the distance of a store, or the way of a `BR`,
 is not known, where the store stays in the function's own frame. What is lost so is given apart, under the assumption:
 
 > no function on the way of a call writes its caller's frame or replaces `x19` to `x28`, except where
@@ -1147,8 +1147,9 @@ the call besides `state`, `reason`, `refusal` and `conventionReason`, as `tailCa
 6. **Accounting.** `counts.sites` is the number of indirect branch words in functions that a disassembler
    finds outside data; every one has one row.
 7. **Likely** (§8.1). No compiled image of the fixtures has one, so the toolchain truth says nothing about them. Each case that has one
-   says whether it is right, and these are counted apart: three wrong and one right. That shows what the assumption does
-   when it is false, and not how often it is.
+   says whether it is right, and these are counted apart, by assumption: under `calleeKeepsFrame` six wrong and one right,
+   under `brIsTailCall` one wrong and eight right. That shows what an assumption does when it is false, and not how often
+   it is.
 
 ## 10. What the reader does not claim
 

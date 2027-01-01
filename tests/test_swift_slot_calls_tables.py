@@ -96,7 +96,7 @@ class TableTests(unittest.TestCase):
                 self.assertEqual(len(assumptions), 1, case['name'])
                 key = assumptions.pop(), case['likely']
                 found[key] = found.get(key, 0) + counts['likely']
-        self.assertEqual(found, {('calleeKeepsFrame', 'right'): 1, ('calleeKeepsFrame', 'wrong'): 3,
+        self.assertEqual(found, {('calleeKeepsFrame', 'right'): 1, ('calleeKeepsFrame', 'wrong'): 6,
                                  ('brIsTailCall', 'right'): 8, ('brIsTailCall', 'wrong'): 1})
         for path in (FIXTURES / 'expected').glob('*.json'):
             for row in json.loads(path.read_text(encoding='utf-8'))['calls']:

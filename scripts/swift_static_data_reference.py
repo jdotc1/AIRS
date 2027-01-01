@@ -334,11 +334,31 @@ def source_registers(word, effect):
     return (n, *given)
 
 
+def stored_registers(word, effect):
+    """§4.3, rule 2: the general registers, 31 for none, that a word puts into memory."""
+    d, a, m = word & 31, word >> 10 & 31, word >> 16 & 31
+    if effect.vector or effect.kind not in ('store', 'update'):
+        return ()
+    if effect.kind == 'store':
+        given = effect.registers
+    elif word >> 27 & 7 == 7:  # an atomic memory operation
+        given = (m,)
+    elif word >> 23 & 1:  # CAS
+        given = (d,)
+    elif word >> 21 & 1:  # CASP, or STXP
+        given = (d, d + 1) if word >> 31 == 0 else (d, a)
+    else:  # STXR
+        given = (d,)
+    return [r for r in given if r != 31]
+
+
 KEPT = 0x3FF80000  # x19 to x29
 LOST = 0x1FF80000 << 32  # x19 to x28 in the upper half of what `Flow.reaches` gives
 REPLACED = LOST << 32  # and above it
 FAR = 1 << 16  # §4.3, rule 2: a frame written this far above SP, or at a distance that is not known
 HANDED = (*range(9), 20)  # the registers in which a callee can be given an address
+BETWEEN = range(9, 19)  # and those in which only a function of the image itself can
+AUTHENTICATIONS = frozenset((4, 5, 6, 7, 12, 13, 14, 15))  # of `AUTIA` to `AUTDZB`, the bits 10 to 15
 NOTHING = (), False, False, (), False  # what the call of no function of the image loses and receives
 
 
@@ -796,7 +816,7 @@ class Flow:
             return found
         first, end = self.starts[number], self.ends[number]
         self.charge(end - first)
-        ways, above, calls = self.link_ways(number, False), 0, set()
+        ways, above, calls = self.jump_ways(number), 0, set()
         # What no path reaches without a loop that moves an address up.
         limit = min(FAR, sum(max(0, moved_by(self.words[i], self.ops[i]) or 0) for i in range(first, end)))
         states, pending = {first: {31: 0}}, [first]  # word: {register: distance at most, None when not known}
@@ -816,13 +836,15 @@ class Flow:
                 if what not in (BLR, BR):
                     other = self.function.get(target)
                     if other is not None:
+                        if far.intersection(BETWEEN):
+                            above = FAR
                         calls.add((other, held[31], tuple(r for r in range(19, 29) if r in far)))
                     elif what != BL and self.number_of(target) is not None:  # behind the start of a function
                         above = FAR
                 if what in (BL, BLR):
                     held = {r: at for r, at in held.items() if 18 < r != 30}
-            elif what == REFUSED:
-                held = {31: None}
+            elif what == REFUSED:  # it can write anywhere
+                above, held = FAR, {31: None}
             elif what == MEMORY and effect.rn is not None:
                 base = held.get(effect.rn, 'none')
                 if effect.kind != 'load':
@@ -832,11 +854,11 @@ class Flow:
                         above = max(above, min(base + effect.offset + effect.size, FAR) if placed else FAR)
                     elif effect.offset is None and word & 0x3B200C00 == 0x38200800 and other in held and other != 31:
                         above = FAR
-                    if effect.kind == 'store' and not effect.vector and far.intersection(set(effect.registers) - {31}):
+                    if far.intersection(stored_registers(word, effect)):
                         above = FAR  # the address can be read back
                 for r in writes:
                     held.pop(r, None)
-                if target and base != 'none' and not (effect.kind == 'load' and not effect.vector
+                if target and base != 'none' and not (effect.kind == 'load' and not effect.vector and effect.rn != 31
                                                       and effect.rn in effect.registers):  # the base is changed
                     held[effect.rn] = None if base is None or effect.step is None else base + effect.step
             elif effect is not None and writes:
@@ -853,7 +875,11 @@ class Flow:
                 else:
                     calls.add((number + 1, held[31], ()))
             for after in ways[index]:
-                before = states.get(after, {})
+                before = states.get(after)
+                if before is None:
+                    states[after] = held
+                    pending.append(after)
+                    continue
                 joined = dict(before)
                 for r, at in held.items():
                     joined[r] = at if r not in before else None if at is None or before[r] is None else max(at, before[r])
@@ -1317,6 +1343,61 @@ class Flow:
             if self.ops[i][0] == BR:
                 ways[i] = free
         return ways
+
+    def jump_ways(self, number):
+        """§4.3, rule 2: `link_ways`, but a `BR` whose address the function computed leads to every word that is no
+        data."""
+        first, end = self.starts[number], self.ends[number]
+        ways = self.link_ways(number, False)
+        whole = [i for i in range(first, end) if self.ops[i][0] == BR]
+        if not whole:
+            return ways
+        every = [i for i in range(first, end) if self.ops[i][0] != DATA]
+        low, high = self.base + 4 * first, self.base + 4 * end
+        inside = any(self.ops[i][0] == ADDRESS and low < self.ops[i][1].value < high for i in range(first, end))
+        while True:  # a `BR` that leads to more words is a way to the others
+            before: dict = {}
+            for i, several in ways.items():
+                for j in several:
+                    before.setdefault(j, []).append(i)
+            computed = [i for i in whole if inside or not self.taken_whole(i, first, before)]
+            if not computed:
+                return ways
+            for i in computed:
+                ways[i] = every
+            whole = [i for i in whole if i not in computed]
+
+    def taken_whole(self, index, first, before):
+        """§4.3, rule 2: whether the function did not compute the address of the `BR` at `index`: on every way to it the
+        register was last written by an 8-byte load, by a `MOV` from such a register or by an authentication, or it is
+        an argument or context register as at the start."""
+        pending, seen = [(index, self.words[index] >> 5 & 31)], set()
+        while pending:
+            at, register = pending.pop()
+            if register == 31 or at == first and not (register <= 8 or register in (20, 22)):
+                return False
+            for i in before.get(at, ()):
+                if (i, register) in seen:
+                    continue
+                seen.add((i, register))
+                self.charge(1)
+                what, effect, writes, target = self.ops[i]
+                word = self.words[i]
+                if what in (BL, BLR):
+                    if register <= 18 or register == 30:
+                        return False
+                    pending.append((i, register))
+                elif what == REFUSED:
+                    return False
+                elif register not in writes or (word >> 16 == 0xDAC1 and word >> 10 & 63 in AUTHENTICATIONS
+                                                and word & 31 == register):
+                    pending.append((i, register))
+                elif word & 0xFFE0FFE0 == 0xAA0003E0:
+                    pending.append((i, word >> 16 & 31))
+                elif not (what == MEMORY and effect.kind == 'load' and not effect.vector and effect.width == 8
+                          and register in effect.registers and not (target and register == effect.rn)):
+                    return False
+        return True
 
     def frame_places(self, number):
         """{word: (what SP holds before it, what x29 holds)}, each as its distance from SP at the start, None when it

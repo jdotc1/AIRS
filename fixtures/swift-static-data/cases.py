@@ -948,6 +948,21 @@ case("callee-that-calls-one-that-stores-above-it", "4.3 neither of the two moves
      each(outlined_is_short, SPILLED), outlined_is_short, "wrong")
 case("callee-that-stores-at-an-index-in-its-own-frame", "4.3 the bound is not known: 0 to 24 above its stack pointer",
      spills_over(SUB_SP32, 0x927D0421, 0xF8216BE0, over_one, ADD_SP32, RET), SPILLED, lambda model: None, "right")
+case("callee-that-goes-to-a-computed-address-at-the-head-of-a-loop", "4.3 a BR x9 can lead to a word to which CBNZ x2 does",
+     spills_over(PUSH, add(9, 1, 4), 0xD61F0120, RET, str_(0, 31, 24), 0xB5FFFFE2, POP, RET), SPILLED, lambda model: None,
+     "wrong")
+case("callee-that-takes-its-push-back-into-no-register", "4.3 LDR xzr, [sp], #16 moves the stack pointer",
+     spills_over(PUSH, 0xF84107FF, str_(0, 31, 8), over_one, RET), SPILLED, lambda model: None, "wrong")
+case("callee-that-gives-the-address-of-its-entry-in-x9", "4.3 x0 to x18 and x20 at a call",
+     [*outlined_words(str_(0, 9, 8), NOP, NOP),
+      *spills_over(over_one, mov(10, 30), add(9, 31, 0), bl("outlined"), mov(30, 10), RET)],
+     each(outlined_is_short, SPILLED), outlined_is_short, "wrong")
+case("callee-that-swaps-the-address-of-its-entry-into-memory", "4.3 an update stores a register, too: SWP x9, x10, [x1]",
+     spills_over(add(9, 31, 0), over_one, 0xF829802A, ldr(11, 1), str_(0, 11, 8), RET), SPILLED, lambda model: None, "wrong")
+case("callee-that-calls-one-with-a-refused-word", "4.3 DC ZVA is refused, and can write anywhere",
+     [*outlined_words(add(9, 31, 16), 0xD50B7429, NOP),
+      *spills_over(over_one, 0xA9BF7BFD, bl("outlined"), 0xA8C17BFD, RET)],  # STP and LDP of x29, x30
+     callee_refuses(SPILLED), callee_refuses(), "wrong")
 case("callee-that-leaves-by-a-conditional-branch-to-one-that-writes-x19", "4.3 on any way out",
      [*outlined_words(cbnz(0, "nothing"), NOP, NOP), *whole("nothing", mov(19, 1))], None, outlined_is_short, "wrong")
 case("callee-that-leaves-by-a-conditional-branch-to-one-that-writes-nothing", "4.3 on any way out",

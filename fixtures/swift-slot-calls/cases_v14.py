@@ -45,6 +45,15 @@ def build(G):
     case("v14-callee-that-stores-at-an-index-in-its-own-frame", "x1 is 8, which the callee does not say", "right",
          {"r12conf": [subi(SP, SP, 32), STORE_AT_X1, OVER, G["b"]("r12early")],
           "r12early": [NOP, addi(SP, SP, 32), RET]}, *slot("right", movz(1, 8)))
+    case("v14-callee-that-takes-its-push-back-into-no-register", "LDR xzr, [sp], #16 moves the stack pointer", "wrong",
+         {"r12conf": [OVER, mov(10, 30), bl("r12type"), 0xD65F0140], "r12type": [PUSH, 0xF84107FF, str_(0, SP, 8), RET]},
+         *slot("wrong"))
+    case("v14-callee-that-hands-on-the-address-of-its-entry-in-x9", "x0 to x18 and x20 where it goes to another function",
+         "wrong", {"r12conf": [addi(9, SP, 0), OVER, NOP, G["b"]("r12early")], "r12early": [str_(0, 9, 8), NOP, RET]},
+         *slot("wrong"))
+    case("v14-callee-that-swaps-the-address-of-its-entry-into-memory", "SWP x9, x10, [x1] stores x9", "wrong",
+         {"r12conf": [addi(9, SP, 0), OVER, 0xF829802A, G["b"]("r12early")], "r12early": [ldr(11, 1), str_(0, 11, 8), RET]},
+         *slot("wrong", addi(1, SP, 16)))
     case("v14-callee-that-leaves-by-a-conditional-branch-to-one-that-writes-x19", "a way out that is not the last word",
          "wrong", {"r12conf": [cbz(0, "r12early"), NOP, NOP, RET], "r12early": [NOP, mov(19, 1), RET]}, *register("wrong"))
     case("v14-callee-that-leaves-by-a-conditional-branch-to-one-that-writes-x21", "x19 stays as it was", None,
