@@ -84,6 +84,7 @@ public enum SwiftMetadataReason {
         "importedContext": "declared in another image",
         "noMangledName": "the image does not store its mangled name",
         "nameNotRead": "a mangled name that AIRS does not read as a type",
+        "symbolicReference": "a mangled name that holds a reference",
         "noPrivateName": "not named as a private declaration",
         // Types and generic signatures
         "typeRecordKind": "a type record of an unknown kind",
