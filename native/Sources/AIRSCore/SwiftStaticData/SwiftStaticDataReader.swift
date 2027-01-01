@@ -72,8 +72,9 @@ public struct SwiftStaticDataReader: Sendable {
             if case .symbol(let name)? = slot.target { symbols[slot.address] = name }
             if case .local(let target)? = slot.target { targets[slot.address] = target }
         }
+        var program: SDProgram?
         let code = try SDCode.read(&reading.resolver, symbols: symbols, slotTargets: targets,
-                                   assuming: assuming)
+                                   assuming: assuming, keeping: &program)
         // The function map is read by itself, with its own limits and its own pointers.
         var functions = known
         var refused: String?
@@ -84,6 +85,7 @@ public struct SwiftStaticDataReader: Sendable {
         }
         var building = try SDBuilding(resolver: reading.resolver, info: info, slots: slots, symbols: symbols)
         building.result.functionMapDeclined = refused
+        building.program = program
         let document = try building.document(code, placed: SDMetadata.placed(metadata),
                                              conformances: metadata.conformances,
                                              asyncRecords: functions.map(SDAsyncRecord.all) ?? [])
@@ -116,6 +118,8 @@ private struct SDBuilding {
     private var allocated: [UInt64: Set<UInt64>] = [:]
     private var boxes = Set<UInt64>()
     private var walkStart: UInt64 = 0
+    /// What the walk of instantiation functions reads.
+    var program: SDProgram?
     /// The word of `__swift5_proto` that lists each conformance descriptor.
     private var listed: [UInt64: UInt64] = [:]
     /// Why each address that is used as a table has no record.
@@ -478,18 +482,42 @@ private struct SDBuilding {
         return found.sorted { $0.target < $1.target }
     }
 
+    /// Whether the file holds zero in the writable 8 bytes at `address`; nil when they are none.
+    private static func zeroWord(_ image: SMImage, _ places: SDPlaces, _ address: UInt64) -> Bool? {
+        guard let place = places.holding(address), place.end - address >= 8, !place.inText, address % 8 == 0,
+              image.isMapped(address, 8), let low = try? image.word(address), let high = try? image.word(address + 4)
+        else { return nil }
+        return low == 0 && high == 0
+    }
+
     /// Reaches and tries the descriptor of each word of `__swift5_proto` at which M reads one (§5.9). M reads
     /// a descriptor once, at the first word that leads to it.
     private mutating func conformanceRecords(_ read: [SwiftMetadataConformance]) throws {
         guard let section = image.textSection("__swift5_proto"), section.address % 4 == 0 else { return }
         var left = Dictionary(read.map { ($0.address, $0.traits) }, uniquingKeysWith: { first, _ in first })
+        let image = image, places = places
+        let facts = SDFillFacts(
+            conformances: Set(read.map(\.address)),
+            conditions: { Int(((try? image.word($0 + 12)) ?? 0) >> 8 & 0xff) },
+            cacheZero: { Self.zeroWord(image, places, $0) })
+        let program = program
+        // Descriptors can share an instantiator: one walk for each instantiator and number of words.
+        var walked: [[UInt64]: (reason: String?, rows: [[SDFact.Field]])] = [:]
         for index in 0..<(section.size / 4) {
             try resolver.work.add(values: 1)
             let word = section.address + 4 * index
             guard let target = shapes.direct(word), let traits = left.removeValue(forKey: target) else { continue }
             listed[target] = word
             try reach(target, .metadata, from: word)
-            if let found = try shapes.conformance(at: target, traits: traits, &resolver) { try recognize(found) }
+            let found = try shapes.conformance(at: target, traits: traits, fill: { start, words, work in
+                guard let program else { return ("notAFunction", []) }
+                let key = [start, UInt64(words)]
+                if let found = walked[key] { return found }
+                let found = try SDAddressFlow.filled(program, start: start, words: words, facts, &work)
+                walked[key] = found
+                return found
+            }, &resolver)
+            if let found { try recognize(found) }
         }
     }
 

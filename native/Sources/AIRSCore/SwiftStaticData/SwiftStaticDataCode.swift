@@ -94,10 +94,20 @@ struct SDCode: Equatable, Sendable {
     /// With `assuming`, the flow of §7.1: the tables that the first flow read.
     static func read(_ resolver: inout SMResolver, symbols: [UInt64: String],
                      slotTargets: [UInt64: UInt64], assuming: Set<UInt64>? = nil) throws -> SDCode {
+        var program: SDProgram?
+        return try read(&resolver, symbols: symbols, slotTargets: slotTargets, assuming: assuming, keeping: &program)
+    }
+
+    /// The same, which also keeps what the flow read, for the walk of instantiation functions (§5.9); nil when the
+    /// code is declined.
+    static func read(_ resolver: inout SMResolver, symbols: [UInt64: String], slotTargets: [UInt64: UInt64],
+                     assuming: Set<UInt64>?, keeping program: inout SDProgram?) throws -> SDCode {
         var reader = try SDCodeReader(&resolver)
         reader.symbols = symbols
         reader.slotTargets = slotTargets
         reader.assuming = assuming
-        return try reader.read(&resolver)
+        let code = try reader.read(&resolver)
+        program = code.declined == nil ? reader.program() : nil
+        return code
     }
 }

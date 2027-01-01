@@ -30,7 +30,7 @@ struct SMReferenceItem {
 
 /// Scanned and produced work, for the guard of the contract against hostile input.
 struct SMWork {
-    private var total = 0
+    private(set) var total = 0
     mutating func add(_ amount: Int) throws {
         total += min(amount, 1 << 31)
         if total > 1 << 30 { throw SwiftMetadataRefusal(code: "workLimit") }

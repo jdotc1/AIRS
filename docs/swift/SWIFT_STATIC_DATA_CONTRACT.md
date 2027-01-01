@@ -6,7 +6,7 @@ capture, the metadata of the boxes that hold it, the shapes of existential types
 conformances, the objects that the compiler lays out itself, the layouts of types, the tables of jumps and the pointers to async functions. Code reaches them by address, and `strip` removes their names. This contract says which records AIRS recognizes, where
 each one ends, what it refers to, from what evidence, and what stays unknown.
 
-- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v12`, flow model
+- Document kind `airs.swift-static-data`, schema 1, model `swift-static-data-v13`, flow model
   `swift-address-flow-v10`.
 - Version 1 recognized the references, cells and strings that name types, and capture descriptors.
   Version 2 adds the metadata of boxes and closure contexts, key path patterns and what only they
@@ -824,6 +824,74 @@ then builds the witness table that code uses, and the table at offset 8, if ther
 for it. `words` is how many words of the pattern it copies, `privateWords` how many words stand before the
 table that it builds. The size of that table follows from the protocol and is not stated here. Without `instantiation` the table at offset 8 is the
 one that code uses.
+
+**What the instantiator stores.** With an `instantiator`, `instantiation` can have `filled` or `filledReason`.
+The runtime calls the instantiator with the new table in `x0`, the metadata of the conforming type in `x1` and
+the instantiation arguments in `x2`, after it has copied the pattern. The words of the function are gone through
+with the values and the step of §4 from `x0` to `x2` of the entry. `filled` lists, by `index`, the words 1 to
+`words` − 1 that the instantiator stores: `from`, the address of the store, and for the result of
+`swift_getWitnessTable` the `form` `witnessTable`, the address of the `call`, `conformance`, the address of a
+conformance descriptor, or `conformanceSymbol`, the symbol ending in `Mc` that `x0` of the call is bound to,
+and `metadata` `entry(x1)` when `x1` of the call is that of the entry. The instantiation arguments of the call
+are not stated. A row without these has a `reason`: `storedValue`, another value is stored; `notOnEveryWay`,
+the ways to the returns do not store the same there. Without `filled` and `filledReason` no word is stored.
+
+`filledReason` leaves every word unknown. The first that the pass meets, lowest word first, stands:
+
+| `filledReason` | When |
+| --- | --- |
+| `notAFunction` | the instantiator is no function start (§3.1) |
+| `unreadWord` | a data word, or a word that the table of §2 refuses |
+| `indirectBranch` | `BR` or `BLR` in the instantiator |
+| `leaves` | a branch or a fall that leaves the function or leads back to its start |
+| `otherCall` | a `BL` that is neither a stub of `swift_getWitnessTable` nor to a function start, or one to a function that gets the table |
+| `helper…` | a `BL` to a function of the image that is not the helper below |
+| `tableLeaves` | the table is an argument of the call, stands in the frame at or above `x2` of the call, or is stored in the table |
+| `unknownStore` | a store or update whose base is neither in the frame nor the table, or a store to the table that is not one 8-byte general register at a constant offset with an unchanged base |
+| `outsidePattern` | a store to the table at an offset that is no word from 1 to `words` − 1: word 0, a private word, a requirement behind the pattern |
+| `noReturn` | no way leads to a `RET` |
+
+**A local helper.** A `BL` of the instantiator to a function of the image is accepted when, by the flow over
+that function and one level deep, every way to a `RET` returns either the content of one 8-byte writable word C
+where it is not zero, or the result of `swift_getWitnessTable` that the way has stored to C (`STLR` or `STR`).
+C is tested by `CBZ` or `CBNZ`, loaded and stored at the same address, and there is no other store outside the
+frame and no other branch out. No call of the helper receives the table: where the instantiator holds it in one of
+`x0` to `x8` or `x20` at its call, the helper does not leave it in one of these at a call of its own, and no word
+of the frame at or above `x2` of `swift_getWitnessTable` holds it. What an earlier helper returned says nothing
+where the getter is given it. Before `swift_getWitnessTable` there can be other calls, each by `BL` to a
+function or stub, or by `BLR` through an argument that the instantiator passed as the address of one; none gets
+an address of the frame, and when there are calls `x1` of `swift_getWitnessTable` is the result of one. Which
+call gives the metadata follows from that and from nothing else, and no called function is read. Arguments of the helper are replaced by what the instantiator
+passes at this call. A `PAC` signing instruction keeps the address it signs; the word that was read at an address is
+not that address. The word's row has `form`
+`cachedWitnessTable` and states, and only states:
+
+| Key | What |
+| --- | --- |
+| `helper`, `call`, `getter` | the helper, the call of it, and the `BL` of `swift_getWitnessTable` in it |
+| `cache`, `cacheZero` | C, and whether the file holds zero there |
+| `conformance`, `conditions` | the descriptor in `x0`, and how many conditional requirements its flags state; or `conformanceSymbol`; neither when not proven |
+| `metadata` | what is in `x1`: `from` `entry(x1)`, or `accessor` with the description of that call and, when `x0` of it is a constant, `request` (the same number as `arguments.x0`) |
+| `calls` | with two calls or more, the description of each, in order |
+| `arguments`, `argumentsReason` | what is in `x2`: `none` (zero), `entry(x2)` or `stackArray`; else the reason `leftByCall` (what a call left there) or `notStated` |
+| `argumentWords` | of a `stackArray`, as many words as the descriptor states conditions: each a proven value or null |
+
+A call is described by `call` (its address), `address` or `symbol` of its target, and `arguments`: what is proven
+in `x0` to `x3`, by register. How many of these the target takes is not known. A value is a number, an address,
+`entry(xN)`, or `{resultOf: call}`, the result of the call at that address.
+
+The word is the content of C or the result of that call. The document does not say that the content of C is
+this table: that depends on who else writes C.
+
+The reasons are `helperResult` (a way returns something else), `helperNoTest`, `helperNoGetter`,
+`helperGetterPlace`, `helperGetterDiffers`, `helperCacheAddress`, `helperCacheDiffers`, `helperLoad`,
+`helperStore`, `helperBranch`, `helperLeaves`, `helperIndirectBranch`, `helperIndirectCall`, `helperOtherCall`,
+`helperMetadata`, `helperTablePassed`, `helperFrameGiven`, `helperUnreadWord` and `helperTooLong`.
+
+Where the runtime reads the instantiation arguments (`stdlib/public/runtime/Metadata.cpp` at
+`swift-6.4.4-RELEASE`): `swift_getWitnessTable` returns the pattern without reading them when there is no
+generic table or it needs no instantiation; `instantiateWitnessTable` copies one for each conditional
+requirement that has a key argument and passes the array on to the instantiator.
 
 ### 5.10 Static arrays and objects
 
