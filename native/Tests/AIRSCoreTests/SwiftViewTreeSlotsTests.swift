@@ -826,7 +826,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         for (name, whole) in [("(A, B)", true), ("SwiftUI.TupleView<(A, B)>", true),
                               ("SwiftUI.TupleContent<Pack{A, B}>", true), ("SwiftUI.TupleContent<Pack{B, A}>", false),
                               ("SwiftUI.TupleContent<Pack{A}>", false)] {
-            XCTAssertEqual(flow.wholeTuple(tuple, .name(name)), whole, name)
+            XCTAssertEqual(flow.wholeTuple(tuple, .name(SMBytes(name))), whole, name)
         }
         // A move as another type loses every element; a take of element 0 does not.
         let base = SwiftViewTreeSlots.Address(region: .frame, constant: -64)
@@ -834,7 +834,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
             var state = SwiftViewTreeSlots.State()
             state.setBase(base, tuple)
             state.live[base] = .init(place: 1, moved: 0)
-            flow.innerTuple(base, .metadata(.name(name)), &state)
+            flow.innerTuple(base, .metadata(.name(SMBytes(name))), &state)
             XCTAssertEqual(state.live[base] != nil, kept, name)
         }
     }
@@ -849,7 +849,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
             state.live[result] = .init(place: 1, path: ["modifier:$s7SwiftUI4ViewPAAE5modelyQrF"], moved: 0)
             let type = "SwiftUI.ModifiedContent<\(content), SwiftUI._PaddingLayout>"
             let opaque = "SwiftUI.ModifiedContent<<<opaque return type of $s7SwiftUI4ViewPAAE5modelyQr>>.0, X>"
-            let beside = result.adding(.init(metadata: .name(dirty ? type : opaque), at: 0x24))
+            let beside = result.adding(.init(metadata: .name(SMBytes(dirty ? type : opaque)), at: 0x24))
             try flow.write(beside, 8, &state, &resolver)
             XCTAssertEqual(state.dirty, dirty, content)
         }
@@ -983,7 +983,7 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         let no = ["SwiftUI._ConditionalContent<A, B>", "Module.Enum<SwiftUI._ConditionalContent<A, B>.Storage>",
                   "SwiftUI._ConditionalContent<A, B>.Other<C>.Storage", "SwiftUI._ConditionalContent<A, B>?"]
         let state = SwiftViewTreeSlots.State()
-        XCTAssertEqual((yes + no).map { flow.onlyPayloadCases(.metadata(.name($0)), state) },
+        XCTAssertEqual((yes + no).map { flow.onlyPayloadCases(.metadata(.name(SMBytes($0))), state) },
                        [true, true, false, false, false, false])
         XCTAssertFalse(flow.onlyPayloadCases(nil, state))
     }
@@ -1089,11 +1089,11 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         var flow = flow()
         flow.proofs[0x10] = ("mangledName", [Self.firstType, Self.secondType], 2)
         let names = "(\(Self.firstType), \(Self.secondType))"
-        let tuple = SwiftViewTreeSlots.Base(metadata: .name(names), call: 0x10)
-        XCTAssertTrue(flow.wholeTuple(tuple, .name(Self.content + "?")))
+        let tuple = SwiftViewTreeSlots.Base(metadata: .name(SMBytes(names)), call: 0x10)
+        XCTAssertTrue(flow.wholeTuple(tuple, .name(SMBytes(Self.content + "?"))))
         for other in [Self.content + "??", "SwiftUI.TupleView<\(names)>?", names + "?",
                       "SwiftUI.Group<\(Self.content)>?"] {
-            XCTAssertFalse(flow.wholeTuple(tuple, .name(other)), other)
+            XCTAssertFalse(flow.wholeTuple(tuple, .name(SMBytes(other))), other)
         }
     }
 

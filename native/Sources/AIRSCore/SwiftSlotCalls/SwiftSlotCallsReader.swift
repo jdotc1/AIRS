@@ -811,7 +811,7 @@ struct SCBuilding {
     private func isHierarchyKnown() -> Bool {
         for table in slots.tables where table.kind == "class" || table.kind == "runtimeClass" {
             if table.state != "proven" || table.chainBroken { return false }
-            if let outside = table.outside, !imports.contains(Array(outside.utf8)), !outside.hasPrefix("So") {
+            if let outside = table.outside, !imports.contains(Array(outside.utf8)), !SMBytes.begins(outside, "So") {
                 return false
             }
         }

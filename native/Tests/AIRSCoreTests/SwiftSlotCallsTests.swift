@@ -6,6 +6,21 @@ import XCTest
 /// The native slot call reader against the documents and tables of `fixtures/swift-slot-calls`, and the
 /// accounting of §9.6 on each of its images.
 final class SwiftSlotCallsTests: XCTestCase {
+    /// Two spellings of one character are two names (`tests/test_swift_slot_calls_tables.py` has the same case).
+    func testAComposedAndADecomposedSymbolAreTwoSymbols() throws {
+        let image = try SMImage(Self.image("callers-c-o"))
+        let got = try XCTUnwrap(image.sections.first { $0.name == Array("__got".utf8) })
+        let data = try XCTUnwrap(image.sections.first { $0.name == Array("__data".utf8) })
+        let composed = "$s4Caf\u{e9}VN", decomposed = "$s4Cafe\u{301}VN"
+        var work = SMWork()
+        let found = try SCMetadataImports(image, [data.address: composed, got.address: decomposed], &work)
+        XCTAssertEqual(found.fixed, [SMBytes(decomposed)])
+        XCTAssertFalse(found.fixed.contains(SMBytes(composed)))
+        // Neither do a prefix and a suffix join a combining character to the letter before it.
+        XCTAssertTrue(SMBytes.begins("$s\u{301}", "$s"))
+        XCTAssertEqual(SMBytes.ascii("\u{212a}"), "")
+    }
+
     private struct Digests: Decodable {
         let images: [String: String]
         let cases: [String: String]

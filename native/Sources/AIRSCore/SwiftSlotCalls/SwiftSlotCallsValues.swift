@@ -140,7 +140,7 @@ struct SCReloads {
 /// lead to it, with the highest bit set.
 enum SCSource: Hashable {
     case address(UInt64)
-    case symbol(String, at: UInt64)
+    case symbol(SMBytes, at: UInt64)
     case function(UInt64, at: UInt64)
 }
 

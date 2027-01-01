@@ -93,7 +93,7 @@ struct SwiftViewTreeSources {
     private var program: SDProgram
     private let types: [SwiftMetadataType]
     private var accessors: [UInt64: UInt64] = [:]
-    private var named: [String: UInt64] = [:]
+    private var named: [SMBytes: UInt64] = [:]
     private var values = Values()
     private var helpers: [UInt64: Bool] = [:]
     /// The states in front of the calls of the functions that were read, nil for a function that is not read.
@@ -104,12 +104,14 @@ struct SwiftViewTreeSources {
         self.program = program
         self.types = types
         // An accessor or a name of two descriptors names none.
-        var shared = Set<UInt64>(), sharedNames = Set<String>()
+        var shared = Set<UInt64>(), sharedNames = Set<SMBytes>()
         for type in types {
             if let accessor = type.accessor, accessors.updateValue(type.address, forKey: accessor) != nil {
                 shared.insert(accessor)
             }
-            if named.updateValue(type.address, forKey: type.name) != nil { sharedNames.insert(type.name) }
+            if named.updateValue(type.address, forKey: SMBytes(type.name)) != nil {
+                sharedNames.insert(SMBytes(type.name))
+            }
         }
         for accessor in shared { accessors[accessor] = nil }
         for name in sharedNames { named[name] = nil }
@@ -571,7 +573,7 @@ struct SwiftViewTreeSources {
         do {
             guard let text = try resolver.typeRef(name).text,
                   let written = SwiftTypeText.parsed(text).type.name else { return nil }
-            return named[written]
+            return named[SMBytes(written)]
         } catch is SMDeclined {
             return nil
         }

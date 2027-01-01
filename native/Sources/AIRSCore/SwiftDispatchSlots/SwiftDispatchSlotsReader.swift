@@ -527,7 +527,7 @@ struct SSBuilding {
         } else {
             switch found {
             case .symbol?: break
-            case .local? where chain.outside?.hasPrefix("So") == true: break
+            case .local? where chain.outside.map({ SMBytes.begins($0, "So") }) == true: break
             default: return "superclassDisagrees"
             }
         }
@@ -555,7 +555,7 @@ struct SSBuilding {
             try add(table)
             return
         }
-        if let outside = chain.outside, !outside.isEmpty, !outside.hasPrefix("So") { table.unread = ["outsideMethods"] }
+        if let outside = chain.outside, !outside.isEmpty, !SMBytes.begins(outside, "So") { table.unread = ["outsideMethods"] }
         var dynamic: [String] = []
         if chain.classes.contains(where: { trait($0, "generic") }) { dynamic.append("genericClass") }
         if chain.classes.contains(where: { trait($0, "singletonInitialization") }) {

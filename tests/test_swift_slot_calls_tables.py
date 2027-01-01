@@ -144,6 +144,18 @@ class TableTests(unittest.TestCase):
                 self.assertEqual(self.M.outcome(self.R, data)[0], expected)
 
 
+class NameTests(unittest.TestCase):
+    def test_a_composed_and_a_decomposed_symbol_are_two_symbols(self):
+        # As `SwiftSlotCallsTests` has it: the composed name is bound in a writable slot, the other in `__got`.
+        R = load('swift_slot_calls_reference', 'scripts/swift_slot_calls_reference.py')
+        composed, decomposed = '$s4Caf\u00e9VN', '$s4Cafe\u0301VN'
+        reader = object.__new__(R.Reader)
+        reader.unread, reader.unfixed = False, None
+        reader.writable_places = lambda: [(0x8000, 0x9000)]
+        reader.entry_pointers = lambda: [(0x8000, ('import', composed)), (0x4000, ('import', decomposed))]
+        self.assertEqual((reader.fixed(composed), reader.fixed(decomposed)), (False, True))
+
+
 class CaseTests(unittest.TestCase):
     def test_the_case_generator_gives_the_committed_files(self):
         """cases.py needs no tool: it runs in a folder that holds only what it reads."""

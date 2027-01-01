@@ -1440,7 +1440,7 @@ struct SDAddressFlow {
         if value.tag == .address { use(value.bits, .layout, site, register) }
         guard value.tag == .bound else { return }
         let bound = bounds.values[Int(value.bits)]
-        if bound.offset == 64, program.symbols[bound.slot]?.hasSuffix("WV") == true {
+        if bound.offset == 64, program.symbols[bound.slot].map({ SMBytes.ends($0, "WV") }) == true {
             code.imported.insert(.init(from: site, register: register, slot: bound.slot))
         }
     }

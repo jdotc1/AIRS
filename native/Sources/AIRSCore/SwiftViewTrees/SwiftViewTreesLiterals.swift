@@ -179,7 +179,7 @@ struct SwiftViewTreeLiterals {
                 }
                 reader.step(body, position, &state, lost[position] ?? .init()) { address, symbol, before in
                     var call = Call(address: address, symbol: symbol)
-                    reader.read(before, wanted: wanted[symbol] ?? [], into: &call)
+                    reader.read(before, wanted: wanted[SMBytes.ascii(symbol)] ?? [], into: &call)
                     found.append(call)
                 }
             }
@@ -212,7 +212,7 @@ struct SwiftViewTreeLiterals {
             }
         }
         var call = Call(address: site, symbol: tail.symbol)
-        read(state, wanted: wanted[tail.symbol] ?? [], into: &call)
+        read(state, wanted: wanted[SMBytes.ascii(tail.symbol)] ?? [], into: &call)
         if writes & 0xf != 0 { call.keyCall = nil }
         return call
     }
@@ -452,7 +452,7 @@ struct SwiftViewTreeLiterals {
         if lost.throughFrame { state.low = State.below }
         state.forgetAboveLow()
         if lost.frame { state.slots.removeAll() }
-        if symbol == Self.key {
+        if symbol.map({ SMBytes.same($0, Self.key) }) == true {
             for index in 0..<4 { state.registers[index] = .key(call: address, index: index) }
         }
         if symbol == Self.initializer, case .number(let start, let one) = before.registers[0],

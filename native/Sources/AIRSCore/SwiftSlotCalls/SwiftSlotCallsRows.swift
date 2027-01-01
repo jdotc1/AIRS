@@ -265,7 +265,7 @@ extension SCBuilding {
         var isCode = false
         switch flow.terms[v] {
         case .imported(let symbol):
-            call.state = "notSlot"; call.reason = "importPointer"; call.symbol = symbol
+            call.state = "notSlot"; call.reason = "importPointer"; call.symbol = symbol.string
         case .address(let address):
             call.state = "notSlot"; call.reason = "constantTarget"; call.target = address
         case .load: gave = v
@@ -394,7 +394,7 @@ extension SCBuilding {
         } else {
             switch proof.type {
             case .local(let type)?: base = type; call.base = type; call.exact = proof.exact
-            case .symbol(let symbol)?: call.baseSymbol = symbol; call.exact = proof.exact
+            case .symbol(let symbol)?: call.baseSymbol = symbol.string; call.exact = proof.exact
             default: call.baseReason = "notStated"
             }
         }
