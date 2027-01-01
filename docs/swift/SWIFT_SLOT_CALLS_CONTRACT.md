@@ -22,9 +22,8 @@ offset, and which functions can be reached. It covers arm64 and arm64e.
 - Model v20 finds an async return behind a conditional branch (§3), and takes the sum of an `ADRP` and an `ADD` for an address only where the page
   reaches the `ADD` (§3, *closed inside*).
   So fewer functions have another entry. The flow is that of v19.
-- Model v21 keeps a word of a value witness table where two paths loaded it at two places (§3, *Joined loads*). **A change of form:** an element of `loads` can have
-  `also`, and the `ways` of a row can be fewer than in v20, or be gone, where one way now stands for several. Such a row still has one `convention`, or the `role`, when
-  v20 gave it that for all its ways.
+- Model v21 keeps a word of a value witness table where two paths loaded it at two places (§3, *Joined loads*), for calls that §5.5 does not prove.
+  **A change of form:** an element of `loads` can have `also`. A row that v20 states keeps its `ways`, its `convention` and its `role`.
 - It builds on the slot contract, called S here, on
   [SWIFT_STATIC_DATA_CONTRACT.md](SWIFT_STATIC_DATA_CONTRACT.md), called D, and through them on
   [SWIFT_RUNTIME_METADATA_CONTRACT.md](SWIFT_RUNTIME_METADATA_CONTRACT.md), called M, and
@@ -303,16 +302,21 @@ A `word` is no address and no argument: D's rules and §5.1 and §5.2 say nothin
 Before the load at `p` gives its term, every register and slot whose term is built on a `load(…, q)` or a `word(q, …)`
 becomes nothing known: what an earlier turn of a loop read at `q` is not the word beside what `p` reads now.
 
-**Joined loads.** The value witness table of a type, and the word at −8 of its metadata that leads to it, do not change once an accessor has returned the metadata:
-at which word they were loaded is no part of the value. Where paths meet, two terms that differ are *joined* when they are the same but for the addresses `p` and the marks and both are
+**Joined loads.** Where paths meet, two terms that are not equal are *joined* when they are equal but for the addresses `p` and `q`, and both are
 
 - `load(metadata(T), −8, p)`, or
-- `load(load(metadata(T), −8, q), o, p)`,
+- `load(load(metadata(T), −8, q), o, p)`.
 
-where `T` has a name (§8, `base` or `baseSymbol`). The joined term has at each of its loads all the addresses of both, each once; with more than 8 at one load it is nothing known.
-Marks are kept as at any meet. A rule that asks whether a term is built on the load at `p` asks whether `p` is one of its addresses, and a rule that asks for the one address of a load (§5.4)
-finds none in a load with several. Two terms that are the same but for these addresses are the same value wherever this contract compares two.
-Every other meet stays as it is: two types, two offsets, metadata without a name, and words of any other table or object are not joined.
+Here `metadata(T)` is the same term on both sides, with one `T`, with one symbol, or of no type (the callee table below), and a load stands for one that is itself joined, too. The joined term has at each of its loads the addresses of both sides, each once; when a load would have more than 8 it is nothing known.
+It says of every path what the term of that path says: that the word was loaded at `o` out of the value witness table of a `T`, or is that table. It does not say that the paths bring one value, for a generic `T`, and metadata of no type, can be another type on each.
+Joined terms are equal when they are equal with all their addresses, like every term. Marks are kept as at any meet, and a mark is the same only when its modifier is equal, addresses included.
+No other terms are joined, also none that is built on one of these, as `plus(t, a)`, and none whose innermost term is another than `metadata`, as imported metadata.
+
+A *joined* term is one with a load that has several addresses, at any depth. Each rule of this contract and of D takes it for nothing known, with these exceptions alone:
+
+- a register move, a store to the frame and a load from it carry it; `ADD`, `SUB` and a load with it as the base give what the table below says; whether a term is built on the load at `p` asks whether `p` is one of the addresses;
+- a site whose `v` is joined is worked out by §4 to §8 as with one address, and of §5.3 (c) looks at `m` and the sources as for any row, where `m` is never joined, and (d) lists the reloads of the pointer and the table;
+- a branch whose `v` is joined is a call or a jump through a table as with one address, so it gives the function no other entry.
 
 **Results of calls.** The `BL` at `p` is a word of the function whose flow is walked, never a word of a walk through a
 callee (D §4.3). Its target is the start of a function `h` of F that the flow does not walk through, or a stub of
@@ -1042,9 +1046,9 @@ must not infer a signature from one member.
 Compiled code often ends several paths in one call: each loads the table of its own type, and the last words are shared.
 Where the paths meet, §3 keeps a term only when all of them have it. This section looks at each path by itself.
 
-It applies to a row that is `unknown` with the reason `untracked`, and to a `proven` row whose `v` has a load with several addresses (§3, *Joined loads*), when every row is worked out.
-Each path says more than the joined value where the metadata comes from a call on each of them: there (c) of §5.3 can hold for every way and not for the site, which has two sources. So a row of the second
-kind becomes what this section finds, and stays as it was when it finds nothing. It changes no flow, no fact of
+It applies to a row that is `unknown` with the reason `untracked`, when every row is worked out. In this section a row whose `v` is joined (§3), that of a site and that of a way, counts as such a row whatever else it says.
+A row with a joined `v` that this section does not prove stays as it was.
+It changes no flow, no fact of
 §5.1 to §5.4 and no other row, and nothing that it finds is evidence for another row. It is no part of a reading under an assumption (§8.1).
 
 **The place.** *Blocks* are the instruction blocks of the flow, and *edges* those of §3: a fall-through, a direct branch, a
@@ -1159,14 +1163,14 @@ metadataFrom  root! register slot symbol function address index at loads!
 contextSource  at! offset root register slot symbol function address index loads
 kept      value! slot! stores! load!
 refusal   by! condition at
-load      address! kind! offset!
+load      address! also kind! offset!
 counts    sites! outsideFunctions! state! reason! table! closed! open! function! functionClosed! functionOpen! functionComplete! ways likely
 ```
 
 | Key | Value |
 | --- | --- |
 | `calls` | one object for each site, ascending by `address` |
-| `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one, and left out of a row whose `ways` differ in them; the loads of `mask` and of `half` are not listed. `address` is where the load stands, and for a joined load (§3) the lowest of its addresses, with the others in `also`, ascending. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
+| `loads` | the loads of `v`'s term, the innermost first, for every row whose `v` has one, and left out of a row whose `ways` differ in them; the loads of `mask` and of `half` are not listed. `address` is where the load stands, and for a load with several (§3, *Joined loads*) the lowest of its addresses, with the others in `also`, ascending; otherwise there is no `also`. `kind` is `slot` for the load that gave `v`, or gave the record of a `code` term; in a `proven` row, `isa` for the load that gave `t` when `table` is `class` and `valueWitnessTable` for it when `table` is `valueWitness`; else `load` |
 | `table`, `basis`, `offset`, `targets`, `closed` | of a `proven` row; the first three also of an `indicated` one, the last three also of a `function` row (§5.4). `targets` is written also when empty. The base keys of §5 are of a `proven` row, too |
 | `symbols` | of a `function` row where every caller states the pointer and one states an import (§5.4): the names, as `symbol` writes them |
 | `complete` | true, and no `closed`, in a row with `symbols`: every pointer that reaches the call is one of `targets` or `symbols`. A weak import can be missing at run time; the pointer is then zero |
