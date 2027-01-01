@@ -727,10 +727,13 @@ The cases, the first that applies:
    and ends in `Ma` receives `x0` to `x3` and no stack cell.
 5. The concrete-type helper, then an accessor, as above.
 6. A function of the image that is **read through**: one straight run without a conditional branch,
-   `BR`, trap or data word that ends in `RET` or in a `B` out of it (a call in turn), and that moves `sp`
-   only by a known amount: by `ADD` or `SUB` of an immediate to `sp` or `x29`, or by the writeback of a
-   load or store. Its words act on the same state, to three levels. When it cannot be followed, the next
-   case applies.
+   `BR`, trap or data word that ends in `RET` or in a `B` out of it (a call in turn). Its words act on
+   the same state, to three levels. When it cannot be followed, the next case applies. A run **moves `sp`
+   by an amount that is not known** when a word sets `sp` other than by `ADD` or `SUB` of an immediate to
+   `sp` or `x29`, or by the writeback of a load or store. Such a run is not read through when `sp` is
+   proven to come back: after storing the caller's `x29` it set `x29` from `sp` by an immediate, later set
+   `sp` from `x29` by an immediate, and `sp` is at its entry value at the `RET` or final `B`. Otherwise it
+   is read through, and `sp` is not known after it.
 7. A callee on no list.
 
 **`BLR` and its authenticated forms.** A target that is the witness (M, s):

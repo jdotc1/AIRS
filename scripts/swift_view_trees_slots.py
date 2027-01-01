@@ -1329,28 +1329,50 @@ class FunctionFlow:
                 queue += self.exposed(one)
         return seen
 
-    def moves_sp_by_an_unknown_amount(self, function):
-        """Does the straight run at `function` set `sp` by anything but `ADD` or `SUB` of an immediate to `sp` or
-        `x29`, or the writeback of a load or store?"""
+    def sp_of_a_straight_run(self, function):
+        """(does the run at `function` move `sp` by an amount that is not known, is `sp` proven to be back at
+        its entry value at its end). Back means by way of `x29`: set from `sp` after the caller's was stored."""
+        sp, fp, kept, written, unknown = 0, None, False, False, False  # from the SP at the entry
         for place in range(function, self.image.end(function), 4):
             what, effect = self.image.decode(place)
-            if what == D.RET or effect is not None and effect.kind in ('return', 'branch'):
+            kind = effect.kind if effect is not None else None
+            if what == D.RET or kind in ('return', 'branch'):
                 break
-            if effect is not None and effect.writes_sp and effect.kind not in ('load', 'store', 'update') \
-                    and not (effect.kind == 'add' and effect.rd == 31 and effect.rn in (29, 31)
-                             and effect.value is not None):
-                return True
-        return False
+            if effect is None:
+                continue
+            value = A._signed(effect.value & ((1 << 64) - 1), 64) \
+                if kind == 'add' and effect.value is not None else None
+            if kind in ('load', 'store', 'update'):
+                if kind == 'store' and effect.rn == 31 and effect.width == 8 and not effect.vector \
+                        and 29 in effect.registers and not written:
+                    kept = True
+                if effect.rn == 31 and effect.step != 0:
+                    sp = None if sp is None or effect.step is None else sp + effect.step
+            elif effect.writes_sp:
+                if value is not None and effect.rd == 31 and effect.rn in (29, 31):
+                    base = sp if effect.rn == 31 else fp
+                    sp = None if base is None else base + value
+                else:
+                    sp, unknown = None, True
+                continue
+            if 29 in effect.writes:
+                written = True
+                fp = sp + value if value is not None and effect.rn == 31 and kept and sp is not None else None
+        return unknown, unknown and sp == 0
 
     def through(self, state, function, depth):
         """§8.4.2: outlined code, one straight run to its `RET` or final `B`."""
-        if self.moves_sp_by_an_unknown_amount(function):
+        unknown, back = self.sp_of_a_straight_run(function)
+        if back:  # nothing that it does to `sp` is seen from outside: it is a callee on no list
             return False
         trial = state.copy()
         outer = self.entries, self.saves
         self.entries, self.saves = self.entries + (state.regs.get(31),), dict(self.saves)
         try:
-            return self.run_through(state, trial, function, depth)
+            followed = self.run_through(state, trial, function, depth)
+            if followed and unknown:  # it can leave `sp` moved
+                state.regs.pop(31, None)
+            return followed
         finally:
             self.entries, self.saves = outer
 

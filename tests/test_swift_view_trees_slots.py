@@ -285,10 +285,18 @@ class SavedByABodyReadThrough(unittest.TestCase):
     def test_what_is_not_loaded_again_from_its_place_is_lost(self):
         self.assertEqual(self.flow_into([self.PUSH, self.POP]), [0, 1])
         for after in ([self.DROP],
-                      [ldr(19, 31, 16), ldr(20, 31, 0), self.DROP]):   # x19 from another place
+                      [ldr(19, 31, 16), ldr(20, 31, 0), self.DROP],    # x19 from another place
+                      [add_imm(31, 9, 0), self.POP]):                  # SP moved in a way not followed
             self.assertEqual(self.flow_into([self.PUSH] + after), ['usedByCall', 'usedByCall'], after)
-        # `mov sp, x9` sets SP by an amount that is not known: such a body is not read through
-        self.assertEqual(self.flow_into([self.PUSH, add_imm(31, 9, 0), self.POP]), [0, 1])
+
+    def test_a_body_that_brings_sp_back_from_an_unknown_amount_is_not_read_through(self):
+        frame = [self.PUSH, 0xA9017BFD, 0x910043FD]          # stp x29, x30, [sp, #16]; add x29, sp, #16
+        probe = [0xCB2963FF]                                 # sub sp, sp, x9
+        close = [0xD10043BF]                                 # sub sp, x29, #16
+        loads = [0xA9417BFD, self.POP]
+        # read through, the frame address in x19 could not be shown to come back
+        self.assertEqual(self.flow_into(frame + probe + close + loads), [0, 1])
+        self.assertEqual(self.flow_into(frame + probe + loads), ['usedByCall', 'usedByCall'])
 
 
 def strh(t, n, m):
@@ -620,26 +628,6 @@ class TheResultRegionAtThePlacesOwnCall(unittest.TestCase):
         self.assertFalse(stated(mov(0, 8)))                    # the region in x0 too
         self.assertFalse(stated(0xF90003E8))                   # str x8, [sp]
         self.assertFalse(stated(0xF900011F, mov(0, 8)))
-
-
-class BodiesThatAreReadThrough(unittest.TestCase):
-    def test_one_that_moves_sp_by_an_unknown_amount_is_not(self):
-        # Read through, its save of x19 in the frame could not be shown to come back, and the pair was given up.
-        save, load = 0xA9BF7BF3, 0xA8C17BF3                  # stp x19, x30, [sp, #-16]! ; ldp
-        keep, back = 0x910003FD, 0x910003BF                  # mov x29, sp ; mov sp, x29
-        amount = [save, keep, 0xCB2963FF, back, load, RET]   # sub sp, sp, x9
-        known = [save, 0xD10043FF, 0x910043FF, load, RET]   # sub, add sp, #16
-        alloca = PAIR + SECOND + [0xCB2A63E9, 0x9100013F]    # F itself: sub x9, sp, x10 ; mov sp, x9
-        body = alloca + built(19) + built(21) + [to(0)]
-        with unittest.mock.patch.object(S.FunctionFlow, 'through', autospec=True,
-                                        side_effect=S.FunctionFlow.through) as through, \
-                unittest.mock.patch.object(S.FunctionFlow, 'run_through', autospec=True,
-                                           side_effect=S.FunctionFlow.run_through) as run:
-            self.assertEqual(flow_with(body, amount), [0, 1])
-            self.assertTrue(through.called)
-            self.assertFalse(run.called)
-            self.assertEqual(flow_with(body, known), [0, 1])
-            self.assertTrue(run.called)
 
 
 class Fixtures(unittest.TestCase):
