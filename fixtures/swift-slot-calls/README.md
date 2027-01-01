@@ -83,7 +83,9 @@ a protocol the witness tables of the protocol, limited to types that conform to
 the static constraint. An async entry is named by its function, not its record.
 `closed` is true when nothing outside the module can add a target: an exact
 type, a class with no `open` class at or below it, or a protocol that is not
-public. A value witness call is never closed; its `targets` are the entries at
+public. Where the receiver of a class method is a block argument and every value that a `br` or `cond_br` brings there
+has an exact type, through other block arguments too, `targets` are those of these types and the set is closed;
+`baseType` and `exactType` stay those of the static type. A value witness call is never closed; its `targets` are the entries at
 that offset in the value witness tables of the image, which may be none.
 `exactType` is set for an object that the function allocated, and for an
 existential that the function filled.
@@ -191,6 +193,7 @@ them as JSON lines (`python3 expected.py`). `python3
 tests/swift_slot_calls_truth.py` scores them against `truth/`, branch by branch.
 A wrong answer fails the tests, and so does a set that is called closed and is
 not. *Untied* are proven rows at a branch that the truth has in `gaps`.
+Nothing checks them. Among them are the 19 rows with `ways` of the `origins` images, all value witness calls.
 
 Many dispatches are unknown, because a stripped image does not state the types
 of arguments: a call through an existential, or through an argument of a function
@@ -207,27 +210,27 @@ the form of a value witness call; they are scored by themselves, never as proven
 | onone | valueWitness | 72 | 0 | 90 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | onone | indicated | 76 | 0 | 0 | 0 | 0 | 0 | 4 |
-| o | class | 13 | 0 | 28 | 0 | 12 | 0 | 0 |
+| o | class | 14 | 0 | 27 | 0 | 13 | 0 | 0 |
 | o | protocolWitness | 20 | 0 | 29 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 266 | 0 | 394 | 0 | 0 | 0 | 0 |
+| o | valueWitness | 266 | 0 | 394 | 0 | 0 | 0 | 5 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | o | indicated | 78 | 0 | 0 | 0 | 0 | 0 | 0 |
-| osize | class | 6 | 0 | 13 | 0 | 5 | 0 | 0 |
+| osize | class | 7 | 0 | 12 | 0 | 6 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 16 | 0 | 5 | 0 | 0 |
 | osize | valueWitness | 62 | 0 | 112 | 0 | 0 | 0 | 2 |
 | osize | jumpTable | 1 | 0 | 29 | 0 | 0 | 0 | 0 |
 | osize | indicated | 60 | 0 | 0 | 0 | 0 | 0 | 6 |
-| arm64e | class | 33 | 0 | 7 | 0 | 12 | 0 | 3 |
+| arm64e | class | 34 | 0 | 6 | 0 | 13 | 0 | 3 |
 | arm64e | protocolWitness | 20 | 0 | 30 | 0 | 19 | 0 | 0 |
-| arm64e | valueWitness | 672 | 0 | 14 | 0 | 0 | 0 | 0 |
+| arm64e | valueWitness | 672 | 0 | 14 | 0 | 0 | 0 | 4 |
 | arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 39 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 35 | 0 | 0 | 0 | 0 |
-| library | valueWitness | 175 | 0 | 128 | 0 | 0 | 0 | 0 |
+| library | valueWitness | 175 | 0 | 128 | 0 | 0 | 0 | 5 |
 | library | indicated | 49 | 0 | 0 | 0 | 0 | 0 | 0 |
-| macos11 | class | 18 | 0 | 51 | 0 | 17 | 0 | 0 |
+| macos11 | class | 19 | 0 | 50 | 0 | 18 | 0 | 0 |
 | macos11 | protocolWitness | 38 | 0 | 29 | 0 | 37 | 0 | 0 |
-| macos11 | valueWitness | 244 | 0 | 283 | 0 | 0 | 0 | 1 |
+| macos11 | valueWitness | 244 | 0 | 283 | 0 | 0 | 0 | 6 |
 | macos11 | jumpTable | 4 | 0 | 1 | 0 | 0 | 0 | 0 |
 | macos11 | indicated | 64 | 0 | 0 | 0 | 0 | 0 | 43 |
 | opcodes | class | 9 | 0 | 24 | 0 | 9 | 0 | 0 |

@@ -502,6 +502,23 @@ def relabel(folder: Path, name: str, text: str, ir: IR, target: str, level: str)
 
 
 # ---------------------------------------------------------------- SIL
+def block_arguments(body: list) -> tuple[dict, dict, set]:
+    """({block argument: (block, its place)}, {block: [the values of each br and cond_br to it]}, the blocks
+    that another instruction leads to, whose values are not followed)."""
+    params, incoming, opaque = {}, defaultdict(list), set()
+    for line in body:
+        text = line.split("//")[0]
+        if match := re.match(r"^(bb\d+)(?:\((.*)\))?:", text):
+            for index, value in enumerate(re.findall(r"(%\d+) : ", match[2] or "")):
+                params[value] = match[1], index
+        elif re.match(r"^\s+(?:br|cond_br) ", text):
+            for block, arguments in re.findall(r"\b(bb\d+)\b(?:\(([^()]*)\))?", text):
+                incoming[block].append(re.findall(r"%\d+", arguments))
+        else:
+            opaque.update(re.findall(r"\bbb\d+\b", re.sub(r'"[^"]*"', "", text)))
+    return params, incoming, opaque
+
+
 class SIL:
     def __init__(self, text: str) -> None:
         self.classes: dict[str, dict] = {}
@@ -569,6 +586,41 @@ class SIL:
                 kind = re.sub(r"<.*>|@\w+ |\.Type", "", kind)
             return kind, False
 
+        params, incoming, opaque = block_arguments(body)
+        # The instructions whose result is the object of their operand.
+        FORWARDS = "upcast|begin_borrow|move_value|copy_value|unchecked_ref_cast|end_init_let_ref"
+
+        def exact_types(value: str, seen: set) -> set | None:
+            """The types of the objects that can be in a value, each exact, or None when one is not known.
+            A block argument that is met again, in a cycle, adds nothing."""
+            if value in params:
+                if value in seen:
+                    return set()
+                seen.add(value)
+                block, index = params[value]
+                if block in opaque or not incoming.get(block):
+                    return None
+                found = set()
+                for arguments in incoming[block]:
+                    more = exact_types(arguments[index], seen) if index < len(arguments) else None
+                    if more is None:
+                        return None
+                    found |= more
+                return found
+            if match := re.match(rf"(?:{FORWARDS})(?: \[\w+\])* (%\d+)",
+                                 defined.get(value, "")):
+                return exact_types(match[1], seen)
+            kind, exact = follow(value)
+            return {kind} if exact else None
+
+        def joined_types(value: str) -> list | None:
+            """The set of §9.2 for a receiver that is a block argument, also behind upcasts."""
+            source = value
+            while match := re.match(rf"(?:{FORWARDS})(?: \[\w+\])* (%\d+)",
+                                    defined.get(source, "")):
+                source = match[1]
+            return sorted(exact_types(source, set()) or ()) or None if source in params else None
+
         generics = dict(re.findall(r"(\w+) : (\w+)", signature.split(">", 1)[0])) if signature.find("<") >= 0 else {}
         if match := re.search(r"<([^<>]* where [^<>]*)>", signature):
             generics = dict(re.findall(r"(\w+) : (\w+)", match[1]))
@@ -592,6 +644,8 @@ class SIL:
                 static, exact = follow(found[2])
                 entry.update(form="class", named=found[3], member=found[4], static=static, exact=exact,
                              operand=found[2])
+                if found[1] == "class_method" and (types_in := joined_types(found[2])):
+                    entry["types"] = types_in
             elif found := re.match(r"witness_method \$(.*?), #(\w+)\.(\S+) :", definition):
                 operand = found[1]
                 if existential := re.search(r"\bany (\w+)", operand):
@@ -646,12 +700,18 @@ class SIL:
             if declared is None:
                 raise KeyError(f"no vtable entry {base}.{member}")
             reached = [base] if apply["exact"] else self.descendants(base)
+            # §9.2: the exact types that reach a block argument; one that is no subclass of the base changes nothing.
+            joined = set(apply.get("types", ()))
+            if joined and joined <= set(self.descendants(base)):
+                reached = [name for name in self.descendants(base) if name in joined]
+            else:
+                joined = set()
             found = []
             for name in reached:
                 entry = self.vtables.get(name, {}).get(member)
                 if entry and entry[0] == declared[0] and entry[1] not in found:
                     found.append(entry[1])
-            closed = apply["exact"] or not any(self.classes[name]["open"] for name in reached)
+            closed = apply["exact"] or bool(joined) or not any(self.classes[name]["open"] for name in reached)
             return base, f"{declared[0]}.{member}", found, closed
         protocol = apply["named"]
         constraint = apply["static"] or protocol
@@ -1092,6 +1152,8 @@ def image_truth(folder: Path, name: str, target: str, level: str) -> dict:
             if len({(a["form"], a["named"], a["member"], a["static"], a["exact"]) for a in slots}) != 1:
                 return {"gap": "two slot calls at one source place"}
             apply = slots[0]
+            if len({tuple(a.get("types", ())) for a in slots}) != 1:  # the applies differ in what reaches them
+                apply = {key: value for key, value in apply.items() if key != "types"}
             dispatched[call["id"]] = apply
             load = origin[1] if origin[0] == "async" else origin
             if load[2] is None:
