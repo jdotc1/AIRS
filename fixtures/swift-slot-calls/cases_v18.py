@@ -66,10 +66,10 @@ def build(G):
 
     def way(index, kind):
         """The way whose block ends at `index` and that brings the metadata of `Box` or of `Point`: what is not the
-        same for every way. `exact` is the same, and the row of ways with two bases does not state it."""
-        own = ({"base": at("Box"), "closed": False, "openReason": "runtimeTable",
+        same for every way. The base keys count as one, so `exact` stands beside `base`."""
+        own = ({"base": at("Box"), "exact": True, "closed": False, "openReason": "runtimeTable",
                 "convention": convention(FROM_BOX)} if kind == "Box" else
-               {"base": at("Point"), "closed": True, "convention": convention(FROM_POINT)})
+               {"base": at("Point"), "exact": True, "closed": True, "convention": convention(FROM_POINT)})
         return {"at": place(index), **own}
 
     box = [bl("acc.Box"), mov(19, 0)]  # x19: the metadata of Box
@@ -97,6 +97,29 @@ def build(G):
     case("v18-two-ways-with-two-types", "A", "the metadata is that of Box on one way and that of Point on the other",
          [cbz(0, "other"), *box, b("vwt"), At("other", point[0]), point[1],
           *shared(two_types((3, "Box"), (5, "Point")))], was={9: apart()})
+
+    def class_row(loads_at=None, **keys):
+        """The proven row of a call through offset 80 of the metadata of a class."""
+        row = {"state": "proven", "table": "class", "offset": 80, "closed": True, **keys}
+        return row if loads_at is None else {**row, "loads": [("t", "slot", 80)]}
+
+    unions = class_row(True, basis="address", baseReason="waysDiffer", targets=["lrecv", "fn.r0"],
+                       ways=[{"at": place(3), "targets": [at("fn.r0")], "base": at("Root"), "exact": True},
+                             {"at": place(5), "targets": [at("lrecv")], "base": at("Leaf"), "exact": True}])
+    case("v18-two-ways-with-two-targets", "A",
+         "the metadata of Root on one way and that of Leaf on the other: both sets are closed, and the row has both",
+         [cbz(0, "other"), bl("acc.Root"), mov(8, 0), b("t"), At("other", bl("acc.Leaf")), mov(8, 0),
+          At("t", ldr(9, 8, 80)), site(blr(9), "blr", unions), RET], was={7: apart()})
+
+    slot_load = {"address": place(7), "kind": "slot", "offset": 80}
+    bases = class_row(basis="ways", base=at("Root"), exact=True, targets=["fn.r0"],
+                      ways=[{"at": place(3), "basis": "address", "loads": [slot_load]},
+                            {"at": place(6), "basis": "allocation",
+                             "loads": [{"address": place(6), "kind": "isa", "offset": 0}, slot_load]}])
+    case("v18-two-ways-with-two-bases", "A",
+         "the metadata of Root from its accessor on one way, the isa of an allocated Root on the other",
+         [cbz(0, "other"), bl("acc.Root"), mov(8, 0), b("t"), At("other", bl("acc.Root")), bl("stub.alloc"),
+          ldr(8, 0), At("t", ldr(9, 8, 80)), site(blr(9), "blr", bases), RET], was={8: apart()})
 
     case("v18-call-between-the-meet-and-the-site", "A",
          "the block where the ways meet calls, then tests; the site is in the block behind it, which has one way in",

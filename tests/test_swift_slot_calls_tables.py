@@ -92,12 +92,13 @@ class TableTests(unittest.TestCase):
             if 'likely' in case:
                 assumptions = {row['likely']['assumption'] for row in case['differs']['calls'].values()
                                if row and 'likely' in row}
-                # The two assumptions meet in no row, and each case is about one of them.
+                # The assumptions meet in no row, and each case is about one of them.
                 self.assertEqual(len(assumptions), 1, case['name'])
                 key = assumptions.pop(), case['likely']
                 found[key] = found.get(key, 0) + counts['likely']
         self.assertEqual(found, {('calleeKeepsFrame', 'right'): 1, ('calleeKeepsFrame', 'wrong'): 6,
-                                 ('brIsTailCall', 'right'): 16, ('brIsTailCall', 'wrong'): 1})
+                                 ('brIsTailCall', 'right'): 16, ('brIsTailCall', 'wrong'): 1,
+                                 ('calleeKeepsSpills', 'right'): 4, ('calleeKeepsSpills', 'wrong'): 1})
         for path in (FIXTURES / 'expected').glob('*.json'):
             for row in json.loads(path.read_text(encoding='utf-8'))['calls']:
                 self.assertNotEqual(row.get('likely', {}).get('assumption'), 'calleeKeepsFrame', path.name)
