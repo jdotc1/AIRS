@@ -104,6 +104,22 @@ enum SwiftCallWords {
         }
     }
 
+    /// With which key and modifier an authenticated branch checks the pointer that it takes.
+    static func signed(key: String, constant: Int?, address: Bool?, reason: String?) -> String {
+        let value = constant.map { "0x" + String($0, radix: 16) }
+        let unsure = reason == "differs" ? "a constant that differs between paths" : "a constant that is not known"
+        let modifier = switch (address, value) {
+        case (true, "0x0"?): "an address"
+        case (true, let value?): "an address and the constant \(value)"
+        case (true, nil): "an address and \(unsure)"
+        case (false, "0x0"?): "a zero modifier"
+        case (false, let value?): "the constant \(value)"
+        case (false, nil): unsure
+        case (nil, _): "a modifier that is not known"
+        }
+        return "The branch checks the signature with key \(key) and \(modifier)."
+    }
+
     static func assumption(_ code: String) -> String? {
         switch code {
         case "calleeKeepsFrame": "a called function leaves this one's stack frame alone"

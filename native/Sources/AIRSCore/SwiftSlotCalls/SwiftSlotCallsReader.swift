@@ -649,10 +649,13 @@ struct SCBuilding {
                 if entered.contains(index) {
                     var call = SwiftSlotCalls.Call(address: site.address, function: start, form: site.form)
                     call.reason = "otherEntry"
+                    if flow.readsSigned { call.signed = SwiftSlotCalls.Signed(wordAlone: site.form) }
                     rows.append(call)
                 } else {
-                    rows.append(try call(site, start, sites, reads[index].tails, program.body(index),
-                                         reads[index].uses, entered, program, &flow, stubs: ground.stubSymbols))
+                    var row = try call(site, start, sites, reads[index].tails, program.body(index),
+                                       reads[index].uses, entered, program, &flow, stubs: ground.stubSymbols)
+                    row.signed = site.signed.map { flow.signed($0) }
+                    rows.append(row)
                 }
                 // Ends a document that is too large before its rows are all made.
                 items += 1 + rows[rows.count - 1].loads.reduce(0) { $0 + 1 + $1.also.count }
@@ -690,6 +693,7 @@ struct SCBuilding {
         var other = self, again = flow, readings = reads, strictly = strict
         again.program.assuming = true
         again.program.asked = SDAsked()
+        again.readsSigned = false
         again.keepsSpills = spills
         again.keepsStores = stores
         other.resolver.work = SMWork()
@@ -1503,6 +1507,7 @@ struct SCBuilding {
     /// Adds what the rows say to the counts, which have none of it yet.
     mutating func count() {
         for call in result.calls {
+            if let signed = call.signed { result.counts.signed[signed.key, default: [:]][call.form, default: 0] += 1 }
             result.counts.state[call.state, default: 0] += 1
             if let reason = call.reason { result.counts.reason[reason, default: 0] += 1 }
             if call.state == "proven", let table = call.table { result.counts.table[table, default: 0] += 1 }

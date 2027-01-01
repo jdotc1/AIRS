@@ -20,6 +20,8 @@ struct SCFlow {
         var arguments: UInt64 = 0
         /// §8.1, `contextKeepsTables`: the slots of the async context; empty in every other reading.
         var context = SCContextSlots()
+        /// §8.2: set for the second reading alone, and changed with the registers and slots here.
+        var signs: SCSigns?
 
         /// The bit of the slot at `offset`, or 0.
         static func argument(_ offset: Int64) -> UInt64 {
@@ -39,6 +41,7 @@ struct SCFlow {
         mutating func forgetSlots() {
             slots.removeAll()
             arguments = 0
+            signs?.slots.removeAll()
         }
 
         private static func entry(_ offset: Int64) -> Slot {
@@ -49,11 +52,13 @@ struct SCFlow {
             registers = InlineArray<32, SCValue>(repeating: SCValue())
             context = SCContextSlots()
             forgetSlots()
+            signs?.forgetAll()
         }
 
         mutating func forgetSlotsAboveLow(keeping kept: Set<Int64> = []) {
             guard low != .max else { return }
             slots.removeAll { $0.offset > low &- 8 && !kept.contains($0.offset) }
+            signs?.slots.removeAll { $0.offset > low &- 8 && !kept.contains($0.offset) }
             let first = low &- 8
             if arguments != 0 { forgetArguments { $0 > first } }
         }
@@ -222,6 +227,7 @@ struct SCFlow {
 
         mutating func forget(from offset: Int64, bytes: Int) {
             slots.removeAll { $0.offset > offset &- 8 && $0.offset < offset &+ Int64(bytes) }
+            signs?.forget(from: offset, bytes: bytes)
             if arguments != 0 { forgetArguments { $0 > offset &- 8 && $0 < offset &+ Int64(bytes) } }
         }
 
@@ -341,6 +347,14 @@ struct SCFlow {
     var context: SCContextReading?
     /// §5.5: whether the states of the blocks of a run are kept, and those of the last one.
     var keepsStates = false
+    /// §8.2: whether the second reading follows the flow. No reading under an assumption has `signed`.
+    var readsSigned = true
+    /// Of the function and the callees that its flow walks through: an `AUT` word of an instruction key, and an
+    /// `XPAC` word.
+    private var authenticates = false
+    private var strips = false
+    /// What the second reading says of each authenticated branch of the function, by its address.
+    private var signedBranches: [UInt64: SCSignature] = [:]
     private var held: (body: SDBody, states: [State?], leader: [Bool])?
     private var leaving: [Int: Bool] = [:]
     /// Of the function: the witness calls by which an address did not lower `low`.
@@ -515,6 +529,9 @@ struct SCFlow {
         inCallee = false
         served = []
         spared = [:]
+        authenticates = false
+        strips = false
+        signedBranches = [:]
         try resolver.work.add(body.instructions.count)
         let count = body.instructions.count
         if count == 0 { return sites }
@@ -622,6 +639,8 @@ struct SCFlow {
         records = false
         start(&states, &pending)
         var unreached = 1
+        // The blocks that start with nothing known: the first, and those that nothing reaches.
+        var alone = [0]
         var falls = [Int: Int]()
         while true {
             while let at = pending.next() {
@@ -640,6 +659,7 @@ struct SCFlow {
             while unreached < blocks, states[unreached] != nil { unreached += 1 }
             if unreached == blocks { break }
             reach(&states, unreached)
+            alone.append(unreached)
             pending.mark(unreached)
         }
         if keepsStates { keep(body, states, leader) }
@@ -648,6 +668,198 @@ struct SCFlow {
             box.take(states, at)
             try walk(body, starts[at]..<starts[at + 1], &box.state, leader, &resolver)
         }
+        // §8.2, cost: without either there is nothing to say.
+        if readsSigned && sites.contains(where: { authenticates || $0.form != "blr" && $0.form != "br" }) {
+            try readSigned(body, leader, starts, block, listed, opened, states, alone, &resolver)
+        }
+    }
+
+    // MARK: How a call is signed
+
+    /// §8.2: the stamps to their end over the blocks and edges of the flow that has ended, and then, where an
+    /// `AUT` can give one, the signatures beside them, which hang on the stamps. It counts no work of its own.
+    @inline(never)
+    private mutating func readSigned(_ body: SDBody, _ leader: [Bool], _ starts: [Int], _ block: [Int],
+                                     _ listed: [SCCaseKey: [Int]], _ opened: Set<UInt64>, _ states: [State?],
+                                     _ alone: [Int], _ resolver: inout SMResolver) throws {
+        let blocks = starts.count - 1
+        let work = resolver.work
+        defer { resolver.work = work }
+        records = false
+        let box = Box()
+        var signs = [SCSigns?](repeating: nil, count: blocks)
+        for follows in authenticates ? [false, true] : [false] {
+            try Task.checkCancellation()
+            resolver.work = SMWork()
+            var pending = Pending(blocks)
+            /// Whether a path has brought its signatures to the block.
+            var seen = [Bool](repeating: false, count: blocks)
+            for at in alone {
+                if !follows { signs[at] = SCSigns() }
+                seen[at] = true
+                pending.mark(at)
+            }
+            while let at = pending.next() {
+                box.take(states, at)
+                box.state.signs = signs[at]
+                box.state.signs?.follows = follows
+                try walk(body, starts[at]..<starts[at + 1], &box.state, leader, &resolver)
+                let out = box.state.signs!
+                let last = starts[at + 1] - 1
+                let shared = caseList(body, last, opened).map { listed[$0.key]! }
+                for to in shared ?? successors(body, last).map({ block[$0] }) {
+                    try resolver.work.add(32 + out.slots.count)
+                    if !follows {
+                        if signs[to] == nil { signs[to] = out; pending.mark(to) }
+                        else if signs[to]!.meetStamps(out) { pending.mark(to) }
+                    } else if !seen[to] {
+                        seen[to] = true
+                        signs[to]!.takeSignatures(out)
+                        pending.mark(to)
+                    } else if signs[to]!.meetSignatures(out) {
+                        pending.mark(to)
+                    }
+                }
+            }
+        }
+        for position in sites.indices { sites[position].signed = signedBranches[sites[position].address] }
+    }
+
+    /// What the branch at `address` checks its target against, with the state in front of it.
+    @inline(never)
+    private mutating func noteSigned(_ word: UInt32, _ address: UInt64, _ state: State) {
+        guard let form = SCSite.form(word) else { return }
+        let target = Int(word >> 5 & 31)
+        var found: SCSignature?
+        if form == "blr" || form == "br" {
+            if target != 31, var signature = state.signs!.signatures[target] {
+                var term: Int32 = 0
+                let mark = Int(state.registers[target].marks[0])
+                if signature.address == true && mark != 0 && marks[mark].key < 2 {
+                    let modifier = marks[mark].modifier
+                    if case .blend(let of, _) = terms[modifier] { term = of }
+                    else if modifier != 0 && (modifier == signature.term || isAddressAsItStands(modifier)) {
+                        term = modifier
+                    }
+                }
+                signature.term = term
+                found = signature
+            }
+        } else {
+            var signature = form.hasSuffix("z") ? SCSignature.zero
+                : modifierReading(Int(word & 31), of: target == 31 ? SCValue() : state.registers[target], state)
+            signature.key = UInt8(word >> 10 & 1)
+            found = signature
+        }
+        signedBranches[address] = found
+    }
+
+    /// `address(a)`, `stack(d)`, `block`, and a sum on a term that stands for an address.
+    private func isAddressAsItStands(_ term: Int32) -> Bool {
+        switch terms[term] {
+        case .address, .stack, .block: return true
+        case .plus(let of, _):
+            switch terms[of] {
+            case .imported, .metadata, .object, .witness: return true
+            default: return false
+            }
+        default: return false
+        }
+    }
+
+    /// Whether the modifier, with its term and marks, is the place that the target was loaded from.
+    private func isPlaceLoadedFrom(_ term: Int32, _ modifier: SCValue, _ target: SCValue) -> Bool {
+        var loaded = target.term, shift = 1
+        if case .code(let of) = terms[loaded] { loaded = of; shift = 2 }
+        guard case .load(let base, _, let offset, _) = terms[loaded] else { return false }
+        /// The steps of the modifier above the base.
+        var own = 0
+        if term != base || offset != 0 {
+            guard case .plus(base, offset) = terms[term], modifier.marks[0] == 0 else { return false }
+            own = 1
+        }
+        if terms.contains(base, { if case .blend = $0 { true } else { false } }) { return false }
+        var marked = false
+        for step in 0..<8 {
+            let mine = step + own < 8 ? modifier.marks[step + own] : 0
+            if mine != (step + shift < 8 ? target.marks[step + shift] : 0) { return false }
+            if mine != 0 { marked = true }
+        }
+        return marked || !strips
+    }
+
+    /// The reading of a modifier register for a target; the key is the caller's to set.
+    private func modifierReading(_ register: Int, of target: SCValue, _ state: State) -> SCSignature {
+        let value = asked(state.registers[register])
+        let term = terms.isJoined(value.term) ? 0 : value.term
+        let formed = term != 0 && (isAddressAsItStands(term) || isPlaceLoadedFrom(term, value, asked(target)))
+        var result = SCSignature()
+        let stamp = state.signs!.stamps[register]
+        switch stamp.kind {
+        case .wide: result = .untracked
+        case .number, .stamped:
+            result.address = stamp.kind == .stamped
+            if stamp.constant == SCStamp.differs { result.reason = .differs }
+            else { result.constant = stamp.constant }
+        case .none:
+            if terms[term] == .zero { result = .zero }
+            else if formed { result = SCSignature(constant: 0, address: true) }
+            else { result = .untracked }
+        }
+        if result.address == true {
+            if case .blend(let of, _) = terms[term] { result.term = of }
+            else if formed { result.term = term }
+        }
+        return result
+    }
+
+    /// What the word writes beside registers and slots, read before it changes anything.
+    @inline(never)
+    private func signedWrite(_ effect: ARM64Effect, _ word: UInt32, _ state: State) -> SCSignedWrite {
+        var result = SCSignedWrite()
+        let signs = state.signs!
+        switch effect.kind {
+        case .load, .store:
+            // Only whole words go through the frame.
+            guard !effect.vector, effect.width == 8, let rn = effect.rn, let displacement = effect.offset,
+                  case .stack(let base) = terms[state.registers[Int(rn)].term] else { break }
+            for index in 0..<Int(effect.registerCount) where effect.register(index) != 31 {
+                let register = effect.register(index)
+                let offset = base &+ Int64(displacement) &+ Int64(index * 8)
+                if effect.kind == .store {
+                    result.slots.append((offset, signs.stamps[register], signs.signatures[register]))
+                } else if let slot = signs.slot(offset) {
+                    result.registers.append((register, slot.stamp, slot.signature))
+                }
+            }
+        case .update: break
+        default:
+            let rd = Int(word & 31), rn = Int(word >> 5 & 31), rm = Int(word >> 16 & 31)
+            guard rd == 31 ? effect.writesSP : effect.writes & (1 << UInt32(rd)) != 0 else { break }
+            let operation = word >> 10 & 63
+            if word & 0xffe0_ffe0 == 0xaa00_03e0 {
+                // A 64-bit register move.
+                if rm == 31 { result.registers.append((rd, .number(0), nil)) }
+                else { result.registers.append((rd, signs.stamps[rm], signs.signatures[rm])) }
+            } else if word >> 16 == 0xdac1 && (operation == 4 || operation == 5
+                                               || (operation == 12 || operation == 13) && rn == 31) {
+                // AUTIA, AUTIB, AUTIZA and AUTIZB.
+                guard signs.follows else { break }
+                var found = operation < 8 ? modifierReading(rn, of: state.registers[rd], state) : .zero
+                found.key = UInt8(operation & 1)
+                result.registers.append((rd, .none, found))
+            } else {
+                result.registers.append((rd, signs.stamp(word), nil))
+            }
+        }
+        return result
+    }
+
+    /// Every register that the word writes loses what stood beside it, but for what the word gives.
+    private static func apply(_ write: SCSignedWrite, _ effect: ARM64Effect, _ signs: inout SCSigns) {
+        signs.drop(effect.writes | (effect.writesSP ? 1 << 31 : 0))
+        for item in write.registers { signs.set(item.register, item.stamp, item.signature) }
+        for item in write.slots { signs.keep(item.stamp, item.signature, at: item.offset) }
     }
 
     /// The blocks that are still to walk, taken lowest first.
@@ -939,6 +1151,7 @@ struct SCFlow {
             }
             if records, let effect = instruction.effect { leaves(body, position, effect, &state) }
             if records, context != nil, let effect = instruction.effect { noteContextWay(body, position, effect, &state) }
+            if state.signs != nil { noteSigned(instruction.word, address, state) }
             let symbol = imported(instruction, &state)
             if records { uses(instruction, symbol, position, &state) }
             try step(instruction, address, &state, &resolver)
@@ -1211,8 +1424,16 @@ struct SCFlow {
 
     private mutating func step(_ instruction: SDBody.Instruction, _ address: UInt64, _ state: inout State,
                                _ resolver: inout SMResolver) throws {
-        guard let effect = instruction.effect else { state.forgetAll(); return }
+        guard let effect = instruction.effect else {
+            state.forgetAll()
+            // §8.2: the table refuses PACGA, and its own result is wide.
+            if !instruction.isData && instruction.word & 0xffe0_fc00 == 0x9ac0_3000 && instruction.word & 31 != 31 {
+                state.signs?.stamps[Int(instruction.word & 31)] = .wide
+            }
+            return
+        }
         let word = instruction.word
+        let signedWords = state.signs == nil ? nil : signedWrite(effect, word, state)
         let loadsWords = effect.kind == .load && !effect.vector && effect.width == 8 && effect.registerCount <= 2
         if loadsWords { try forgetWords(address, pair: effect.registerCount == 2, &state, &resolver) }
         // §3, pairs of loads: what an earlier run of the second load read belongs to another turn.
@@ -1359,6 +1580,7 @@ struct SCFlow {
                 state.low = min(state.low, offset)
             }
         }
+        if let signedWords { Self.apply(signedWords, effect, &state.signs!) }
         // §8.1: the context of the called function gives its parent only before x22 is written.
         if context != nil && effect.writes & (1 << 22) != 0 { forgetCalledContext(&state) }
     }
@@ -1415,6 +1637,10 @@ struct SCFlow {
             }
             // PAC, AUT and XPAC words.
             let operation = word >> 10 & 63
+            if word >> 16 == 0xdac1 {
+                if operation == 4 || operation == 5 || operation == 12 || operation == 13 { authenticates = true }
+                if operation == 16 || operation == 17 { strips = true }
+            }
             if word >> 16 == 0xdac1, operation <= 17, operation < 8 || rn == 31,
                terms.canBeSigned(general(rd)) {
                 var value = state.registers[rd]
@@ -1895,6 +2121,7 @@ struct SCFlow {
         // The stack probe keeps everything but these registers.
         if symbol == "__chkstk_darwin" {
             for register in [9, 16, 17, 30] { state.registers[register] = SCValue() }
+            state.signs?.drop(1 << 9 | 1 << 16 | 1 << 17 | 1 << 30)
             return
         }
         let index = target.flatMap { program.function(at: $0) }
@@ -1928,6 +2155,7 @@ struct SCFlow {
         let since = walked.count
         walked.append(body.address(0)..<body.address(body.instructions.count))
         let held = restores == 0 ? [] : restorable(state)
+        let heldSigns = restores == 0 ? nil : state.signs
         inCallee = true
         defer { inCallee = outer }
         let next = linked ? chain + [word] : chain
@@ -1940,6 +2168,8 @@ struct SCFlow {
                           linked: call.linked, chain: next, &state, &resolver)
         }
         restore(restores, held, walked[since...], &state)
+        // §8.2: the bits of x19 to x29 are what they were, whatever their terms were built on.
+        if let heldSigns { state.signs?.restore(restores & 0x3ff8_0000, from: heldSigns) }
     }
 
     /// Where the callee's instruction blocks begin, for the selects of §3; notes its block words.
@@ -2001,6 +2231,7 @@ struct SCFlow {
             let passed = state.registers
             for register in 0...18 { state.registers[register] = SCValue() }
             state.registers[30] = SCValue()
+            state.signs?.drop(0x4007_ffff)
             let loss = try index.map { try program.losses($0, &resolver.work) }
             if loss?.throughFrame == true { state.low = State.below }  // the frame lies below x29 and above it
             // A call that loses every slot spares no table.
@@ -2016,6 +2247,7 @@ struct SCFlow {
             if let loss {
                 // x21 and x22 have their own rules, below, unless a word of the callee is refused.
                 var lost = loss.refused ? loss.registers : loss.registers & ~(1 << 21 | 1 << 22)
+                state.signs?.drop(lost)
                 while lost != 0 {
                     state.registers[lost.trailingZeroBitCount] = SCValue()
                     lost &= lost - 1
@@ -2028,6 +2260,7 @@ struct SCFlow {
             case .zero, .constant: state.registers[21] = SCValue()
             default: break
             }
-            if isAsync { state.registers[22] = SCValue() }
+            if state.signs?.stamps[21].kind == .number { state.signs?.stamps[21] = .none }
+            if isAsync { state.registers[22] = SCValue(); state.signs?.drop(1 << 22) }
         }
 }
