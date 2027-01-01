@@ -165,7 +165,7 @@ struct SwiftViewTreeSlots {
         var moved: UInt64
     }
 
-    struct Base: Equatable {
+    struct Base: Hashable {
         let metadata: Key
         let call: UInt64
     }
@@ -190,12 +190,16 @@ struct SwiftViewTreeSlots {
         var dirty = false
         /// The call that last gave each metadata.
         var calls: [Key: UInt64] = [:]
+        // Contract 8.12 only: the places whose call ran, those whose value was lost, and the consumptions.
+        var made: Set<UInt64> = []
+        var gone: Set<UInt64> = []
+        var taken: Set<Taken> = []
 
         init() { registers[8] = .address(Address(region: .result, constant: 0)) }
     }
 
     /// What a consumption notes for a place.
-    struct Point {
+    struct Point: Hashable {
         let at: UInt64
         let base: Base
         let element: Int
@@ -230,6 +234,11 @@ struct SwiftViewTreeSlots {
     var reasons: [UInt64: Set<String>] = [:]
     var points: [UInt64: [Point]] = [:]
     var exits: [Exit] = []
+    /// Contract 8.12: whether this is the flow with one state for each kind of path, what it has lost since the
+    /// block began, and what its exits say of each place.
+    var pathFlow = false
+    var fallen = Set<UInt64>()
+    var ends: [UInt64: Set<PathEnd>] = [:]
     var regions = Set<UInt64>()
     var final = false
     /// What the bodies that are being read have saved: each place and the address that stands there.
@@ -299,6 +308,7 @@ struct SwiftViewTreeSlots {
                 places[entry.place] = symbol.map { initializers.contains(String($0.dropFirst(7))) } ?? false
             }
             let outcomes = try flow.read(function, places, &resolver)
+            var claims: [UInt64: (SMJSON, [String])]??
             for entry in rows[function] ?? [] {
                 var row = result.rows[entry.row]
                 var evidence: [String] = []
@@ -309,6 +319,14 @@ struct SwiftViewTreeSlots {
                     row.flowDetail = reason
                     let stated = ["functionNotRead", "flowLimit"].contains(reason) ? reason : "notProven"
                     row.flow = ("slotUnknown", .string(stated))
+                    if stated == "notProven" {  // contract 8.12 reads again what 8.10 leaves unproven
+                        if claims == nil { claims = .some(try flow.readPaths(function, places, &resolver)) }
+                        if let claim = claims??[entry.place] {
+                            row.flow = ("slot", claim.0)
+                            row.flowDetail = nil
+                            evidence = claim.1
+                        }
+                    }
                 }
                 row.evidence.insert(contentsOf: evidence,
                                     at: row.evidence.firstIndex(of: "sharedFunction") ?? row.evidence.count)
@@ -321,13 +339,7 @@ struct SwiftViewTreeSlots {
 
     mutating func read(_ start: UInt64, _ listed: [UInt64: Bool],
                                _ resolver: inout SMResolver) throws -> [UInt64: Outcome] {
-        function = start
-        places = Set(listed.keys)
-        unknownPlaces = Set(listed.filter { !$0.value }.keys)
-        takes = nil
-        saved = []
-        (proofs, loads, reasons, points, exits, regions, final) = ([:], [:], [:], [:], [], [], false)
-        for (place, known) in listed where !known { reasons[place] = ["resultNotFollowed"] }
+        reset(start, listed)
         do {
             try run(&resolver)
         } catch let declined as Declined {
@@ -341,12 +353,30 @@ struct SwiftViewTreeSlots {
         return outcomes
     }
 
-    mutating func run(_ resolver: inout SMResolver) throws {
+    mutating func reset(_ start: UInt64, _ listed: [UInt64: Bool]) {
+        function = start
+        places = Set(listed.keys)
+        unknownPlaces = Set(listed.filter { !$0.value }.keys)
+        takes = nil
+        saved = []
+        (proofs, loads, reasons, points, exits, regions, final) = ([:], [:], [:], [:], [], [], false)
+        for (place, known) in listed where !known { reasons[place] = ["resultNotFollowed"] }
+    }
+
+    struct Graph {
+        let body: SDBody
+        let starts: [Int]
+        /// The position behind the block that starts at each leader.
+        let ends: [Int: Int]
+    }
+
+    /// The blocks of F; nil when it has no words.
+    mutating func graph(_ resolver: inout SMResolver) throws -> Graph? {
         guard let index = program.function(at: function) else { throw Declined(reason: "functionNotRead") }
         let body = program.body(index)
         let count = body.instructions.count
         if count > 16_384 { throw Declined(reason: "flowLimit") }
-        if count == 0 { return }
+        if count == 0 { return nil }
         try resolver.work.add(count)
 
         func inside(_ position: Int) -> Int? {
@@ -391,6 +421,12 @@ struct SwiftViewTreeSlots {
         let starts = leaders.filter { $0 < count }.sorted()
         var ends: [Int: Int] = [:]
         for (place, start) in starts.enumerated() { ends[start] = place + 1 < starts.count ? starts[place + 1] : count }
+        return Graph(body: body, starts: starts, ends: ends)
+    }
+
+    mutating func run(_ resolver: inout SMResolver) throws {
+        guard let graph = try graph(&resolver) else { return }
+        let (body, starts, ends) = (graph.body, graph.starts, graph.ends)
 
         var states: [Int: State] = [0: State()]
         var queue = [0], next = 0, listed: Set<Int> = [0]
@@ -447,7 +483,7 @@ struct SwiftViewTreeSlots {
                     try call(instruction, at: address, site: address, level: 0, &side, &resolver)
                     try leave(at: address, held, &side, &resolver)
                 }
-                if position + 1 == body.instructions.count { runsOn() }
+                if position + 1 == body.instructions.count { try runsOn(&state, &resolver) }
                 return (inner.map { [$0] } ?? [])
                     + (position + 1 < body.instructions.count ? [position + 1] : [])
             case .return:
@@ -465,12 +501,13 @@ struct SwiftViewTreeSlots {
         }
         if range.upperBound < body.instructions.count { return [range.upperBound] }
         let last = body.instructions[range.upperBound - 1].effect?.kind
-        if last != .call && last != .callRegister { runsOn() }
+        if last != .call && last != .callRegister { try runsOn(&state, &resolver) }
         return []
     }
 
     /// F runs on into the next function: an exit without a result.
-    mutating func runsOn() {
+    mutating func runsOn(_ state: inout State, _ resolver: inout SMResolver) throws {
+        if pathFlow { try judge(&state, nil, &resolver) }
         if final { exits.append(Exit(value: nil)) }
     }
 
@@ -481,9 +518,10 @@ struct SwiftViewTreeSlots {
                 try consume(base, at: word, &state, &resolver)
             }
         }
-        guard final else { return }
+        guard final || pathFlow else { return }
         let start = Address(region: .result, constant: 0)
-        exits.append(Exit(value: state.bases[start] == nil && !state.dirty ? state.live[start] : nil))
+        let value = state.bases[start] == nil && !state.dirty ? state.live[start] : nil
+        if pathFlow { try judge(&state, value, &resolver) } else { exits.append(Exit(value: value)) }
     }
 
     mutating func meet(_ held: State, _ other: State) -> State {
@@ -527,7 +565,10 @@ struct SwiftViewTreeSlots {
 
     // MARK: Values that move
 
-    mutating func note(_ place: UInt64, _ reason: String) { reasons[place, default: []].insert(reason) }
+    mutating func note(_ place: UInt64, _ reason: String) {
+        reasons[place, default: []].insert(reason)
+        if pathFlow { fallen.insert(place) }
+    }
 
     mutating func lose(_ address: Address, _ reason: String?, _ state: inout State) {
         guard let value = state.live.removeValue(forKey: address) else { return }
@@ -704,6 +745,11 @@ struct SwiftViewTreeSlots {
         guard let known = state.bases[base] else { return }
         try resolver.work.add(values: 1 + state.live.count)
         let spent = state.spent.contains(base)
+        if pathFlow && spent {  // removed and not recorded: where it went is not known
+            for (address, value) in state.live where element(address, state)?.base == base {
+                state.gone.insert(value.place)
+            }
+        }
         // At the place of another tuple that was not consumed: built into it.
         let built = state.live.keys.filter {
             $0 != base && state.bases[$0] != nil && !state.spent.contains($0) && element($0, state)?.base == base
@@ -712,6 +758,10 @@ struct SwiftViewTreeSlots {
         for (address, value) in state.live {
             guard let found = element(address, state), found.base == base else { continue }
             state.live[address] = nil
+            if pathFlow && !spent {
+                state.taken.insert(Taken(place: value.place, point: Point(at: word, base: known, element: found.element,
+                                                                          path: value.path, moved: value.moved)))
+            }
             if final && !spent {
                 points[value.place, default: []].append(Point(at: word, base: known, element: found.element,
                                                               path: value.path, moved: value.moved))
@@ -888,6 +938,10 @@ struct SwiftViewTreeSlots {
     mutating func call(_ target: Target, at address: UInt64, site: UInt64, level: Int,
                        _ state: inout State, _ resolver: inout SMResolver) throws {
         defer { close(&state) }
+        // A path that runs a place twice states nothing of it.
+        if pathFlow && level == 0 && places.contains(address) {
+            if !state.made.insert(address).inserted { state.gone.insert(address) }
+        }
         var name: String?
         var direct: UInt64?
         switch target {
@@ -920,8 +974,10 @@ struct SwiftViewTreeSlots {
         let outer = takes
         takes = found
         readThrough = false
-        try called(direct, name, at: address, site: site, level: level, &state, &resolver)
-        takes = outer
+        do {
+            defer { takes = outer }
+            try called(direct, name, at: address, site: site, level: level, &state, &resolver)
+        }
         if !readThrough {  // what the callee does not receive can come back: `pass(p) -> p`
             for (register, value) in kept where state.registers[register] == nil {
                 state.registers[register] = Self.lost([value])
@@ -950,39 +1006,7 @@ struct SwiftViewTreeSlots {
                          &state)
                 return try notReadThrough(index, &state, &resolver)
             }
-            if level < 3, straight(program.body(index)) {
-                let body = program.body(index)
-                try resolver.work.add(body.instructions.count)
-                // Nothing that a proven run does to `sp` is seen from outside: it is a callee on no list.
-                let pointer = Self.stackPointer(of: body)
-                if pointer.back {
-                    try unlisted(&state, &resolver)
-                    forget(&state)
-                    return try notReadThrough(index, &state, &resolver)
-                }
-                state.registers[30] = nil
-                let saves = Self.saves(body), outer = saved
-                defer {
-                    saved = outer
-                    if pointer.unknown { state.stack = nil }  // it can leave `sp` moved
-                }
-                for (position, inner) in body.instructions.enumerated() {
-                    switch inner.effect?.kind {
-                    case .return:
-                        readThrough = true
-                        return
-                    case .branch:
-                        try call(inner, at: body.address(position), site: site, level: level + 1, &state, &resolver)
-                        readThrough = true
-                        return
-                    case .call, .callRegister:
-                        try call(inner, at: body.address(position), site: site, level: level + 1, &state, &resolver)
-                    default:
-                        saving = saves.contains(position)
-                        try step(inner, at: body.address(position), &state, &resolver)
-                        saving = false
-                    }
-                    }
+            if level < 3, try through(program.body(index), site: site, level: level, &state, &resolver) {
                 readThrough = true
                 return
             }
@@ -1036,18 +1060,55 @@ struct SwiftViewTreeSlots {
         return (unknown, unknown && sp == 0)
     }
 
-    /// One straight run to its first `RET` or `B` out of the function; what stands behind that word is not run.
-    func straight(_ body: SDBody) -> Bool {
-        for instruction in body.instructions {
-            if instruction.isData { return false }
-            switch instruction.effect?.kind {
-            case .return: return true
-            case .branch: return instruction.effect?.target.flatMap { body.index(of: $0) } == nil
-            case .branchIf, .branchRegister, .trap: return false
-            default: continue
-            }
+    /// §8.4.2: outlined code, one straight run to its first `RET` or `B` out of the function. It is tried on a copy
+    /// of the state, which counts when the run comes to that word; what it noted as lost stays noted either way.
+    mutating func through(_ body: SDBody, site: UInt64, level: Int, _ state: inout State,
+                          _ resolver: inout SMResolver) throws -> Bool {
+        try resolver.work.add(body.instructions.count)
+        // Nothing that a proven run does to `sp` is seen from outside: it is a callee on no list.
+        let pointer = Self.stackPointer(of: body)
+        if pointer.back { return false }
+        var trial = state
+        trial.registers[30] = nil
+        let saves = Self.saves(body), outer = saved
+        defer {
+            saved = outer
+            saving = false
         }
-        return false
+        for (position, inner) in body.instructions.enumerated() {
+            if inner.isData { return false }
+            let kind = inner.effect?.kind
+            if kind == .return { break }
+            do {
+                if kind == .branch {
+                    if inner.effect?.target.flatMap({ body.index(of: $0) }) != nil { return false }
+                    try call(inner, at: body.address(position), site: site, level: level + 1, &trial, &resolver)
+                    break
+                }
+                if kind == .branchIf || kind == .branchRegister || kind == .trap { return false }
+                if kind == .call || kind == .callRegister {
+                    try call(inner, at: body.address(position), site: site, level: level + 1, &trial, &resolver)
+                } else {
+                    // Saved only below the `sp` that the body was entered with.
+                    if saves.contains(position), let effect = inner.effect, let offset = effect.offset,
+                       case .address(let top) = state.stack, case .address(let stack) = trial.stack {
+                        let at = stack.moved(Int64(offset))
+                        saving = at.region == top.region && at.offsets == top.offsets
+                            && at.constant &+ 8 * Int64(effect.registerCount) <= top.constant
+                    }
+                    try step(inner, at: body.address(position), &trial, &resolver)
+                    saving = false
+                }
+            } catch let declined as Declined {
+                if declined.reason == "flowLimit" { throw declined }
+                return false
+            }
+            if position == body.instructions.count - 1 { return false }  // it runs into the next function
+        }
+        if body.instructions.isEmpty { return false }
+        state = trial
+        if pointer.unknown { state.stack = nil }  // it can leave `sp` moved
+        return true
     }
 
     func isHelper(_ body: SDBody, _ resolver: inout SMResolver) throws -> Bool {
@@ -1117,6 +1178,15 @@ struct SwiftViewTreeSlots {
             try unlisted(&state, &resolver)
             return forget(&state)
         }
+        if name == "swift_storeEnumTagMultiPayload" && onlyPayloadCases(state.registers[1], state) {
+            // A payload case: only the tag is stored, behind the payload of the value at x0.
+            if case .address(let value) = state.registers[0] {
+                if value.region == .result && value != Address(region: .result, constant: 0) { state.dirty = true }
+            } else {
+                try listed(3, at: site, &state, &resolver)
+            }
+            return forget(&state)
+        }
         if Self.releases.contains(name) { return forget(&state) }
         if Self.retains.contains(name) {
             let kept = state.registers[0]
@@ -1153,6 +1223,27 @@ struct SwiftViewTreeSlots {
         }
     }
 
+    /// Is the metadata that of `_ConditionalContent<...>.Storage`, which has no case without a payload? Every tag
+    /// that can be stored in it is then a payload case.
+    func onlyPayloadCases(_ value: Value?, _ state: State) -> Bool {
+        let head = "SwiftUI._ConditionalContent<"
+        guard case .metadata(let key) = value, spelledByReference(key, state), let name = text(key),
+              name.hasPrefix(head) else { return false }
+        var depth = 1, previous: UInt8 = 0
+        var rest = name.utf8.dropFirst(head.utf8.count)
+        while let character = rest.first {
+            if character == UInt8(ascii: "<") {
+                depth += 1
+            } else if character == UInt8(ascii: ">") && previous != UInt8(ascii: "-") {  // not a function's arrow
+                depth -= 1
+                if depth == 0 { return rest.elementsEqual(">.Storage".utf8) }
+            }
+            previous = character
+            rest = rest.dropFirst()
+        }
+        return false
+    }
+
     func heldAt(_ register: Int, _ state: State) -> Live? {
         if case .address(let address) = state.registers[register] { return state.live[address] }
         return nil
@@ -1177,7 +1268,11 @@ struct SwiftViewTreeSlots {
     /// `BLR` and its authenticated forms: the value witnesses, else a callee on no list.
     mutating func indirect(_ instruction: SDBody.Instruction, at address: UInt64, site: UInt64, level: Int,
                            _ state: inout State, _ resolver: inout SMResolver) throws {
-        defer { close(&state) }
+        let before = pathFlow ? Set(state.live.values.map(\.place)) : []
+        defer {
+            close(&state)
+            if pathFlow { vanished(&state, before) }
+        }
         let register = Int(instruction.word >> 5 & 31)
         if register < 31 {
             if case .constant(let to) = state.registers[register], program.function(at: to) != nil {
@@ -1372,6 +1467,7 @@ struct SwiftViewTreeSlots {
                 regions.insert(address)
                 if regions.count > 1024 { throw Declined(reason: "flowLimit") }
                 try resolver.work.add(values: 1 + state.live.count + state.cells.count + state.written.count)
+                let before = pathFlow ? Set(state.live.values.map(\.place)) : []
                 for place in state.live.keys where place.region == region { state.live[place] = nil }
                 state.cells = state.cells.filter { $0.key.region != region }
                 state.bases = state.bases.filter { $0.key.region != region }
@@ -1380,6 +1476,7 @@ struct SwiftViewTreeSlots {
                 state.written = state.written.filter { $0.region != region }
                 result = .address(Address(region: region, constant: 0))
                 state.unsafe.remove(region)
+                if pathFlow { vanished(&state, before) }
             } else if !(rd == 31 && flags) {
                 escape(source, &state)
                 escape(read(rm), &state)
@@ -1514,48 +1611,61 @@ struct SwiftViewTreeSlots {
         word & 0x3a00_0000 == 0x3800_0000 || word & 0x3a00_0000 == 0x2800_0000
     }
 
-    /// The stores of a body that is read through that save registers which the body loads again (case 6).
+    /// The stores of x19 to x30 through `sp` in a body read through whose registers are all loaded from where they
+    /// were put before the run ends.
     static func saves(_ body: SDBody) -> Set<Int> {
-        var depth: Int64 = 0
-        var accesses: [(position: Int, place: Int64, width: Int64, register: Int, load: Bool, general: Bool)] = []
-        var candidates: [Int] = []
-        for (position, instruction) in body.instructions.enumerated() {
-            // A word that is not modelled cancels the rule for the whole body.
-            if isUnmodelled(instruction) { return [] }
-            let word = instruction.word
-            let onStack = word >> 5 & 31 == 31
-            if isAccess(word) {
-                let found = access(word)
-                if onStack && found.modelled && !found.indexed {
-                    let general = !found.vector && found.width == 8 && !found.extends
-                    for (index, register) in found.registers.enumerated() {
-                        accesses.append((position, depth + found.offset + Int64(index) * found.width, found.width,
-                                         register, found.load, general))
+        Set(body.instructions.indices.filter { position in
+            guard let effect = body.instructions[position].effect, effect.kind == .store, !effect.vector,
+                  effect.width == 8, effect.rn == 31 else { return false }
+            let stored = registers(effect)
+            return !stored.isEmpty && stored.allSatisfy { (19...30).contains($0) }
+                && loadedBack(body, position, effect)
+        })
+    }
+
+    private static func registers(_ effect: ARM64Effect) -> [UInt8] {
+        [effect.firstRegister, effect.secondRegister].prefix(Int(effect.registerCount)).map { $0 }
+    }
+
+    /// Is every register of the store at `position` loaded from where it was put, before the run ends, with nothing
+    /// stored there in between and `sp` moved only in ways that are followed?
+    private static func loadedBack(_ body: SDBody, _ position: Int, _ store: ARM64Effect) -> Bool {
+        guard let offset = store.offset, let step = store.step else { return false }
+        var pending: [Int64: UInt8] = [:]  // from the `sp` before the store
+        for (index, register) in registers(store).enumerated() {
+            pending[Int64(offset) + 8 * Int64(index)] = register
+        }
+        var moved = Int64(step)  // `sp` now, from the `sp` before the store
+        for instruction in body.instructions.dropFirst(position + 1) {
+            let effect = instruction.effect
+            if effect?.kind == .return || effect?.kind == .branch { break }
+            let access = effect.map { [.load, .store, .update].contains($0.kind) } ?? false
+            guard let effect, !access || SwiftViewTreeReceives.modelledAccess(instruction.word) else {
+                let word = instruction.word
+                if word & 0xffff_f01f != 0xd503_201f && word >> 16 != 0xdac1 { return false }
+                continue
+            }
+            if access && effect.rn == 31 {
+                guard let offset = effect.offset, let step = effect.step else { return false }
+                let start = moved &+ Int64(offset)
+                if effect.kind == .load {
+                    for (index, register) in registers(effect).enumerated() where effect.width == 8 && !effect.vector {
+                        if pending[start &+ 8 * Int64(index)] == register { pending[start &+ 8 * Int64(index)] = nil }
                     }
-                    if !found.load && general && found.registers.allSatisfy({ (19...30).contains($0) })
-                        && depth + found.offset + Int64(found.registers.count) * 8 <= 0 {
-                        candidates.append(position)
-                    }
-                    depth += found.writeback ?? 0
-                } else if instruction.effect?.writesSP == true {
-                    return []
+                } else {
+                    let size = effect.kind == .store ? Int64(effect.registerCount) * Int64(effect.width)
+                                                     : max(Int64(effect.size), 1)
+                    if pending.keys.contains(where: { start < $0 &+ 8 && $0 < start &+ size }) { return false }
                 }
-            } else if word & 0xff80_03ff == 0x9100_03ff || word & 0xff80_03ff == 0xd100_03ff {  // ADD, SUB sp, sp
-                let immediate = Int64(word >> 10 & 0xfff) << (word >> 22 & 1 == 1 ? 12 : 0)
-                depth += word >> 30 & 1 == 1 ? -immediate : immediate
-            } else if instruction.effect?.writesSP == true {
-                return []
+                moved = moved &+ Int64(step)
+            } else if effect.writesSP {
+                guard effect.kind == .add, effect.rd == 31, effect.rn == 31, let value = effect.value else {
+                    return false
+                }
+                moved = moved &+ Int64(bitPattern: value)
             }
         }
-        return Set(candidates.filter { position in
-            accesses.filter { $0.position == position }.allSatisfy { saved in
-                let next = accesses.first {
-                    $0.position > position && $0.place < saved.place + 8 && saved.place < $0.place + $0.width
-                }
-                return next.map { $0.load && $0.general && $0.place == saved.place && $0.register == saved.register }
-                    ?? false
-            }
-        })
+        return pending.isEmpty
     }
 
     /// A load of `size` bytes from an address or a lost one takes an address out of a cell and gives a register that
@@ -1671,32 +1781,7 @@ struct SwiftViewTreeSlots {
     // MARK: What a row states
 
     func outcome(_ place: UInt64) -> Outcome {
-        let found = (points[place] ?? []).sorted { ($0.at, $0.moved, $0.base.call) < ($1.at, $1.moved, $1.base.call) }
-        if let first = found.first {
-            guard found.allSatisfy({
-                $0.base.metadata == first.base.metadata && $0.element == first.element && $0.path == first.path
-            }) else { return .unknown("severalElements") }
-            let given = proofs[first.base.call]
-            var tuple: [String: SMJSON] = [
-                "proof": .string(given?.proof ?? "call"), "metadata": .string(Self.hex(first.base.call)),
-            ]
-            var slot: [String: SMJSON] = [
-                "function": .string(Self.hex(function)), "element": .integer(UInt64(first.element)),
-                "instance": .array(Set(found.map(\.at)).sorted().map { .string(Self.hex($0)) }),
-                "path": .array(first.path.map { .string($0) }),
-            ]
-            if let names = given?.elements, names.indices.contains(first.element) {
-                tuple["type"] = .string("(" + names.joined(separator: ", ") + ")")
-                slot["elementType"] = .string(names[first.element])
-            }
-            slot["tuple"] = .object(tuple)
-            var evidence = ["slot:" + Self.hex(first.moved)]
-            if first.element > 0,
-               let load = loads[Loaded(metadata: first.base.metadata, at: 0x20 + 16 * Int64(first.element))] {
-                evidence.append("offset:" + Self.hex(load))
-            }
-            return .slot(.object(slot), evidence)
-        }
+        if let found = slot(of: points[place] ?? [], conditional: false) { return found }
         if let first = exits.first?.value, first.place == place,
            exits.allSatisfy({ $0.value?.place == place && $0.value?.path == first.path }) {
             let value: [String: SMJSON] = [
@@ -1707,6 +1792,36 @@ struct SwiftViewTreeSlots {
         let noted = reasons[place] ?? []
         return .unknown(["resultNotFollowed", "usedByCall", "writtenOver", "unlikeOnPaths"]
             .first { noted.contains($0) } ?? "notATupleElement")
+    }
+
+    /// `slot` and its evidence from the consumptions of one place; nil when there are none.
+    func slot(of points: [Point], conditional: Bool) -> Outcome? {
+        let found = points.sorted { ($0.at, $0.moved, $0.base.call) < ($1.at, $1.moved, $1.base.call) }
+        guard let first = found.first else { return nil }
+        guard found.allSatisfy({
+            $0.base.metadata == first.base.metadata && $0.element == first.element && $0.path == first.path
+        }) else { return .unknown("severalElements") }
+        let given = proofs[first.base.call]
+        var tuple: [String: SMJSON] = [
+            "proof": .string(given?.proof ?? "call"), "metadata": .string(Self.hex(first.base.call)),
+        ]
+        var slot: [String: SMJSON] = [
+            "function": .string(Self.hex(function)), "element": .integer(UInt64(first.element)),
+            "instance": .array(Set(found.map(\.at)).sorted().map { .string(Self.hex($0)) }),
+            "path": .array(first.path.map { .string($0) }),
+        ]
+        if let names = given?.elements, names.indices.contains(first.element) {
+            tuple["type"] = .string("(" + names.joined(separator: ", ") + ")")
+            slot["elementType"] = .string(names[first.element])
+        }
+        slot["tuple"] = .object(tuple)
+        if conditional { slot["conditional"] = .bool(true) }
+        var evidence = ["slot:" + Self.hex(first.moved)]
+        if first.element > 0,
+           let load = loads[Loaded(metadata: first.base.metadata, at: 0x20 + 16 * Int64(first.element))] {
+            evidence.append("offset:" + Self.hex(load))
+        }
+        return .slot(.object(slot), evidence)
     }
 
     static func hex(_ value: UInt64) -> String { "0x" + String(value, radix: 16) }

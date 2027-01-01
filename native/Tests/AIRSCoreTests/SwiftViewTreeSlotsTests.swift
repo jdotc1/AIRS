@@ -400,7 +400,8 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         var f = Function.tuple()
         f.build(24); f.emit(0xb400_0060, Self.mov(8, 24)); f.place()
         f.witness(0x20, from: 24, to: 21, metadata: 19); f.consume(); f.emit(Self.ret)
-        XCTAssertEqual(try outcomes(f), ["usedByCall", "unlikeOnPaths"])
+        // Contract 8.12: on the paths that do not run the second place, its value starts element 0.
+        XCTAssertEqual(try outcomes(f), ["usedByCall", "slot 0 T"])
         // One path spends the base: what arrives after the paths meet is no element.
         f = .tuple()
         f.emit(0xb400_00e0); f.consume(); f.element(); f.consume(); f.emit(Self.ret)  // cbz over the take
@@ -601,6 +602,8 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
 
                 // The places of the truth: for each title, the index and the size of its group.
                 var places: [String: [(index: Int, count: Int)]] = [:]
+                // The element that holds an `if`, for the titles of its branches: group `body/0/3/then` is in 3.
+                var branches: [String: [Int]] = [:]
                 func titles(_ value: Any) -> [String] {
                     if let list = value as? [Any] { return list.flatMap(titles) }
                     guard let node = value as? [String: Any] else { return [] }
@@ -614,6 +617,10 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
                         let count = group["count"] as? Int ?? 0
                         for element in group["elements"] as? [[String: Any]] ?? [] {
                             guard let index = element["index"] as? Int else { continue }
+                            let parts = (group["group"] as? String ?? "").split(separator: "/")
+                            if parts.count > 1, ["then", "else"].contains(parts.last!), let outer = Int(parts[parts.count - 2]) {
+                                for title in titles(element) { branches[title, default: []].append(outer) }
+                            }
                             for title in titles(element) { places[title, default: []].append((index, count)) }
                         }
                     }
@@ -631,7 +638,10 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
                     let known = places[title as? String ?? ""] ?? []
                     if let slot = row["slot"] as? [String: Any] {
                         slots += 1
-                        if !known.isEmpty && !known.contains(where: { $0.index == slot["element"] as? Int }) {
+                        // A conditional row may give the element of the `if` around the button (contract 8.12).
+                        let around = slot["conditional"] as? Bool == true ? branches[title as? String ?? ""] ?? [] : []
+                        if !known.isEmpty && !known.contains(where: { $0.index == slot["element"] as? Int })
+                            && !around.contains(slot["element"] as? Int ?? -1) {
                             wrong += 1
                             print("wrong", name, title ?? "", slot, known)
                         }
@@ -808,4 +818,153 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         }
     }
 
+
+    // MARK: Contract 8.12: one state for each kind of path
+
+    private static func bl(_ target: UInt64) -> (UInt64) -> UInt32 {
+        { 0x9400_0000 | UInt32(truncatingIfNeeded: (Int64(target) - Int64($0)) / 4) & 0x3ff_ffff }
+    }
+    private typealias Item = (UInt64) -> UInt32
+    private static func word(_ value: UInt32) -> Item { { _ in value } }
+    private static func words(_ values: [UInt32]) -> [Item] { values.map(word) }
+    private static func cbz(_ words: Int) -> Item { word(0xb400_0001 | UInt32(words) << 5) }
+    private static func forward(_ words: Int) -> Item { word(0x1400_0000 | UInt32(truncatingIfNeeded: words) & 0x3ff_ffff) }
+
+    private static let frameStore: [Item] = words([0xa9bd_7bfd])  // stp x29, x30, [sp, #-0x30]!
+    private static let frameEnd: [Item] = words([0xa8c3_7bfd, 0xd65f_03c0])
+    private static let buffer = word(0x9100_43f6)  // add x22, sp, #16
+    /// x19 the result region, x20 the metadata of a pair; x21 element 1.
+    private static let pair: [Item] = [word(mov(19, 8)), bl(0x5000), word(mov(20, 0))]
+    private static let second: [Item] = words([ldrsw(9, 20, 0x30), add(21, 19, 9)])
+    private static let button = bl(0x6000)
+    private static let make: [Item] = [buffer, word(mov(8, 22)), button]
+
+    private static func witness(_ offset: Int, _ destination: Int, _ source: Int) -> [Item] {
+        words([mov(0, destination), mov(1, source), mov(2, 20), 0xf85f_8289,
+               0xf940_0000 | UInt32(offset / 8) << 10 | 9 << 5 | 10, 0xd63f_0140])
+    }
+    private static func built(_ destination: Int) -> [Item] {
+        [buffer, word(mov(8, 22)), word(mov(0, 31)), button] + witness(0x20, destination, 22)
+    }
+    private static func skipped(_ items: [Item]) -> [Item] { [cbz(items.count + 1)] + items }
+    private static func either(_ one: [Item], _ other: [Item]) -> [Item] {
+        [cbz(one.count + 2)] + one + [forward(other.count + 1)] + other
+    }
+
+    /// What 8.12 states of each button of the function that is `items`: the element, and `?` when conditional.
+    private func claims(_ items: [Item]) throws -> [String?] {
+        let words = items.enumerated().map { $1(0x1000 + UInt64($0) * 4) }
+        let places = words.indices.filter { words[$0] == Self.button(0x1000 + UInt64($0) * 4) }
+            .map { 0x1000 + UInt64($0) * 4 }
+        let stubs: [UInt64: String] = [0x5000: "swift_getTupleTypeMetadata2", 0x6000: Self.initializer]
+        let program = SDProgram(starts: [0x1000], body: { _ in
+            SDBody(start: 0x1000, count: words.count, word: { words[$0] }, isData: { _ in false })
+        }, stubs: [:])
+        var resolver = try SwiftFunctionMapReader().readResolving(Array(Data(
+            contentsOf: Self.folder.appendingPathComponent("images/slots-o.macho")))).resolver
+        var flow = SwiftViewTreeSlots(program: program, stubs: stubs, types: [])
+        let listed = Dictionary(uniqueKeysWithValues: places.map { ($0, true) })
+        let found = try flow.readPaths(0x1000, listed, &resolver) ?? [:]
+        return places.map { place in
+            guard case .object(let slot)? = found[place]?.0, case .integer(let element) = slot["element"] else {
+                return nil
+            }
+            if case .bool(true)? = slot["conditional"] { return "\(element)?" }
+            return String(element)
+        }
+    }
+
+    private func paths(_ body: [Item]) throws -> [String?] {
+        try claims(Self.frameStore + body + Self.frameEnd)
+    }
+
+    func testOneStateForEachKindOfPath() throws {
+        let head = Self.pair + Self.second, make = Self.make, one = Self.built(19), two = Self.built(21)
+        XCTAssertEqual(try paths(head + one + Self.skipped(two)), ["0", "1?"])  // a button of one branch
+        XCTAssertEqual(try paths(head + one + Self.either(two, two)), ["0", "1?", "1?"])  // the two halves
+        XCTAssertEqual(try paths(head + make + Self.skipped(Self.witness(0x20, 21, 22))), [nil])  // dropped on one path
+        XCTAssertEqual(try paths(head + make + Self.either(Self.witness(0x20, 19, 22), Self.witness(0x20, 21, 22))),
+                       [nil])  // one position or the other
+        XCTAssertNil(try paths(head + one + two + Self.skipped(Self.words([0xf900_027f])))[0])  // written over
+        XCTAssertEqual(try paths(head + make + Self.skipped([Self.word(Self.mov(0, 22)), Self.bl(0x8000)])
+                                 + Self.witness(0x20, 21, 22)), [nil])  // given to own code on one path
+        // A place that runs twice, and one destroyed after a second run.
+        XCTAssertEqual(try paths(head + two + [Self.cbz(2), Self.forward(-two.count - 1)]), [nil])
+        let again = make + Self.witness(0x10, 21, 22) + Self.witness(0x8, 22, 22)
+        XCTAssertEqual(try paths(head + again + [Self.cbz(2), Self.forward(-again.count - 1)]), [nil])
+        XCTAssertEqual(try paths(head + again), ["1"])  // destroyed after a copy was taken
+        XCTAssertEqual(try paths(head + make + Self.skipped(Self.witness(0x8, 22, 22)) + Self.witness(0x20, 21, 22)),
+                       [nil])  // destroyed before any copy
+        XCTAssertEqual(try paths(head + Self.skipped(make)), [nil])  // in no tuple on either way
+    }
+
+    func testAWayIntoTheNextFunctionWithoutATuple() throws {
+        let taken = Self.make + Self.witness(0x20, 21, 22)
+        let nop: [Item] = [Self.word(0xd503_201f)]
+        // One way returns the pair; the other runs on with the value still in it.
+        XCTAssertEqual(try claims(Self.frameStore + Self.pair + Self.second + taken
+                                  + [Self.cbz(Self.frameEnd.count + 1)] + Self.frameEnd + nop), [nil])
+        // The neighbour: on the way that runs on, the place did not run.
+        XCTAssertEqual(try claims(Self.frameStore + Self.pair + Self.second
+                                  + [Self.cbz(taken.count + Self.frameEnd.count + 1)] + taken + Self.frameEnd + nop),
+                       ["1?"])
+    }
+
+    func testTwoThousandPlacesWithAConditionalExitEach() throws {
+        let items = (0..<2_000).flatMap { _ in [Self.button, Self.cbz(2), Self.word(Self.ret)] } + [Self.word(Self.ret)]
+        let started = Date()
+        XCTAssertEqual(try claims(items).compactMap { $0 }, [])
+        XCTAssertLessThan(Date().timeIntervalSince(started), 60)
+        print("2,000 places, 2,000 conditional exits: \(Date().timeIntervalSince(started)) s")
+    }
+
+    func testWhichTypesTheRuleOfTheHalvesTakes() {
+        let flow = flow()
+        let yes = ["SwiftUI._ConditionalContent<A, B>.Storage",
+                   "SwiftUI._ConditionalContent<SwiftUI._ConditionalContent<A, B>.Storage, (C) -> D>.Storage"]
+        let no = ["SwiftUI._ConditionalContent<A, B>", "Module.Enum<SwiftUI._ConditionalContent<A, B>.Storage>",
+                  "SwiftUI._ConditionalContent<A, B>.Other<C>.Storage", "SwiftUI._ConditionalContent<A, B>?"]
+        let state = SwiftViewTreeSlots.State()
+        XCTAssertEqual((yes + no).map { flow.onlyPayloadCases(.metadata(.name($0)), state) },
+                       [true, true, false, false, false, false])
+        XCTAssertFalse(flow.onlyPayloadCases(nil, state))
+    }
+
+    // MARK: Version 4 cases
+
+    func testABoundSlotResolvesInAConstantSegmentOnly() throws {
+        for (folder, name, slot, bound) in [(Self.folder, "slots-o", UInt64(0x1_0000_c088), true),
+                                            (Self.folder.deletingLastPathComponent()
+                                                .appendingPathComponent("swift-dispatch-slots"),
+                                             "classes-o", 0xc660, false)] {
+            var resolver = try SwiftFunctionMapReader().readResolving(Array(Data(
+                contentsOf: folder.appendingPathComponent("images/\(name).macho")))).resolver
+            guard case .symbol = try resolver.resolve(slot) else { return XCTFail("\(name) has no import there") }
+            var flow = flow()
+            XCTAssertEqual(try flow.importedSlot(slot, &resolver) != nil, bound, name)
+        }
+    }
+
+    func testASavedRegisterIsLoadedBackBeforeTheRunEnds() {
+        // stp x20, x19, [sp, #-32]!; ldp x20, x19, [sp], #32; and the same with a `b` out before the load.
+        let store: UInt32 = 0xa9be_4ff4, load: UInt32 = 0xa8c2_4ff4, jump: UInt32 = 0x1400_0040
+        for (words, saved) in [([store, load, Self.ret], Set([0])), ([store, jump, load, Self.ret], [])] {
+            let body = SDBody(start: 0x1000, count: words.count, word: { words[$0] }, isData: { _ in false })
+            XCTAssertEqual(SwiftViewTreeSlots.saves(body), saved, "\(words)")
+        }
+    }
+
+    func testTheNativeLiteralsAreThoseOfTheMovesFile() throws {
+        struct Moves: Decodable {
+            let modifiers: [String]
+            let thinSelf: [String: [String]]
+        }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../docs/swift/swift_view_trees_moves.json").standardized
+        let moves = try JSONDecoder().decode(Moves.self, from: Data(contentsOf: file))
+        XCTAssertEqual(SwiftViewTreeModifiers.table.split(separator: "\n").map { String($0.drop { $0 == " " }) },
+                       moves.modifiers)
+        XCTAssertEqual(SwiftViewTreeThinSelf.symbols,
+                       Set(moves.thinSelf.flatMap { prefix, rest in rest.map { prefix + $0 } }))
+    }
 }
