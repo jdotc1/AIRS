@@ -662,7 +662,9 @@ spent.
 
 The **whole tuple's type** of a tuple N is N itself, `TupleView<N>`, or `TupleContent<A, B, ...>` with
 exactly the names of N's elements in order (two or more; with or without `Pack{...}` around them), of
-`SwiftUI` or `SwiftUICore`.
+`SwiftUI` or `SwiftUICore`, or the `Optional` of that `TupleContent` (the same text followed by one `?`),
+whose payload is at offset 0. For an `if` with two or more children the tuple M of `slot` is the block's
+own tuple inside the `if`, not the one around it.
 
 **A tuple built in element.** When a tuple base is consumed, the values of another tuple base inside it
 that was not consumed are lost (`notATupleElement`).

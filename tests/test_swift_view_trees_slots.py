@@ -724,6 +724,86 @@ class AReadingThatIsGivenUp(unittest.TestCase):
         self.assertEqual(by_path[1], None)
 
 
+FIRST_TYPE, SECOND_TYPE = 'SwiftUI.Button<SwiftUI.Text>', 'SwiftUI.Button<SwiftUI.Image>'
+CONTENT = 'SwiftUI.TupleContent<Pack{%s, %s}>' % (FIRST_TYPE, SECOND_TYPE)
+NAMER = 0x9800    # the concrete type helper
+
+
+class Named(Words):
+    """`Words` with a helper that names the metadata: 1 and 2 the elements, 3 the `Optional` of their content."""
+    TYPES = {1: FIRST_TYPE, 2: SECOND_TYPE, 3: CONTENT + '?', 4: CONTENT}
+
+    def __init__(self, items):
+        super().__init__(items)
+        self.startset = {BASE, NAMER}
+
+    def is_mangled_helper(self, target):
+        return target == NAMER
+
+    def type_at(self, address):
+        name = self.TYPES.get(address)
+        return name and (name, None)
+
+
+def constant(register, value):
+    return 0xD2800000 | value << 5 | register
+
+
+def named(key, register):
+    return [constant(1, key), bl(NAMER), mov(register, 0)]
+
+
+# x19 the result region, x20 the metadata of the pair, x25 of its `Optional`, x26 of the content itself
+NAMED_PAIR = [mov(19, 8)] + named(1, 23) + named(2, 24) + named(3, 25) + named(4, 26) \
+    + [constant(0, 0), mov(1, 23), mov(2, 24), bl(TUPLE), mov(20, 0)]
+
+
+def tag(case):
+    """storeEnumTagSinglePayload of the content at x19: 0 the payload, 1 `nil`."""
+    return [mov(0, 19), constant(1, case), constant(2, 1), mov(3, 26), ldur(9, 26, -8), ldr(10, 9, 0x38), BLR_X10]
+
+
+TAKE_AS_OPTIONAL = [add_imm(27, 31, 96), mov(0, 27), mov(1, 19), mov(2, 25), ldur(9, 25, -8), ldr(10, 9, 0x20), BLR_X10]
+
+
+class TheContentMovedIntoAnOptional(unittest.TestCase):
+    """The whole tuple's type: also the `Optional` of the `TupleContent`, whose payload is at offset 0."""
+
+    def flows(self, body):
+        items = FRAME + body + END
+        calls = [BASE + 4 * i for i, item in enumerate(items)
+                 if isinstance(item, tuple) and item[0](BASE + 4 * i) == bl(BUTTON)[0](BASE + 4 * i)]
+        with unittest.mock.patch.object(S.FunctionFlow, 'not_read_through', lambda *arguments: None):
+            first, by_path = S.FunctionFlow(Named(items), BASE, calls), P.PathFlow(Named(items), BASE, calls)
+        claims = [by_path.claim(place) for place in calls]
+        return ([element(first.outcome(place)[0]) for place in calls],
+                [c and (c[0]['slot']['element'], c[0]['slot'].get('conditional', False)) for c in claims])
+
+    def test_one_question_mark_of_the_content_only(self):
+        names = ('(%s, %s)' % (FIRST_TYPE, SECOND_TYPE))
+        tuple_ = ('meta', ('type', names), 'tupleCall', 0, names, (FIRST_TYPE, SECOND_TYPE), 2)
+
+        def whole(text):
+            return S.whole_tuple(tuple_, ('meta', ('type', text), 'mangledName', 0, text, None, None))
+
+        self.assertTrue(whole(CONTENT + '?'))
+        for other in (CONTENT + '??', 'SwiftUI.TupleView<%s>?' % names, names + '?', 'SwiftUI.Group<%s>?' % CONTENT):
+            self.assertFalse(whole(other), other)
+
+    def test_a_take_under_the_optional_places_the_elements(self):
+        body = NAMED_PAIR + SECOND + built(19) + built(21) + TAKE_AS_OPTIONAL
+        self.assertEqual(self.flows(body), ([0, 1], [(0, False), (1, False)]))
+
+    def test_nil_stored_before_the_take(self):
+        body = NAMED_PAIR + SECOND + built(19) + built(21) + tag(1) + TAKE_AS_OPTIONAL
+        self.assertEqual(self.flows(body)[1], [None, None])
+
+    def test_the_arm_that_stores_nil(self):
+        made = SECOND + built(19) + built(21) + tag(0)
+        body = NAMED_PAIR + either(made, tag(1)) + TAKE_AS_OPTIONAL
+        self.assertEqual(self.flows(body)[1], [(0, True), (1, True)])
+
+
 def image_of(*functions):
     """Several hand-written functions; `['bl' or 'b', n]` goes to the function `n`."""
     starts, at = [], BASE

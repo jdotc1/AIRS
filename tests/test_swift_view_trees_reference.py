@@ -428,7 +428,7 @@ PLACED_SOURCE, PLACED_FUNCTION = ("stored-osize", "source", True), ("stored-osiz
 # The images of version 4. Their stack probe is called through a slot, their own functions read only some of what
 # they are handed, and a modifier is written beside a result. The rows with a `slot` and with a `result`, and the
 # slots whose title stands at that place in the source.
-VERSION_4 = {"orchard-o": (45, 2, 15), "orchard-arm64e": (14, 2, 11)}
+VERSION_4 = {"orchard-o": (46, 2, 16), "orchard-arm64e": (15, 2, 12)}
 # Where the comparison with the source does not know what the type says: the modifiers that `controlSize`,
 # `disabled` and `font` leave, and the title of a section, which is a `Text` of its own.
 NOT_COMPARED = ("_EnvironmentKeyWritingModifier", "_EnvironmentKeyTransformModifier", "Orchard.FormShelf/0/0/")

@@ -169,7 +169,7 @@ def lost_shift(value, amount):
 
 def whole_tuple(tuple_, moved):
     """Is the type that the metadata `moved` names the whole of the tuple `tuple_`: N itself, `TupleView<N>`,
-    or `TupleContent` of exactly the elements of N, in order?"""
+    or `TupleContent` of exactly the elements of N, in order, also as an `Optional`?"""
     if moved[1] == tuple_[1]:
         return True
     name = tuple_[1][1] if tuple_[1][0] == 'type' else None
@@ -181,8 +181,9 @@ def whole_tuple(tuple_, moved):
             return True
         head = module + 'TupleContent<'
         parts = tuple_[5]
-        if parts and len(parts) > 1 and text.startswith(head) and text.endswith('>'):
-            listed = text[len(head):-1]
+        inside = text[:-1] if text.endswith('>?') else text  # `?`: the payload of an Optional, at offset 0
+        if parts and len(parts) > 1 and inside.startswith(head) and inside.endswith('>'):
+            listed = inside[len(head):-1]
             if listed.startswith('Pack{') and listed.endswith('}'):
                 listed = listed[5:-1]
             if listed == ', '.join(parts):
