@@ -780,7 +780,8 @@ struct SCFlow {
                 let register = Int(instruction.word >> 5 & 31)
                 if register != 31 { site.target = asked(state.registers[register]) }
                 if form == "blraa" || form == "blrab" || form == "braa" || form == "brab" {
-                    site.modifier = asked(state.registers[Int(instruction.word & 31)]).term
+                    let modifier = asked(state.registers[Int(instruction.word & 31)]).term
+                    site.modifier = terms.isJoined(modifier) ? 0 : modifier
                 }
                 site.last = [asked(state.registers[1]), asked(state.registers[2]), asked(state.registers[3])]
                 site.x0 = asked(state.registers[0]).term
@@ -913,6 +914,8 @@ struct SCFlow {
 
     /// The term `number` plus `change`, as a 64-bit ADD of an immediate gives it.
     mutating func sum(_ source: SCValue, _ change: UInt64) -> SCValue {
+        // §3: ADD and SUB, by zero too, give nothing of a joined term.
+        if terms.isJoined(source.term) { return SCValue() }
         let signed = Int64(bitPattern: change)
         switch terms[source.term] {
         case .unknown, .aligned: return SCValue()
@@ -1127,8 +1130,8 @@ struct SCFlow {
 
         if rd != 31 {
             // AND Xd, Xn, #~15 of the size word of a table with 15 added.
-            if word & 0xffff_fc00 == 0x927c_ec00, !terms.isJoined(general(rn)),
-               case .plus(let inner, 15) = terms[general(rn)], case .load(let table, _, 64, _) = terms[inner] {
+            if word & 0xffff_fc00 == 0x927c_ec00, case .plus(let inner, 15) = terms[general(rn)],
+               !terms.isJoined(inner), case .load(let table, _, 64, _) = terms[inner] {
                 // Keeps the sources of the table and of what is below it: each one lane further up.
                 var size = SCValue(term: terms.number(.aligned(table)))
                 for lane in 1..<7 { size.from[lane] = state.registers[rn].from[lane + 1] }
@@ -1161,7 +1164,7 @@ struct SCFlow {
                 }
             }
             // SXTW Xd, Wn.
-            if word & 0xffff_fc00 == 0x9340_7c00, !terms.isJoined(general(rn)), case .half(let of) = terms[general(rn)] {
+            if word & 0xffff_fc00 == 0x9340_7c00, case .half(let of) = terms[general(rn)] {
                 add(rd, state.registers[rn].replaced(terms.number(.offset(of))))
             }
             // MOVK Xd, #k, LSL #48.
@@ -1170,12 +1173,14 @@ struct SCFlow {
             }
             // PAC, AUT and XPAC words.
             let operation = word >> 10 & 63
-            if word >> 16 == 0xdac1, operation <= 17, operation < 8 || rn == 31, general(rd) != 0,
-               !terms[general(rd)].isLeafOnly {
+            if word >> 16 == 0xdac1, operation <= 17, operation < 8 || rn == 31,
+               terms.canBeSigned(general(rd)) {
                 var value = state.registers[rd]
                 value.marks[0] = 0
                 if operation & 7 >= 4 && operation < 16 {
-                    let modifier = operation < 8 ? asked(state.registers[rn]).term : terms.number(.zero)
+                    // A joined term as the modifier is nothing known.
+                    var modifier = operation < 8 ? asked(state.registers[rn]).term : terms.number(.zero)
+                    if terms.isJoined(modifier) { modifier = 0 }
                     value.marks[0] = markNumber(SCMark(key: UInt8(operation & 3), modifier: modifier))
                 }
                 results.add(rd, value)

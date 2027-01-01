@@ -208,17 +208,27 @@ def build(G):
     signed = [images[SIGNED].signed_rebase(("vwt.box", 48), "fn.x6", SLOT_KEY)]
     sign = [subi(17, 19, 8), movk48(17, KEY), autda(8, 17)]
 
-    def authenticated(name, why, second, keys):
-        row = box([TABLES, SLOT], image=SIGNED, discriminator=SLOT_KEY, **keys)
+    # The modifier is the slot's address, an ADD of the joined table: no term, so the branch has no `blend` and the
+    # pointer is not authenticated as the ABI says (§5.3 (a)), whatever the marks of the tables are.
+    def authenticated(name, why, second):
+        row = box([TABLES, SLOT], image=SIGNED, conventionReason="slotNotAFunction")
         case(name, "3 joined loads, marks", why,
              [*ONE, *two([table("t1"), *sign], [table("t2"), *second],
                          [LOOP, witness("s"), addi(17, 8, 48), movk48(17, SLOT_KEY), mov(2, 19),
                           site(blraa(9, 17), "blraa", row), RET])],
              edits=signed, image=SIGNED)
 
-    authenticated("v21-marks-on-both-paths-in-arm64e", "the two tables have one mark, which the joined term keeps",
-                  sign, {"convention": convention(SIGNED)})
-    authenticated("v21-a-mark-on-one-path-in-arm64e", "one table is not authenticated: the joined term has no mark",
-                  [], {"conventionReason": "typeNotProven"})
+    authenticated("v21-marks-on-both-paths-in-arm64e", "an ADD of a joined table gives no modifier", sign)
+    authenticated("v21-a-mark-on-one-path-in-arm64e", "one table is not authenticated: the same row", [])
+
+    # -------------------------------------------------------------- no word computes from a joined term
+
+    case("v21-an-offset-added-to-a-joined-table", "3 joined loads", "the ADD gives nothing: the load behind it a word",
+         [*ONE, *two([table("t1")], [table("t2")], [LOOP, addi(8, 8, 48), *call(apart(), At("s", ldr(9, 8, 0)))])])
+    # LDRSW X10, [X9] ; ADD X10, X9, X10: a relative offset in the joined witness and the place that it leads to.
+    case("v21-a-relative-offset-out-of-a-joined-witness", "3 joined loads", "neither the LDRSW nor the ADD gives a term",
+         [*ONE, table("t"), *two([witness("s1")], [witness("s2")],
+                                 [LOOP, 0xB9800000 | 9 << 5 | 10, 0x8B0A012A, mov(2, 19),
+                                  site(blr(10), "blr", apart("targetUnknown", None)), RET])])
 
     return today

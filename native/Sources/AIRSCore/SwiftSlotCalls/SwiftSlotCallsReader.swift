@@ -627,7 +627,7 @@ struct SCBuilding {
                                          reads[index].uses, entered, program, &flow, stubs: ground.stubSymbols))
                 }
                 // Ends a document that is too large before its rows are all made.
-                items += 1 + rows[rows.count - 1].loads.count
+                items += 1 + rows[rows.count - 1].loads.reduce(0) { $0 + 1 + $1.also.count }
                     + rows[rows.count - 1].targets.count
                     + rows[rows.count - 1].symbols.count
                 try SMBudget.require(items <= SMBudget.items)

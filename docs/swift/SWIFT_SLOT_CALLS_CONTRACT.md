@@ -314,9 +314,13 @@ No other terms are joined, also none that is built on one of these, as `plus(t, 
 
 A *joined* term is one with a load that has several addresses, at any depth. Each rule of this contract and of D takes it for nothing known, with these exceptions alone:
 
-- a register move, a store to the frame and a load from it carry it; every word of the table below that computes from one term, as `ADD`, `SUB`, `MOVK` and a load with it as the base, and a `PAC`, `AUT` or `XPAC` word, gives what is said there; whether a term is built on the load at `p` asks whether `p` is one of the addresses;
+- a register move, a store to the frame and a load from it carry it;
+- a 64-bit load at `o` with a joined `load(metadata(T), −8, q)` as its base gives `load(load(metadata(T), −8, q), o, p)`, and no other word gives a term that is computed from a joined one, also not as the modifier of a mark;
+- whether a term is built on the load at `p` asks whether `p` is one of its addresses;
 - a site whose `v` is joined is worked out by §4 to §8 as with one address, and of §5.3 (c) looks at `m` and the sources as for any row, where `m` is never joined, and (d) lists the reloads as for any row; but no slot that holds a joined term is a spilled table of §8.1;
 - a branch whose `v` is joined is a call or a jump through a table as with one address, under the same conditions, so where these hold it gives the function no other entry.
+
+So what a word gives for more addresses is never more than what it gives for fewer, and nothing that joining adds hangs on the order in which the blocks are walked.
 
 **Results of calls.** The `BL` at `p` is a word of the function whose flow is walked, never a word of a walk through a
 callee (D §4.3). Its target is the start of a function `h` of F that the flow does not walk through, or a stub of

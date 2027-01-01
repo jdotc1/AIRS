@@ -49,8 +49,19 @@ final class SwiftSlotCallsTests: XCTestCase {
         let shared = terms.join(load(first, 8, 0x300), load(second, 8, 0x300))
         XCTAssertEqual(addresses(shared), [0x300])
         XCTAssertTrue(terms.isJoined(shared))
-        let further = terms.number(.plus(table, 16))
-        XCTAssertTrue(terms.isJoined(further))
+        // ADD on a joined table, LDRSW and ADD on a joined word, and what AUT or MOVK would build: nothing.
+        XCTAssertEqual(terms.number(.plus(table, 16)), 0)
+        let relative = terms.number(.offset(word))
+        XCTAssertEqual(relative, 0)
+        XCTAssertEqual(terms.number(.code(word)), 0)
+        XCTAssertEqual(terms.number(.half(word)), 0)
+        XCTAssertEqual(terms.number(.blend(table, 0x2e3f)), 0)
+        XCTAssertEqual(load(word, 16, 0x400), 0)
+        XCTAssertFalse(terms.canBeSigned(table))
+        XCTAssertFalse(terms.canBeSigned(word))
+        XCTAssertTrue(terms.canBeSigned(first))
+        let loaded = load(table, 16, 0x400)
+        XCTAssertTrue(terms.isJoined(loaded))
         // Eight addresses and not nine.
         var joined = first
         for place in 1..<8 { joined = terms.join(joined, load(metadata, -8, 0x100 + UInt64(place))) }

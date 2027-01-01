@@ -1117,8 +1117,10 @@
 "v21-a-block-sized-by-one-load":"a92d0cfab763d80724d96a2bad097dcddd74f574a76a6b79b81cace30c0b6ae1",
 "v21-a-block-sized-by-a-joined-load":"d8eae000d3c555d66f06f4ad3a72ea1856622969d1d1be83c2ccdb89a61ce861",
 "v21-a-jump-through-a-joined-value":"0d47a35d10062fee64f42d47bfe1b31d4b2393e7bd9b57b4d6b90d22bde37d7b",
-"v21-marks-on-both-paths-in-arm64e":"9f2e5a3e8296208b89c15c5427f5ebd63884e9634c047867512d0660a36b9866",
-"v21-a-mark-on-one-path-in-arm64e":"2be504f2305bf6729a47d4a6f68aeb087c46373685d818591d2c0f35a1a7ce47"},
+"v21-marks-on-both-paths-in-arm64e":"d5dc012b122083a7801988d1782382f9a9598cd13cfd98f7d139d6611c1f37dc",
+"v21-a-mark-on-one-path-in-arm64e":"1914eecd78473052a6545081bc75bf9d6373f83263b80bed1a5a0dc1e884b14e",
+"v21-an-offset-added-to-a-joined-table":"33f4e5dfc945adbc799578054a3363fc306d32f83947eb7e06761be1fdeb7bea",
+"v21-a-relative-offset-out-of-a-joined-witness":"134489cb8e9870393045747846100506d3a40826ddb9200fcacabdd9dfe78931"},
 "changed":[
 ["callers-arm64e",25952,"38fcffff","4b7c6a182bbd2f9dac41b2590c509ebadd5ac31d03791f2ce8acfb7a3f603fe6"],
 ["callers-arm64e",25900,"46fbffff","2676726a4f02317519687213f48b6559f3352f816678cc9a89dde2d4be6f155f"],

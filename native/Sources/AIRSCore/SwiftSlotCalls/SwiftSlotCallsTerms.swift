@@ -115,10 +115,15 @@ struct SCTerms {
         contains(term) { if case .word = $0 { true } else { false } }
     }
 
-    /// A term of more than 8 steps is nothing known, and so is one that holds nothing known.
+    /// A term of more than 8 steps is nothing known, and so is one that holds nothing known, and one that would
+    /// be computed from a joined term (§3), but for the word of a joined table.
     mutating func number(_ term: SCTerm) -> Int32 {
         if term == .unknown || term.child == 0 { return 0 }
         if case .blend = term {} else if let child = term.child, values[Int(child)].isLeafOnly { return 0 }
+        if let child = term.child, joins[Int(child)] {
+            guard case .load = term, isTableOfMetadata(child) else { return 0 }
+        }
+        if case .either(_, _, let first, let second) = term, joins[Int(first)] || joins[Int(second)] { return 0 }
         if let known = positions[term] { return known }
         var depth = 1 + (term.child.map { depths[Int($0)] } ?? 0)
         if case .either(_, _, let first, let second) = term {
@@ -129,7 +134,6 @@ struct SCTerms {
         let number = Int32(values.count)
         var joined = term.child.map { joins[Int($0)] } ?? false
         if case .load(_, let set, _, _) = term, set != 0 { joined = true }
-        if case .either(_, _, let first, let second) = term { joined = joins[Int(first)] || joins[Int(second)] }
         values.append(term)
         depths.append(depth)
         joins.append(joined)
@@ -147,6 +151,10 @@ struct SCTerms {
 
     /// The addresses of a load with this `set` and this lowest address, ascending.
     func addresses(_ set: Int32, _ at: UInt64) -> [UInt64] { set == 0 ? [at] : addressSets[Int(set)] }
+
+    /// Whether a `PAC`, `AUT` or `XPAC` word leaves this term: not one that nothing is built on, and not a
+    /// joined one (§3).
+    func canBeSigned(_ term: Int32) -> Bool { term != 0 && !self[term].isLeafOnly && !isJoined(term) }
 
     /// More addresses than this make a load nothing known.
     static let joinedAddresses = 8

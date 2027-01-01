@@ -515,6 +515,8 @@ class Flow(D.Flow):
 
     def sum(self, term, k, place, facts):
         """64-bit ADD/SUB of an immediate, and the change of a base register."""
+        if is_joined(term):  # §3: no word computes a term from a joined one
+            return None
         tag = term[0]
         if tag == 'block':
             return term
@@ -623,6 +625,8 @@ class Flow(D.Flow):
                     self.walked_use('sized', (second[1], came))
                 else:
                     self.stacked[self.home, place] = second[1], came
+            elif facts is not None and not self.walking:  # what an earlier turn over the word recorded is gone
+                self.stacked.pop((self.home, place), None)
             state.set(d, ('block',))
         elif what == ROUND:
             d, n = number
@@ -665,7 +669,7 @@ class Flow(D.Flow):
             key, d, n = number
             term = take(d)
             forget()
-            if term is None:
+            if term is None or is_joined(term):
                 return
             if key is None:  # PAC and XPAC drop the mark
                 self.put(state, d, tuple(term))
@@ -674,6 +678,8 @@ class Flow(D.Flow):
                 modifier = ('zero',)
             else:
                 modifier = take(n) if n != d else term
+                if is_joined(modifier):  # §3: nor does a joined term go into the modifier of a mark
+                    return
                 modifier = None if modifier is None else tuple(modifier)
             self.put(state, d, with_mark(term, (key, modifier)))
         elif what == ZERO:
@@ -683,13 +689,13 @@ class Flow(D.Flow):
             d, k = number
             term = take(d)
             forget()
-            if term is not None:
+            if term is not None and not is_joined(term):
                 self.put(state, d, bounded(('blend', term, k)))
         elif what == SXTW:
             d, n = number
             term = take(n)
             forget()
-            if term is not None and term[0] == 'half':
+            if term is not None and term[0] == 'half' and not is_joined(term):
                 self.put(state, d, bounded(('offset', term[1])))
         elif what in (SUM, SUM_SIGNED):
             d, n, m = number
@@ -751,6 +757,9 @@ class Flow(D.Flow):
         """§3, the load of one 8-byte general register at `base` + `a`."""
         reader = self.reader
         tag = base[0]
+        # §3: of the loads with a joined base, only the one out of a joined value witness table gives a term.
+        if is_joined(base) and not (tag == 'load' and base[2] == -8 and base[1][0] == 'metadata'):
+            return None
         # §3, loads out of a result: what a function returned is an object like any other, so a load out of it
         # gives a word; the block's load at 16 out of `_Block_copy` is the one that is followed.
         if unsettled(base) and not (tag == 'returned' and base[2] == 0 and a == 16
@@ -871,7 +880,8 @@ class Flow(D.Flow):
                             results.append((r, state.slots.get(base[1] + offset + 8 * i)))
                         else:
                             results.append((r, self.loaded(base, offset + 8 * i, place)))
-                elif effect.width == 4 and offset == 0 and base[0] != 'amount' and not unsettled(base):
+                elif effect.width == 4 and offset == 0 and base[0] != 'amount' and not unsettled(base) \
+                        and not is_joined(base):
                     # LDRSW and LDURSW give offset(t). The other loads that extend a sign
                     # (LDPSW, LDTRSW, LDAPURSW) give nothing.
                     named, signed = W.sign_extending_load(word)
@@ -4617,7 +4627,7 @@ class Reader:
 
     @staticmethod
     def rule_self(table, basis, t, x20):
-        if table != 'class' or x20 is None:
+        if table != 'class' or x20 is None or is_joined(t):  # §3: a joined source of the isa is none
             return False
         u = isa_load(t)
         if u is not None:
