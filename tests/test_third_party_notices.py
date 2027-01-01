@@ -12,6 +12,13 @@ def reused():
                   for folder in (ROOT / parent).iterdir() if folder.is_dir())
 
 
+def in_app(folder):
+    """Whether something of it goes into the packaged app. A folder whose files are only test input says
+    so in its UPSTREAM.md; every other one is taken to go in."""
+    note = folder / 'UPSTREAM.md'
+    return not (note.is_file() and '\n- In the packaged app: no.' in note.read_text())
+
+
 class ThirdPartyNoticesTests(unittest.TestCase):
     def test_each_folder_has_a_license_and_says_where_it_comes_from(self):
         self.assertTrue(reused())
@@ -31,9 +38,14 @@ class ThirdPartyNoticesTests(unittest.TestCase):
         script = (ROOT / 'scripts/package-app.sh').read_text()
         packaged = {name.lower() for name in re.findall(r'^cp .*/ThirdPartyNotices/([A-Za-z0-9_]+)-LICENSE', script, re.M)}
         self.assertIn('/Resources/THIRD_PARTY_NOTICES.md"', script)
-        for folder in reused():
+        for folder in filter(in_app, reused()):
             with self.subTest(folder=folder.name):
                 self.assertIn(folder.name.lower(), packaged)
+        # What is said not to go in must not be copied from there.
+        for folder in reused():
+            if not in_app(folder):
+                with self.subTest(folder=folder.name):
+                    self.assertNotIn(folder.relative_to(ROOT).as_posix(), script)
 
 
 if __name__ == '__main__':
