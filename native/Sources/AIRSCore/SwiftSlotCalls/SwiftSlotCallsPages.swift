@@ -4,8 +4,8 @@ enum SCPages {
     private static let leaving: UInt32 = 0x1ff | 0x3ff8_0000
     /// x0 to x8, x20 and x22, which must not hold it at a call.
     private static let passed: UInt32 = 0x1ff | 1 << 20 | 1 << 22
-    /// x0 to x18 and x30, which a call writes.
-    private static let clobbered: UInt32 = 0x7ffff | 1 << 30
+    /// x30, which a call writes. A callee can leave any other register as it was.
+    private static let linked: UInt32 = 1 << 30
 
     /// The positions of those `ADD`s, for the `ADRP` at `page`; nil when the page is lost sight of. `cases`
     /// holds the case positions of each table jump and open switch. `visited` counts the words read.
@@ -49,7 +49,7 @@ enum SCPages {
                 if readsOtherwise(word, effect, holding) { return nil }
                 if effect.kind == .call || effect.kind == .callRegister {
                     if holding & passed != 0 { return nil }
-                    holding &= ~clobbered
+                    holding &= ~linked
                 } else {
                     holding &= ~effect.writes
                 }

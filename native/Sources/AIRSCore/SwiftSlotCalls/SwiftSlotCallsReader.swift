@@ -163,7 +163,8 @@ struct SCBuilding {
     var passingCalls: [UInt64: [(caller: UInt64, call: SCCall)]] = [:]
     /// Every address that a pointer slot, a use, an ADR or an ADRP and ADD states, ascending.
     private var stated: [SCStated] = []
-    /// What signed words outside the code words lead to in the functions, each from its own address, once asked.
+    /// The pointer slots, ascending, and what signed words outside the code lead to in the functions, once asked.
+    var sortedSlots: [UInt64] = []
     var wordTargets: [UInt64]?
     /// §5.2: the words of proven records, which count from their own address alone.
     var ownWords = Set<UInt64>()
@@ -280,6 +281,7 @@ struct SCBuilding {
         var pointers: [(slot: UInt64, target: UInt64)] = []
         let pointerSlots = try resolver.pointers.slots(&resolver.work)
         try resolver.work.add(values: pointerSlots.count)
+        sortedSlots = pointerSlots.sorted()
         for slot in pointerSlots {
             try resolver.work.add(values: 1)
             do {

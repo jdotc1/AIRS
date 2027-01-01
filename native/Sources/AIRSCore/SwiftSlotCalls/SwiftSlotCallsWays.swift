@@ -152,7 +152,9 @@ extension SCBuilding {
         for pointer in pointers where pointer.target > first && pointer.target < ground.end {
             targets.insert(pointer.target)
         }
-        targets.formUnion(try ledByWords(program, ground.end, ground.data))
+        try signedWords(ground.data, but: [], fromBase: false) { _, target in
+            if target > first && target < ground.end { targets.insert(target) }
+        }
         try resolver.work.add(values: targets.count)
         return targets.sorted()
     }
