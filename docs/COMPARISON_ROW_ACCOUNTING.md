@@ -2,9 +2,9 @@
 
 Baseline: public main dd0e771, manual-pair change verification merged in public PR3.
 This bounded increment adapts the separation of matches, added/removed endpoints
-and unresolved groups in MacScope FunctionVersionMatchResult to AIRS's existing
+and unresolved groups in donor FunctionVersionMatchResult to AIRS's existing
 Python diff row/count contract. It imports no donor framework and makes no
-MacScope changes. Schema 1, engine model v50 and matching behavior stay unchanged.
+donor changes. Schema 1, engine model v50 and matching behavior stay unchanged.
 
 ## Explicit API and row rules
 
@@ -80,6 +80,6 @@ or installed-app acceptance.
 
 Accepted manual change, compatibility, endpoint, codec, Python comparison, GUI
 and distribution results are reused within their original scopes. No packaging,
-signing, installation or MacScope mutation is claimed by this qualification.
+signing, installation or donor mutation is claimed by this qualification.
 Installed app, settings and stores remain unchanged. Public integration does not
 activate native workflows.

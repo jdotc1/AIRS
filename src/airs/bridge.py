@@ -1,4 +1,4 @@
-"""Export-only MacScope companion contract. No undocumented API is invoked."""
+"""Export-only contract for a program that imports a finding. No undocumented API is invoked."""
 from __future__ import annotations
 
 from copy import deepcopy

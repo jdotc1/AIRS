@@ -119,14 +119,19 @@ public enum SwiftMetadataFile {
         return (read.metadata, read.functions, loaded.slice, loaded.image)
     }
 
+    /// The bytes of one ARM64 slice, read once, for a caller that hands them to several readers.
+    public static func load(_ url: URL, architecture: String? = nil) throws -> SwiftImageSlice {
+        try load(url, architecture: architecture, afterReading: {})
+    }
+
     /// Opens the input, selects the slice and reads its bytes.
-    private static func load(_ url: URL, architecture: String?, afterReading: () throws -> Void) throws -> (bytes: [UInt8], slice: SwiftMetadataSlice, image: URL) {
+    private static func load(_ url: URL, architecture: String?, afterReading: () throws -> Void) throws -> SwiftImageSlice {
         try withImage(url) { fd, size, image in
             let slice = try choose(architecture, from: enumerate(fd, size: size))
             guard slice.size <= maximumSliceBytes else { throw SwiftMetadataFileError.sliceTooLarge }
             let bytes = try contents(fd, offset: slice.offset, count: Int(slice.size))
             try afterReading()
-            return (bytes: bytes, slice: slice, image: image)
+            return SwiftImageSlice(bytes: bytes, slice: slice, image: image)
         }
     }
 

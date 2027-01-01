@@ -8,7 +8,7 @@ No memory, CFI, loop, pointer-authentication or asynchronous scope expands.
 ## Shared decoding and transfer
 
 The mask `0x7fe0fc00` must equal `0x1ac00800`; sf selects W or X. All other
-nonoperand bits remain fixed. Rd, Rn and Rm layout reuses the owned MacScope
+nonoperand bits remain fixed. Rd, Rn and Rm layout reuses the donor
 two-source mapping already adapted for X UDIV. Donor source and tests are unchanged.
 The transfer reuses AIRS's unsigned quotient calculation and `PathState.write_w`.
 

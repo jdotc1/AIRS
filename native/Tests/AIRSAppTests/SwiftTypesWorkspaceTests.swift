@@ -35,12 +35,15 @@ final class SwiftTypesWorkspaceTests: XCTestCase {
         return folder
     }
 
-    /// A reader that holds the read of one file and otherwise reads as the app does.
-    private func reader(holding name: String, with hold: ReadHold) -> SwiftTypesReader {
-        SwiftTypesReader(architectures: SwiftTypesReader.live.architectures, read: { url, architecture in
+    /// A session whose opening of one file is held and which otherwise reads as the app does.
+    @MainActor
+    private func session(holding name: String, with hold: ReadHold) -> SwiftSession {
+        var reader = SwiftSessionReader.live
+        reader.load = { url, architecture in
             if url.lastPathComponent == name { await hold.wait() }
-            return try await SwiftTypesReader.live.read(url, architecture)
-        })
+            return try await SwiftSessionReader.live.load(url, architecture)
+        }
+        return SwiftSession(reader: reader)
     }
 
     @MainActor
@@ -160,11 +163,12 @@ final class SwiftTypesWorkspaceTests: XCTestCase {
     @MainActor
     func testTwoARM64SlicesOfferAChoiceAndArm64IsReadFirst() async throws {
         let plain = image("views"), other = image("kinds-arm64e")
-        let workspace = SwiftTypesWorkspace(reader: SwiftTypesReader(
-            architectures: { _ in ["x86_64", "arm64e", "arm64"] },
-            read: { _, architecture in
-                try await SwiftTypesReader.live.read(architecture == "arm64e" ? other : plain, nil)
-            }))
+        var reader = SwiftSessionReader.live
+        reader.architectures = { _ in ["x86_64", "arm64e", "arm64"] }
+        reader.load = { _, architecture in
+            try await SwiftSessionReader.live.load(architecture == "arm64e" ? other : plain, nil)
+        }
+        let workspace = SwiftTypesWorkspace(session: SwiftSession(reader: reader))
         workspace.open(plain)
         await workspace.waitUntilSettled()
         XCTAssertEqual(workspace.choices, ["arm64", "arm64e"])
@@ -189,7 +193,7 @@ final class SwiftTypesWorkspaceTests: XCTestCase {
     @MainActor
     func testACancelledReadIsDroppedAndARefusalKeepsTheContent() async throws {
         let hold = ReadHold()
-        let workspace = SwiftTypesWorkspace(reader: reader(holding: "generics.macho", with: hold))
+        let workspace = SwiftTypesWorkspace(session: session(holding: "generics.macho", with: hold))
         workspace.open(image("views"))
         await workspace.waitUntilSettled()
         let before = workspace.visibleRows
@@ -295,7 +299,7 @@ final class SwiftTypesWorkspaceTests: XCTestCase {
         let root = try scratch()
         let (audit, entitlements) = environment(root)
         let hold = ReadHold()
-        let workspace = SwiftTypesWorkspace(reader: reader(holding: "views.macho", with: hold))
+        let workspace = SwiftTypesWorkspace(session: session(holding: "views.macho", with: hold))
         let navigation = AIRSNavigation(swiftTypes: workspace)
         let fileOpen = AIRSFileOpen(hasModal: { false }, projectStore: InspectionProjectStore(root: root.appendingPathComponent("projects")))
         let delegate = AIRSApplicationDelegate()

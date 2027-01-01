@@ -92,6 +92,7 @@ extension SwiftViewTreeSlots {
             let (block, key) = queue[next]
             next += 1
             visits += 1
+            if visits & 15 == 0 { try Task.checkCancellation() }
             if visits > Self.visitTotal { return false }
             guard var state = states[block]?[key] else { continue }
             fallen = []

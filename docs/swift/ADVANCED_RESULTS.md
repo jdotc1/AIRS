@@ -20,7 +20,7 @@ release evidence was reused within its original scope.
 Two independent read-only adversarial reviews identified source/context binding,
 proof/instruction/model consistency, work/output accounting, graph provenance,
 skipping-arm geometry, malformed-container and direct-target issues. Corrections
-and focused regressions are included. The private handback includes both reports
+and focused regressions are included. The private source package includes both reports
 and the check ledger. Synthetic success is not compiler-wide qualification.
 
 Witness eligibility is initially limited to shared-tail literal/preserved/copy
@@ -31,7 +31,7 @@ caller scan across calls but is bounded by the aggregate budget; no persistent
 trusted cache or cross-process source authentication is claimed.
 
 The original implementation qualification did not exercise native UI,
-installation, release, public delivery or MacScope acceptance. Its private handback
+installation, release, public delivery or importing-app acceptance. Its private source package
 remains separate from public release assets.
 
 The reviewed implementation was subsequently integrated without semantic changes
@@ -42,4 +42,4 @@ were reused without recompilation. The new package received its own content chec
 Developer ID signing, Apple notarization and stapling, and a packaged CLI import/help
 smoke check. Public delivery metadata was reconciled against the prepared assets.
 The release qualification record preserves the narrower native/runtime and platform
-acceptance limits; no new native UI or MacScope integration is claimed.
+acceptance limits; no new native UI or integration into another app is claimed.

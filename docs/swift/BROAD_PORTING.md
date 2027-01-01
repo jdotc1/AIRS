@@ -86,13 +86,13 @@ size and full subtype. A BRK node is an external exception transfer, not a sourc
 return or proof that a handler cannot resume. Unknown scalar values and
 conditional ABI outcome roles must survive serialization and display unchanged.
 
-## Validation and handback discipline
+## Validation and delivery discipline
 
 Reuse existing unchanged-input receipts. Do not rerun a saved suite, corpus
 capture, signing/dependency check, or sealed provenance hash solely because the
 package moved or a reviewer changed. Changed implementation needs focused checks
 for its affected behavior; any additional unchanged-input or corpus-scale run
-requires the task owner's specific authorization. The final authorized
+is a separate, explicit decision. The final
 qualification and deterministic comparisons must be recorded once with exact
 inputs and outcomes, then reused.
 
@@ -101,7 +101,7 @@ locations, schemas, relevant tests, qualification ledger, both review records,
 recorded evidence, commands relative to its root, and explicit limitations. Raw
 private logs, absolute private paths, credentials, and machine-only openers do
 not belong in the public contract. A ZIP's existence does not prove delivery:
-cross-device delivery requires a supported attachment or an authorized durable
+cross-device delivery requires a supported attachment or a durable
 authenticated HTTPS destination, with destination access checked separately.
-No publication, upload, release, or installed-app acceptance is authorized by
-these examples.
+These examples perform no publication, upload, release, or installed-app
+acceptance.

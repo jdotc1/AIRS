@@ -2,8 +2,8 @@
 
 Baseline: public main 83353b3, native fingerprint codec merged in PR39 using its
 accepted NATIVE_BODY_FINGERPRINT_CODEC.md results. This bounded data-model step
-adapts MacScope's Codable matching-result/manual-pin preservation principle to
-AIRS comparison records. The MacScope checkout remains read-only; no framework,
+adapts the donor tool's Codable matching-result/manual-pin preservation principle to
+AIRS comparison records. The donor checkout remains read-only; no framework,
 matching implementation or app lifecycle is imported.
 
 ## Known metadata
@@ -61,6 +61,6 @@ Native production/matching flags, defaults, GUI controls and release behavior do
 not change. Analysis model remains arm64-bounded-test-bit-branch-v50 and schema
 remains 1. Further use of recorded selections requires explicit source-report
 binding and workflow qualification. Installed app, settings and stores remain
-unchanged. No launch, packaging, installation, release or MacScope mutation is
+unchanged. No launch, packaging, installation, release or donor mutation is
 included. This step retains facts for future native review without promoting
 imported metadata into authority.

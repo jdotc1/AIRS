@@ -1,6 +1,6 @@
-# Independent MacScope qualification prerequisites
+# Independent qualification prerequisites for an importing app
 
-AIRS acceptance does not establish MacScope integration acceptance.
+AIRS acceptance does not establish acceptance of any integration.
 
 Transfer the existing immutable `SecurityDeltaInput`, strict `SecurityDeltaValue`,
 source states, exact identities, observations, findings, coverage, versions and
@@ -43,8 +43,8 @@ Required host gates:
 7. Have independent reviewers challenge the host adapters and native lifecycle.
    AIRS's two reviews do not qualify another host's integration.
 
-Do not assume a MacScope URL scheme, private framework, adapter, accepted component
-identity mapping or UI integration exists. No MacScope source was modified. The
+Do not assume a URL scheme of the importing app, private framework, adapter, accepted component
+identity mapping or UI integration exists. No source of an importing app was modified. The
 current AIRS corpus's bounded unresolved outcomes are acceptance expectations,
 not permission for a host to coerce missing evidence to empty or absent. The
 external-volume, clean-machine, minimum-OS and actual blocking Security.framework

@@ -233,7 +233,7 @@ the native result and exact fresh/reused scope.
 
 Complete owned-image W SDIV qualification is merged through PR #20. The next
 bounded family adds full-width scalar byte REV W/X under arm64-bounded-rev-v44,
-reusing owned MacScope decode mapping and AIRS state, W write, frame classification
+reusing donor decode mapping and AIRS state, W write, frame classification
 and recovery helpers. Partial/vector reversals remain refused. Raw-stack, unknown,
 preserved-register and uncertain-recovery behavior stays conservative.
 
@@ -300,7 +300,7 @@ operations occurred.
 ## Post-v47 semantic development: MOVK W/X v48
 
 CLS v47 is merged. The next bounded family adds exact MOVK W/X under
-`arm64-bounded-movk-v48`, adapting the owned MacScope move-wide field mapping. The
+`arm64-bounded-movk-v48`, adapting the donor move-wide field mapping. The
 operation reads its old destination, replaces the selected 16-bit lane and masks to the
 destination width. W shifts 32 and 48 are rejected, register 31 is the zero register,
 and NZCV and memory are unchanged. Retained original or unknown bits stay unknown, and
@@ -316,7 +316,7 @@ stores are unchanged and no release action is claimed.
 
 ## Post-v48 semantic development: CBZ/CBNZ W/X v49
 
-`arm64-bounded-compare-branch-v49` adds exact CBZ/CBNZ W/X using the owned MacScope
+`arm64-bounded-compare-branch-v49` adds exact CBZ/CBNZ W/X using the donor
 compare-and-branch field mapping. Register 31 is the zero register. A concrete value
 selects one edge after width masking; unknown or original sources fork both edges
 without restoring certainty. A raw stack address refuses before W projection or zero
@@ -333,14 +333,14 @@ CBZ at both widths; CBNZ has unit coverage only. Forty-seven affected existing m
 passed, and two new synthetic methods qualify exact v48/v49 admission and future-label
 handling. The real AIRSApp debug product built and eight new native methods passed: four
 for MOVK and four for compare-and-branch. Three arithmetic boundary methods adapted from
-owned MacScope cases passed without a production change. Independent read-only review
+donor cases passed without a production change. Independent read-only review
 found no actionable defect. v48 and v49 are merged in PR32. See COMPARE_BRANCH.md and
 COMPARE_BRANCH_RESULTS.md. No corpus, GUI, packaging, signing, notarization, release or
 installation operation occurred.
 
 ## Post-v49 semantic development: TBZ/TBNZ v50
 
-`arm64-bounded-test-bit-branch-v50` adds exact TBZ/TBNZ using the owned MacScope
+`arm64-bounded-test-bit-branch-v50` adds exact TBZ/TBNZ using the donor
 test-and-branch mapping. Low-bit forms test W bits 0 to 31 and high-bit forms test X
 bits 32 to 63; register 31 is the zero register. Only a concrete source chooses one
 successor. Original and unknown sources keep both edges, and derived stack addresses

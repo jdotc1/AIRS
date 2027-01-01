@@ -204,7 +204,8 @@ jobs:
           checks = (
               ('title', lambda: gate.inspect_message(title)),
               ('body', lambda: gate.inspect_message(body)),
-              ('branch name', lambda: gate.inspect_bytes(branch.encode(), 'branch name')),
+              ('branch name', lambda: getattr(gate, 'inspect_branch',
+                  lambda name: gate.inspect_bytes(name.encode(), 'branch name'))(branch)),
           )
           rejected = []
           for label, check in checks:

@@ -242,6 +242,7 @@ struct SwiftViewTreeCode {
         for (position, root) in roots.enumerated() {
             var order = 0
             for function in reached[position].sorted() {
+                try Task.checkCancellation()
                 for call in try calls(function, &resolver.work).sorted(by: { $0.address < $1.address }) {
                     guard let register = literalCalls[call.symbol], let literal = call.strings[register],
                           !tied[position].contains(call.address) else { continue }

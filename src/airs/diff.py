@@ -35,7 +35,7 @@ def _identity(report: dict) -> dict:
 
 
 def _usable_symbol(name: str) -> bool:
-    """Adapt MacScope FunctionVersionFingerprinting.isGeneratedName.
+    """Adapt donor FunctionVersionFingerprinting.isGeneratedName.
 
     Preserve AIRS's broader historical sub_/address/placeholder exclusions.
     Other donor prefixes are excluded only with a nonempty hexadecimal suffix.
@@ -127,7 +127,7 @@ def _signature_v2(finding: dict) -> tuple:
 
 
 def _validated_pairs(pairs, baseline: dict, current: dict, same_image: bool) -> tuple:
-    """Adapt MacScope validatedPins: known endpoints, deduplication, bijection."""
+    """Adapt donor validatedPins: known endpoints, deduplication, bijection."""
     def invalid(message):
         raise InputError('invalid_manual_pair', message)
 
@@ -156,7 +156,7 @@ def _validated_pairs(pairs, baseline: dict, current: dict, same_image: bool) -> 
 
 
 def _body_candidates(groups: dict) -> set:
-    """Adapt MacScope's snapshot-based unique-key phase without guessing ties.
+    """Adapt the donor tool's snapshot-based unique-key phase without guessing ties.
 
     Established pairs and ambiguous symbol groups retain precedence. Count all
     remaining fingerprints, including blocked ambiguous groups, before selecting

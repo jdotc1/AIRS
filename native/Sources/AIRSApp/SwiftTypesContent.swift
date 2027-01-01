@@ -271,7 +271,7 @@ struct SwiftTypesContent: Sendable {
     func entry(_ id: String) -> SwiftInterfaceEntry? { positions[id].map { interface.entries[$0] } }
 
     var summary: String {
-        func some(_ count: Int, _ word: String) -> String { "\(count) \(word)\(count == 1 ? "" : "s")" }
+        func some(_ count: Int, _ word: String) -> String { "\(count.formatted()) \(word)\(count == 1 ? "" : "s")" }
         let document = interface.document
         let counts = "\(some(document.types.count, "type")), \(some(document.protocols.count, "protocol")) and \(some(document.conformances.count, "conformance"))."
         return [counts, declined.sentence].compactMap { $0 }.joined(separator: " ")
@@ -280,6 +280,8 @@ struct SwiftTypesContent: Sendable {
 
 /// The selected entry: its declaration, the structure of its bodies and what its records say.
 struct SwiftTypesDetail: Sendable, Equatable {
+    /// The address of the type's descriptor when the entry is a SwiftUI view.
+    let viewDescriptor: UInt64?
     struct Fact: Sendable, Equatable {
         let label: String
         let value: String
@@ -327,6 +329,7 @@ struct SwiftTypesDetail: Sendable, Equatable {
     static let longestType = 400
 
     init(_ interface: SwiftInterface, _ entry: SwiftInterfaceEntry, names: SwiftNameStyle.Choice) {
+        viewDescriptor = entry.isView ? entry.type?.address : nil
         id = entry.id; nameBytes = Array(entry.name.utf8); kind = entry.kind; isPrivate = entry.isPrivate
         module = entry.module.map(SwiftDeclaration.visible)
         declaration = interface.declaration(of: entry, names: names, longestType: Self.longestType)

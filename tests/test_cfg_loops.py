@@ -1,4 +1,4 @@
-"""Owned MacScope scalar-loop shape, adapted to existing CMP/B and W arithmetic.
+"""Donor scalar-loop shape, adapted to existing CMP/B and W arithmetic.
 Literal words are independent of the production decoder. Images are never run.
 """
 from dataclasses import replace
@@ -12,7 +12,7 @@ from test_audit import BASE, NOP, RET, fixture
 
 # MOV W0,#3; MOV W1,#0; CMP W0,#0; B.EQ exit;
 # ADDS W1,W1,W0; SUBS W0,W0,#1; B.NE body; RET.
-# MacScope control_flow.s _audit_loop_sum uses CBZ and X ADD; those two
+# Donor control_flow.s _audit_loop_sum uses CBZ and X ADD; those two
 # spellings are adapted to already-supported CMP/B.EQ and W ADDS.
 SUM=(0x52800060,0x52800001,0x7100001f,0x54000080,
      0x2b000021,0x71000400,0x54ffffc1,RET)
@@ -41,7 +41,7 @@ def call_loop(words, *, owned_target=True, limits=Limits()):
     return cfg.audit_cfg_function(image,fn,entry,limits=limits,allow_calls=True)
 
 class LoopTests(unittest.TestCase):
-    def test_macscope_counter_accumulator_known_zero_one_three(self):
+    def test_donor_counter_accumulator_known_zero_one_three(self):
         for count in (0,1,3):
             words=(0xd2800000|(count<<5),*SUM[1:])
             result=check(words)

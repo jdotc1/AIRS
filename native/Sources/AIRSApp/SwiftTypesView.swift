@@ -58,7 +58,7 @@ struct SwiftTypesView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: Lumen.Space.s4) {
-            LumenPageHeader("Swift Types", subtitle: subtitle) {
+            LumenPageHeader("Types", subtitle: subtitle) {
                 if let content = workspace.content {
                     if content.choices.count > 1 {
                         Picker("Architecture", selection: Binding(
@@ -68,12 +68,9 @@ struct SwiftTypesView: View {
                         }
                         .fixedSize().disabled(workspace.isBusy || blocked)
                     }
-                    Button("Open…", action: workspace.chooseInput).disabled(workspace.isBusy || blocked)
-                    Menu("Export") {
-                        Button("Interface as Swift Text…") { workspace.chooseExport(.interface) }
-                        Button("Evidence as JSON…") { workspace.chooseExport(.evidence) }
-                    }
-                    .fixedSize().disabled(workspace.isBusy || blocked)
+                }
+                if workspace.session.canGoBack {
+                    Button("Back", systemImage: "chevron.backward") { workspace.session.back() }
                 }
             }
             if let declined = workspace.content?.declined, declined.sentence != nil || !declined.expected.isEmpty {
@@ -81,7 +78,7 @@ struct SwiftTypesView: View {
                     if let sentence = declined.sentence { Text(sentence).foregroundStyle(.secondary) }
                     // A complete image has nothing to report and still has records to list.
                     Button(declined.sentence == nil ? "Records without a declaration" : "Details") { showsDeclined = true }
-                        .buttonStyle(.link)
+                        .buttonStyle(SwiftLinkStyle())
                         .popover(isPresented: $showsDeclined, arrowEdge: .bottom) {
                             SwiftTypesDeclinedView(declined: declined)
                         }
@@ -101,22 +98,11 @@ struct SwiftTypesView: View {
                 .compactMap { $0 }.joined(separator: " · "))
     }
 
-    private var emptyState: some View {
-        ScrollView {
-            VStack(spacing: Lumen.Space.s2) {
-                LumenEmptyState(systemImage: "curlybraces", title: "Read the types of an app",
-                    message: "Open a Swift app, framework binary or library. AIRS reads its type records as data and never runs it.")
-                    .fixedSize(horizontal: false, vertical: true)
-                if workspace.isBusy {
-                    ProgressView(workspace.status).controlSize(.small)
-                } else {
-                    Button("Open Binary or App…", action: workspace.chooseInput)
-                        .buttonStyle(.borderedProminent).disabled(blocked)
-                }
-            }
-            .padding(Lumen.Space.s7)
-            .padding(.top, Lumen.Space.s7)
-            .frame(maxWidth: .infinity)
+    @ViewBuilder private var emptyState: some View {
+        if workspace.session.isOpening {
+            SwiftOpeningView(session: workspace.session)
+        } else {
+            SwiftNoFileView(session: workspace.session, blocked: blocked)
         }
     }
 }
@@ -139,22 +125,7 @@ private struct SwiftTypesList: View {
                 .labelsHidden()
             }
             .padding(Lumen.Space.s5)
-            ScrollViewReader { proxy in
-                List(selection: $workspace.selection) {
-                    if workspace.groups.count > 1 {
-                        ForEach(workspace.groups) { group in
-                            Section(group.title) { rows(group.rows) }
-                        }
-                    } else {
-                        rows(workspace.groups.first?.rows ?? [])
-                    }
-                }
-                .listStyle(.inset)
-                .scrollContentBackground(.hidden)
-                .onChange(of: workspace.reveals) {
-                    if let id = workspace.selection { proxy.scrollTo(id) }
-                }
-            }
+            table
             .overlay {
                 if workspace.groups.isEmpty {
                     Text(emptyMessage).foregroundStyle(.secondary)
@@ -170,8 +141,26 @@ private struct SwiftTypesList: View {
         return content.interface.entries.isEmpty ? "No types are recorded" : "No type of this kind"
     }
 
-    private func rows(_ rows: [SwiftTypesRow]) -> some View {
-        ForEach(rows) { row in
+    private var table: some View {
+        let lines = workspace.lines
+        return SwiftRowTable(
+            version: lines.version, count: lines.count, id: lines.id, index: lines.number(of:),
+            isSelectable: { lines.line($0).row != nil }, selection: workspace.selection.map { .row($0) },
+            reveals: workspace.reveals,
+            choose: { id in
+                if case .row(let row) = id { workspace.selection = row } else if id == nil { workspace.selection = nil }
+            }
+        ) { SwiftTypesCell(line: lines.line($0), isFirst: $0 == 0) }
+    }
+}
+
+/// One line of the list: a module's name or an entry.
+private struct SwiftTypesCell: View {
+    let line: (title: String?, row: SwiftTypesRow?)
+    let isFirst: Bool
+
+    var body: some View {
+        if let row = line.row {
             HStack(spacing: Lumen.Space.s4) {
                 Image(systemName: row.kind.symbol)
                     .foregroundStyle(.secondary)
@@ -184,9 +173,9 @@ private struct SwiftTypesList: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             }
-            .padding(.vertical, 3)
             .help(row.fullName)
-            .tag(row.id)
+        } else {
+            SwiftSectionTitle(title: line.title ?? "", isFirst: isFirst)
         }
     }
 }

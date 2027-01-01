@@ -1,5 +1,4 @@
 """Complete owned-image MOVK evidence without replaying accepted images."""
-from pathlib import Path
 import struct
 import unittest
 
@@ -7,10 +6,11 @@ from airs import ANALYSIS_MODEL_VERSION
 from airs.engine import audit_path
 from airs.report import dumps, load_report
 from test_rbit_x_candidate import NOP
+from output_paths import output_root
 from test_udiv_w_emission import owned_macho
 from test_movk import word
 
-OUTPUT = Path(__file__).resolve().parents[1] / 'local-evidence/movk-v48'
+OUTPUT = output_root() / 'movk-v48'
 
 
 def movk_macho(width, encoding, *, unknown=False):

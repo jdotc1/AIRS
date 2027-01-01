@@ -68,11 +68,11 @@ PCs; no supported subset or model change is added.
 See [work-budget qualification](CFG_WORK_BUDGET_EVIDENCE.md).
 Installation and release remain unchanged.
 
-### MacScope reuse implementation
+### Donor reuse implementation
 
 MOVK W/X v48 and CBZ/CBNZ W/X v49 are merged in PR32 with independent review,
 owned-image qualification and native admission. See MOVK_RESULTS.md and
-COMPARE_BRANCH_RESULTS.md. MacScope is read-only; no new binary is installed.
+COMPARE_BRANCH_RESULTS.md. The donor tool is read-only; no new binary is installed.
 Recent multiply/CMN literal boundary cases are adapted as three passing regression
 methods; existing AIRS arithmetic needed no change. Function matching and proof
 fact recording remain subsequent work, not claimed implemented by this increment.
@@ -81,7 +81,7 @@ TBZ/TBNZ v50 is merged in PR33, with separate owned positive/refusal
 evidence. See TEST_BIT_BRANCH.md and TEST_BIT_BRANCH_RESULTS.md. Binary release
 and installation remain separate.
 
-The first function-matching reuse increment, merged in PR34, adapts MacScope's generated-name
+The first function-matching reuse increment, merged in PR34, adapts the donor tool's generated-name
 guard to saved-report comparison. Generic entry/section and address-shaped donor
 labels no longer create cross-build symbol joins. Exact-image matching and model/
 configuration checks remain authoritative. See GENERATED_SYMBOL_MATCHING.md for
@@ -89,7 +89,7 @@ behavior and eight new plus three affected passing methods. No fingerprint
 matcher or new analysis model is claimed.
 
 Manual finding pairs, merged in PR35, add validated explicit selections to the
-saved-report API and CLI. MacScope's one-to-one pin precedence is adapted without
+saved-report API and CLI. The donor tool's one-to-one pin precedence is adapted without
 copying its framework or adding fingerprints. See MANUAL_FUNCTION_PAIRS.md for
 nine new API, five isolated CLI and eleven affected passing methods. Manual pairs
 remain review candidates and cannot override exact-image or compatibility guards.
@@ -397,14 +397,14 @@ The next bounded local increment recognizes a final SP post-indexed LDP/RET tail
 through the existing decoder under region v3. Eleven new focused methods and
 three affected controls passed; independent semantic review found no blocker.
 See SWIFT_ERROR_FLOW.md. This is synthetic source/CLI qualification only; installed
-build 13, production stores and MacScope remain unchanged.
+build 13, production stores and the donor tool remain unchanged.
 
 Final post-indexed epilogue recovery is merged in PR #35 with accepted results
 reused. The next local bounded increment recognizes the exact FP-to-SP reset,
 ordered FP/LR post-indexed pop and RET sequence under region v4. Twelve new
 focused methods and four affected controls passed, with independent semantic
 review. Qualification remains synthetic source/CLI; installed build 13,
-production settings/stores and MacScope are unchanged. See SWIFT_ERROR_FLOW.md.
+production settings/stores and the donor tool are unchanged. See SWIFT_ERROR_FLOW.md.
 
 Frame-pointer-reset recovery is merged in PR #36 with accepted results reused.
 The next bounded local increment covers success-fallthrough / forward-error
@@ -413,7 +413,7 @@ Region v5, entry v3 and presentation v3 preserve conservative unknown handling
 and proof limits. Seventeen new methods and 95 affected controls passed in
 composed scope; independent semantic review found no remaining blocker.
 Qualification is synthetic source/CLI only. No installed application, production
-settings/stores or MacScope source was changed. See SWIFT_ERROR_FLOW.md.
+settings/stores or donor source was changed. See SWIFT_ERROR_FLOW.md.
 
 Forward-error-arm recovery is merged in PR #37 with accepted results reused. The
 next local bounded increment admits exact parameterless throwing Void declarations
@@ -422,7 +422,7 @@ Twelve new methods and 30 affected controls passed, with independent review. One
 new owned ARM64 compiler example recovered a parameterless call and structurally
 eligible handler, with 14 other calls explicitly declined. No old binary checks
 were repeated; native UI, installation and release qualification remain separate.
-MacScope, installed build 13 and production settings/stores are unchanged.
+The donor tool, installed build 13 and production settings/stores are unchanged.
 
 ### Bounded parameterless throwing Int recovery
 

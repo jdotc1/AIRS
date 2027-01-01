@@ -21,7 +21,7 @@ in both sf and opcode, so merely allowing sf to vary would admit the wrong subse
 REV16 W/X, X REV32, the unmodeled W opcode3 neighbor, CLS and vector forms remain
 refused. A decoder refusal is not a general ISA-validity classification.
 
-Field mapping and scalar width/opcode distinction reuse the owned MacScope
+Field mapping and scalar width/opcode distinction reuse the donor
 `ARM64Decoder+DataProcessingRegister.decodeDataProcessingOneSource` design.
 Its IR builder's source-before-destination transform handling was inspected
 read-only. Donor code/tests were unchanged and unexecuted. AIRS reuses its own

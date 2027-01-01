@@ -32,7 +32,7 @@ Every file named here exists in the repository.
 - docs/WORKSPACE_FOOTPRINT.md: before removing worktrees, build products or caches.
 - docs/MACOS_LIMITATIONS.md: known macOS window-capture geometry diagnostics.
 - THIRD_PARTY_NOTICES.md and LICENSE: licenses and attribution, including the vendored
-  Lumen and EntitlementDiff code under native/Vendor/.
+  EntitlementDiff code under native/Vendor/.
 
 Some documents, notably docs/ANALYSIS_CONTRACT.md and docs/ARCHITECTURE.md, link to
 files that are not in this repository. Treat such a link as unresolved: do not infer

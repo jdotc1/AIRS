@@ -35,8 +35,8 @@ maximize a score or estimate application coverage.
 - AIRS fixtures/toolchain/canonical.S supplies the stable frame/direct-call pattern.
 - Existing AIRS high-multiply.S and related fixtures supply explicit compact-record
   macros, owned sink structure and saved-register recovery controls.
-- AIRS fixtures/toolchain/loops.S already adapts the owned MacScope A64Oracle
-  control_flow.s branch/counter pattern. The MacScope file was inspected read-only
+- AIRS fixtures/toolchain/loops.S already adapts the donor A64Oracle
+  control_flow.s branch/counter pattern. The donor file was inspected read-only
   for this preparation; no donor changes or checks were performed.
 - AIRS X_STACK_SLOTS.md and accepted recovery/loop contracts supply the supported
   memory, call, unknown and budget boundaries. No new engine feature is required
@@ -119,5 +119,5 @@ not a failure to reach agreement. No target code is ever to be executed.
 Before any broader engine work, classify observed blockers by complete-case value
 and soundness cost. Current source inspection alone does not establish which
 future family should be implemented. Engine changes, a second run, optimization
-variants, MacScope consumer checks, GUI, release integration and distribution
+variants, checks in an importing app, GUI, release integration and distribution
 remain separately scoped.

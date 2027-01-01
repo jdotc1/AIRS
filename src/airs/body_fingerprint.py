@@ -1,6 +1,6 @@
 """Opt-in bounded exact-body evidence, never unwind or identity authority.
 
-Adapt MacScope's stable digest and substantial-body floor. Keep encoded operands
+Adapt the donor tool's stable digest and substantial-body floor. Keep encoded operands
 and immediates intact instead of importing decompiler text normalization.
 """
 from __future__ import annotations

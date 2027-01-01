@@ -3,13 +3,13 @@
 ## Source and environment
 
 Baseline: `0b192429cbfb5583557c4c5f04017b1946141e4a` (reviewed build 26 source).
-Implementation branch: `codex/track-a-real-security-delta`. Milestone commits:
+Milestone commits:
 `03b8873` protocol, `9996ffd` acquisition/manifests, `cd28aa3` independent oracle,
 `38e886d` capture/replay/adjudication and review repairs. The final scoped commit
-is identified by the handback manifest; this file does not claim a self-referential
+is identified by the package manifest; this file does not claim a self-referential
 commit identity.
 
-Qualification host: macOS 27.3 (26C5035r), MacBookPro18,2, Apple M1 Max, 64 GiB RAM,
+Qualification host: macOS 27.3 (26C5035r),
 ARM64. Apple Swift 6.4.2 (swiftlang-6.4.2.1.9 / clang-2100.4.1.1), SwiftPM tools
 5.9, deployment target macOS 14. Owned Python test invocations used Python 3.13.16;
 entry adapters also ran with Apple Python 3.9.6. This is one development host,
@@ -194,19 +194,19 @@ Open environmental/authorization gates:
 
 - **BLOCKED:** no approved read-only external app volume was available. Internal
   Time Machine snapshots are not treated as an authorized external application
-  volume. Next step: provide an authorized read-only external test source/run.
+  volume. Next step: provide a read-only external test source.
 - **NOT RUN:** clean-machine, macOS 14 runtime, Intel host and installed-release
-  acceptance. Next step: separately provision/authorize those environments.
+  acceptance. Next step: provision those environments.
 - **NOT RUN:** actual OS permission-revocation race, real blocking inside
   Security.framework and a real >limit app export. Owned injected failure,
   cancellation/settlement and export-limit receipts remain separate coverage.
 - **NOT RUN:** precise heap-peak/leak profiling; the allocator counter did not
-  provide a useful peak. A repeated instrumented run requires specific approval.
-- **DEFERRED:** MacScope integration/acceptance. No MacScope code was changed.
-- **DELIVERY:** the complete source handback ZIP is kept local; no third-party
+  provide a useful peak. A repeated instrumented run was not made.
+- **DEFERRED:** integration into an importing app and its acceptance.
+- **DELIVERY:** the complete source package ZIP is kept local; no third-party
   upload or public application release is implied.
 
 These gates are not passes. The achieved bounded corpus acceptance does not claim
 that entire applications are unchanged, safe, compliant, trusted or behaviorally
 characterized. The original release remains unchanged. Packaging identity, ZIP
-SHA-256 and final source commit are supplied in the handback manifest.
+SHA-256 and final source commit are supplied in the package manifest.

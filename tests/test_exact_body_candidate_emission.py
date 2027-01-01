@@ -1,14 +1,13 @@
 """First-run distinct owned images qualify producer-to-candidate flow."""
-from pathlib import Path
 import struct
 import unittest
 from airs.diff import compare_reports
 from airs.engine import audit_path
 from airs.report import dumps
+from output_paths import output_root
 from test_udiv_w_emission import owned_macho
 
-ROOT=Path(__file__).resolve().parents[1]
-OUTPUT=ROOT/'local-evidence/exact-body-candidates'
+OUTPUT = output_root() / 'exact-body-candidates'
 
 
 def new_image(tag):

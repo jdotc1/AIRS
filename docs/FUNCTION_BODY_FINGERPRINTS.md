@@ -1,9 +1,9 @@
 # Optional exact-body fingerprints
 
 Baseline: public main fe67170, manual finding pairs merged in PR35 with accepted
-MANUAL_FUNCTION_PAIRS.md results reused. This bounded producer adapts MacScope's
+MANUAL_FUNCTION_PAIRS.md results reused. This bounded producer adapts the donor tool's
 stable digest approach and substantial-body floor of three instructions from
-FunctionVersionFingerprinting.stableDigest and FunctionVersionMatcher. MacScope
+FunctionVersionFingerprinting.stableDigest and FunctionVersionMatcher. The donor tool
 is read-only. AIRS retains encoded bytes and immediates instead of importing the
 decompiler's normalized-text fingerprints or claiming donor qualification.
 
@@ -83,4 +83,4 @@ re-proof. The reviewer ran no tests, builds, hashes, writes or target code.
 
 Native compilation is unchanged; no build/GUI run was required. No installed app,
 settings or stores were changed. No package, release, installation, corpus or
-MacScope mutation is included. Target instructions were never executed.
+donor mutation is included. Target instructions were never executed.

@@ -1,7 +1,7 @@
 # CBZ/CBNZ W/X v49
 
-Model `arm64-bounded-compare-branch-v49` adds exact CBZ/CBNZ W/X using the owned
-MacScope decodeCompareAndBranch field mapping.
+Model `arm64-bounded-compare-branch-v49` adds exact CBZ/CBNZ W/X using the
+donor decodeCompareAndBranch field mapping.
 Rt31 means ZR. Signed imm19 is scaled by four from the preferred instruction PC.
 Concrete values select an edge after width masking. Unknown/original sources fork
 both edges without restoring certainty. A raw stack address refuses before W

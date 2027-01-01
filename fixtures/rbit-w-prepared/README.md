@@ -33,15 +33,12 @@ future authorized first qualification; source labels are not binary evidence.
   undefined __builtin_ctz(0). No compiler lowering is assumed.
 - AIRS fixtures/nonleaf-v35/nonleaf.S supplies the explicit compact-record layout;
   no retained fixture is edited.
-- Read-only MacScope source: MacScope/Services/Disassembly/
+- Read-only donor source:
   ARM64Decoder+DataProcessingRegister.swift, decodeDataProcessingOneSource,
   dispatches opcode2=0/opcode=0 as RBIT and selects W/X through sf. The owned
   Tests/CoreTests/Support/A64Oracle/MacIRConcreteEvaluator.swift scalar RBIT case
   masks width and reverses 32 bits for W. Its X one-source decoder test is context,
   not evidence that this new W packet has run. No third-party code was copied.
-
-MacScope source root inspected read-only:
-a new local development output parent/macscope/MacScope
 
 ## Expected results, not measurements
 
@@ -77,7 +74,7 @@ source, independently disassemble it and run one inventory/audit with four-funct
 and small word/step limits and a timeout. Do not execute the target, rebuild the old
 workload or repeat accepted checks. No build/run script is supplied or invoked now.
 Release integration, signing, notarization, publication and installation remain
-separate. MacScope is unchanged.
+separate. The donor tool is unchanged.
 
 Implementation correction (v38): the constant setup now uses supported X MOVZ
 (`mov x0, #1`), preserving the low32 input. The originally prepared W MOVZ

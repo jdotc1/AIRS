@@ -1,9 +1,9 @@
 # Native manual-row change evidence
 
 Baseline: public main ad6babe, manual-pair compatibility merged in public PR2.
-This bounded increment adapts MacScope UnwindAuditComparator.Signature's separation
+This bounded increment adapts donor UnwindAuditComparator.Signature's separation
 of matching and audit observations, using AIRS's existing Python comparison
-signature as the host contract. MacScope is read-only; no donor framework or
+signature as the host contract. The donor tool is read-only; no donor framework or
 new dependency is imported. Schema 1 and engine model v50 remain unchanged.
 
 ## Explicit API
@@ -84,5 +84,5 @@ logs are retained privately; generated build products are removed afterward.
 
 Accepted compatibility, endpoint, codec, Python comparison, GUI and distribution
 results are reused within their original scopes. No fresh GUI acceptance,
-packaging, signing, installation, publication or MacScope mutation is claimed.
+packaging, signing, installation, publication or donor mutation is claimed.
 Installed app, settings and stores remain unchanged. The helper remains opt-in; public integration does not activate native workflows.

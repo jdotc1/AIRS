@@ -4,7 +4,7 @@ import AIRSCore
 
 /// Reuses SnapshotLibrary's immutable bytes/receipts and capacity admission.
 /// Manifest transactions adapt BatchCheckpointStore's no-follow flock and
-/// MacScope's expected-parent -> parent+1 optimistic revision rule.
+/// the donor tool's expected-parent -> parent+1 optimistic revision rule.
 public actor InspectionProjectStore {
     public nonisolated let storageRoot:URL
     private let snapshots:SnapshotLibrary<InspectionArchive>

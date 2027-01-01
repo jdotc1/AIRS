@@ -16,9 +16,9 @@ CFI, loop, pointer-authentication or asynchronous scope expands.
 ## Encoding and transfer
 
 Mask `0x7fe0fc00` must equal `0x1ac00c00`. All nonoperand controls except sf
-are fixed; sf selects W or X. Rd, Rn and Rm mapping reuses the owned MacScope
+are fixed; sf selects W or X. Rd, Rn and Rm mapping reuses the donor
 `ARM64Decoder+DataProcessingRegister.decodeDataProcessingTwoSource` layout.
-MacScope was inspected read-only; its source and tests were not changed or run.
+The donor tool was inspected read-only; its source and tests were not changed or run.
 AIRS reuses the existing X signed transfer and `PathState.write_w`, not a parallel
 symbolic engine.
 

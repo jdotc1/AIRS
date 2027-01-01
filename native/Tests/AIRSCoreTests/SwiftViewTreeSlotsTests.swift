@@ -812,6 +812,25 @@ final class SwiftViewTreeSlotsTests: XCTestCase {
         }
     }
 
+    /// The walk of the code for strings stops when its task is cancelled.
+    func testTheLiteralWalkStopsWhenCancelled() async throws {
+        var resolver = try SwiftFunctionMapReader().readResolving(Array(Data(
+            contentsOf: Self.folder.appendingPathComponent("images/slots-o.macho")))).resolver
+        let program = SDProgram(starts: [0x1000], body: { _ in
+            SDBody(start: 0x1000, count: 1, word: { _ in Self.ret }, isData: { _ in false })
+        }, stubs: [:])
+        var literals = SwiftViewTreeLiterals(program: program, image: resolver.image, symbols: [:])
+        XCTAssertNoThrow(try literals.calls(0x1000, wanted: [:], &resolver.work))
+        let stopped = await Task { () -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try literals.calls(0x1000, wanted: [:], &resolver.work)
+                return false
+            } catch { return error is CancellationError }
+        }.value
+        XCTAssertTrue(stopped)
+    }
+
     private func flow() -> SwiftViewTreeSlots {
         let program = SDProgram(starts: [0x1000], body: { _ in
             SDBody(start: 0x1000, count: 1, word: { _ in Self.ret }, isData: { _ in false })

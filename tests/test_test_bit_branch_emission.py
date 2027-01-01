@@ -1,14 +1,14 @@
 """First-run complete owned TBZ/TBNZ images; never replay sealed inputs."""
-from pathlib import Path
 import struct
 import unittest
 from airs import ANALYSIS_MODEL_VERSION
 from airs.engine import audit_path
 from airs.report import dumps,load_report
+from output_paths import output_root
 from test_udiv_w_emission import owned_macho
 from test_test_bit_branch import branch
 
-OUTPUT=Path(__file__).resolve().parents[1]/'local-evidence/test-bit-branch-v50'
+OUTPUT = output_root() / 'test-bit-branch-v50'
 
 
 def test_bit_macho(bit,nonzero,encoding,unknown=False):

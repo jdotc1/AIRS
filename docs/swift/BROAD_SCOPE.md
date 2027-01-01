@@ -139,7 +139,7 @@ resource limits. `word_scan_complete`, `call_details_complete`, and
 `outcome_witnesses_complete` describe different coverage boundaries. A bounded
 text view may omit additional rows while JSON retains the recorded detail.
 
-The portable handback must contain the implementation, owned fixture sources,
+The portable package must contain the implementation, owned fixture sources,
 schemas, tests, contracts, review dispositions, and qualification evidence needed
 to assess its stated scope. Commands and navigation must be relative to the
 package root. Private machine paths and raw private logs are excluded. Packaging

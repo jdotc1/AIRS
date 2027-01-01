@@ -6,14 +6,30 @@ public struct SwiftSlotCallsReader: Sendable {
     public init() {}
 
     /// One thin Mach-O image: exactly the bytes of the selected slice. Throws `SwiftMetadataRefusal`.
-    public func read(_ image: [UInt8]) throws -> SwiftSlotCalls {
+    /// `progress` says where the read stands, and `part` hands out each document that is finished on the way.
+    public func read(_ image: [UInt8], progress: ((SwiftReadProgress) -> Void)? = nil,
+                     part: ((SwiftReadPart) -> Void)? = nil) throws -> SwiftSlotCalls {
+        progress?(.init(step: "function tables", done: 0))
         let parts = try SwiftFunctionMapReader().readResolving(image)
+        if let part {
+            // With opcode pointers the pointers read here differ from those of the single reader, whose
+            // documents are the ones handed out.
+            if parts.resolver.image.fixups.isEmpty {
+                let single = try SwiftFunctionMapReader().readWithMetadata(image)
+                part(.functions(single.functions, single.metadata))
+            } else {
+                part(.functions(parts.functions, parts.metadata))
+            }
+        }
+        progress?(.init(step: "dispatch slots", done: 0))
         var tables = SSBuilding(resolver: parts.resolver, metadata: parts.metadata, functions: parts.functions)
         let slots = try tables.document()
         // D's document with D's own instruction table decides which jumps go through a table (§3).
         // D reads F by itself, with its own pointers, which differ from those here where there are opcodes.
+        progress?(.init(step: "static data", done: 0))
         let data = try SwiftStaticDataReader().readWithBranches(
             image, functions: parts.resolver.image.fixups.isEmpty ? nil : parts.functions)
+        part?(.staticData(data.document))
         var building = SCBuilding(resolver: tables.resolver, metadata: parts.metadata, functions: parts.functions,
                                   slots: slots)
         try building.findTableJumps(data.document)
@@ -22,6 +38,7 @@ public struct SwiftSlotCallsReader: Sendable {
         building.captureDescriptors = Set(data.document.records.filter {
             $0.state == "proven" && $0.kind == "captureDescriptor"
         }.map(\.address))
+        building.progress = progress
         return try building.document()
     }
 }
@@ -98,6 +115,7 @@ struct SCBuilding {
     let metadata: SwiftMetadataDocument
     let functions: SwiftFunctionMap
     let slots: SwiftDispatchSlots
+    var progress: ((SwiftReadProgress) -> Void)?
     var result: SwiftSlotCalls
     var tables = SCTables()
     var types: [UInt64: SwiftDispatchSlots.NominalType] = [:]
@@ -324,7 +342,10 @@ struct SCBuilding {
         let ground = SCGround(program: program, end: end, data: data, asyncPointers: asyncPointers, others: others,
                               stubSymbols: reader.stubSymbols)
         var reads: [SCRead] = []
-        for index in program.starts.indices { reads.append(try read(index, strict: false, ground, &flow)) }
+        for index in program.starts.indices {
+            progress?(.init(step: "functions", done: index + 1, total: program.starts.count))
+            reads.append(try read(index, strict: false, ground, &flow))
+        }
         var strict = Set<Int>()
         result.calls = try settle(&reads, &strict, ground, &flow, wanted: nil)
         try countOutside(program, end: end, data: data)

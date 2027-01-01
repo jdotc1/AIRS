@@ -29,7 +29,7 @@ private struct BatchCheckpoint<Payload: Codable>: Codable {
     let pendingReports: [String: String]
 }
 
-/// Adapted from MacScope's checkpoint-authority and generation separation.
+/// Adapted from the donor tool's checkpoint-authority and generation separation.
 /// A checkpoint never contains a process handle or authorizes automatic replay.
 public actor BatchCheckpointStore<Payload: BatchCheckpointPayload> {
     private let root: URL

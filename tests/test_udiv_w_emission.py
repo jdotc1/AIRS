@@ -9,11 +9,12 @@ from airs import ANALYSIS_MODEL_VERSION
 from airs.engine import audit_path
 from airs.report import dumps, load_report
 from parser_helpers import regular_unwind
+from output_paths import output_root
 from test_rbit_x_candidate import NOP, RET, PAIR_PRO, PAIR_EPI
 from test_udiv_w import word
 
 
-OUTPUT = Path(__file__).resolve().parents[1] / 'local-evidence/w-udiv-v43'
+OUTPUT = output_root() / 'w-udiv-v43'
 
 
 def owned_macho(encoding):

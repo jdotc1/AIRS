@@ -2,7 +2,7 @@
 
 Baseline: public main f017c37, exact-body candidates merged in PR37 using accepted
 EXACT_BODY_CANDIDATES.md results. This bounded reuse increment adapts the
-MacScope optional Codable fingerprint-facts convention to AIRS FunctionInfo.
+donor optional Codable fingerprint-facts convention to AIRS FunctionInfo.
 The donor checkout is read-only. No matching or app activation is included here.
 
 ## Implemented contract
@@ -60,4 +60,4 @@ producer arguments, comparison flags, defaults, signing and release are separate
 Original JSON round-trip fidelity for unrelated fields is not claimed by this
 focused codec; only the typed optional fingerprint and existing typed finding
 scope/identity fields are in scope. Installed app, settings and stores remain
-unchanged. No MacScope source, accepted fixture or provenance hash is modified.
+unchanged. No donor source, accepted fixture or provenance hash is modified.

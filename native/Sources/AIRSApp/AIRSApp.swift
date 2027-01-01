@@ -25,8 +25,12 @@ struct AIRSApp: App {
         LumenThemeStore.install(AIRSTheme.makeStore(), watchesThemesFolder: false)
         let review: SettingsReviewConfiguration?
         do {
+            #if DEBUG
             review = try SettingsReviewConfiguration.parse(environment: ProcessInfo.processInfo.environment,
                                                             bundleIdentifier: Bundle.main.bundleIdentifier)
+            #else
+            review = nil
+            #endif
             if let review {
                 let preferences = try review.preferences()
                 _workspace = StateObject(wrappedValue: AuditWorkspace(recents: SettingsReviewRecents(),
@@ -207,7 +211,7 @@ struct AIRSApp: App {
             }
             CommandMenu("Analysis") {
                 if settingsReview == nil {
-                Button("Swift Types") {
+                Button("Types") {
                     navigation.select(.swiftTypes, audit: workspace, entitlements: entitlements, fileOpen: fileOpen)
                 }.disabled(!navigation.canSelectDestination(audit: workspace, entitlements: entitlements, fileOpen: fileOpen))
                 Button("Swift Error Flow") {
@@ -234,12 +238,14 @@ struct AIRSApp: App {
                 }
                 Divider()
                 Button("Cancel Operation") {
-                    if navigation.swiftTypes.isBusy { navigation.swiftTypes.cancel() }
+                    if navigation.swiftSession.isOpening { navigation.swiftSession.cancelOpening() }
                     else if navigation.swiftFlow.isBusy { navigation.swiftFlow.cancel() }
+                    else if navigation.showsSwiftSession, let cancel = navigation.swiftSession.cancelAction { cancel() }
                     else { workspace.cancel() }
                 }
                     .keyboardShortcut(".")
-                    .disabled(!navigation.isSwiftBusy && !workspace.canCancel)
+                    .disabled(!navigation.isSwiftBusy && !workspace.canCancel &&
+                              !(navigation.showsSwiftSession && navigation.swiftSession.running != nil))
                 }
             }
         }

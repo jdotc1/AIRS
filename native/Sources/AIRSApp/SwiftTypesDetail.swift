@@ -14,7 +14,7 @@ struct SwiftTypesDetailColumn: View {
                 VStack(alignment: .leading, spacing: Lumen.Space.s5) {
                     title(detail)
                     declaration(detail)
-                    ForEach(detail.bodies) { viewStructure($0) }
+                    ForEach(detail.bodies) { viewStructure($0, of: detail) }
                     SwiftTypesRecordCards(facts: detail.facts, gaps: detail.gaps)
                 }
                 .padding(Lumen.Space.s6)
@@ -40,12 +40,22 @@ struct SwiftTypesDetailColumn: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let name = functionsType(detail) {
+                Button("Show its functions") {
+                    workspace.session.showFunctions(of: name)
+                }
+            }
             Button("Copy", systemImage: "doc.on.doc") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(detail.copyText, forType: .string)
             }
             .help("Copy the whole declaration")
         }
+    }
+
+    /// A class has method tables to show, and so may a structure through its conformances.
+    private func functionsType(_ detail: SwiftTypesDetail) -> String? {
+        !workspace.isSaved && (detail.kind == .class || detail.kind == .structure) ? detail.fullName : nil
     }
 
     private func declaration(_ detail: SwiftTypesDetail) -> some View {
@@ -69,12 +79,18 @@ struct SwiftTypesDetailColumn: View {
         .lumenCard(padding: Lumen.Space.s6)
     }
 
-    private func viewStructure(_ structure: SwiftTypesDetail.Body) -> some View {
+    private func viewStructure(_ structure: SwiftTypesDetail.Body, of detail: SwiftTypesDetail) -> some View {
         SectionCard(structure.title) {
             if let failure = structure.failure {
                 Text("The type of this body was not read: \(failure).").font(.callout)
             } else {
                 SwiftTypesOutline(nodes: structure.nodes, select: workspace.select(linked:))
+                if let address = detail.viewDescriptor, !workspace.isSaved {
+                    Button("Show in Views & Buttons") {
+                        workspace.session.follow(.view(address), from: .type(detail.fullName))
+                    }
+                    .buttonStyle(SwiftLinkStyle())
+                }
                 Text("The image records the type of this view's body. Texts, sizes and colors are not part of a type.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -208,14 +224,12 @@ private struct SwiftTypesOutline: View {
         if let link = node.link {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 role
-                Button(node.title) { select(link) }.buttonStyle(.link)
+                Button(node.title) { select(link) }.buttonStyle(SwiftLinkStyle())
                     .lineLimit(1).truncationMode(.middle).help(node.title)
                 detail.lineLimit(1).truncationMode(.middle).help(node.detail ?? node.title)
             }
         } else {
-            Text("\(role)\(node.title)\(detail)")
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            SwiftTypeText(node.title, lead: node.role.map { $0 + "  " } ?? "", tail: node.detail.map { "  " + $0 } ?? "")
         }
     }
 }

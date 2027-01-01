@@ -1,4 +1,4 @@
-"""MacScope generated-name guard adapted to AIRS saved-report comparison.
+"""Donor generated-name guard adapted to AIRS saved-report comparison.
 
 Synthetic report objects only; no sealed report/image is loaded or reverified.
 """

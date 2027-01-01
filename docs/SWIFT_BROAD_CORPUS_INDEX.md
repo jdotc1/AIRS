@@ -25,15 +25,14 @@ The tracked source and manifest are **source only and uncompiled**. They claim
 zero emitted observations. Source signature diversity does not establish outcome
 eligibility, actual instruction geometry, or any compiler lowering family.
 
-Run stages explicitly, with a fresh compile directory and the shared storage
-guard. These commands are recipes, not completed compilation evidence:
+Run stages explicitly, with a fresh compile directory. These commands are recipes, not completed compilation evidence:
 
 ```sh
-storage-guard run -- python3 scripts/swift_fixture_matrix.py generate \
+python3 scripts/swift_fixture_matrix.py generate \
   --source-dir NEW_SOURCE_DIRECTORY
-storage-guard run -- python3 scripts/swift_fixture_matrix.py compile \
+python3 scripts/swift_fixture_matrix.py compile \
   --source-dir fixtures/swift-error-flow/broad --output-dir NEW_EVIDENCE_DIRECTORY
-storage-guard run -- python3 scripts/swift_fixture_matrix.py index \
+python3 scripts/swift_fixture_matrix.py index \
   --source-dir fixtures/swift-error-flow/broad --output-dir NEW_EVIDENCE_DIRECTORY
 ```
 
@@ -72,13 +71,12 @@ specialization may reduce confirmed counts. Only the compiler index establishes
 the actual count. A below-threshold result requires changed source and separately
 scoped continuation; it does not authorize repeating unchanged compilation.
 
-When the export-destination registry is full, reuse an existing registered output
-root through `--output-dir EXISTING_REGISTERED_ROOT --run-name RUN_FILENAME` on
+To avoid creating a new output directory, reuse an existing output
+root through `--output-dir EXISTING_ROOT --run-name RUN_FILENAME` on
 both compile and index commands. The same run name maps both stages to the same
 child directory. The root must already exist, the run name must be one filename,
 and symlinks escaping the root are refused. Compilation still refuses an existing
-child. This reuses the registered destination; it does not change the registry or
-bypass the storage guard. Tool discovery subprocesses use the same process-group,
+child. This reuses the existing destination. Tool discovery subprocesses use the same process-group,
 time and storage limits, and index parsing checks the shared deadline.
 
 ## Source matrix v2: broader return and ownership shapes
@@ -144,6 +142,6 @@ for the first call, and consumes the original argument only for the second call.
 The source manifest marks this explicit field copy. The target declarations,
 return/parameter families, dispatch contexts and control-flow geometries are
 preserved. This correction has a focused source regression test; it has not been
-compiled by the generator worker. A changed-source retry requires the parent's
-specific verification authorization. The failed v2 capture and v1 evidence are
+compiled by the generator worker. A changed-source retry is a separate,
+explicit verification run. The failed v2 capture and v1 evidence are
 not overwritten or rechecked.

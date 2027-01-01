@@ -3,7 +3,7 @@ import Darwin
 import CryptoKit
 import AIRSCore
 
-/// Bounded physical subtree identity. Adapted from AIRS/MacScope descriptor traversal
+/// Bounded physical subtree identity. Adapted from AIRS/donor descriptor traversal
 /// and donor incremental SHA256. Links and special files are explicitly unsupported.
 /// A digest is computed once; admission checks reuse it via observed inode/time identities.
 public struct AssessmentContentIdentity: Sendable {

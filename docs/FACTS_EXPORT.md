@@ -2,7 +2,7 @@
 
 `airs.facts_export` transforms a saved AIRS `broad-imports-v1` report with model
 `swift-broad-error-flow-imports-v1` into AIRS Navigator Results v1 (`.airsnav`)
-files for MacScope. It reads no selected binary, performs no new analysis, and
+files for a program that imports them. It reads no selected binary, performs no new analysis, and
 never executes input code. This exporter is AIRS code under the repository
 licence. The repository carries no copy of the external navigator-engine contract.
 
@@ -80,7 +80,7 @@ Authoritative describes a producer-reported image reading, not independent
 verification. There are no proven facts, proof certificates, `generation`,
 `dependsOn`, derived facts, function-start claims, ABI admission, callee throw
 or return claims, or dyld binding claims. Admission beyond the format stage
-belongs to MacScope and is not tested here.
+belongs to the importing program and is not tested here.
 
 ## Selection, packing, and completion
 

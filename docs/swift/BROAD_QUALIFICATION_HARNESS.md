@@ -5,18 +5,17 @@ and second-toolchain capture directories. It has no machine-specific capture
 paths or automatic evidence packaging. Keep it unrun until the complete pipeline
 is ready and its one final qualification pass is authorized.
 
-Run from the repository through the configured shared storage guard. Set these
+Run from the repository. Set these
 variables to existing local capture/review records and a new private output
 directory before execution:
 
 ```sh
-: "${STORAGE_GUARD:?Set the configured storage-guard executable}"
 : "${PRIMARY_CAPTURE:?Set the primary compiler capture directory}"
 : "${SECOND_CAPTURE:?Set the second-toolchain capture directory}"
 : "${QUALIFICATION_OUTPUT:?Set a new private qualification output directory}"
 : "${REVIEW_ONE:?Set the first whole-branch review JSON}"
 : "${REVIEW_TWO:?Set the second whole-branch review JSON}"
-"$STORAGE_GUARD" run -- python3 scripts/swift_broad_qualification.py \
+python3 scripts/swift_broad_qualification.py \
   --capture "$PRIMARY_CAPTURE" --second-capture "$SECOND_CAPTURE" \
   --output "$QUALIFICATION_OUTPUT" \
   --review "$REVIEW_ONE" --review "$REVIEW_TWO" --execute-final
@@ -27,8 +26,8 @@ or creating the output directory. Final execution requires committed source and
 two review records bound to the current Git HEAD. After prerequisites, exclusive
 creation of `FINAL-PASS-STARTED.json` prevents overwrite or accidental replay,
 including after a crash. There is no resume, overwrite, or verification bypass.
-A partially executed pass requires the parent to preserve evidence and resolve
-new authorization before any further execution.
+A partially executed pass requires preserving the evidence and deciding
+explicitly before any further execution.
 
 Review records must preserve actual review findings and corrections. Required
 keys are `scope: "whole_broad_branch"`, `decision: "passed"`, `reviewer` (two
@@ -114,7 +113,7 @@ The machine ledger includes all quantitative gates and an `INCOMPLETE` state if
 any gate fails. The harness writes only local JSON records and a README, including
 review records and its start/failure markers. These private records may contain
 unrelocated paths and custody metadata. Their packaging state remains explicitly
-**pending**; the harness creates no archive and makes no complete-handback claim.
+**pending**; the harness creates no archive and does not claim a complete package.
 
 The gate inventory now contains 26 mandatory gates and is reconciled with the
 packager. The additional gates cover source category minima, source diversity,
@@ -133,7 +132,7 @@ available measurements; no measurement starts a second qualification run.
 RSS, including startup before the measured interval. On Darwin its raw unit is
 bytes; on Linux it is KiB, converted explicitly to bytes. It is not an exact
 interval peak and excludes compiler/native/Git helper child processes and the
-storage-guard parent. An unavailable API, unsupported platform unit or invalid
+any wrapper parent process. An unavailable API, unsupported platform unit or invalid
 clock/RSS result is explicit and fails the measurement gate. Algorithmic work,
 encoded retained-record and streamed JSON limits do not impose a process RSS
 ceiling or wall-time ceiling. The metrics do not claim such a ceiling.

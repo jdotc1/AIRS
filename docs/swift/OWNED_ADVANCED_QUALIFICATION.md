@@ -8,7 +8,7 @@ The libraries were inspected as data; neither was loaded or executed.
 Reproduction (new outputs only; reuse accepted receipts for unchanged outputs):
 
 ```sh
-storage-guard run -- swiftc -swift-version 6 -target arm64-apple-macosx14.0 \
+swiftc -swift-version 6 -target arm64-apple-macosx14.0 \
   -module-name AIRSWitnessFixture -parse-as-library -emit-library -O \
   fixtures/swift-error-flow/advanced/OwnedAdvanced.swift -o OUTPUT.dylib
 xcrun llvm-objdump --macho --disassemble --syms OUTPUT.dylib

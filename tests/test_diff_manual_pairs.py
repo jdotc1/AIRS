@@ -1,4 +1,4 @@
-"""MacScope-style manual pin validation adapted to saved AIRS findings."""
+"""Donor-style manual pin validation adapted to saved AIRS findings."""
 from copy import deepcopy
 import unittest
 from airs.diff import compare_reports

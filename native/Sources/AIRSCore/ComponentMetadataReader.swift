@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Narrow adaptation of owner-authored MacScope strictUniversalSlices,
+/// Narrow adaptation of donor strictUniversalSlices,
 /// parseBuildVersionCommand and parseMinimumOSVersionCommand. Unlike the donor's
 /// whole-file/ARM64 loader this reads descriptor-bound metadata for every slice.
 public struct ComponentMetadataReader: Sendable {

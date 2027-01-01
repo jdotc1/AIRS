@@ -5,8 +5,8 @@ import pathlib
 import subprocess
 import sys
 
-VERSION = '2.1.1'
-REVISION = '238d146fdd987ace1d4cc1bf7a6e974657299c52'
+VERSION = '2.1.3'
+REVISION = 'e0c42d9b8587d5b411c8fbf7e429077d2aec6d63'
 
 
 def check_checkout(checkout, revision):

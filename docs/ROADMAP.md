@@ -313,11 +313,11 @@ change to the whole-function model needs an owned example with a stated conclusi
 
 ### 4.6 Interchange
 
-A facts exporter for the MacScope navigator contract is written and reviewed and is
+A facts exporter for the navigator contract of an importing app is written and reviewed and is
 not published. It will pin the contract by content digest and will not carry a copy
 of it. Publication waits on a maintainer decision about the licence of the contract
 files. Porting notes continue with each released model
-([PORTING_SWIFT_IMPORTS_TO_MACSCOPE.md](PORTING_SWIFT_IMPORTS_TO_MACSCOPE.md)).
+([PORTING_SWIFT_IMPORTS.md](PORTING_SWIFT_IMPORTS.md)).
 
 ### 4.7 Documentation and identity
 

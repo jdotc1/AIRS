@@ -497,7 +497,7 @@ public struct FunctionInfo: Codable, Sendable {
     }
 }
 
-/// MacScope-style optional fingerprint facts, adapted to AIRS's exact-byte kind.
+/// Donor-style optional fingerprint facts, adapted to AIRS's exact-byte kind.
 /// Structural admission is not digest authentication or source-function identity.
 public struct FunctionBodyFingerprint: Codable, Equatable, Sendable {
     public let kind: String

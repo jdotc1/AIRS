@@ -48,15 +48,15 @@ credit. The other ten challenge entries come from the primary capture.
 The measured second qualification took 40.4706755 seconds before final report
 serialization. RUSAGE_SELF process-lifetime peak RSS was 279,609,344 bytes;
 this is not an interval peak and excludes compiler/native/Git-helper children
-and the storage-guard parent. Work was 129,911,969 charged steps and retained
+and the wrapper parent process. Work was 129,911,969 charged steps and retained
 encoded evidence was 67,381,822 bytes; those are not RSS ceilings.
 
 The first final pass at 02c58aa remains preserved as INCOMPLETE: 202 positives,
-static6/extension8 and four challenge omissions. It was not overwritten. Jeff
-authorized one repaired-source pass; that pass produced these final results.
+static6/extension8 and four challenge omissions. It was not overwritten. One
+repaired-source pass followed; that pass produced these final results.
 All original compiler images, indexes and source digests were reused without
 recompilation, redisassembly or rehashing. The new supplement received only its
-first seals and first observations, separately authorized by Jeff.
+first seals and first observations.
 
 The historical baseline records 2,241 tests with one skip in30.231s. Component
 checks and their new repair regressions are retained individually in the check
@@ -77,5 +77,5 @@ case mappings. Positive result types span Void, Bool, signed/unsigned widths,
 Float/Double, Optional<Int>, tuples, small/large structs, enums and references.
 
 The disclosed earlier CFG worker repeated-check incident remains recorded in the
-check ledger; those executions are not relabeled as authorized new verification.
-Cross-device delivery is USER_DEFERRED by Jeff. The archive is STAGED_LOCAL_ONLY.
+check ledger; those executions are not relabeled as new verification.
+The archive is held locally; it has not been delivered to another machine.

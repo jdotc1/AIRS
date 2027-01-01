@@ -1,5 +1,4 @@
 """Three new complete owned REV32 images; no accepted image is replayed."""
-from pathlib import Path
 import struct
 import unittest
 
@@ -7,10 +6,11 @@ from airs import ANALYSIS_MODEL_VERSION
 from airs.engine import audit_path
 from airs.report import dumps, load_report
 from test_rbit_x_candidate import NOP
+from output_paths import output_root
 from test_udiv_w_emission import owned_macho
 from test_rev32 import word
 
-OUTPUT = Path(__file__).resolve().parents[1] / 'local-evidence/rev32-v46'
+OUTPUT = output_root() / 'rev32-v46'
 
 
 def rev32_macho(encoding, *, unknown=False):

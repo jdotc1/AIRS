@@ -11,7 +11,7 @@ let package = Package(
         .library(name: "AIRSEntitlements", targets: ["AIRSEntitlements"])
     ],
     dependencies: [.package(path: "Vendor/EntitlementDiff"),
-                   .package(url: "https://github.com/jdotc1/Lumen.git", exact: "2.1.1")],
+                   .package(url: "https://github.com/jdotc1/Lumen.git", exact: "2.1.3")],
     targets: [
         .executableTarget(name: "AIRSEntitlementCLI", dependencies: [
             "AIRSEntitlements",

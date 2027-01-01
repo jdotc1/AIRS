@@ -1,4 +1,4 @@
-# Complete broad Swift local handback
+# Complete broad Swift local source package
 
 `scripts/package_swift_broad_handback.py` prepares one local ZIP only after the
 parent has finished qualification, review, check accounting and source/export
@@ -29,7 +29,7 @@ there are no personal-path defaults. Each contains `compile-receipt.json`,
 qualification JSON must use `airs.swift-broad-qualification.v1`, contain all
 26 named current harness gates with literal `true` values for completion, and
 retain the original raw PC/word observations and gate
-states. Supply two to eight whole-branch review records and the parent check
+states. Supply two to eight whole-branch review records and the check
 ledger as JSON. Review files must resolve to at least two distinct paths and
 identify at least two reviewers. Every completion-counted record must have
 `scope: whole_broad_branch`, `decision: passed`, an empty `unresolved_findings`
@@ -45,7 +45,7 @@ a claim that packaging or delivery has already finished. Default staging require
   "remaining_work": [],
   "task_remaining_work": [
     "Stage the complete portable local artifact",
-    "Complete an explicitly authorized private cross-device delivery"
+    "Complete a private cross-device delivery"
   ]
 }
 ```
@@ -56,10 +56,10 @@ delivery and any other whole-task items separately in `task_remaining_work`.
 Missing or contradictory readiness blocks default staging. A future ZIP cannot
 require a fictitious already-complete whole-task ledger. The manifest records
 `qualified_source_package_content_ready` and `NOT_ESTABLISHED_BY_PACKAGER` for
-whole-task completion; the parent accounts for final artifact/delivery outcomes
+whole-task completion; final artifact and delivery outcomes are recorded
 after those separate operations.
 
-The parent source-clearance JSON requires these exact fields:
+The source-clearance JSON requires these exact fields:
 
 ```json
 {
@@ -104,7 +104,7 @@ Capture roots, captured compiler-bin roots and SDK roots become relative
 `--relocate-prefix ABSOLUTE=relative` mappings cover qualification/review roots
 and other known private prefixes. Residual recognized machine paths cause refusal
 without printing their bytes. Mapping a path does not clear confidential prose;
-the parent must review the new export surface and include filenames/metadata.
+review the new export surface, including filenames and metadata.
 
 Each capture includes a `REPRODUCE.sh` with shell-quoted captured argument vectors
 and preserved target/flags. Install the exact recorded compiler and SDK, map them
@@ -127,7 +127,7 @@ source, original image digests, compiler-index/raw PC and instruction words,
 compiler identity and sanitized captured nm/objdump views remain available.
 The package must not claim to contain executable capture artifacts.
 
-## Patch, commit inventory, handoff and SHA-256 scope
+## Patch, commit inventory, `HANDOFF.md` and SHA-256 scope
 
 The archive additionally contains `HANDOFF.md` at its root,
 `AIRS/changes/BASELINE-TO-HEAD.patch`, `AIRS/changes/COMMITS.json`, and
@@ -139,11 +139,11 @@ Git's full-index binary-patch representation, including binary fixture changes.
 It disables external diffs, text conversion, rename shortcuts, relative path
 configuration and expanded submodule history. It has a 64 MiB byte bound. Patch
 bytes are preserved rather than redacted, because edits would invalidate the
-complete reviewed change record. Parent clearance must cover removed as well as
+complete reviewed change record. Source clearance must cover removed as well as
 added text, file names and binary patch metadata. A generic private-path pattern
 check is not applied to this exact patch: neutral path-pattern regression
 fixtures can legitimately contain those strings. This is explicit reliance on
-the parent's exact-head export review, not a claim of automated patch clearance.
+an exact-head export review by a person, not a claim of automated patch clearance.
 
 The reverse-topological baseline-to-head commit inventory retains only commit
 IDs and sanitized subjects, not authors, committer identities, emails, dates,
@@ -169,12 +169,11 @@ contain its own final hash.
 
 ## One final local operation
 
-Run under the shared storage guard only when the parent authorizes the final
-local export and all required inputs exist. This is the unrun command template;
-substitute the explicit input/output paths in the task's Developer directory:
+Run once, after all required inputs exist. This is the unrun command template;
+substitute the explicit input/output paths:
 
 ```sh
-storage-guard run -- python3 scripts/package_swift_broad_handback.py \
+python3 scripts/package_swift_broad_handback.py \
   --root "$AIRS_ROOT" --head "$PACKAGE_HEAD" \
   --primary-capture "$PRIMARY_CAPTURE" \
   --second-capture "$SECOND_CAPTURE" \
@@ -189,9 +188,8 @@ storage-guard run -- python3 scripts/package_swift_broad_handback.py \
   --execute-final-local
 ```
 
-`--output-dir` names the actual existing export root and is recognized by the
-shared storage guard. Reuse a currently registered root; this mode does not
-create, register or rename an export directory. `--archive-name` must be an
+`--output-dir` names the actual existing export root; this mode does not create
+or rename an export directory. `--archive-name` must be an
 explicit nonblank single basename without separators, absolute/drive-qualified
 forms, control characters or any `..` substring. The directory itself must
 exist and must not be a symlink. The output filename cannot be a symlink.
@@ -226,14 +224,14 @@ The start marker is created exclusively immediately before the first ZIP/source
 stream operation, survives failure and forbids unattended resumption. An existing
 output or marker refuses replacement. A stopped partial is preserved and is not a
 completed artifact. Do not delete a marker or change output names to repeat a
-failed operation without explicit authorization for that run.
+failed operation without deciding that explicitly for that run.
 
 Default staging refuses incomplete qualification gates or the scoped readiness
-record. Whole-task packaging/delivery items remain explicitly pending. The parent may explicitly add `--allow-incomplete` solely to preserve
+record. Whole-task packaging/delivery items remain explicitly pending. `--allow-incomplete` may be added explicitly solely to preserve
 unfinished work in a local package. Its manifest remains `INCOMPLETE`; archive
 existence cannot complete the task. A successful local operation is
-`STAGED_LOCAL_ONLY`. Cross-device delivery, signing, upload and release require
-their separate authority and completed supported destination operation.
+`STAGED_LOCAL_ONLY`. Cross-device delivery, signing, upload and release are
+separate operations.
 
 ## Focused tests
 
@@ -318,8 +316,7 @@ staging was performed.
 python3 -m unittest discover -s tests -p test_swift_broad_handback_packager.py -k OutputDirectoryCliTests
 ```
 
-The authorized outcome is local staging. Cross-device delivery is USER_DEFERRED
-until a destination is supplied; this CLI change grants no upload authority.
+The outcome is local staging. This command uploads nothing.
 
 ## Large evidence and optional challenge supplement
 
@@ -328,7 +325,7 @@ processing charges above 256 MiB while its complete serialized evidence fits
 that cap. Processing, raw input and retained output accounting are therefore
 separate. Source remains capped at 256 MiB, the ZIP/expanded total at 512 MiB,
 and aggregate entries at 20,000. These local accounting changes do not change
-shared storage-guard thresholds or establish observed RSS.
+disk-space limits or establish observed RSS.
 
 Optional `--supplemental-capture DIRECTORY` adds at most one third input, under
 `captures/supplemental/`, solely for challenge evidence. Primary and independent

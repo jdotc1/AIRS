@@ -38,5 +38,5 @@ first-open dialog of a quarantined download, any window content or any user acti
 Preview status is retained. Attribution does not prove that a callee throws, returns or
 is the function bound at run time; structural eligibility does not prove runtime
 execution, trust or source reconstruction. The in-app build record is
-builder-recorded, not reproducibly attested. Intel, corpus and MacScope acceptance are
+builder-recorded, not reproducibly attested. Intel, corpus and importing-app acceptance are
 not established.

@@ -126,7 +126,7 @@ FP writes remain refused. Twelve new Python methods, three new native admission
 methods and 23 affected existing methods pass in composed receipts. The real
 native debug app target built; no prepared library was compiled or analyzed.
 See RBIT_W.md and RBIT_W_RESULTS.md. Historical checkpoints below retain their
-original scope; the release lane is unchanged.
+original scope; released builds are unchanged.
 
 # Analysis contract
 
@@ -176,7 +176,7 @@ Previous isolated development model `arm64-bounded-rbit-v33` adds X-only scalar
 RBIT with exact fixed-bit admission, concrete 64-bit reversal, conservative
 unknowns, stack-provenance refusal and unchanged NZCV/recovery scope. Python and
 native admission register its exact identity. See RBIT_X.md and RBIT_X_RESULTS.md.
-This branch is separate from the release lane; no memory/CFI/loop/asynchronous
+This change is not part of a release; no memory/CFI/loop/asynchronous
 scope expands.
 
 Previous model `arm64-bounded-clz-v32` adds scalar CLZ W/X only, with exact fixed-bit
@@ -207,7 +207,7 @@ modeled state and whether a call occurred. See `LOOP_CALLS.md` and
 `LOOP_CALLS_RESULTS.md`. Historical model sections below remain unchanged.
 
 Previous model `arm64-bounded-loops-v28` added one natural loop with a conditional
-backedge, adapting owned MacScope dominance/predecessor-closure code and scalar
+backedge, adapting donor dominance/predecessor-closure code and scalar
 loop witnesses. Complete path-local state recurrence closes safety exploration;
 changing states are explored to exit or an unresolved budget. Calls inside the
 loop in v28, setup/teardown participation and unsupported cycle shapes decline. No
@@ -218,7 +218,7 @@ retain historical meanings.
 
 
 Current model `arm64-bounded-high-multiply-v27` adds canonical SMULH/UMULH,
-reusing owned MacScope decode/intrinsic operand handling and adding concrete
+reusing donor decode/intrinsic operand handling and adding concrete
 signed/unsigned high64 evaluation. Ra=31 is the bounded subset;noncanonical
 spellings remain unresolved without an ISA-invalid claim. Unknown/provenance,
 NZCV and recovery boundaries remain intact. Contract/results:
@@ -227,7 +227,7 @@ NZCV and recovery boundaries remain intact. Contract/results:
 sections retain historical meanings.
 
 Current model `arm64-bounded-widening-multiply-v26` adds SMADDL/SMSUBL/
-UMADDL/UMSUBL and SMULL/SMNEGL/UMULL/UMNEGL aliases,adapting owned MacScope
+UMADDL/UMSUBL and SMULL/SMNEGL/UMULL/UMNEGL aliases,adapting donor
 widening and accumulate algorithms. Factors project to signed/unsigned32;
 accumulator/result remain64. Raw stack provenance is rejected before projection,
 even in leaves. High-half multiplies remain unsupported. Contract/results:
@@ -236,7 +236,7 @@ even in leaves. High-half multiplies remain unsupported. Contract/results:
 retain historical meanings.
 
 Current model `arm64-bounded-multiply-v25` adds bounded W/X MADD/MSUB and
-MUL/MNEG aliases using adapted owned MacScope decoding and accumulate algorithms.
+MUL/MNEG aliases using adapted donor decoding and accumulate algorithms.
 Exact controls,modular width,all-source unknown/provenance checks and unchanged
 NZCV/recovery scope are explicit. Widening/high-half multiplies remain unsupported.
 Contract/results:`docs/MULTIPLY.md`, `docs/MULTIPLY_RESULTS.md`. Current app:
@@ -244,7 +244,7 @@ Contract/results:`docs/MULTIPLY.md`, `docs/MULTIPLY_RESULTS.md`. Current app:
 retain historical meanings.
 
 Current model `arm64-bounded-variable-shift-v24` adds bounded W/X LSLV,
-LSRV, ASRV and RORV, including register-count aliases. MacScope modulo-count,
+LSRV, ASRV and RORV, including register-count aliases. Donor modulo-count,
 signed/unsigned shift and rotate algorithms were adapted with exact controls,
 conservative unknowns and provenance guards. Contract/results:
 `docs/VARIABLE_SHIFT.md`, `docs/VARIABLE_SHIFT_RESULTS.md`. Current app:
@@ -252,7 +252,7 @@ conservative unknowns and provenance guards. Contract/results:
 retain historical meanings.
 
 Current model `arm64-bounded-extract-v23` adds bounded W/X EXTR and immediate
-ROR aliases using adapted owned MacScope algorithms and current guarded decoding.
+ROR aliases using adapted donor algorithms and current guarded decoding.
 Strict fixed controls, N/width, W shifts, concrete operands and provenance rules
 retain conservative unknowns and unchanged checked scope. Contract/results:
 `docs/EXTRACT.md`, `docs/EXTRACT_RESULTS.md`. Current app:`dist/AIRS.app`;
@@ -260,14 +260,14 @@ previous v22:`dist/bitfield-v22/AIRS.app`. Earlier sections are historical.
 
 Current model `arm64-bounded-bitfield-v22` adds bounded W/X SBFM/BFM/UBFM
 and extract/insert/shift/extend/clear aliases,retaining the legacy positive W LSL.
-MacScope algorithms were adapted with strict encoding,width,merge and provenance
+Donor algorithms were adapted with strict encoding,width,merge and provenance
 rules. Contract/results:`docs/BITFIELD.md`, `docs/BITFIELD_RESULTS.md`.
 Current app:`dist/AIRS.app`;previous v21:`dist/conditional-select-v21/AIRS.app`.
 Earlier sections retain historical meanings.
 
 Current model `arm64-bounded-conditional-select-v21` adds X CSEL and W/X
 CSINC/CSINV/CSNEG,including CSET/CSETM/CINC/CINV/CNEG aliases,while retaining W
-CSEL. MacScope dispatch and false-arm transforms were adapted; NZCV and bounded
+CSEL. Donor dispatch and false-arm transforms were adapted; NZCV and bounded
 recovery identity rules remain explicit. Contract/results:
 `docs/CONDITIONAL_SELECT.md`, `docs/CONDITIONAL_SELECT_RESULTS.md`.
 Current app:`dist/AIRS.app`; previous v20:`dist/conditional-compare-v20/AIRS.app`.
@@ -275,7 +275,7 @@ Earlier sections retain historical meanings.
 
 Current model `arm64-bounded-conditional-compare-v20` adds bounded W/X
 CCMP/CCMN register and imm5 forms,EQ–LE predicates and literal NZCV fallback.
-Unknown predicates remain conservative. Existing MacScope field decoding was
+Unknown predicates remain conservative. Existing donor field decoding was
 adapted; AIRS recovery boundaries remain intact. Contract/results:
 `docs/CONDITIONAL_COMPARE.md`, `docs/CONDITIONAL_COMPARE_RESULTS.md`.
 Current app:`dist/AIRS.app`; previous v19:`dist/carry-v19/AIRS.app`.

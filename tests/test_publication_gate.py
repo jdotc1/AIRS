@@ -255,4 +255,104 @@ class PublicationGateTests(unittest.TestCase):
                     delivered = commands.call_args_list[1].args[0]
                     self.assertIn('jdotc1/AIRS' if action != 'push' else oid + ':refs/heads/main', delivered)
 
+class PathFormAndWordingTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('publication_gate_words', SCRIPT)
+        self.gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gate)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def refused(self, call, secret):
+        with self.assertRaises(self.gate.GateError) as caught:
+            call()
+        self.assertNotIn(secret, str(caught.exception))
+
+    def test_each_path_form_refuses(self):
+        user = 'per' + 'son'
+        forms = ['/' + 'Users/' + user, '/' + 'home/' + user, '/private/' + 'var/db',
+                 '/private/' + 'tmp/build', '/var/' + 'folders/ab/T', '/Vol' + 'umes/Backup',
+                 'file:///' + 'Users/' + user, '%2F' + 'Users%2F' + user, '%2f' + 'users%2f' + user]
+        values = [form.encode() for form in forms] + [('/' + 'Users/' + user).encode('utf-16-le')]
+        for value in values:
+            with self.subTest(value=value[:6]):
+                self.refused(lambda: self.gate.inspect_bytes(value, 'input'), user)
+
+    def test_neutral_forms_and_prose_pass(self):
+        for value in ('/' + 'Users/example/x', '/Vol' + 'umes/example', 'the Home/End keys',
+                      'a /' + 'Users/ prefix', ('/' + 'Users/example').encode('utf-16-le').decode('latin-1')):
+            self.gate.inspect_bytes(value.encode('latin-1', 'replace'), 'input')
+
+    def test_words_in_messages_and_branches(self):
+        for word in ('Cla' + 'ude', 'Co' + 'dex', 'USER_' + 'DEFERRED', 'release ' + 'lane'):
+            with self.subTest(word=word):
+                self.refused(lambda: self.gate.inspect_message('Change by ' + word), word)
+        head = 'cla' + 'ude/some-change'
+        self.gate.inspect_branch('refs/heads/' + head)
+        self.gate.inspect_message('Merge pull request #1 from owner/' + head)
+        self.refused(lambda: self.gate.inspect_branch('co' + 'dex/some-change'), 'co' + 'dex')
+
+    def commit(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        identity = '138259519+jdotc1@users.noreply.github.com'
+        for args in (('add', '-A'), ('-c', 'user.name=jdotc1', '-c', 'user.email=' + identity,
+                                     'commit', '-qm', 'Change')):
+            subprocess.run(['git', '-C', str(self.root), *args], check=True, capture_output=True)
+        return subprocess.check_output(['git', '-C', str(self.root), 'rev-parse', 'HEAD']).decode().strip()
+
+    def test_only_added_lines_are_judged_and_checkers_are_listed(self):
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        word = 'Co' + 'dex'
+        base = self.commit('note.md', word + '\n')
+        with patch.dict('os.environ', {}, clear=False):
+            __import__('os').environ.pop(self.gate.PRIVATE_LIST_VARIABLE, None)
+            clean = self.commit('note.md', word + '\nanother line\n')
+            listed = self.commit('tests/test_publication_gate.py', word + '\n')
+            self.gate.check_git(self.root, base, listed)
+            added = self.commit('other.md', word + '\n')
+            self.refused(lambda: self.gate.check_git(self.root, clean, added), word)
+
+    def test_local_list_refuses_without_echo_and_allows_exact_identifiers(self):
+        listing = self.root / 'names.txt'
+        listing.write_text('# neutral\nzebra[ _-]?works\nallow: format.zebraworks_v1\n')
+        with patch.dict('os.environ', {self.gate.PRIVATE_LIST_VARIABLE: str(listing)}):
+            self.assertEqual(self.gate.use_private_list(self.root), 1)
+        self.gate.inspect_bytes(b'kind format.zebraworks_v1 here', 'input')
+        for value in ('ZebraWorks', 'zebra works', 'format.zebraworks_v2'):
+            with self.subTest(value=value):
+                self.refused(lambda: self.gate.inspect_bytes(value.encode(), 'input'), value)
+        self.refused(lambda: self.gate.inspect_message('About zebra-works'), 'zebra')
+
+    def test_text_allowed_in_named_files_only(self):
+        listing = self.root / 'names.txt'
+        listing.write_text('zebraworks\nallow-in: src/one.py :: Works with ZebraWorks.\n')
+        with patch.dict('os.environ', {self.gate.PRIVATE_LIST_VARIABLE: str(listing)}):
+            self.gate.use_private_list(self.root)
+        text = b'note = "Works with ZebraWorks."'
+        self.gate.inspect_payload(text, 'src/one.py')
+        self.gate.inspect_private_names(text, 'content', 'Contents/Resources/Engine/src/one.py')
+        for name in ('src/two.py', 'notsrc/one.py'):
+            with self.subTest(name=name):
+                self.refused(lambda: self.gate.inspect_payload(text, name), 'Zebra')
+        self.refused(lambda: self.gate.inspect_message('Works with ZebraWorks.'), 'Zebra')
+        self.refused(lambda: self.gate.inspect_payload(b'ZebraWorks alone', 'src/one.py'), 'Zebra')
+        listing.write_text('zebraworks\nallow-in: src/one.py\n')
+        with patch.dict('os.environ', {self.gate.PRIVATE_LIST_VARIABLE: str(listing)}):
+            with self.assertRaises(self.gate.GateError):
+                self.gate.use_private_list(self.root)
+
+    def test_list_in_git_common_dir_and_absent_list(self):
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        with patch.dict('os.environ', {}, clear=False):
+            __import__('os').environ.pop(self.gate.PRIVATE_LIST_VARIABLE, None)
+            self.assertEqual(self.gate.use_private_list(self.root), 0)
+            self.gate.inspect_bytes(b'ZebraWorks', 'input')
+            (self.root / '.git' / self.gate.PRIVATE_LIST_NAME).write_text('zebraworks\n')
+            self.assertEqual(self.gate.use_private_list(self.root), 1)
+            self.refused(lambda: self.gate.inspect_bytes(b'ZebraWorks', 'input'), 'Zebra')
+
+
 if __name__ == '__main__': unittest.main()

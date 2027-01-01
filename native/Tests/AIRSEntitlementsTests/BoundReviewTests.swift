@@ -37,7 +37,7 @@ final class BoundReviewTests: XCTestCase {
             "code":outcome == "navigated" ? "navigation_completed" : "user_cancelled","admission":"destination_verified",
             "destination":destination,
             "navigation":outcome == "navigated" ? ["requested_start":"0x100","selected_start":"0x100","selected_image_id":destination["image_id"]!] : NSNull(),
-            "semantics":"source_reported_not_consumer_verified","diagnostic":"Synthetic consumer receipt, not MacScope acceptance"]
+            "semantics":"source_reported_not_consumer_verified","diagnostic":"Synthetic consumer receipt, not consumer acceptance"]
     }
     func testOriginalBytesAndMissingConfigurationRoundTrip() throws {
         for config in ["", #", "analysis_config":{"limits":{"max_functions":12}}"#] {

@@ -26,7 +26,7 @@ BRANCHES = CONDITIONAL_BRANCHES | frozenset(('b',))
 def decode_instruction(word: int, address: int = 0) -> Instruction:
     if not 0 <= word <= 0xffffffff:
         raise ModelError('invalid_instruction_word','Instruction is not a 32-bit word',address)
-    # MacScope decodeMoveWide: MOVK reads its old destination; Rd31 is ZR.
+    # Donor decodeMoveWide: MOVK reads its old destination; Rd31 is ZR.
     if word & 0x7f800000 == 0x72800000:
         wide = bool(word & (1<<31))
         shift = ((word>>21)&3)*16
@@ -34,7 +34,7 @@ def decode_instruction(word: int, address: int = 0) -> Instruction:
             raise ModelError('invalid_movk_shift','W MOVK permits only shifts 0 and 16',address)
         return Instruction(address,word,'xmovk' if wide else 'wmovk',word&31,
                            immediate=(word>>5)&0xffff,addressing=str(shift))
-    # Owned MacScope two-source field mapping; fix all nonoperand bits.
+    # Donor two-source field mapping; fix all nonoperand bits.
     # Scalar W/X UDIV: sf selects width; Rn/Rm/Rd31 are ZR, never SP.
     if word & 0x7fe0fc00 == 0x1ac00800:
         return Instruction(address,word,'xudiv' if word & (1<<31) else 'wudiv',word&31,(word>>5)&31,(word>>16)&31)
@@ -47,7 +47,7 @@ def decode_instruction(word: int, address: int = 0) -> Instruction:
     # Scalar REV32 is X-only; the sf=0 encoding is the existing full W REV.
     if word & 0xfffffc00 == 0xdac00800:
         return Instruction(address,word,'xrev32',word&31,(word>>5)&31)
-    # MacScope one-source mapping: exact full-width byte REV only.
+    # Donor one-source mapping: exact full-width byte REV only.
     # W uses opc2, X uses opc3; X REV32 is handled separately above.
     if word & 0xfffffc00 in (0x5ac00800,0xdac00c00):
         return Instruction(address,word,'xrev' if word & (1<<31) else 'wrev',word&31,(word>>5)&31)
@@ -57,11 +57,11 @@ def decode_instruction(word: int, address: int = 0) -> Instruction:
     # Owned one-source dispatch; scalar W/X CLS has exact controls.
     if word & 0x7ffffc00 == 0x5ac01400:
         return Instruction(address,word,'xcls' if word & (1<<31) else 'wcls',word&31,(word>>5)&31)
-    # Owned MacScope one-source sf/opcode2/opcode dispatch; CLZ only.
+    # Donor one-source sf/opcode2/opcode dispatch; CLZ only.
     # Fix every nonoperand bit, including S and opcode2; Rn/Rd31 mean ZR.
     if word & 0x7ffffc00 == 0x5ac01000:
         return Instruction(address,word,'xclz' if word&(1<<31) else 'wclz',word&31,(word>>5)&31)
-    # Field layout adapted from the owned MacScope conditional-compare decoder.
+    # Field layout adapted from the donor conditional-compare decoder.
     # Fix reserved bit4/bit10 as well as the register/immediate discriminator.
     form = word & 0xffe00c10
     if form in (0x3a400000,0x3a400800,0x7a400000,0x7a400800,0xba400000,0xba400800,0xfa400000,0xfa400800):
@@ -130,22 +130,22 @@ def decode_instruction(word: int, address: int = 0) -> Instruction:
         if operation != 'ands' and word&31 == 31:
             raise ModelError('cfg_logical_sp_destination_not_modeled','Nonflag logical-immediate SP/WSP destination is outside this subset',address)
         return Instruction(address,word,('w' if width == 32 else 'x')+operation+'_imm',word&31,(word>>5)&31,immediate=mask)
-    # Reuse MacScope high-multiply dispatch; deliberately accept canonical Ra=31 only.
+    # Reuse donor high-multiply dispatch; deliberately accept canonical Ra=31 only.
     form = word & 0xffe0fc00
     if form in (0x9b407c00,0x9bc07c00):
         return Instruction(address,word,'umulh' if word&(1<<23) else 'smulh',word&31,(word>>5)&31,(word>>16)&31)
-    # Owned MacScope widening op31=001/101; all destinations/accumulators are X.
+    # Donor widening op31=001/101; all destinations/accumulators are X.
     form = word & 0xffe08000
     if form in (0x9b200000,0x9b208000,0x9ba00000,0x9ba08000):
         kind=('u' if word&(1<<23) else 's')+('msubl' if word&(1<<15) else 'maddl')
         return Instruction(address,word,kind,word&31,(word>>5)&31,(word>>16)&31,immediate=(word>>10)&31)
-    # Owned MacScope three-source op31=000 dispatch; same-width forms.
+    # Donor three-source op31=000 dispatch; same-width forms.
     form = word & 0xffe08000
     if form in (0x1b000000,0x1b008000,0x9b000000,0x9b008000):
         kind=('x' if word&(1<<31) else 'w')+('msub' if word&(1<<15) else 'madd')
         # immediate stores the Ra register index for this instruction family.
         return Instruction(address,word,kind,word&31,(word>>5)&31,(word>>16)&31,immediate=(word>>10)&31)
-    # Owned MacScope two-source dispatch; fix all controls, not just opcode.
+    # Donor two-source dispatch; fix all controls, not just opcode.
     form = word & 0xffe0fc00
     if form in (0x1ac02000,0x1ac02400,0x1ac02800,0x1ac02c00,0x9ac02000,0x9ac02400,0x9ac02800,0x9ac02c00):
         operation=('lslv','lsrv','asrv','rorv')[(word>>10)&3]
@@ -159,7 +159,7 @@ def decode_instruction(word: int, address: int = 0) -> Instruction:
         if form == 0x13800000 and amount >= 32:
             raise ModelError('invalid_extract_encoding','W EXTR shift is outside 0–31',address)
         return Instruction(address,word,'xextr' if word&(1<<31) else 'wextr',word&31,(word>>5)&31,(word>>16)&31,immediate=amount)
-    # Adapt owned MacScope bitfield fields/alias split; validate before aliasing.
+    # Adapt donor bitfield fields/alias split; validate before aliasing.
     if word & 0x1f800000 == 0x13000000:
         form = word & 0xffc00000
         if form not in (0x13000000,0x33000000,0x53000000,0x93400000,0xb3400000,0xd3400000):
@@ -172,7 +172,7 @@ def decode_instruction(word: int, address: int = 0) -> Instruction:
             return Instruction(address,word,'wlsl',word&31,(word>>5)&31,immediate=32-immr)
         kind=('x' if word&(1<<31) else 'w')+('sbfm','bfm','ubfm')[(word>>29)&3]
         return Instruction(address,word,kind,word&31,(word>>5)&31,immediate=imms,addressing=str(immr))
-    # Owned MacScope scalar size/opc/base fields and imm12 scaling; X SP/FP subset.
+    # Donor scalar size/opc/base fields and imm12 scaling; X SP/FP subset.
     form = word & 0xffc00000
     if form in (0xf9000000,0xf9400000):
         base=(word>>5)&31
@@ -184,7 +184,7 @@ def decode_instruction(word: int, address: int = 0) -> Instruction:
         if (word>>5)&31 != 31:
             raise ModelError('cfg_memory_base_not_modeled','W accesses require unsigned offset from SP',address)
         return Instruction(address,word,'wstr' if form == 0xb9000000 else 'wldr',word&31,31,immediate=((word>>10)&0xfff)*4)
-    # Reuse owned MacScope op/op2 dispatch, fixing S and reserved bit11.
+    # Reuse donor op/op2 dispatch, fixing S and reserved bit11.
     form = word & 0xffe00c00
     if form in (0x1a800000,0x1a800400,0x5a800000,0x5a800400,0x9a800000,0x9a800400,0xda800000,0xda800400):
         condition = (word>>12)&15
@@ -192,13 +192,13 @@ def decode_instruction(word: int, address: int = 0) -> Instruction:
             raise ModelError('cfg_condition_not_modeled','Only condition codes EQ through LE (0–13) are supported',address)
         operation = ('csel','csinc','csinv','csneg')[((word>>30)&1)*2+((word>>10)&1)]
         return Instruction(address,word,('x' if word&(1<<31) else 'w')+operation,word&31,(word>>5)&31,(word>>16)&31,addressing=str(condition))
-    # Owned MacScope decodeTestAndBranch: b5 is both bit-index high bit and sf.
+    # Donor decodeTestAndBranch: b5 is both bit-index high bit and sf.
     if word & 0x7e000000 == 0x36000000:
         bit = ((word>>19)&31) | ((word>>26)&32)
         kind = ('x' if bit >= 32 else 'w')+('tbnz' if word & (1<<24) else 'tbz')
         return Instruction(address,word,kind,rn=word&31,
                            immediate=_signed((word>>5)&0x3fff,14)*4,addressing=str(bit))
-    # Owned MacScope decodeCompareAndBranch; Rt31 is ZR, no NZCV effects.
+    # Donor decodeCompareAndBranch; Rt31 is ZR, no NZCV effects.
     if word & 0x7e000000 == 0x34000000:
         kind = ('x' if word & (1<<31) else 'w')+('cbnz' if word & (1<<24) else 'cbz')
         return Instruction(address,word,kind,rn=word&31,
@@ -389,7 +389,7 @@ class PathState(MachineState):
             else: self._write_register(instruction.rd,value)
             return
         if kind in ('smulh','umulh'):
-            # MacScope highMultiplyOperation captures both incoming X operands.
+            # Donor highMultiplyOperation captures both incoming X operands.
             left,right=self.read_register(instruction.rn),self.read_register(instruction.rt2)
             if left.kind == 'stack' or right.kind == 'stack':
                 raise ModelError('high_multiply_stack_address_not_modeled','High multiply factor is a derived stack address',address)
@@ -411,19 +411,19 @@ class PathState(MachineState):
             accum=raw[2]
             value=Value('unknown','Both widening factors and accumulator must be concrete')
             if left.kind == right.kind == accum.kind == 'constant':
-                # MacScope widenedWordValue: truncate to32 before signed/unsigned widen.
+                # Donor widenedWordValue: truncate to32 before signed/unsigned widen.
                 a,b=int(left.value),int(right.value)
                 if kind.startswith('s'): a,b=_signed(a,32),_signed(b,32)
                 product=a*b
                 addend=int(accum.value)&((1<<64)-1)
-                # MacScope longMultiplyAccumulateOperation preserves accumulator order.
+                # Donor longMultiplyAccumulateOperation preserves accumulator order.
                 result=addend-product if kind.endswith('msubl') else addend+product
                 value=Value('constant',result&((1<<64)-1))
             self._write_register(instruction.rd,value)
             return
         if kind in ('wmadd','wmsub','xmadd','xmsub'):
             wide=kind.startswith('x')
-            # MacScope multiplyAccumulateOperation reads every old source first.
+            # Donor multiplyAccumulateOperation reads every old source first.
             read=self.read_register if wide else self.read_w
             left,right,accum=(read(r) for r in (instruction.rn,instruction.rt2,instruction.immediate))
             if wide and any(v.kind == 'stack' for v in (left,right,accum)):
@@ -449,7 +449,7 @@ class PathState(MachineState):
                 width=64 if wide else 32
                 mask=(1<<width)-1
                 operand=int(source.value)&mask
-                # Adapt MacScope shiftAmountModWidth, shiftOperand and rotateRightOperation.
+                # Adapt donor shiftAmountModWidth, shiftOperand and rotateRightOperation.
                 amount=int(count.value)&(width-1)
                 operation=kind[1:]
                 if operation == 'lslv': result=operand<<amount
@@ -472,7 +472,7 @@ class PathState(MachineState):
                 mask=(1<<width)-1
                 upper,lower=int(high.value)&mask,int(low.value)&mask
                 amount=instruction.immediate
-                # MacScope extractRegisterPairOperation / rotateRightOperation.
+                # Donor extractRegisterPairOperation / rotateRightOperation.
                 result=lower if amount==0 else (lower>>amount)|(upper<<(width-amount))
                 value=Value('constant',result&mask)
             if wide: self._write_register(instruction.rd,value)
@@ -490,7 +490,7 @@ class PathState(MachineState):
                 width=64 if wide else 32
                 mask=(1<<width)-1
                 r,s=int(instruction.addressing),instruction.immediate
-                # MacScope extract / insert-zero / insert / extract-insert-low.
+                # Donor extract / insert-zero / insert / extract-insert-low.
                 source_lsb,destination_lsb,bits=(r,0,s-r+1) if s>=r else (0,width-r,s+1)
                 field_mask=(1<<bits)-1
                 field=(int(source.value)&mask)>>source_lsb&field_mask
@@ -624,7 +624,7 @@ class PathState(MachineState):
             if left.kind == 'constant': left=Value('constant',int(left.value)&mask)
             if right.kind == 'constant': right=Value('constant',int(right.value)&mask)
             condition=self.condition(int(instruction.addressing))
-            # MacScope conditionalSelectFalseValue: increment, invert or negate
+            # Donor conditionalSelectFalseValue: increment, invert or negate
             # only the false arm. AIRS keeps width and recovery identity explicit.
             operation=kind[1:]
             if operation != 'csel':
@@ -688,7 +688,7 @@ class PathState(MachineState):
 
 
 def _natural_loops(instructions, targets, body_indices):
-    """Adapt MacScope dominance/backedge and predecessor-closure algorithms.
+    """Adapt donor dominance/backedge and predecessor-closure algorithms.
 
     At most two disjoint, ordered backward conditional edges. Removing them
     leaves only forward edges, hence an acyclic residual graph. Dominance is
@@ -720,7 +720,7 @@ def _natural_loops(instructions, targets, body_indices):
             reachable.add(index);work.extend(successors[index])
         if source in reachable:
             raise ModelError('cfg_loop_shape_not_modeled','Loop header must dominate its latch; multiple-entry cycles decline',instructions[source].address)
-        # Same natural-loop predecessor walk as MacScope ScalarCFGStatePlan.
+        # Same natural-loop predecessor walk as donor ScalarCFGStatePlan.
         members={header,source};work=[source]
         while work:
             index=work.pop()

@@ -1,7 +1,9 @@
 import Observation
 
 /// The pages exclude one another, so one value names the page in front.
-enum AIRSPage: Sendable { case unwind, entitlements, swiftTypes, swiftFlow }
+enum AIRSPage: Sendable {
+    case unwind, entitlements, swiftTypes, swiftFunctions, swiftViews, swiftData, swiftFlow
+}
 
 /// One AIRS window owns navigation for both workspaces and their commands.
 @Observable
@@ -11,19 +13,39 @@ final class AIRSNavigation {
     var showsEntitlements: Bool { page == .entitlements }
     var showsSwiftTypes: Bool { page == .swiftTypes }
     var showsSwiftFlow: Bool { page == .swiftFlow }
+    /// One of the four pages that show the open Swift file.
+    var showsSwiftSession: Bool {
+        switch page {
+        case .swiftTypes, .swiftFunctions, .swiftViews, .swiftData: true
+        case .unwind, .entitlements, .swiftFlow: false
+        }
+    }
+    var swiftSession: SwiftSession { swiftTypes.session }
     func show(_ page: AIRSPage) { self.page = page }
     let swiftTypes: SwiftTypesWorkspace
     let swiftFlow: SwiftFlowWorkspace
-    /// A job on either Swift page. It holds back the rest of the app.
-    var isSwiftBusy: Bool { swiftTypes.isBusy || swiftFlow.isBusy }
+    /// Opening or exporting a Swift file, or a job of Error Flow. Reading a document holds nothing back.
+    var isSwiftBusy: Bool { swiftSession.isBusy || swiftFlow.isBusy }
     private var rememberedUnwind: AIRSDestination = .audit
     private var rememberedEntitlements: AIRSDestination = .entitlements
     init(swiftFlow: SwiftFlowWorkspace? = nil, swiftTypes: SwiftTypesWorkspace? = nil) {
         self.swiftFlow = swiftFlow ?? SwiftFlowWorkspace()
         self.swiftTypes = swiftTypes ?? SwiftTypesWorkspace()
+        swiftSession.showRoute = { [weak self] route in self?.show(route) }
+        swiftSession.onFunctions = { [weak self] in self?.show(.swiftFunctions) }
     }
     func allowsEntitlementNavigation(audit: AuditWorkspace, fileOpen: AIRSFileOpen) -> Bool {
         showsEntitlements && !isSwiftBusy && !audit.blocksFileOpen && !fileOpen.blocksActions && fileOpen.errorMessage == nil
+    }
+    /// The page a link leads to. Types selects its own target; the other pages read theirs from the session.
+    private func show(_ route: SwiftRoute) {
+        switch route {
+        case .type(let name):
+            show(.swiftTypes); swiftTypes.select(named: name); swiftSession.route = nil
+        case .function: show(.swiftFunctions)
+        case .view: show(.swiftViews)
+        case .record: show(.swiftData)
+        }
     }
     func performAudit(_ action: () -> Void) {
         guard !isSwiftBusy else { return }
@@ -35,13 +57,16 @@ final class AIRSNavigation {
 enum AIRSWorkspace: String, Sendable { case unwind, entitlements }
 
 enum AIRSDestination: String, Hashable, CaseIterable, Identifiable {
-    case swiftTypes, swiftFlow
+    case swiftTypes, swiftFunctions, swiftViews, swiftData, swiftFlow
     case audit, auditBatch, auditHistory, auditLibrary
     case entitlements, entitlementBatch, entitlementHistory, entitlementLibrary, entitlementRecovery
     var id: Self { self }
     var title: String {
         switch self {
-        case .swiftTypes: return "Swift Types"
+        case .swiftTypes: return "Types"
+        case .swiftFunctions: return "Functions & Calls"
+        case .swiftViews: return "Views & Buttons"
+        case .swiftData: return "Constants & Text"
         case .swiftFlow: return "Swift Error Flow"
         case .audit: return "Unwind Analysis"
         case .entitlements: return "Compare Entitlements"
@@ -55,6 +80,9 @@ enum AIRSDestination: String, Hashable, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .swiftTypes: return "curlybraces"
+        case .swiftFunctions: return "function"
+        case .swiftViews: return "rectangle.3.group"
+        case .swiftData: return "textformat"
         case .swiftFlow: return "point.3.connected.trianglepath.dotted"
         case .audit: return AppDesign.Symbol.audit
         case .entitlements: return AppDesign.Symbol.entitlements
@@ -96,6 +124,9 @@ extension AIRSNavigation {
     func destination(audit: AuditWorkspace, entitlements: EntitlementsWorkspace) -> AIRSDestination {
         switch page {
         case .swiftTypes: return .swiftTypes
+        case .swiftFunctions: return .swiftFunctions
+        case .swiftViews: return .swiftViews
+        case .swiftData: return .swiftData
         case .swiftFlow: return .swiftFlow
         case .entitlements:
             if entitlements.showingBatchRecovery { return .entitlementRecovery }
@@ -123,7 +154,12 @@ extension AIRSNavigation {
         guard !audit.hasUnsavedBatchHistory || destination == .auditBatch else { return }
         switch destination {
         case .swiftTypes: show(.swiftTypes)
-        case .swiftFlow: show(.swiftFlow)
+        case .swiftFunctions: show(.swiftFunctions)
+        case .swiftViews: show(.swiftViews)
+        case .swiftData: show(.swiftData)
+        case .swiftFlow:
+            show(.swiftFlow)
+            if swiftFlow.input == nil, !swiftSession.isSaved, let input = swiftSession.input { swiftFlow.selectInput(input) }
         case .audit:
             show(.unwind)
             audit.showingBatch = false; audit.showingBatchHistory = false; audit.showingLibrary = false

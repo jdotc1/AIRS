@@ -2,7 +2,7 @@
 
 Baseline: public main cffb0a6, generated-symbol guard merged in PR34 using the
 accepted GENERATED_SYMBOL_MATCHING.md results. This bounded increment adapts
-MacScope FunctionVersionMatcher.validatedPins and its one-to-one manual-pin
+donor FunctionVersionMatcher.validatedPins and its one-to-one manual-pin
 precedence. The donor is read-only. No framework, native lifecycle or automatic
 fingerprint matching is imported.
 
