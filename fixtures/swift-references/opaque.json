@@ -1,0 +1,270 @@
+{
+ "opaque-arm64-o": [
+  {
+   "address": "0x12e4",
+   "next": "0x1308",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlEMXE"
+  },
+  {
+   "address": "0x1344",
+   "next": "0x136c",
+   "symbol": "$s6Opaque3oneQryFQOMQ"
+  },
+  {
+   "address": "0x136c",
+   "next": "0x13a8",
+   "symbol": "$s6Opaque7severalQr_QR_tyFQOMQ"
+  },
+  {
+   "address": "0x13a8",
+   "next": "0x13d4",
+   "symbol": "$s6Opaque7genericyQrxAA5ShapeRzSQRzlFMXX"
+  },
+  {
+   "address": "0x13d4",
+   "next": "0x1414",
+   "symbol": "$s6Opaque7genericyQrxAA5ShapeRzSQRzlFQOMQ"
+  },
+  {
+   "address": "0x1414",
+   "next": "0x1448",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE5shapeQrvpQOMQ"
+  },
+  {
+   "address": "0x1448",
+   "next": "0x1474",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE4pairyQr_QR_tqd__AaDRd__lFMXX"
+  },
+  {
+   "address": "0x1474",
+   "next": "0x14c8",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE4pairyQr_QR_tqd__AaDRd__lFQOMQ"
+  },
+  {
+   "address": "0x14c8",
+   "next": "0x14f0",
+   "symbol": "$s6Opaque7PictureV4bodyQrvpQOMQ"
+  },
+  {
+   "address": "0x14f0",
+   "next": "0x1524",
+   "symbol": "$s6Opaque6FramedV4bodyQrvpQOMQ"
+  },
+  {
+   "address": "0x1524",
+   "next": "0x4000",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE4bodyQrvpQOMQ"
+  }
+ ],
+ "opaque-arm64-onone": [
+  {
+   "address": "0x1d50",
+   "next": "0x1d58",
+   "symbol": "$s6Opaque6Hidden33_5FA763EDD3A2AA489AEABB9ED76F0DE5LLVMXX"
+  },
+  {
+   "address": "0x1e38",
+   "next": "0x1e40",
+   "symbol": "$s6Opaque7Private33_5FA763EDD3A2AA489AEABB9ED76F0DE5LLVMXX"
+  },
+  {
+   "address": "0x1e78",
+   "next": "0x1e9c",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlEMXE"
+  },
+  {
+   "address": "0x1ed8",
+   "next": "0x1f00",
+   "symbol": "$s6Opaque3oneQryFQOMQ"
+  },
+  {
+   "address": "0x1f00",
+   "next": "0x1f3c",
+   "symbol": "$s6Opaque7severalQr_QR_tyFQOMQ"
+  },
+  {
+   "address": "0x1f3c",
+   "next": "0x1f68",
+   "symbol": "$s6Opaque7genericyQrxAA5ShapeRzSQRzlFMXX"
+  },
+  {
+   "address": "0x1f68",
+   "next": "0x1fa8",
+   "symbol": "$s6Opaque7genericyQrxAA5ShapeRzSQRzlFQOMQ"
+  },
+  {
+   "address": "0x1fa8",
+   "next": "0x1fd0",
+   "symbol": "$s6Opaque6Hidden33_5FA763EDD3A2AA489AEABB9ED76F0DE5LLV5shapeQrvpQOMQ"
+  },
+  {
+   "address": "0x1fd0",
+   "next": "0x2004",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE5shapeQrvpQOMQ"
+  },
+  {
+   "address": "0x2004",
+   "next": "0x2030",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE4pairyQr_QR_tqd__AaDRd__lFMXX"
+  },
+  {
+   "address": "0x2030",
+   "next": "0x2084",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE4pairyQr_QR_tqd__AaDRd__lFQOMQ"
+  },
+  {
+   "address": "0x2084",
+   "next": "0x20ac",
+   "symbol": "$s6Opaque7PictureV4bodyQrvpQOMQ"
+  },
+  {
+   "address": "0x20ac",
+   "next": "0x20e0",
+   "symbol": "$s6Opaque6FramedV4bodyQrvpQOMQ"
+  },
+  {
+   "address": "0x20e0",
+   "next": "0x2108",
+   "symbol": "$s6Opaque7Private33_5FA763EDD3A2AA489AEABB9ED76F0DE5LLV4bodyQrvpQOMQ"
+  },
+  {
+   "address": "0x2108",
+   "next": "0x4000",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE4bodyQrvpQOMQ"
+  }
+ ],
+ "opaque-arm64e-o": [
+  {
+   "address": "0x15c4",
+   "next": "0x15e8",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlEMXE"
+  },
+  {
+   "address": "0x1624",
+   "next": "0x164c",
+   "symbol": "$s6Opaque3oneQryFQOMQ"
+  },
+  {
+   "address": "0x164c",
+   "next": "0x1688",
+   "symbol": "$s6Opaque7severalQr_QR_tyFQOMQ"
+  },
+  {
+   "address": "0x1688",
+   "next": "0x16b4",
+   "symbol": "$s6Opaque7genericyQrxAA5ShapeRzSQRzlFMXX"
+  },
+  {
+   "address": "0x16b4",
+   "next": "0x16f4",
+   "symbol": "$s6Opaque7genericyQrxAA5ShapeRzSQRzlFQOMQ"
+  },
+  {
+   "address": "0x16f4",
+   "next": "0x1728",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE5shapeQrvpQOMQ"
+  },
+  {
+   "address": "0x1728",
+   "next": "0x1754",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE4pairyQr_QR_tqd__AaDRd__lFMXX"
+  },
+  {
+   "address": "0x1754",
+   "next": "0x17a8",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE4pairyQr_QR_tqd__AaDRd__lFQOMQ"
+  },
+  {
+   "address": "0x17a8",
+   "next": "0x17d0",
+   "symbol": "$s6Opaque7PictureV4bodyQrvpQOMQ"
+  },
+  {
+   "address": "0x17d0",
+   "next": "0x1804",
+   "symbol": "$s6Opaque6FramedV4bodyQrvpQOMQ"
+  },
+  {
+   "address": "0x1804",
+   "next": "0x4000",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE4bodyQrvpQOMQ"
+  }
+ ],
+ "opaque-arm64e-onone": [
+  {
+   "address": "0x2278",
+   "next": "0x2280",
+   "symbol": "$s6Opaque6Hidden33_5FA763EDD3A2AA489AEABB9ED76F0DE5LLVMXX"
+  },
+  {
+   "address": "0x2360",
+   "next": "0x2368",
+   "symbol": "$s6Opaque7Private33_5FA763EDD3A2AA489AEABB9ED76F0DE5LLVMXX"
+  },
+  {
+   "address": "0x23a0",
+   "next": "0x23c4",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlEMXE"
+  },
+  {
+   "address": "0x2400",
+   "next": "0x2428",
+   "symbol": "$s6Opaque3oneQryFQOMQ"
+  },
+  {
+   "address": "0x2428",
+   "next": "0x2464",
+   "symbol": "$s6Opaque7severalQr_QR_tyFQOMQ"
+  },
+  {
+   "address": "0x2464",
+   "next": "0x2490",
+   "symbol": "$s6Opaque7genericyQrxAA5ShapeRzSQRzlFMXX"
+  },
+  {
+   "address": "0x2490",
+   "next": "0x24d0",
+   "symbol": "$s6Opaque7genericyQrxAA5ShapeRzSQRzlFQOMQ"
+  },
+  {
+   "address": "0x24d0",
+   "next": "0x24f8",
+   "symbol": "$s6Opaque6Hidden33_5FA763EDD3A2AA489AEABB9ED76F0DE5LLV5shapeQrvpQOMQ"
+  },
+  {
+   "address": "0x24f8",
+   "next": "0x252c",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE5shapeQrvpQOMQ"
+  },
+  {
+   "address": "0x252c",
+   "next": "0x2558",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE4pairyQr_QR_tqd__AaDRd__lFMXX"
+  },
+  {
+   "address": "0x2558",
+   "next": "0x25ac",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE4pairyQr_QR_tqd__AaDRd__lFQOMQ"
+  },
+  {
+   "address": "0x25ac",
+   "next": "0x25d4",
+   "symbol": "$s6Opaque7PictureV4bodyQrvpQOMQ"
+  },
+  {
+   "address": "0x25d4",
+   "next": "0x2608",
+   "symbol": "$s6Opaque6FramedV4bodyQrvpQOMQ"
+  },
+  {
+   "address": "0x2608",
+   "next": "0x2630",
+   "symbol": "$s6Opaque7Private33_5FA763EDD3A2AA489AEABB9ED76F0DE5LLV4bodyQrvpQOMQ"
+  },
+  {
+   "address": "0x2630",
+   "next": "0x4000",
+   "symbol": "$s6Opaque3BoxVA2A5ShapeRzlE4bodyQrvpQOMQ"
+  }
+ ]
+}

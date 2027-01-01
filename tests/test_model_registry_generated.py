@@ -95,7 +95,7 @@ class ModelRegistryGeneratedTests(unittest.TestCase):
                 change(f'boolean-{path}-{wrong}', path, wrong)
         fact_keys = ('swift_caller_error_test_model', 'swift_import_effect_admission_model',
                      'swift_indirect_target_shape_model', 'swift_value_witness_admission_model',
-                     'swift_view_trees_model')
+                     'swift_view_trees_model', 'swift_references_model')
         for key in fact_keys:
             for wrong in ('', 'Upper', 'white space', 'under_score', 'trailing\n', 'é',
                           1, True, None, [], {}):
