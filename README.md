@@ -39,7 +39,8 @@ It has two parts:
   overrides, protocol witnesses and parts of async functions
   ([function map contract](docs/swift/SWIFT_FUNCTION_MAP_CONTRACT.md)), and where calls
   through tables, function values and witnesses go
-  ([slot call contract](docs/swift/SWIFT_SLOT_CALLS_CONTRACT.md)).
+  ([slot call contract](docs/swift/SWIFT_SLOT_CALLS_CONTRACT.md),
+  [what it leaves open](docs/swift/SWIFT_SLOT_CALLS_OPEN_CALLS.md)).
 - **Views and buttons.** For a SwiftUI app, AIRS reads which types stand where in the
   static type of each `body`, and which functions its button actions run where the code
   proves it
