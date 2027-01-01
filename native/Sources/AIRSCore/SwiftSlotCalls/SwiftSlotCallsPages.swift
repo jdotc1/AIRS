@@ -86,8 +86,7 @@ enum SCPages {
             case .call, .branch, .trap: continue
             default: break
             }
-            // SYS, such as a cache word, reads its register.
-            if word & 0xfff8_0000 == 0xd508_0000 && Int(word & 31) == register { return true }
+            if readsUnnamed(word, register) { return true }
             if Int(word >> 5 & 31) == register && plainBase(word) {
                 // With the base taken away, whether another field still names it.
                 if SCOperands.reads(word | 31 << 5, register) { return true }
@@ -98,9 +97,27 @@ enum SCPages {
         return false
     }
 
+    /// Whether the word reads the register although `SCOperands` does not say so: a system word its register,
+    /// a PAC or AUT hint and `XPACLRI` what they work on, and `RETAA` and `RETAB` x30.
+    private static func readsUnnamed(_ word: UInt32, _ register: Int) -> Bool {
+        // SYS, such as a cache word, WFET and WFIT.
+        if word & 0xfff8_0000 == 0xd508_0000 || word & 0xffff_ffc0 == 0xd503_1000 {
+            return Int(word & 31) == register
+        }
+        if word == 0xd65f_0bff || word == 0xd65f_0fff { return register == 30 }
+        guard word & 0xffff_f01f == 0xd503_201f else { return false }
+        switch word >> 5 & 127 {
+        case 8, 10, 12, 14: return register == 16 || register == 17  // the 1716 forms
+        case 7, 24...31: return register == 30
+        default: return false
+        }
+    }
+
     /// A load or store whose address is its base and a constant, and that leaves the base as it was.
     private static func plainBase(_ word: UInt32) -> Bool {
         guard word >> 25 & 5 == 4 else { return false }
+        // `PRFM` and `PRFUM` are no loads.
+        if word & 0xffc0_0000 == 0xf980_0000 || word & 0xffe0_0c00 == 0xf880_0000 { return false }
         switch word >> 27 & 7 {
         case 5: return word >> 23 & 1 == 0  // pairs: no post-index and no pre-index
         case 7:
