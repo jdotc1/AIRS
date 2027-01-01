@@ -320,57 +320,6 @@ struct SwiftDataContent: Sendable {
     }
 }
 
-/// The groups as one numbered list: each group's header, then its rows.
-struct SwiftDataLines: Sendable {
-    enum ID: Hashable, Sendable {
-        case section(String)
-        case row(Int)
-    }
-
-    let groups: [SwiftDataContent.Group]
-    let version: Int
-    let count: Int
-    /// The number of each group's header.
-    private let starts: [Int]
-
-    init(_ groups: [SwiftDataContent.Group], _ version: Int) {
-        self.groups = groups
-        self.version = version
-        var starts: [Int] = []
-        var count = 0
-        for group in groups {
-            starts.append(count)
-            count = count.advanced(by: group.rows.count.advanced(by: 1))
-        }
-        self.starts = starts
-        self.count = count
-    }
-
-    /// The row on a line, or the title of the group that begins there.
-    func line(_ number: Int) -> (title: String, row: SwiftDataContent.Row?) {
-        var low = 0, high = starts.count
-        while high - low > 1 {
-            let middle = (low + high) / 2
-            if starts[middle] <= number { low = middle } else { high = middle }
-        }
-        let inside = number - starts[low] - 1
-        return (groups[low].id, inside < 0 ? nil : groups[low].rows[inside])
-    }
-
-    func id(_ number: Int) -> ID {
-        let found = line(number)
-        return found.row.map { .row($0.id) } ?? .section(found.title)
-    }
-
-    func number(of id: ID) -> Int? {
-        guard case .row(let sought) = id else { return nil }
-        for (group, start) in zip(groups, starts) {
-            if let place = group.rows.firstIndex(where: { $0.id == sought }) { return start + 1 + place }
-        }
-        return nil
-    }
-}
-
 /// The list, its filters and the selected record. The content and the details are made off the main actor.
 @Observable @MainActor
 final class SwiftDataModel {
@@ -384,9 +333,11 @@ final class SwiftDataModel {
     var filter = "" {
         didSet { if filter != oldValue { refilter(after: .milliseconds(150)) } }
     }
-    private(set) var groups: [SwiftDataContent.Group] = [] { didSet { lines = SwiftDataLines(groups, lines.version + 1) } }
+    private(set) var groups: [SwiftDataContent.Group] = [] {
+        didSet { lines = SwiftSectionLines(groups.map { ($0.id, $0.rows) }, lines.version + 1) }
+    }
     /// The headers and rows of `groups` as the list numbers them.
-    private(set) var lines = SwiftDataLines([], 0)
+    private(set) var lines = SwiftSectionLines<SwiftDataContent.Row>([], 0)
     var selection: Int? {
         didSet { if selection != oldValue { makeDetail() } }
     }

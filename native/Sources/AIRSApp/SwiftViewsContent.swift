@@ -343,7 +343,15 @@ final class SwiftViewsModel {
     var filter = "" {
         didSet { if filter != oldValue { refilter(after: .milliseconds(150)) } }
     }
-    private(set) var shown: [SwiftViewsContent.Root] = []
+    private(set) var shown: [SwiftViewsContent.Root] = [] {
+        didSet {
+            let apps = shown.filter(\.isApp), others = shown.filter { !$0.isApp }
+            lines = SwiftSectionLines([("App", apps), ("Views and scenes", others)].filter { !$0.1.isEmpty },
+                                      lines.version + 1)
+        }
+    }
+    /// The titles and roots of `shown` as the list numbers them.
+    private(set) var lines = SwiftSectionLines<SwiftViewsContent.Root>([], 0)
     var selection: Int? {
         didSet { if selection != oldValue { makeDetail() } }
     }

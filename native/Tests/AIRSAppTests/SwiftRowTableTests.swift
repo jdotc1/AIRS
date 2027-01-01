@@ -15,11 +15,12 @@ final class SwiftRowTableTests: XCTestCase {
 
     private var chosen: [String?] = []
 
-    private func list(_ lines: [Line], version: Int, selection: String? = nil) -> SwiftRowTable<String, AnyView> {
+    private func list(_ lines: [Line], version: Int, selection: String? = nil,
+                      reveals: Int = 0) -> SwiftRowTable<String, AnyView> {
         SwiftRowTable(
             version: version, count: lines.count, id: { lines[$0].name },
             index: { name in lines.firstIndex { $0.name == name } }, isSelectable: { !lines[$0].isHeader },
-            selection: selection, reveals: 0, choose: { self.chosen.append($0) }
+            selection: selection, reveals: reveals, choose: { self.chosen.append($0) }
         ) { row in
             AnyView(VStack(alignment: .leading, spacing: 0) {
                 ForEach(0..<lines[row].lines, id: \.self) { _ in Text(lines[row].name) }
@@ -98,6 +99,44 @@ final class SwiftRowTableTests: XCTestCase {
             XCTAssertTrue(window.contentView?.hitTest(point) === table, "row \(row)")
         }
         withExtendedLifetime(coordinator) {}
+    }
+
+    func testAJumpBringsARowToTheMiddleAndLeavesAVisibleOneWhereItIs() async throws {
+        let many = (0..<300).map { Line(name: "row \($0)") }
+        let (coordinator, table, window) = mount(list(many, version: 1))
+        defer { window.close() }
+        func jump(to row: Int, _ count: Int) async throws {
+            coordinator.apply(list(many, version: 1, selection: "row \(row)", reveals: count))
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await jump(to: 150, 1)
+        XCTAssertEqual(table.rect(ofRow: 150).midY, table.visibleRect.midY, accuracy: 30)
+        let place = table.visibleRect.origin.y
+        try await jump(to: 152, 2)
+        XCTAssertEqual(table.visibleRect.origin.y, place, accuracy: 0.5)
+        // The ends of the list have no room to be the middle.
+        try await jump(to: 299, 3)
+        XCTAssertTrue(table.visibleRect.contains(table.rect(ofRow: 299)))
+        try await jump(to: 0, 4)
+        XCTAssertTrue(table.visibleRect.contains(table.rect(ofRow: 0)))
+    }
+
+    func testTheViewsListHoldsTitlesAndRootsAndFollowsTheFilter() async throws {
+        let bytes = try Data(contentsOf: SwiftMetadataPageFixtures.folder("swift-view-trees/images")
+            .appendingPathComponent("views-o.macho"))
+        let model = SwiftViewsModel()
+        await model.load(try SwiftViewTreesReader().read(bytes))
+        await model.waitUntilSettled()
+        let lines = model.lines
+        XCTAssertEqual(lines.count, model.shown.count + lines.sections.count)
+        XCTAssertNil(lines.line(0).row)
+        let root = try XCTUnwrap(model.shown.last)
+        XCTAssertEqual(lines.line(try XCTUnwrap(lines.number(of: .row(root.id)))).row, root)
+        model.filter = root.title
+        try await Task.sleep(for: .milliseconds(400))
+        await model.waitUntilSettled()
+        XCTAssertEqual(model.lines.count, model.shown.count + model.lines.sections.count)
+        XCTAssertGreaterThan(model.lines.version, lines.version)
     }
 
     func testOnlyTheRowsOnScreenAreMadeForALargeList() {

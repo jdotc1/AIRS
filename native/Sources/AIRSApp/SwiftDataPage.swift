@@ -299,11 +299,7 @@ private struct SwiftDataCell: View {
             .truncationMode(.tail)
             .padding(.vertical, Lumen.Space.s2)
         } else {
-            Text(line.title).font(.subheadline.bold()).foregroundStyle(.secondary)
-                .lineLimit(1).truncationMode(.tail)
-                .frame(height: 20)
-                // A group stands apart from the one above it.
-                .padding(.top, isFirst ? 0 : 20)
+            SwiftSectionTitle(title: line.title, isFirst: isFirst)
         }
     }
 }

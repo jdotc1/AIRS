@@ -104,12 +104,28 @@ struct SwiftRowTable<ID: Hashable, Cell: View>: NSViewRepresentable {
             }
         }
 
-        private func reveal() {
+        /// A row that is wholly in sight stays where it is; another one is brought to the middle.
+        private func reveal(_ tries: Int = 0) {
             guard let table, let row = parent.selection.flatMap(parent.index), row < table.numberOfRows else { return }
-            table.scrollRowToVisible(row)
-            // Heights above the row are estimates until its neighbours have been made.
-            table.layoutSubtreeIfNeeded()
-            table.scrollRowToVisible(row)
+            table.enclosingScrollView?.layoutSubtreeIfNeeded()
+            // A table that was just made has no height yet.
+            if table.visibleRect.height <= 0 {
+                if tries < 10 {
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .milliseconds(20))
+                        self?.reveal(tries + 1)
+                    }
+                }
+                return
+            }
+            if table.visibleRect.contains(table.rect(ofRow: row)) { return }
+            // Heights above the row are estimates until its neighbours have been made, so the place is taken again.
+            for _ in 0..<3 {
+                let rect = table.rect(ofRow: row), height = table.visibleRect.height
+                let top = max(0, min(rect.midY - height / 2, table.bounds.height - height))
+                table.scroll(NSPoint(x: 0, y: top))
+                table.layoutSubtreeIfNeeded()
+            }
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { parent.count }
@@ -146,6 +162,71 @@ struct SwiftRowTable<ID: Hashable, Cell: View>: NSViewRepresentable {
             let header = parent.id(row)
             Task { @MainActor [weak self] in self?.parent.choose(header) }
         }
+    }
+}
+
+/// Titled groups of rows as one numbered list: each group's title, then its rows.
+struct SwiftSectionLines<Row: Identifiable & Sendable>: Sendable where Row.ID == Int {
+    enum ID: Hashable, Sendable {
+        case section(String)
+        case row(Int)
+    }
+
+    let sections: [(title: String, rows: [Row])]
+    let version: Int
+    let count: Int
+    /// The number of each group's title.
+    private let starts: [Int]
+
+    init(_ sections: [(title: String, rows: [Row])], _ version: Int) {
+        self.sections = sections
+        self.version = version
+        var starts: [Int] = []
+        var count = 0
+        for section in sections {
+            starts.append(count)
+            count = count.advanced(by: section.rows.count.advanced(by: 1))
+        }
+        self.starts = starts
+        self.count = count
+    }
+
+    /// The row on a line, or no row where a group's title stands.
+    func line(_ number: Int) -> (title: String, row: Row?) {
+        var low = 0, high = starts.count
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            if starts[middle] <= number { low = middle } else { high = middle }
+        }
+        let inside = number - starts[low] - 1
+        return (sections[low].title, inside < 0 ? nil : sections[low].rows[inside])
+    }
+
+    func id(_ number: Int) -> ID {
+        let found = line(number)
+        return found.row.map { .row($0.id) } ?? .section(found.title)
+    }
+
+    func number(of id: ID) -> Int? {
+        guard case .row(let sought) = id else { return nil }
+        for (section, start) in zip(sections, starts) {
+            if let place = section.rows.firstIndex(where: { $0.id == sought }) { return start + 1 + place }
+        }
+        return nil
+    }
+}
+
+/// The title of a group, as `Table` shows a section's.
+struct SwiftSectionTitle: View {
+    let title: String
+    let isFirst: Bool
+
+    var body: some View {
+        Text(title).font(.subheadline.bold()).foregroundStyle(.secondary)
+            .lineLimit(1).truncationMode(.tail)
+            .frame(height: 20)
+            // A group stands apart from the one above it.
+            .padding(.top, isFirst ? 0 : 20)
     }
 }
 

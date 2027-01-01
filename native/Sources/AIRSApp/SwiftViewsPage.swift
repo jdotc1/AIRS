@@ -181,35 +181,25 @@ struct SwiftViewsBrowser: View {
             TextField("Filter by view or text", text: $model.filter)
                 .textFieldStyle(.roundedBorder)
                 .padding(Lumen.Space.s5)
-            ScrollViewReader { proxy in
-                Table(of: SwiftViewsContent.Root.self, selection: $model.selection) {
-                    TableColumn("View") { root in
-                        Text(root.title).lineLimit(1).truncationMode(.middle)
-                            .padding(.vertical, Lumen.Space.s2)
-                            .help(root.fullName)
-                    }
-                } rows: {
-                    let apps = model.shown.filter(\.isApp), others = model.shown.filter { !$0.isApp }
-                    if !apps.isEmpty {
-                        Section("App") { ForEach(apps) { TableRow($0) } }
-                    }
-                    if !others.isEmpty {
-                        Section("Views and scenes") { ForEach(others) { TableRow($0) } }
-                    }
-                }
-                .tableColumnHeaders(.hidden)
-                .alternatingRowBackgrounds(.disabled)
-                .scrollContentBackground(.hidden)
-                .onChange(of: model.reveals) {
-                    if let id = model.selection { proxy.scrollTo(id) }
-                }
-            }
+            table
             .overlay {
                 if model.shown.isEmpty, !model.filter.isEmpty {
                     SwiftFilterEmptyView(filter: SwiftDeclaration.visible(model.filter))
                 }
             }
         }
+    }
+
+    private var table: some View {
+        let lines = model.lines
+        return SwiftRowTable(
+            version: lines.version, count: lines.count, id: lines.id, index: lines.number(of:),
+            isSelectable: { lines.line($0).row != nil }, selection: model.selection.map { .row($0) },
+            reveals: model.reveals,
+            choose: { id in
+                if case .row(let root) = id { model.selection = root } else if id == nil { model.selection = nil }
+            }
+        ) { SwiftViewsCell(line: lines.line($0), isFirst: $0 == 0) }
     }
 
     @ViewBuilder
@@ -222,6 +212,22 @@ struct SwiftViewsBrowser: View {
         } else {
             LumenEmptyState("Select a view to read what is in it.", prominence: .inline)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// One line of the list: a group's title or a root.
+private struct SwiftViewsCell: View {
+    let line: (title: String, row: SwiftViewsContent.Root?)
+    let isFirst: Bool
+
+    var body: some View {
+        if let root = line.row {
+            Text(root.title).lineLimit(1).truncationMode(.middle)
+                .padding(.vertical, Lumen.Space.s2)
+                .help(root.fullName)
+        } else {
+            SwiftSectionTitle(title: line.title, isFirst: isFirst)
         }
     }
 }
