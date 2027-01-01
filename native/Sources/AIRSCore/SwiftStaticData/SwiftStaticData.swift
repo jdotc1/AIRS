@@ -5,7 +5,7 @@ import Foundation
 public struct SwiftStaticData: Equatable, Sendable {
     public static let kind = "airs.swift-static-data"
     public static let schemaVersion = 1
-    public static let model = "swift-static-data-v12"
+    public static let model = "swift-static-data-v13"
     public static let flowModel = "swift-address-flow-v10"
     public static let pointerModel = "swift-metadata-pointer-v2"
 
@@ -200,10 +200,15 @@ public struct SwiftStaticData: Equatable, Sendable {
     public struct Instantiation: Equatable, Sendable {
         public var words: Int
         public var privateWords: Int
+        /// The words that the instantiation function stores, or why every word is unknown.
+        var filled: [[SDFact.Field]] = []
+        public var filledReason: String?
 
         var json: SMJSON {
             var b = SMBuilder()
             b.number("words", words); b.number("privateWords", privateWords)
+            b.list("filled", filled) { SDFact.fields($0).json }
+            b.text("filledReason", filledReason)
             return b.json
         }
     }

@@ -2,6 +2,7 @@
 extension SDShapes {
     /// The descriptor at `address`; `traits` are the names that M gives to its flags.
     mutating func conformance(at address: UInt64, traits: [String],
+                              fill: (UInt64, Int, inout SMWork) throws -> (reason: String?, rows: [[SDFact.Field]]),
                               _ resolver: inout SMResolver) throws -> SDCandidate? {
         guard isConstant(address, 16) else { return nil }
         let flags = try image.word(address + 12)
@@ -100,6 +101,9 @@ extension SDShapes {
             if try image.word(address + part + 4) != 0 {
                 guard let code = direct(address + part + 4), isCode(code) else { return nil }
                 links.append(.init(offset: part + 4, role: "instantiator", target: code))
+                let found = try fill(code, Int(words), &resolver.work)
+                instantiation?.filledReason = found.reason
+                if found.reason == nil { instantiation?.filled = found.rows }
             }
             if try image.word(address + part + 8) != 0 {
                 guard let data = direct(address + part + 8), inSegment(data) else { return nil }

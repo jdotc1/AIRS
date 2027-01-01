@@ -13,6 +13,7 @@ indirect enum SMJSON: Sendable {
     /// Below zero, by its magnitude. Documents that hold one have no decoder.
     case negative(UInt64)
     case bool(Bool)
+    case null
 
     static func invalid() -> SwiftMetadataRefusal { .init(code: "invalidDocument") }
     static func list<Element: Sendable>(_ elements: [Element], _ make: @escaping @Sendable (Element) -> SMJSON) -> SMJSON {
@@ -43,6 +44,7 @@ indirect enum SMJSON: Sendable {
         case .integer(let value): output += Array(String(value).utf8)
         case .negative(let value): output += Array(("-" + String(value)).utf8)
         case .bool(let value): output += Array((value ? "true" : "false").utf8)
+        case .null: output += Array("null".utf8)
         }
     }
 
@@ -76,7 +78,7 @@ indirect enum SMJSON: Sendable {
             items += count
             for position in 0..<count { element(position).measure(items: &items, strings: &strings) }
         case .string(let value): strings += value.utf8.count
-        case .integer, .negative, .bool: break
+        case .integer, .negative, .bool, .null: break
         }
     }
 
@@ -87,7 +89,7 @@ indirect enum SMJSON: Sendable {
         case .fields(let values): values.allSatisfy { !keys.contains($0.key) && $0.value.isFree(of: keys) }
         case .array(let values): values.allSatisfy { $0.isFree(of: keys) }
         case .list(let count, let element): (0..<count).allSatisfy { element($0).isFree(of: keys) }
-        case .string, .integer, .negative, .bool: true
+        case .string, .integer, .negative, .bool, .null: true
         }
     }
 

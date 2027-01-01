@@ -67,6 +67,9 @@ def two_calls(order, extra=(), before_second=()):
     return head + [0xB5000000 | (len(body) + 1) << 5] + body + tail
 
 
+HELPER_STEPS = D.HELPER_STEPS
+
+
 def helper_case(body, instantiator=(), conditions=0):
     """An instantiator that stores what `body` returns. In `body`, 'get' and 'meta' are calls of the getter
     and of the accessor."""
@@ -179,6 +182,13 @@ class HelperTests(unittest.TestCase):
             with self.subTest(reason):
                 self.assertEqual(case, (reason, []))
 
+    def test_the_limit_of_a_helper(self):
+        # The two ways through the merged accessor are 12 instructions; NOPs before its call add one each.
+        for count, reason in ((HELPER_STEPS - 12, None), (HELPER_STEPS - 11, 'helperTooLong')):
+            with self.subTest(count=count):
+                body = merged(test=0xB5000100 + (count << 5), before=(0xD503201F,) * count)
+                self.assertEqual(helper_case(body)[0], reason)
+
     def test_compiled_helpers_against_the_twin(self):
         for name in ('cached-o', 'cached-onone', 'cached-o-arm64e', 'cached-onone-arm64e'):
             with self.subTest(name):
@@ -204,6 +214,17 @@ class InstantiatorTests(unittest.TestCase):
     def test_a_stored_witness_table(self):
         self.assertEqual(follow('ok'), (None, [{'index': 1, 'from': '0x2a4', 'conformance': '0x100',
                                                 'form': 'witnessTable', 'call': '0x2a0', 'metadata': 'entry(x1)'}]))
+
+    def test_a_descriptor_that_the_image_binds(self):
+        # MOV X19, X0; ADRP X8; LDR X0, [X8, #0x100]; BL the getter; STR X0, [X19, #8].
+        words = [0xD65F03C0, 0xAA0003F3, 0x90000008, 0xF9408100, 0x97FFFFFC, 0xF9000660, 0xD65F03C0]
+        for symbol, key in (('_$sSiSQsMc', 'conformanceSymbol'), ('_$sSiSQsWP', 'reason')):
+            with self.subTest(symbol):
+                flow = D.Flow(BASE, words, [BASE, BASE + 4], symbol_of=lambda target: GETTER if target == BASE else None,
+                              bound_of={0x100: symbol}.get)
+                reason, [row] = D.filled_words(flow, BASE + 4, 2, set(), flow.bound_of)
+                self.assertEqual((reason, row.get(key)),
+                                 (None, symbol if key == 'conformanceSymbol' else 'storedValue'))
 
     def test_rows_that_say_less(self):
         for name, reason in (('storedValue', 'storedValue'), ('ways', 'notOnEveryWay'), ('oneWay', 'notOnEveryWay')):
