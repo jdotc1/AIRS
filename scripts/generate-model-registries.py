@@ -29,7 +29,7 @@ def validate(source):
     exact_keys(source, ('cfg_models', 'linear_models', 'whole_function_models', 'current_model', 'swift_broad_pairs', 'swift_caller_error_test_model',
                        'swift_import_effect_admission_model', 'swift_indirect_target_shape_model',
                        'swift_value_witness_admission_model', 'swift_view_trees_model',
-                       'swift_metadata_model'))
+                       'swift_metadata_model', 'swift_references_model'))
     for key in ('cfg_models', 'linear_models', 'whole_function_models', 'swift_broad_pairs'):
         if not isinstance(source[key], list):
             raise ValueError(f'{key} must be an array')
@@ -64,7 +64,7 @@ def validate(source):
     fact_models = [source[key] for key in ('swift_caller_error_test_model', 'swift_import_effect_admission_model',
                                            'swift_indirect_target_shape_model',
                                            'swift_value_witness_admission_model', 'swift_view_trees_model',
-                                           'swift_metadata_model')]
+                                           'swift_metadata_model', 'swift_references_model')]
     for value in fact_models:
         label(value)
     unique(labels + models + fact_models, 'model')
@@ -108,6 +108,7 @@ def render(source):
         f'SWIFT_VALUE_WITNESS_ADMISSION_MODEL = {source["swift_value_witness_admission_model"]!r}',
         f'SWIFT_VIEW_TREES_MODEL = {source["swift_view_trees_model"]!r}',
         f'SWIFT_METADATA_MODEL = {source["swift_metadata_model"]!r}',
+        f'SWIFT_REFERENCES_MODEL = {source["swift_references_model"]!r}',
         'SWIFT_BROAD_PAIRS = (',
         *(f'    {(item["model"], item["profile"])!r},' for item in pairs), ')',
         'SWIFT_BROAD_ENGINE_ONLY_PROFILES = frozenset(' + repr(tuple(
@@ -132,6 +133,7 @@ def render(source):
         f'    static let swiftValueWitnessAdmission = "{source["swift_value_witness_admission_model"]}"',
         f'    static let swiftViewTrees = "{source["swift_view_trees_model"]}"',
         f'    static let swiftMetadata = "{source["swift_metadata_model"]}"',
+        f'    static let swiftReferences = "{source["swift_references_model"]}"',
         '    static let swiftBroadNativePairs: [(model: String, profile: String)] = [',
         *(f'        (model: "{item["model"]}", profile: "{item["profile"]}"),'
           for item in pairs if item['native_admitted']), '    ]', '}',

@@ -252,6 +252,7 @@ class Fixups:
         self.failure = None
         self.table = None
         self.chains: dict = {}
+        self.broken: set = set()  # chains that did not end at their own last fixup
         self.slots: dict = {}
         try:
             self._load()
@@ -329,20 +330,64 @@ class Fixups:
     def _chain(self, segment, page, start, pointer_format):
         key = (segment.address, page)
         reached = self.chains.get(key)
+        if reached.__class__ is Declined:
+            raise reached
         if reached is None:
-            reached = self.chains[key] = set()
-            position, end = page * 0x4000 + start, min((page + 1) * 0x4000, segment.mapped)
-            while position + 8 <= end:
-                reached.add(position)
-                value = int.from_bytes(self.image.read(segment.address + position, 8), 'little')
-                if pointer_format == 12:
-                    step = ((value >> 51) & 0x7FF) * 8
+            reached = set()
+            try:  # what raises leaves no part of the chain behind, and raises again
+                position, end = page * 0x4000 + start, min((page + 1) * 0x4000, segment.mapped)
+                while position + 8 <= end:
+                    reached.add(position)
+                    value = int.from_bytes(self.image.read(segment.address + position, 8), 'little')
+                    if pointer_format == 12:
+                        step = ((value >> 51) & 0x7FF) * 8
+                    else:
+                        step = ((value >> 51) & 0xFFF) * 4
+                    if not step:
+                        break
+                    if step < 8:  # the next fixup would lie in this one
+                        self.broken.add(key)
+                    position += step
                 else:
-                    step = ((value >> 51) & 0xFFF) * 4
-                if not step:
-                    break
-                position += step
+                    self.broken.add(key)  # it left its page, or began outside
+            except Declined as error:
+                self.chains[key] = Declined(error.reason)
+                raise
+            self.chains[key] = reached
         return reached
+
+    def not_followed(self) -> list:
+        """The names of the segments whose fixups are not all known: `all` leaves such slots out without a
+        word, or `resolve` declines them. For the reference reader; nothing here uses it."""
+        image = self.image
+        if self.failure or self.table is None:
+            return [segment.name for segment in image.segments]
+        blob, found = self.blob, []
+        for segment, at in zip(image.segments, self.table):
+            if at and not self._followed(segment, at, blob):
+                found.append(segment.name)
+        return found
+
+    def _followed(self, segment, at, blob):
+        if at + 22 > len(blob):
+            return False
+        _, page_size, form, segment_offset, _, pages = struct.unpack_from('<IHHQIH', blob, at)
+        if (at + 22 + 2 * pages > len(blob) or form not in (2, 6, 12) or page_size != 0x4000
+                or segment_offset != segment.address - self.image.base):
+            return False
+        for page in range(pages):
+            start = struct.unpack_from('<H', blob, at + 22 + 2 * page)[0]
+            if start == 0xFFFF:  # a page without fixups
+                continue
+            if start & 0x8000 or page * 0x4000 >= segment.mapped:
+                return False
+            try:
+                self._chain(segment, page, start, form)
+            except Declined:
+                return False
+            if (segment.address, page) in self.broken:
+                return False
+        return True
 
     def _decode(self, value, pointer_format):
         arm64e = pointer_format == 12
@@ -428,6 +473,8 @@ class OpcodeFixups:
         self.failure = None
         self.found: dict = {}  # address: None for a rebase, or (name, addend)
         self.crowded: set[int] = set()  # fixups with another one less than 8 bytes away
+        # Of a bind: (library ordinal, weak import). For the reference reader; nothing here uses it.
+        self.sources: dict = {}
         try:
             self._load()
         except Declined as error:
@@ -459,6 +506,7 @@ class OpcodeFixups:
         segments, found = self.image.segments, self.found
         at, end = 0, len(code)
         type_, segment, name, addend, address = int(kind == 'lazy'), None, None, 0, 0
+        ordinal, weak = 0, False
 
         def number(signed=False):
             nonlocal at
@@ -487,6 +535,15 @@ class OpcodeFixups:
             for _ in range(count):
                 if not segment.address <= address <= segment.address + segment.size - 8:
                     raise Declined('fixupOpcodes')
+                if kind == 'rebase':
+                    self.sources.pop(address, None)
+                elif kind == 'weak':
+                    # A weak bind states no library: what an earlier bind of the same name said stays.
+                    before = found.get(address)
+                    if not before or before[0] != name:
+                        self.sources.pop(address, None)
+                else:
+                    self.sources[address] = (ordinal, weak)
                 found[address] = entry
                 address = (address + step) % U64_END
 
@@ -506,16 +563,21 @@ class OpcodeFixups:
                 return
             if kind != 'rebase':
                 # The binds have five opcodes before the one that sets the address.
-                if opcode in (0x10, 0x30):
+                if opcode == 0x10:
+                    ordinal = immediate
+                    continue
+                if opcode == 0x30:
+                    ordinal = (immediate | 0xF0) - 0x100 if immediate else 0
                     continue
                 if opcode == 0x20:
-                    number()
+                    ordinal = number()
                     continue
                 if opcode == 0x40:
                     stop = code.find(b'\0', at)
                     if stop < 0:
                         raise Declined('fixupOpcodes')
                     name, at = code[at:stop], stop + 1
+                    weak = bool(immediate & 1)
                     continue
                 if opcode == 0x60:
                     addend = number(signed=True)

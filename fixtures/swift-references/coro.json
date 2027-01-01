@@ -1,0 +1,530 @@
+{
+ "coro-arm64-o": [
+  {
+   "address": "0x1b68",
+   "symbol": "$s4Coro5ChildC1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x1b78",
+   "symbol": "$s4Coro5ChildC1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x1b88",
+   "symbol": "$s4Coro5ChildC4waityyYaFTu"
+  },
+  {
+   "address": "0x1b90",
+   "symbol": "$s4Coro4KeptV1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x1ba0",
+   "symbol": "$s4Coro4KeptV1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x1bb0",
+   "symbol": "$s4Coro9readLaterySiAA5ChildC_0A4Base4Held_ptYaFTu"
+  },
+  {
+   "address": "0x1bb8",
+   "symbol": "$s4Coro4NearC7storageSaySiGvxTwc"
+  },
+  {
+   "address": "0x1bc8",
+   "symbol": "$s4Coro4NearC1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x1bd8",
+   "symbol": "$s4Coro4NearC1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x1be8",
+   "symbol": "$s4Coro4NearC4waityyYaFTu"
+  },
+  {
+   "address": "0x1bf0",
+   "symbol": "$s4Coro5UnderC1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x1c00",
+   "symbol": "$s4Coro5UnderC1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x1c10",
+   "symbol": "$s4Coro5UnderC4waityyYaFTu"
+  },
+  {
+   "address": "0x1c90",
+   "symbol": "$s4Coro4KeptV0A4Base4HeldAadEP1vSaySiGvxTWTwc"
+  },
+  {
+   "address": "0x1ca0",
+   "symbol": "$s4Coro4KeptV0A4Base4HeldAadEP1vSaySiGvyTWTwc"
+  }
+ ],
+ "coro-arm64-onone": [
+  {
+   "address": "0x2ea8",
+   "symbol": "$s4Coro5ChildC1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x2eb8",
+   "symbol": "$s4Coro5ChildC1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x2ec8",
+   "symbol": "$s4Coro5ChildC4waityyYaFTu"
+  },
+  {
+   "address": "0x2ed0",
+   "symbol": "$s4Coro4KeptV1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x2ee0",
+   "symbol": "$s4Coro4KeptV1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x2ef8",
+   "symbol": "$s4Coro9readLaterySiAA5ChildC_0A4Base4Held_ptYaFTu"
+  },
+  {
+   "address": "0x2f00",
+   "symbol": "$s4Coro4NearC7storageSaySiGvxTwc"
+  },
+  {
+   "address": "0x2f10",
+   "symbol": "$s4Coro4NearC1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x2f20",
+   "symbol": "$s4Coro4NearC1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x2f30",
+   "symbol": "$s4Coro4NearC4waityyYaFTu"
+  },
+  {
+   "address": "0x2f38",
+   "symbol": "$s4Coro5UnderC1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x2f48",
+   "symbol": "$s4Coro5UnderC1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x2f58",
+   "symbol": "$s4Coro5UnderC4waityyYaFTu"
+  },
+  {
+   "address": "0x2fd8",
+   "symbol": "$s4Coro4KeptV0A4Base4HeldAadEP1vSaySiGvxTWTwc"
+  },
+  {
+   "address": "0x2fe8",
+   "symbol": "$s4Coro4KeptV0A4Base4HeldAadEP1vSaySiGvyTWTwc"
+  }
+ ],
+ "coro-arm64e-o": [
+  {
+   "address": "0x2180",
+   "symbol": "$s4Coro5ChildC1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x2190",
+   "symbol": "$s4Coro5ChildC1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x21a0",
+   "symbol": "$s4Coro5ChildC4waityyYaFTu"
+  },
+  {
+   "address": "0x21a8",
+   "symbol": "$s4Coro4KeptV1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x21b8",
+   "symbol": "$s4Coro4KeptV1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x21c8",
+   "symbol": "$s4Coro9readLaterySiAA5ChildC_0A4Base4Held_ptYaFTu"
+  },
+  {
+   "address": "0x21d0",
+   "symbol": "$s4Coro4NearC7storageSaySiGvxTwc"
+  },
+  {
+   "address": "0x21e0",
+   "symbol": "$s4Coro4NearC1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x21f0",
+   "symbol": "$s4Coro4NearC1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x2200",
+   "symbol": "$s4Coro4NearC4waityyYaFTu"
+  },
+  {
+   "address": "0x2208",
+   "symbol": "$s4Coro5UnderC1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x2218",
+   "symbol": "$s4Coro5UnderC1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x2228",
+   "symbol": "$s4Coro5UnderC4waityyYaFTu"
+  },
+  {
+   "address": "0x22a8",
+   "symbol": "$s4Coro4KeptV0A4Base4HeldAadEP1vSaySiGvxTWTwc"
+  },
+  {
+   "address": "0x22b8",
+   "symbol": "$s4Coro4KeptV0A4Base4HeldAadEP1vSaySiGvyTWTwc"
+  }
+ ],
+ "coro-arm64e-onone": [
+  {
+   "address": "0x3758",
+   "symbol": "$s4Coro5ChildC1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x3768",
+   "symbol": "$s4Coro5ChildC1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x3778",
+   "symbol": "$s4Coro5ChildC4waityyYaFTu"
+  },
+  {
+   "address": "0x3780",
+   "symbol": "$s4Coro4KeptV1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x3790",
+   "symbol": "$s4Coro4KeptV1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x37a8",
+   "symbol": "$s4Coro9readLaterySiAA5ChildC_0A4Base4Held_ptYaFTu"
+  },
+  {
+   "address": "0x37b0",
+   "symbol": "$s4Coro4NearC7storageSaySiGvxTwc"
+  },
+  {
+   "address": "0x37c0",
+   "symbol": "$s4Coro4NearC1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x37d0",
+   "symbol": "$s4Coro4NearC1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x37e0",
+   "symbol": "$s4Coro4NearC4waityyYaFTu"
+  },
+  {
+   "address": "0x37e8",
+   "symbol": "$s4Coro5UnderC1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x37f8",
+   "symbol": "$s4Coro5UnderC1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x3808",
+   "symbol": "$s4Coro5UnderC4waityyYaFTu"
+  },
+  {
+   "address": "0x3888",
+   "symbol": "$s4Coro4KeptV0A4Base4HeldAadEP1vSaySiGvxTWTwc"
+  },
+  {
+   "address": "0x3898",
+   "symbol": "$s4Coro4KeptV0A4Base4HeldAadEP1vSaySiGvyTWTwc"
+  }
+ ],
+ "coro-base-arm64-o": [
+  {
+   "address": "0x13a8",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x13b8",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x13c8",
+   "symbol": "$s8CoroBase4HeldPAAE1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x13d8",
+   "symbol": "$s8CoroBase4HeldPAAE1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x13e8",
+   "symbol": "$s8CoroBase4HeldPAAE5laterSiyYaFTu"
+  },
+  {
+   "address": "0x13f0",
+   "symbol": "$s8CoroBase0B0C7storageSaySiGvxTwc"
+  },
+  {
+   "address": "0x1400",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x1410",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x1420",
+   "symbol": "$s8CoroBase0B0C4waityyYaFTu"
+  },
+  {
+   "address": "0x1438",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvyTjTwc"
+  },
+  {
+   "address": "0x1448",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvxTjTwc"
+  },
+  {
+   "address": "0x1468",
+   "symbol": "$s8CoroBase0B0C7storageSaySiGvxTjTwc"
+  },
+  {
+   "address": "0x1478",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvyTjTwc"
+  },
+  {
+   "address": "0x1488",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvxTjTwc"
+  },
+  {
+   "address": "0x1498",
+   "symbol": "$s8CoroBase0B0C4waityyYaFTjTu"
+  },
+  {
+   "address": "0x14b0",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvxTwdTwc"
+  },
+  {
+   "address": "0x14c0",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvyTwdTwc"
+  }
+ ],
+ "coro-base-arm64-onone": [
+  {
+   "address": "0x20c0",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x20d0",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x20e0",
+   "symbol": "$s8CoroBase4HeldPAAE1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x20f0",
+   "symbol": "$s8CoroBase4HeldPAAE1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x2100",
+   "symbol": "$s8CoroBase4HeldPAAE5laterSiyYaFTu"
+  },
+  {
+   "address": "0x2108",
+   "symbol": "$s8CoroBase0B0C7storageSaySiGvxTwc"
+  },
+  {
+   "address": "0x2118",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x2128",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x2138",
+   "symbol": "$s8CoroBase0B0C4waityyYaFTu"
+  },
+  {
+   "address": "0x2150",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvyTjTwc"
+  },
+  {
+   "address": "0x2160",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvxTjTwc"
+  },
+  {
+   "address": "0x2180",
+   "symbol": "$s8CoroBase0B0C7storageSaySiGvxTjTwc"
+  },
+  {
+   "address": "0x2190",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvyTjTwc"
+  },
+  {
+   "address": "0x21a0",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvxTjTwc"
+  },
+  {
+   "address": "0x21b0",
+   "symbol": "$s8CoroBase0B0C4waityyYaFTjTu"
+  },
+  {
+   "address": "0x21c8",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvxTwdTwc"
+  },
+  {
+   "address": "0x21d8",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvyTwdTwc"
+  }
+ ],
+ "coro-base-arm64e-o": [
+  {
+   "address": "0x1c20",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x1c30",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x1c40",
+   "symbol": "$s8CoroBase4HeldPAAE1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x1c50",
+   "symbol": "$s8CoroBase4HeldPAAE1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x1c60",
+   "symbol": "$s8CoroBase4HeldPAAE5laterSiyYaFTu"
+  },
+  {
+   "address": "0x1c68",
+   "symbol": "$s8CoroBase0B0C7storageSaySiGvxTwc"
+  },
+  {
+   "address": "0x1c78",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x1c88",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x1c98",
+   "symbol": "$s8CoroBase0B0C4waityyYaFTu"
+  },
+  {
+   "address": "0x1cb0",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvyTjTwc"
+  },
+  {
+   "address": "0x1cc0",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvxTjTwc"
+  },
+  {
+   "address": "0x1ce0",
+   "symbol": "$s8CoroBase0B0C7storageSaySiGvxTjTwc"
+  },
+  {
+   "address": "0x1cf0",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvyTjTwc"
+  },
+  {
+   "address": "0x1d00",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvxTjTwc"
+  },
+  {
+   "address": "0x1d10",
+   "symbol": "$s8CoroBase0B0C4waityyYaFTjTu"
+  },
+  {
+   "address": "0x1d28",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvxTwdTwc"
+  },
+  {
+   "address": "0x1d38",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvyTwdTwc"
+  }
+ ],
+ "coro-base-arm64e-onone": [
+  {
+   "address": "0x2c28",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x2c38",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x2c48",
+   "symbol": "$s8CoroBase4HeldPAAE1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x2c58",
+   "symbol": "$s8CoroBase4HeldPAAE1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x2c68",
+   "symbol": "$s8CoroBase4HeldPAAE5laterSiyYaFTu"
+  },
+  {
+   "address": "0x2c70",
+   "symbol": "$s8CoroBase0B0C7storageSaySiGvxTwc"
+  },
+  {
+   "address": "0x2c80",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvyTwc"
+  },
+  {
+   "address": "0x2c90",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvxTwc"
+  },
+  {
+   "address": "0x2ca0",
+   "symbol": "$s8CoroBase0B0C4waityyYaFTu"
+  },
+  {
+   "address": "0x2cb8",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvyTjTwc"
+  },
+  {
+   "address": "0x2cc8",
+   "symbol": "$s8CoroBase4HeldP1vSaySiGvxTjTwc"
+  },
+  {
+   "address": "0x2ce8",
+   "symbol": "$s8CoroBase0B0C7storageSaySiGvxTjTwc"
+  },
+  {
+   "address": "0x2cf8",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvyTjTwc"
+  },
+  {
+   "address": "0x2d08",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvxTjTwc"
+  },
+  {
+   "address": "0x2d18",
+   "symbol": "$s8CoroBase0B0C4waityyYaFTjTu"
+  },
+  {
+   "address": "0x2d30",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvxTwdTwc"
+  },
+  {
+   "address": "0x2d40",
+   "symbol": "$s8CoroBase0B0C1vSaySiGvyTwdTwc"
+  }
+ ]
+}
