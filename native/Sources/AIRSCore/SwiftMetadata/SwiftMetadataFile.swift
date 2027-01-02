@@ -107,6 +107,13 @@ public enum SwiftMetadataFile {
         return (try SwiftParameterCallsReader().read(loaded.bytes), loaded.slice, loaded.image)
     }
 
+    /// Register preservation and input evidence for the selected ARM64 slice.
+    public static func readFunctionRegisters(_ url: URL, architecture: String? = nil) throws
+        -> (registers: SwiftFunctionRegisters, slice: SwiftMetadataSlice, image: URL) {
+        let loaded = try load(url, architecture: architecture)
+        return (try SwiftFunctionRegistersReader().read(loaded.bytes), loaded.slice, loaded.image)
+    }
+
     /// Both documents of the ARM64 slice that has this size and SHA-256, or nil when no slice has both.
     /// The name of an architecture does not decide: two ARM64 subtypes are both called `arm64`.
     public static func readWithFunctionMap(_ url: URL, sliceSize: UInt64, sliceSHA256: String) throws -> (metadata: SwiftMetadataDocument, functions: SwiftFunctionMap, slice: SwiftMetadataSlice, image: URL)? {

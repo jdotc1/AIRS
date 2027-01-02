@@ -820,7 +820,7 @@ def recorded():
 
 class SwiftArm64FieldTests(unittest.TestCase):
     def test_every_function_has_vectors(self):
-        self.assertEqual(functions(), set(EXPECTED) | set(RECORDED))
+        self.assertEqual(functions(), set(EXPECTED) | set(RECORDED) | {'register_fp_sources'})
 
     def test_fields_of_a_word(self):
         rows = operand_rows()
@@ -837,6 +837,38 @@ class SwiftArm64FieldTests(unittest.TestCase):
                         wrong.append(f'{row.word:08x} {row.name} {row.text}: {said!r}, expected {wanted!r}')
                 self.assertEqual(len(wrong), 0, f'{len(wrong)} words, first {wrong[:1]}')
                 self.assertGreater(len(found), 1, 'the recorded words have no word of this group')
+
+    def test_register_contract_vector_sources(self):
+        """Use the assembler operands to distinguish a transfer, a vector read and a refusal."""
+        seen = set()
+        for row in operand_rows():
+            if row.name == 'fmov' and re.fullmatch(r'(?:w(?:\d+|zr), s\d+|x(?:\d+|zr), d\d+)', row.text):
+                wanted = (int(row.ops[1][1:]),)
+            elif row.name == 'fmov' and re.fullmatch(r'(?:s\d+, w(?:\d+|zr)|d\d+, x(?:\d+|zr))', row.text):
+                wanted = ()
+            elif row.name in ('fmul', 'fdiv', 'fadd', 'fsub') and re.fullmatch(
+                    r'([sd])\d+, \1\d+, \1\d+', row.text):
+                wanted = tuple(int(reg[1:]) for reg in row.ops[1:])
+            elif row.name in ('fmov', 'fcmp', 'fmadd', 'fcvtzs', 'scvtf', 'umov', 'smov'):
+                wanted = 'unknown'
+            elif row.name in ('ldr', 'str', 'ldp', 'stp', 'b', 'blr', 'ret', 'sub', 'and', 'add'):
+                wanted = None
+            else:
+                continue
+            seen.add(len(wanted) if isinstance(wanted, tuple) else wanted)
+            self.assertEqual(W.register_fp_sources(row.word), wanted, f'{row.name} {row.text}')
+        self.assertEqual(seen, {None, 'unknown', 0, 1, 2})
+
+    def test_whole_vector_copy_is_the_equal_source_form_only(self):
+        found = set()
+        for row in operand_rows():
+            if row.name != 'orr.16b':
+                continue
+            same = row.ops[1] == row.ops[2]
+            found.add(same)
+            wanted = (int(row.ops[1][1:]),) if same else 'unknown'
+            self.assertEqual(W.register_fp_sources(row.word), wanted)
+        self.assertEqual(found, {True, False})
 
     def test_every_hint(self):
         for hint in range(128):
