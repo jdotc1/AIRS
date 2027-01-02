@@ -820,7 +820,25 @@ def recorded():
 
 class SwiftArm64FieldTests(unittest.TestCase):
     def test_every_function_has_vectors(self):
-        self.assertEqual(functions(), set(EXPECTED) | set(RECORDED) | {'register_fp_sources'})
+        self.assertEqual(functions(), set(EXPECTED) | set(RECORDED) | {'register_fp_sources', 'register_result_widths'})
+
+    def test_register_result_destinations(self):
+        # Independent assembler operands. Include loads whose memory size differs
+        # from their destination and a writeback which differs from the transfer.
+        for encoding, destinations in [
+            (0xB8404420, 'w0 x1'), (0x69400440, 'x0 x1'), (0x98000021, 'x1'),
+            (0x39800040, 'x0'), (0x79C00061, 'w1'), (0x10000020, 'x0'),
+            (0x9AC24C20, 'w0'), (0x3CC10420, 'q0 x1'), (0x7D400040, 'h0'),
+            (0x1E270020, 's0'), (0x4EA01C00, 'q0'), (0x4E228420, 'unknown'),
+        ]:
+            expected = [None, None, None]
+            for reg in destinations.split():
+                if reg == 'unknown':
+                    expected[2] = 'unknownWidth'
+                else:
+                    index = int(reg[1:]) if reg[0] in 'wx' else 2
+                    expected[index] = 'full' if reg[0] in 'xdq' else 'narrow'
+            self.assertEqual(W.register_result_widths(encoding, A.decode_effect(encoding)), tuple(expected), hex(encoding))
 
     def test_fields_of_a_word(self):
         rows = operand_rows()

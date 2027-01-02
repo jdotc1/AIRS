@@ -1,0 +1,11 @@
+[
+  {"label":"ordinary alternate load","at":552,"bytes":[28,0,0,0,0,24,116,26,0,0,1,0,0,0,1,0,0,0,0,0],"remaining":[0,1]},
+  {"label":"alternate weak link","at":552,"bytes":[28,0,0,0,0,24,116,26,0,0,1,0,0,0,1,0,1,0,0,0]},
+  {"label":"alternate reexport","at":552,"bytes":[28,0,0,0,0,24,116,26,0,0,1,0,0,0,1,0,2,0,0,0]},
+  {"label":"alternate short offset","at":556,"bytes":[0,24,116,26]},
+  {"label":"invalid library UTF-8","at":568,"bytes":[255]},
+  {"label":"page start outside declared record","at":32816,"bytes":[22]},
+  {"label":"page start only partly included","at":32816,"bytes":[23]},
+  {"label":"page record covers import table","at":32816,"bytes":[28]},
+  {"label":"declared record longer than blob","at":32816,"bytes":[255]}
+]

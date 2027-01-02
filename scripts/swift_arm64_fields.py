@@ -1025,3 +1025,39 @@ def register_fp_sources(word):
     if word & 0xFFA0FC00 in (0x1E200800, 0x1E201800, 0x1E202800, 0x1E203800):
         return rn(word), rm(word)  # two sources, S or D: FMUL, FDIV, FADD, FSUB
     return 'unknown'
+
+
+def register_result_widths(word, effect):
+    """Final destinations of a word admitted by the register walk, in x0, x1, d0 order.
+
+    Return None for no write. A post-index base and the transferred value have
+    distinct widths. An opaque SIMD destination leaves only that width unknown.
+    """
+    result = [None, None, None]
+    if effect.kind in ('load', 'store'):
+        if effect.kind == 'load':
+            full = effect.width >= 8
+            if not effect.vector:
+                if effect.rn is None:
+                    full |= word >> 30 == 2  # LDRSW literal
+                elif len(effect.registers) == 2:
+                    full |= word >> 30 == 1  # LDPSW
+                else:
+                    full |= word >> 22 & 3 == 2  # LDRSB, LDRSH or LDRSW into X
+            for r in effect.registers:
+                if r == 0 or (r == 1 and not effect.vector):
+                    result[2 if effect.vector else r] = 'full' if full else 'narrow'
+        if effect.rn in (0, 1) and changes_base(word, effect):
+            result[effect.rn] = 'full'
+    else:
+        # ADR and ADRP always write X. CRC32 writes W even with an X source.
+        full = (word >> 31 or is_adr(word)) and word & 0x7FE0E000 != 0x1AC04000
+        for r in effect.writes:
+            if r < 2:
+                result[r] = 'full' if full else 'narrow'
+        if 0 in effect.vector_writes:
+            if register_fp_sources(word) == 'unknown':
+                result[2] = 'unknownWidth'
+            else:
+                result[2] = 'full' if word & (1 << 22) or word & 0xFFE0FC00 == 0x4EA01C00 else 'narrow'
+    return tuple(result)

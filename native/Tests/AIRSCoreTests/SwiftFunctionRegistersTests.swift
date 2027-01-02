@@ -13,7 +13,7 @@ final class SwiftFunctionRegistersTests: XCTestCase {
 
     private static func checkDocument(_ name: String) throws {
         let result = try SwiftFunctionRegistersReader().read(bytes(name))
-        let expected = try Data(contentsOf: fixtures.appendingPathComponent("expected/\(name).json"))
+        let expected = try Data(contentsOf: fixtures.appendingPathComponent("expected-v2/\(name).json"))
         let actual = result.canonicalData()
         if actual != expected {
             let object = try XCTUnwrap(JSONSerialization.jsonObject(with: expected) as? [String: Any])
@@ -32,6 +32,40 @@ final class SwiftFunctionRegistersTests: XCTestCase {
         try Self.checkDocument("compiled-registers")
     }
 
+    func testLastWritesAndImportedCalls() throws {
+        try Self.checkDocument("result-registers")
+    }
+
+    func testBindingRefusals() throws {
+        try checkBindings("binding-changes")
+    }
+
+    func testProviderAndPageBounds() throws {
+        try checkBindings("provider-changes")
+    }
+
+    private func checkBindings(_ file: String) throws {
+        struct Edit: Decodable {
+            let label: String
+            let at: Int
+            let bytes: [UInt8]
+            let remaining: [Int]?
+        }
+        let edits = try Data(contentsOf: Self.fixtures.appendingPathComponent(file + ".json"))
+        let source = try Self.bytes("result-registers")
+        for edit in try JSONDecoder().decode([Edit].self, from: edits) {
+            var copy = source
+            let changed = edit.at..<(edit.at + edit.bytes.count)
+            XCTAssertNotEqual(Array(source[changed]), edit.bytes, edit.label)
+            copy.replaceSubrange(changed, with: edit.bytes)
+            let image = try SMImage(copy)
+            let code = try SDCodeReader(functionsIn: image, maximumWords: 4096, maximumFunctions: 128)
+            let slots = try FRImports.read(image, code: code)
+            let expected = Set((edit.remaining ?? []).map { image.imageBase + 1128 + UInt64($0 * 12) })
+            XCTAssertEqual(slots, expected, edit.label)
+        }
+    }
+
     func testHandCasesAndLongTailChainOnSmallStack() {
         let done = expectation(description: "read the instruction cases on a small stack")
         let thread = Thread {
@@ -44,6 +78,7 @@ final class SwiftFunctionRegistersTests: XCTestCase {
                 let rows = try chain.functions(arm64e: false)
                 XCTAssertEqual(rows.count, 2048)
                 XCTAssertTrue(rows.allSatisfy { $0.inputs.reason == nil && $0.preservation.reason == nil })
+                XCTAssertTrue(rows.allSatisfy { $0.results.x0.written == false && $0.results.d0.written == false })
             } catch {
                 XCTFail("\(error)")
             }
@@ -61,6 +96,8 @@ final class SwiftFunctionRegistersTests: XCTestCase {
         let code = FRProgram(starts: [0, 20], end: 32) { words[Int($0 / 4)] }
         let rows = try code.functions(arm64e: false)
         XCTAssertEqual(rows.map(\.inputs.registers), [["x0", "x1"], ["x1"]])
+        XCTAssertEqual(rows.map(\.results.x0.written), [true, false])
+        XCTAssertEqual(rows.map(\.results.x0.width), ["full", nil])
         XCTAssertTrue(rows.allSatisfy { $0.preservation.reason == nil && $0.inputs.reason == nil })
     }
 
@@ -205,7 +242,8 @@ final class SwiftFunctionRegistersTests: XCTestCase {
         XCTAssertFalse(refused.functions.isEmpty)
         XCTAssertTrue(refused.functions.allSatisfy {
             $0.inputs.reason == "arm64e" && $0.inputs.registers.isEmpty &&
-            $0.preservation.reason == "arm64e" && $0.preservation.registers.isEmpty
+            $0.preservation.reason == "arm64e" && $0.preservation.registers.isEmpty &&
+            $0.results.x0.reason == "arm64e" && $0.results.x1.reason == "arm64e" && $0.results.d0.reason == "arm64e"
         })
     }
 

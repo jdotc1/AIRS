@@ -19,6 +19,7 @@ struct SMPointers {
     /// The fixups of an image whose pointers are opcodes; nil when they are not read.
     private var opcodes: SMOpcodes?
     private let version: Int
+    private let requireCompleteChains: Bool
     /// Per segment and page, one bit for each byte offset that the chain reaches.
     private var pages: [Int: [Int: [UInt64]]] = [:]
     let encoding: String
@@ -26,9 +27,10 @@ struct SMPointers {
     private(set) var importsFormat: Int?
     private(set) var importCount: Int?
 
-    init(_ image: SMImage, version: Int = 1) {
+    init(_ image: SMImage, version: Int = 1, requireCompleteChains: Bool = false) {
         self.image = image
         self.version = version
+        self.requireCompleteChains = requireCompleteChains
         let stated = version == 2 && image.fixups.isEmpty
         encoding = !image.fixups.isEmpty ? "chained" : stated && !image.opcodeCommands.isEmpty ? "opcodes" : "none"
         if stated {
@@ -99,6 +101,13 @@ struct SMPointers {
         guard record <= header.size - 22 else { throw SMDeclined("fixupSegment") }
         let base = header.data + record
         let pageCount = Int(image.u16(file: base + 20))
+        if requireCompleteChains {
+            // The page array must belong to this segment record, before the import table.
+            let length = Int(image.u32(file: base))
+            guard header.starts >= 28, table[index] >= 4 + 4 * table.count,
+                  length >= 22 + 2 * pageCount, record + length <= header.imports,
+                  header.imports + 4 * header.count <= header.symbols else { throw SMDeclined("fixupSegment") }
+        }
         let (delta, under) = segment.address.subtractingReportingOverflow(image.imageBase)
         guard pageCount * 2 <= header.size - record - 22, !under, image.u64(file: base + 8) == delta,
               image.u16(file: base + 4) == 0x4000 else { throw SMDeclined("fixupSegment") }
@@ -181,10 +190,11 @@ struct SMPointers {
             reached[position / 64] |= 1 << UInt64(position % 64)
             let value = image.u64(file: segment.fileOffset + Int(at))
             let next = format == 12 ? Int(value >> 51 & 0x7ff) * 8 : Int(value >> 51 & 0xfff) * 4
-            if next == 0 { break }
+            if next == 0 { return reached }
+            if requireCompleteChains && next < 8 { break }
             position += next
         }
-        return reached
+        return requireCompleteChains ? [UInt64](repeating: 0, count: reached.count) : reached
     }
 
     private func decode(_ value: UInt64, format: Int, header: Header, _ work: inout SMWork) throws -> SMSlotTarget {

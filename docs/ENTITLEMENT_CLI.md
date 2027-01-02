@@ -126,11 +126,13 @@ airs-entitlements swift-witness-entries --input fixtures/swift-slot-calls/images
 
 ## Swift function registers
 
-`swift-function-registers` reports which registers each listed arm64 function preserves
-and which incoming values it reads. The two answers have separate completion states.
-A private save and restore alone does not count as an input. Preservation includes
-`x19` through `x29` and only the low 64 bits of `v8` through `v15`. An `unknown` answer
-gives the reason and can still list established facts. Both answers are unknown on arm64e.
+`swift-function-registers` reports which registers each listed arm64 function preserves,
+which incoming values it reads and whether it writes `x0`, `x1` and `d0` on every normal
+return. Each register's last write has a width when all paths write it. A private save and
+restore alone does not count as an input. Preservation includes `x19` through `x29` and
+the low 64 bits of `v8` through `v15`. The report counts `byConvention` answers separately
+when they depend on an imported callee. An `unknown` answer gives a reason and can still
+list established facts. All answers are unknown on arm64e.
 
 The command prints one canonical `airs.swift-function-registers` JSON document.
 With `--lines` it writes an image header followed by one object per function.
