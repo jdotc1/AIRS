@@ -50,9 +50,12 @@ It has two parts:
   ([static data contract](docs/swift/SWIFT_STATIC_DATA_CONTRACT.md)). For Swift records it
   can say which bytes refer to something else, so that a record can be written again
   ([references contract](docs/swift/SWIFT_REFERENCES_CONTRACT.md)).
-- **In the application and on the command line.** The application shows these readings on
-  [four pages](docs/NATIVE_SWIFT_PAGES.md). [`airs-entitlements`](docs/ENTITLEMENT_CLI.md) writes
-  these Swift documents as files.
+- **Swift on the command line.** The application groups Swift results on
+  [four pages](docs/NATIVE_SWIFT_PAGES.md). [`airs-entitlements`](docs/ENTITLEMENT_CLI.md) also
+  reports [calls through function parameters](docs/swift/pages/parameter-calls.md) and
+  [register use](docs/swift/pages/function-registers.md). For each arm64 function,
+  `swift-function-registers` reports which registers it preserves and which entry values
+  it reads. Either answer can be incomplete. The report explains why.
 - **Saved reports.** Results are saved as files that can be reopened, summarised and
   compared across builds ([examples](docs/SAVED_REPORT_COMMAND_EXAMPLES.md)).
 
@@ -85,6 +88,9 @@ The current release is the
 [AIRS 0.4.0 build 33 preview](https://github.com/jdotc1/AIRS/releases/tag/v0.4.0-build33).
 It requires macOS 27 on Apple silicon and adds the imported-callee Swift error-flow
 profile ([release record](docs/RELEASE_0_4_0_BUILD33.md)).
+
+The [Swift reader index](docs/swift/README.md) describes the current source. Build
+`airs-entitlements` from source for the newer commands, including `swift-function-registers`.
 
 ## Requirements
 

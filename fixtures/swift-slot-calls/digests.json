@@ -1383,6 +1383,12 @@
 "v26-result-that-only-a-way-asks-for":"23f0c7fefe9b7620bf703d586535cddc9c6f8298ed6b62f854703692ea946518",
 "v26-roots-of-an-address":"93fe0be143c4b7c6f0181a6583ca7f1e5ba48099b7fc119242fdb9b9c7fb339a",
 "v26-frame-carries-whole-words":"68273f1a3ce3cf32f80375f9ccd36a0eb76e7c756f4d62033ea1019f599285c4",
+"v26-frame-repeated-destination":"2826a99f2d64bfac74cf1310db0686c9a1b6b6f49170e2d0c240907073c1e96f",
+"v26-frame-repeated-destination-signature":"ab051b920427cf7268787229f8102c5b1ca8cf19a26362bd09dac21f1dbc3784",
+"v26-frame-writeback-by-zero":"9390e0d3204d8857fa735426c12cab7bf474d44a81fd6b6a24d66a439976ffef",
+"v26-frame-base-without-writeback":"28f61ee06764d61c992020081bf63ca29a255db5fd59f650faf90914d2751467",
+"v26-frame-writeback-one-of-two":"8136d222de690c61bc5e8e277488cc5d373c91edf57071e2de49191f4beae8f6",
+"v26-frame-repeated-source":"8da5946a11fcdeb043b8f914304bca98a680add60e15bd68e42872661afa91ae",
 "v26-other-entry-without-pointers":"6d07d4a77de13bd8cc725404dda6cc27184e337727ba7447d5cee38d2ace3dfc"},
 "changed":[
 ["callers-arm64e",25952,"38fcffff","e948891f694393d93fef9bfe7422c1558650da866d1a925c68e0a3da3e037997"],

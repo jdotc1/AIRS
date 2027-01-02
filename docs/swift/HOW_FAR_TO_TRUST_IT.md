@@ -33,9 +33,16 @@ the same as in the program; or else by exact file, line and column.
 
 ## AIRS's own app
 
+The reader saw the stripped copy of an arm64 SwiftPM release build with 72,295 call sites. The
+initial comparison matched 33,879 of its 39,757 `proven` rows. Of the remaining 5,878, a
+[second comparison](SWIFT_SLOT_CALLS_OPEN_CALLS.md#a-separate-compiler-comparison-on-the-v25-build)
+matched 441 by reproduced symbol and witness offset and 156 by assembler-local name. The table
+includes those 597 matches. The second comparison used the saved v25 document and compiler
+output and covered only the unmatched `proven` rows of this build.
+
 | row | agree | wrong | not tied |
 |---|---:|---:|---:|
-| `proven` | 33,879 | 0 | 5,878 |
+| `proven` | 34,476 | 0 | 5,281 |
 | `convention` | 551 | 0 | 95 |
 | `indicated` | 131 | 0 | 457 |
 | `function` | 1,327 | 0 | 1,804 |

@@ -52,6 +52,31 @@ final class SwiftSlotCallsTests: XCTestCase {
         }
     }
 
+    /// §3: a section can declare a whole word when fewer than four of its bytes are mapped.
+    func testPageWalkIgnoresShortMappedTails() throws {
+        var image = try SMImage(Self.image("synthetic-signed"))
+        let text = try XCTUnwrap(image.sections.first { $0.name == Array("__text".utf8) })
+        let region = try XCTUnwrap(image.region(text.address))
+        let end = text.address + UInt64(region.available)
+        let program = SDProgram(starts: [], body: { _ in
+            SDBody(start: 0, count: 0, word: { _ in 0 }, isData: { _ in false })
+        }, stubs: [:])
+        let flow = SCFlow(program: program, accessors: [:], stubs: [:], metadata: [:], classes: [],
+                          witnesses: [], tableJumps: [:], possible: [:], asynchronous: [], generics: [:],
+                          helpers: [], arm64e: true)
+        for left in 1...3 {
+            let tail = end - UInt64(left)
+            XCTAssertEqual(image.region(tail)?.available, left)
+            image.sections = [SMSection(segmentName: text.segmentName, name: text.name, address: tail,
+                                        size: 4, segment: text.segment, flags: text.flags), text]
+            var resolver = SMReading(image).resolver
+            var walk = SCTakes(image, program, end, [])
+            XCTAssertFalse(try walk.takes((end + 3) & ~3, 30, flow, &resolver))
+            // The ordinary first word is RET X30.
+            XCTAssertTrue(try walk.takes(text.address, 30, flow, &resolver))
+        }
+    }
+
     /// §3: a load or a sum on `resume(s)` is nothing known.
     func testNothingIsBuiltOnAResumedAccessor() {
         var terms = SCTerms()

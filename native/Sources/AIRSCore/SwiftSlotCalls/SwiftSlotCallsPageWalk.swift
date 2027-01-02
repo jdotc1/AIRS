@@ -24,7 +24,7 @@ struct SCTakes {
         self.data = data
         code = image.sections.compactMap { section in
             guard section.flags & 0x8000_0400 != 0, section.flags & 0xff != 8, section.size >= 4,
-                  let region = image.region(section.address) else { return nil }
+                  let region = image.region(section.address), region.available >= 4 else { return nil }
             return (section.address, min(section.size, UInt64(region.available)), region.offset)
         }
     }
