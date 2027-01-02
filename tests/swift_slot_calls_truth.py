@@ -171,7 +171,8 @@ def score_contexts(document: dict, truth: dict, functions: dict) -> tuple:
         if 'contextBy' not in row:
             continue
         counts['wrong' if fault or address in failed
-               else 'untied' if record is None or record.get('set') == 'unsettled'
+               # A functionValue record identifies the call but says nothing about its targets.
+               else 'untied' if record is None or record.get('set') != 'closed'
                else 'wider' if address in wider else 'right'] += 1
     return counts, wrong
 

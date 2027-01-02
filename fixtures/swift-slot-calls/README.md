@@ -13,6 +13,8 @@ The images are built in `BUILD/comparison-fixtures/slot-calls`.
 | `Classes.swift` | class methods in a chain of three, an internal chain, generic classes, property getter, setter and modify, initializers and factories, async and throwing methods, exact and unknown receivers |
 | `Receivers.swift` | methods of a class that call each other, in a hierarchy that no other image can name and in an open one, a class method, and a switch that allocates one of six subclasses before one call |
 | `Protocols.swift` | calls through existential, opaque and generic arguments, class-bound and inherited protocols, associated types, a conditional conformance, async and throwing requirements, an internal protocol |
+| `DrawingProtocols.swift` | a drawing library with library evolution, inherited requirements, conditional conformances, associated types and calls through generic parameters and existentials (`drawing-o`, `drawing-arm64e`) |
+| `Client.swift` | a client of the drawing library with local protocols, captured and forwarded values, and calls across suspensions and the module boundary (`client-o`, `client-onone`) |
 | `Values.swift` | value witness calls of unspecialized generic code: copy, destroy, assign, take, enum tags |
 | `Functions.swift` | closures, function values and C function pointers, which go through no slot |
 | `Callers.swift` | the case of an app, linked as an executable (`callers-*`, one of them for macOS 11 with rebase and bind opcodes): internal functions whose callers pass tables, types, class objects and metatypes, handing on and recursion, ways in other than a direct call, existentials, async and throwing functions, merged functions, a switch over all cases |
@@ -28,6 +30,17 @@ Every image is a dynamic library whose entry points are public and
 `@inline(never)`, so the optimizer cannot know the arguments. All images are
 compiled with `-g` and then stripped: at `-Onone` and `-Osize` `-g` changes the
 code, so the published code bytes are those of the twin that the truth describes.
+
+The drawing library builds as `Protocols` with install name `@rpath/libProtocols.dylib`. The compiler
+line tables of the committed drawing images use the original filename `Protocols.swift` for
+`DrawingProtocols.swift`. The separate `protocols-*` images use the single-module source above.
+
+In these four images the compiler identifies 225 protocol witness calls. The reader proves 12
+and leaves 213 unknown (202 `untypedTable`, 11 `untracked`). In `client-onone` the hidden methods
+`paintFaded` and `thrice` receive only the conformances that their callers pass. The SIL calls
+give `Ink` and `Chalk` for the first and `Up` and `Down` for the second. Although `Stack` conforms
+to `Step`, no caller passes it to `thrice`. The truth records those sets under `passed`, separately
+from the open sets of the public protocols.
 
 ## Truth documents
 
@@ -208,24 +221,24 @@ the form of a value witness call; they are scored by themselves, never as proven
 
 | Setting | Table | Right | Wrong | Unknown | Not found | Closed right | Closed wrong | Untied |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| onone | class | 17 | 0 | 49 | 0 | 11 | 0 | 0 |
-| onone | protocolWitness | 20 | 0 | 23 | 0 | 19 | 0 | 0 |
-| onone | valueWitness | 72 | 0 | 90 | 0 | 2 | 0 | 0 |
+| onone | class | 18 | 0 | 50 | 0 | 12 | 0 | 1 |
+| onone | protocolWitness | 25 | 0 | 80 | 0 | 21 | 0 | 0 |
+| onone | valueWitness | 80 | 0 | 92 | 0 | 2 | 0 | 0 |
 | onone | jumpTable | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
-| onone | indicated | 76 | 0 | 0 | 0 | 0 | 0 | 4 |
-| o | class | 14 | 0 | 27 | 0 | 13 | 0 | 0 |
-| o | protocolWitness | 20 | 0 | 29 | 0 | 19 | 0 | 0 |
-| o | valueWitness | 580 | 0 | 482 | 0 | 0 | 0 | 7 |
+| onone | indicated | 89 | 0 | 0 | 0 | 0 | 0 | 6 |
+| o | class | 14 | 0 | 29 | 0 | 13 | 0 | 0 |
+| o | protocolWitness | 25 | 0 | 126 | 0 | 19 | 0 | 0 |
+| o | valueWitness | 602 | 0 | 496 | 0 | 0 | 0 | 7 |
 | o | jumpTable | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| o | indicated | 95 | 0 | 0 | 0 | 0 | 0 | 4 |
+| o | indicated | 104 | 0 | 0 | 0 | 0 | 0 | 4 |
 | osize | class | 7 | 0 | 12 | 0 | 6 | 0 | 0 |
 | osize | protocolWitness | 6 | 0 | 16 | 0 | 5 | 0 | 0 |
 | osize | valueWitness | 62 | 0 | 111 | 0 | 0 | 0 | 2 |
 | osize | jumpTable | 1 | 0 | 29 | 0 | 0 | 0 | 0 |
 | osize | indicated | 61 | 0 | 0 | 0 | 0 | 0 | 6 |
-| arm64e | class | 34 | 0 | 6 | 0 | 13 | 0 | 3 |
-| arm64e | protocolWitness | 20 | 0 | 30 | 0 | 19 | 0 | 0 |
-| arm64e | valueWitness | 1027 | 0 | 90 | 0 | 0 | 0 | 6 |
+| arm64e | class | 34 | 0 | 8 | 0 | 13 | 0 | 3 |
+| arm64e | protocolWitness | 22 | 0 | 89 | 0 | 19 | 0 | 0 |
+| arm64e | valueWitness | 1044 | 0 | 90 | 0 | 0 | 0 | 6 |
 | arm64e | jumpTable | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | library | class | 0 | 0 | 39 | 0 | 0 | 0 | 0 |
 | library | protocolWitness | 1 | 0 | 35 | 0 | 0 | 0 | 0 |
@@ -251,22 +264,22 @@ open row of a slot has only `openReason`, which stands under `by` here.
 <!--refusals-->
 | `by` | Condition | `untracked` | `noTable` | Open `function` | Open slot | With `at` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `baseUnknown` |  | 0 | 0 | 0 | 1203 | 0 |
-| `callerUnknown` |  | 0 | 38 | 28 | 0 | 60 |
+| `baseUnknown` |  | 0 | 0 | 0 | 1248 | 0 |
+| `callerUnknown` |  | 0 | 38 | 30 | 0 | 62 |
 | `candidateUnknown` |  | 5 | 0 | 0 | 63 | 0 |
-| `contextNotSet` |  | 14 | 86 | 0 | 0 | 93 |
+| `contextNotSet` |  | 14 | 87 | 0 | 0 | 94 |
 | `exportedClass` |  | 0 | 0 | 0 | 14 | 0 |
-| `noRule` |  | 0 | 42 | 0 | 0 | 0 |
-| `noSibling` |  | 295 | 3 | 0 | 0 | 295 |
+| `noRule` |  | 2 | 42 | 0 | 0 | 0 |
+| `noSibling` |  | 313 | 3 | 0 | 0 | 313 |
 | `notInternal` | 1 | 0 | 31 | 3 | 0 | 34 |
 | `notInternal` | 2 | 0 | 51 | 81 | 0 | 0 |
-| `notInternal` | 5 | 0 | 0 | 3 | 0 | 0 |
-| `outsideImage` |  | 0 | 0 | 0 | 908 | 0 |
+| `notInternal` | 5 | 0 | 6 | 3 | 0 | 6 |
+| `outsideImage` |  | 0 | 0 | 0 | 909 | 0 |
 | `resultUnknown` |  | 12 | 0 | 0 | 0 | 12 |
-| `runtimeTable` |  | 0 | 0 | 0 | 88 | 0 |
-| `targetUnknown` |  | 70 | 0 | 0 | 0 | 0 |
+| `runtimeTable` |  | 0 | 0 | 0 | 99 | 0 |
+| `targetUnknown` |  | 80 | 0 | 0 | 0 | 0 |
 | `waysDiffer` |  | 0 | 0 | 0 | 8 | 0 |
-| all | | 396 | 251 | 115 | 2284 | 494 |
+| all | | 426 | 258 | 117 | 2341 | 521 |
 <!--/refusals-->
 
 ## Words of proven records
@@ -303,7 +316,7 @@ of memory where a function keeps its own values (§5.4, *Kept memory*), and `cas
 them and states the rows that follow from the contract; the reader is not asked, with one exception: the `refusal`
 of the rows of the cases that are older than that key is in `cases_refusals.py`, written from the reader's documents after
 a second look at the word at each address. `digests.json` holds the SHA-256 of the reference reader's document
-for each of the <!--images-->102<!--/--> images and each case, and for <!--copies-->2448<!--/--> copies of the images with a few bytes
+for each of the <!--images-->106<!--/--> images and each case, and for <!--copies-->2448<!--/--> copies of the images with a few bytes
 changed. `expected.py` writes it, and counts the three numbers of this paragraph and the table of the refusals from the files. A second reader must give the same.
 
 ## Closures images
@@ -355,10 +368,12 @@ A context row (contract, §5.4) is always closed: it states `context` `x20` beca
 it, and has `contextBy` and no `pair`. Its `contextFrom` is held against that of the truth, where `argument`
 stands for `receiver` and `ownContext` for `own context`; only the passing and restored images state it. A row that names
 another source is wrong, and one that leaves it out is not. The context rows by themselves, where *untied* are
-those at a branch that the truth has in `gaps`; these are not in the table above:
+those without a settled target set. In `client-onone` the two `functionValue` records identify
+the call but give no targets. The table above covers only the closures, passing and restored images.
 
 | Image | Right | Wider | Wrong | Untied |
 | --- | ---: | ---: | ---: | ---: |
+| client-onone | 0 | 0 | 0 | 2 |
 | closures-arm64e | 6 | 0 | 0 | 0 |
 | closures-o | 6 | 0 | 0 | 0 |
 | closures-o-macos11 | 6 | 0 | 0 | 0 |
