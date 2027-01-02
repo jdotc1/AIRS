@@ -1,8 +1,8 @@
 # Swift slot calls: what the file alone does not say
 
-These are AIRS's own numbers, of AIRS's own app: an optimized arm64 build with its symbols stripped, of source that reports version 0.4.0
-(image SHA-256 `9029b19595717b1547cd79bbf188b51153d4f94249b9b53ac57a2682012713f3`), read with `swift-slot-calls-v26`. They are of one
-image and say nothing of another. The row kinds, reasons and assumptions are those of the
+The census below uses an optimized arm64 build of AIRS with its symbols stripped, of source that reports version 0.4.0
+(image SHA-256 `9029b19595717b1547cd79bbf188b51153d4f94249b9b53ac57a2682012713f3`), read with `swift-slot-calls-v26`. Its counts describe this
+image alone. The row kinds, reasons and assumptions are those of the
 [slot call contract](SWIFT_SLOT_CALLS_CONTRACT.md). The tables are counted from the document by `scripts/swift_slot_calls_census.py`,
 which fails when they do not add up to its counts; the last column and the open cases come from separate studies.
 A further rule is built only when a measurement beforehand shows at least 50 rows that it proves with their convention.
@@ -98,3 +98,28 @@ The sizes here and in the last column above are not counted by the census script
   refused at the callers (a rule built since, at most 94 rows); 166 a value witness table of metadata from a call, lost in the frame (104) or
   in the context (62); 106 class methods with an unknown class; 52 a function pointer in an argument or field; 44 value witness tables not traced;
   29 an async pointer parameter.
+
+## A separate compiler comparison on the v25 build
+
+The [compiler comparison](HOW_FAR_TO_TRUST_IT.md) used a different SwiftPM release build of AIRS for arm64.
+The compiler records belong to the linked program with symbols. The reader saw the stripped copy
+(image SHA-256 `1945db06c722a9b0893064f957d9632b11b5c89157cbe433f7f36b5bf5487281`, 72,295 sites).
+Of its 39,757 `proven` calls, 33,879 agreed in the original comparison. Here we examined only the 5,878
+without a match, using the saved compiler output and the `swift-slot-calls-v25` document.
+
+| Additional compiler key | Agree | Disagree |
+| --- | ---: | ---: |
+| Reproduced symbol and witness offset | 441 | 0 |
+| Assembler-local name | 156 | 0 |
+
+The first key needs the reproduced function at that address. The offset comes from the linked instructions,
+independently of the reader. When the IR has a choice of slots, the load of the table at −8 must also be visible
+in the block. A repeated symbol at another address does not establish a match there.
+
+The second key removes just the `l_` prefix and requires one indirect branch. In the saved build we recovered
+the local names from the IR of single-payload enum witnesses and the addresses they pass to the corresponding
+runtime stubs. In a fresh comparison the object files supply the names. Both keys reject incomplete definitions,
+unexplained indirect calls and conflicting dispatches. A base type is compared only when both sides name it.
+
+In total, **34,476 agreed and 5,281 remain untied**. None of the matched rows disagreed. The untied rows
+remain unconfirmed. These two keys change only the comparison. They do not change any reader answer.

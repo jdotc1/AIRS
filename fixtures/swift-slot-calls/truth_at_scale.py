@@ -26,6 +26,11 @@ The compiler's answer for a branch is found without looking at the reader's rows
     dispatch  the same with one line for all calls of a function that have the same dispatch, for branches in which the
               code generator merged such calls; and a reproduced function with one indirect call and one branch.
     line      the function and the exact file, line and column, never line 0.
+    witness   for reproduced code without a candidate above, the symbol and an independently read load offset.
+              Every indirect IR call of every copy must be a value witness. A choice of slots needs the table
+              load at -8 in the same block.
+    local     a single indirect branch with an assembler-local name recovered by the object comparison.
+              Remove only l_. All indirect calls of every copy must have the same value witness dispatch.
 
 A row without one of these has "no truth" and its reason. Value witness tables kept in an async context are followed by
 truth.py's Contexts. An IR call is a SIL class or witness method only when it has Swift's calling convention and passes
@@ -45,7 +50,7 @@ from __future__ import annotations
 
 import argparse
 from bisect import bisect_right
-from collections import Counter, defaultdict
+from collections import ChainMap, Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import importlib.util
 import json
@@ -162,7 +167,7 @@ def twin(options) -> int:
 
 # ---------------------------------------------------------------- the truth
 def bare(symbol: str) -> str:
-    """The IR name of a symbol of the program or of an object."""
+    """Keep the established spelling for the original call, dispatch and line keys."""
     return symbol.removeprefix("l_").removeprefix("_")
 
 
@@ -184,7 +189,7 @@ def cut_twin(full: Path, at: dict) -> None:
             CODE[symbol] = code
 
 
-def name_locals(objects: list, at: dict) -> int:
+def name_locals(objects: list, at: dict, recovered: list, *, attach: bool = True) -> int:
     """The linker drops the names of assembler-local functions (l_...). Such a function gets the name that stands at
     the same distance behind the last named one in an object file, when its code is also the same. Returns how many
     functions stay without a name."""
@@ -210,8 +215,10 @@ def name_locals(objects: list, at: dict) -> int:
                     if path not in decoded:
                         decoded[path] = T.disassembly(path)
                     if T.same_code(PIECES[start], decoded[path].get(other, [])):
-                        at.setdefault(start, []).append(other)
-                        CODE[other] = PIECES[start]
+                        recovered.append((start, other))
+                        if attach:
+                            at.setdefault(start, []).append(other)
+                            CODE[other] = PIECES[start]
         unnamed += not at.get(start)
     return unnamed
 
@@ -440,21 +447,45 @@ def compiled(folder: Path, stem: str, lines: list) -> Path:
     return member
 
 
-def tied(member: Path, truths: dict) -> tuple[dict, list]:
+def tied(member: Path, truths: dict, linked=None) -> tuple[dict, list]:
     """({twin branch address: truth}, [the symbols whose code is the twin's]) of one object whose line numbers above
     T.LABEL name the truths. The line of a branch is found by bisection."""
+    if linked is None:
+        linked = CODE
     spans = T.line_table(member)
     starts, found, same = [span[0] for span in spans], {}, []
     for symbol, code in T.disassembly(member).items():
-        if symbol not in CODE or not T.same_code(CODE[symbol], code):
+        if symbol not in linked or not T.same_code(linked[symbol], code):
             continue
         same.append(symbol)
-        for (address, mnemonic, _), (there, _, _) in zip(CODE[symbol], code):
+        for (address, mnemonic, _), (there, _, _) in zip(linked[symbol], code):
             if T.INDIRECT.match(mnemonic):
                 index = bisect_right(starts, there) - 1
                 if index >= 0 and there < spans[index][1] and spans[index][3] - T.LABEL in truths:
                     found[address] = truths[spans[index][3] - T.LABEL]
     return found, same
+
+
+def incomplete_definitions(lines: list, calls: dict) -> set:
+    """Reject a symbol for the secondary key if even one definition lacks an inventory
+    of its indirect calls. Direct calls have their own symbol before the arguments.
+    """
+    blocked, name = set(), None
+    for index, line in enumerate(lines):
+        if line.startswith("define "):
+            definition = re.search(r'@(?:"([^"]+)"|([\w.$]+))\(', line)
+            name = (definition[1] or definition[2]).lstrip("\x01")
+            seen = {c["text"] for c in calls.get(name, ())}
+            if not seen:
+                blocked.add(name)
+        elif line == "}":
+            name = None
+        elif name is not None and index not in seen:
+            if re.search(r"\b(?:invoke|callbr)\b", line) or (
+                    re.search(r"\bcall\b", line) and not re.search(
+                        r'\bcall [^@()]*@(?:"[^"]+"|[\w.$]+)\(', line)):
+                blocked.add(name)
+    return blocked
 
 
 def one_file(job: tuple) -> dict:
@@ -486,32 +517,38 @@ def one_file(job: tuple) -> dict:
             calls[plain].append({"id": c["id"], "where": c["where"], "text": c["text"], "truth": truth})
     folder = WORK / "tie" / "work" / name
     folder.mkdir(parents=True, exist_ok=True)
-    ties, merged, same, failed = {}, {}, [], None
+    ties, merged, same, failed, locals_found = {}, {}, [], None, []
+    linked = CODE
     try:
         changed, truths = by_call(lines, text, calls)
         member = compiled(folder, "call", changed)
         if LATE_NAMES:
-            name_locals([member], AT)
-        ties, same = tied(member, truths)
+            # Never leave one module's local names in the next job of this worker.
+            name_locals([member], AT, locals_found, attach=False)
+            linked = ChainMap({s: PIECES[a] for a, s in locals_found}, CODE)
+        ties, same = tied(member, truths, linked)
     except Exception as error:
         failed = f"{name}: second compile failed: {str(error)[-300:]}"
     try:
         changed, truths = by_dispatch(lines, calls)
-        merged, _ = tied(compiled(folder, "dispatch", changed), truths)
+        merged, _ = tied(compiled(folder, "dispatch", changed), truths, linked)
     except Exception as error:
         failed = f"{name}: third compile failed: {str(error)[-300:]}"
     shutil.rmtree(folder, ignore_errors=True)
     # Reproduced code with one indirect branch and one indirect IR call: no line is needed to tie these two.
     for symbol in same:
-        branches = [address for address, mnemonic, _ in CODE[symbol] if T.INDIRECT.match(mnemonic)]
+        branches = [address for address, mnemonic, _ in linked[symbol] if T.INDIRECT.match(mnemonic)]
         found = calls.get(bare(symbol), [])
         if len(branches) == 1 and len(found) == 1:
             merged.setdefault(branches[0], found[0]["truth"])
     # Which functions of the module have the twin's code.
-    return {"ties": ties, "calls": calls, "failed": failed, "same": same, "merged": merged}
+    return {"ties": ties, "calls": calls, "failed": failed, "same": same, "merged": merged,
+            "reproducedAt": [(linked[s][0][0], bare(s)) for s in same if linked[s]],
+            "incomplete": incomplete_definitions(lines, calls), "locals": locals_found}
 
 
-def tie(symbols: list, exact: list, merged: list, where: tuple, by_function: dict, reproduced: set) -> tuple:
+def tie(symbols: list, exact: list, merged: list, where: tuple, by_function: dict, reproduced: set,
+        secondary: tuple | None = None) -> tuple:
     """(truth or None, how it was tied or why there is none, the target sets) of one branch. `symbols` are the names of
     its function, `exact` and `merged` the truths of the call and dispatch compiles at its address."""
     how, candidates = "call", exact
@@ -524,6 +561,8 @@ def tie(symbols: list, exact: list, merged: list, where: tuple, by_function: dic
             for symbol in symbols:
                 for calls in by_function.get(symbol, []):
                     candidates += [c["truth"] for c in calls if tuple(c["where"]) == tuple(where)]
+    if not candidates and secondary:
+        how, candidates = secondary
     sets = [found for c in candidates for found in c.get("_sets", [])]
     candidates = [{key: value for key, value in c.items() if key != "_sets"} for c in candidates]
     distinct = {json.dumps(c, sort_keys=True) for c in candidates}
@@ -543,6 +582,104 @@ def tie(symbols: list, exact: list, merged: list, where: tuple, by_function: dic
         return None, "different IR calls or folded functions at one place", []
     truth = json.loads(distinct.pop())
     return (None, truth["gap"], []) if "gap" in truth else (truth, how, sets)
+
+
+def witness_offsets(listing: list, starts: set) -> dict:
+    """Offsets loaded into branch registers in a straight-line block of the linked twin.
+
+    Use only disassembler operands. Record a preceding table load at -8 separately.
+    Drop facts at entries, branch destinations, calls, jumps and unsupported instructions.
+    """
+    targets = set(starts)
+    for _, op, args in listing:
+        if op in ("b", "bl", "cbz", "cbnz", "tbz", "tbnz") or op.startswith("b."):
+            dest = re.search(r"(?:^|, )(0x[0-9a-f]+)(?: |$)", args)
+            if not dest:
+                return {}
+            targets.add(int(dest[1], 16))
+    offsets, known = {}, {}
+    previous = None
+    for address, op, args in listing:
+        if address in targets or previous != address - 4:
+            known.clear()
+        previous = address
+        if T.INDIRECT.match(op):
+            value = known.get(args.split(",")[0])
+            if value is not None:
+                offsets[address] = value
+            known.clear()
+            continue
+        if op in ("nop", "cmp", "cmn", "tst", "cbz", "cbnz", "tbz", "tbnz") or op.startswith("b."):
+            continue  # only the fall-through edge; facts are cleared at the branch destination
+        if op in ("str", "stur", "stp") and args.endswith("]"):
+            continue
+        if op in ("ldr", "ldur") and (load := re.fullmatch(
+                r"(x\d+), \[(x\d+)(?:, #(-?0x[0-9a-f]+|-?\d+))?\]", args)):
+            dest, base, number = load.groups()
+            if base == "x29":
+                known.pop(dest, None)
+            else:
+                known[dest] = (int(number or "0", 0), (known.get(base) or (None,))[0] == -8)
+        elif op == "mov" and (move := re.fullmatch(r"(x\d+), (x\d+)", args)):
+            known[move[1]] = known.get(move[2])
+        elif op == "ldp" and (pair := re.fullmatch(r"(x\d+), (x\d+), \[sp[^\]]*\].*", args)):
+            for reg in pair.groups():
+                known.pop(reg, None)
+        elif op in ("add", "sub", "mov", "adr", "adrp", "ldrsw", "ldr", "ldur") and (
+                write := re.match(r"([wx]\d+|sp), ", args)) and "]!" not in args and "]," not in args:
+            known.pop("x" + write[1][1:], None)
+        else:
+            known.clear()
+    return offsets
+
+
+def single_locals(listing: list, starts: list, recovered: list) -> dict:
+    """Local spellings with object evidence at this address and just one branch in the linked listing."""
+    counts = Counter(starts[bisect_right(starts, a) - 1] for a, m, _ in listing
+                     if starts and starts[0] <= a and T.INDIRECT.match(m))
+    single = defaultdict(set)
+    for start, name in recovered:
+        if counts[start] == 1:
+            single[start].add(name)
+    return single
+
+
+def witness_key(start: int, names: list, load: tuple | None, by_function: dict,
+                reproduced_at: dict, incomplete: set, single: dict) -> tuple | None:
+    """A secondary key for a merged call. Every copy must allow the offset, and every
+    indirect call must be a value witness. A choice of offsets also needs the -8 load.
+    The local key instead needs one branch and a single dispatch across all copies.
+    tie() enforces agreement and leaves the base unnamed where copies differ.
+    """
+    if not names:
+        return None
+    local = any(n.startswith("l_") for n in names)
+    # l___swift... spells __swift... in IR. Strip only l_ for this key.
+    symbols = [n[2:] if n.startswith("l_") else bare(n) for n in names]
+    if incomplete.intersection(symbols):
+        return None
+    if local:
+        if set(names) != single.get(start) or not all(n.startswith("l_") for n in names):
+            return None
+        offset, table_load = load[0] if load else None, False
+    elif load and set(symbols) <= reproduced_at.get(start, set()):
+        offset, table_load = load
+    else:
+        return None
+    choices = []
+    for symbol in symbols:
+        copies = by_function.get(symbol)
+        if not copies:
+            return None
+        for calls in copies:
+            truths = [call["truth"] for call in calls]
+            if not truths or any(t.get("kind") != "slot" or t.get("table") != "valueWitness" for t in truths):
+                return None
+            matched = truths if offset is None else [t for t in truths if t["offset"] == offset]
+            if not matched or (not table_load and len(matched) != len(truths)):
+                return None
+            choices.extend(matched)
+    return ("local name" if local else "witness offset"), choices
 
 
 def signed_probes(code: list, imports: dict) -> set:
@@ -791,7 +928,8 @@ def compare(options) -> int:
     span_starts = [span[0] for span in spans]
     cut_twin(full, at)
     LATE_NAMES = options.objects is None
-    unnamed = None if LATE_NAMES else name_locals(sorted(options.objects.rglob("*.o")), at)
+    recovered = []
+    unnamed = None if LATE_NAMES else name_locals(sorted(options.objects.rglob("*.o")), at, recovered)
     listed = [int(m[1], 16) for m in re.finditer(r"^\s*0x([0-9A-F]+)",
                                                   tool("dyld_info", "-function_starts", str(full)), re.M)]
 
@@ -814,11 +952,17 @@ def compare(options) -> int:
     merged: dict[int, list] = defaultdict(list)
     failures = []
     reproduced: set = set()
+    reproduced_at: dict = defaultdict(set)
+    incomplete: set = set()
     pool = None
     if len(jobs) > 1:
         pool = ProcessPoolExecutor(PROCESSES, mp_context=multiprocessing.get_context("fork"))
     for number, result in enumerate((pool.map if pool else map)(one_file, jobs), 1):
         reproduced.update(bare(symbol) for symbol in result.get("same", ()))
+        for start, name in result.get("reproducedAt", ()):
+            reproduced_at[start].add(name)
+        incomplete.update(result.get("incomplete", ()))
+        recovered.extend(result.get("locals", ()))
         if result.get("failed"):
             failures.append(result["failed"])
         for address, truth in result.get("merged", {}).items():
@@ -832,9 +976,13 @@ def compare(options) -> int:
     if pool:
         pool.shutdown()
     if LATE_NAMES:
-        unnamed = sum(not at.get(start) for start in PIECES)
+        named = {a for a, _ in recovered}
+        unnamed = sum(not at.get(start) and start not in named for start in PIECES)
 
     starts = sorted(address for address in {*at, *listed} if text_range[0] <= address < text_range[1])
+    offsets = {} if failures else witness_offsets(listing, set(starts))
+    single = single_locals(listing, starts, recovered)
+    jump_functions = {starts[bisect_right(starts, a) - 1] for a, _ in jumps if starts and a >= starts[0]}
     unknown_functions: Counter = Counter()
     truths: dict[int, tuple] = {}
     for address, _ in found:
@@ -843,9 +991,13 @@ def compare(options) -> int:
         if address in probes:
             truths[address] = ({"kind": "stackProbe"}, "code", [])
             continue
-        symbols = [bare(name) for name in at.get(start, [])]
+        names = at.get(start, [])
+        symbols = [bare(name) for name in names]
+        secondary = None if failures or start in jump_functions else witness_key(
+            start, names or sorted(single.get(start, ())), offsets.get(address), by_function, reproduced_at,
+            incomplete, single)
         truths[address] = tie(symbols, exact.get(address, []), merged.get(address, []), line_of(address), by_function,
-                              reproduced)
+                              reproduced, secondary)
         if truths[address][0] is None and not any(s in by_function for s in symbols):
             unknown_functions.update(at.get(start, [])[:1])
 

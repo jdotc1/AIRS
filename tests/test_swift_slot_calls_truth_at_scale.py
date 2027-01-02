@@ -111,6 +111,96 @@ class TyingTests(unittest.TestCase):
         self.assertEqual(S.signed_probes(code, {0x6010: '_swift_retain'}), set())
 
 
+class WitnessOffsetTests(unittest.TestCase):
+    @staticmethod
+    def call(offset, base=None):
+        return {'where': (None, 0, 0), 'truth': {'kind': 'slot', 'table': 'valueWitness',
+                'offset': offset, 'async': False, 'declaration': S.T.VALUE_WITNESSES[offset], 'baseSymbol': base}}
+
+    def test_compiler_offsets_disambiguate_two_slots_and_expose_a_wrong_answer(self):
+        listing = [(0x1000, 'ldur', 'x8, [x0, #-0x8]'), (0x1004, 'ldr', 'x9, [x8, #0x10]'),
+                   (0x1008, 'mov', 'x10, x9'), (0x100c, 'blr', 'x10')]
+        offset = S.witness_offsets(listing, {0x1000})[0x100c]
+        self.assertEqual(offset, (16, True))
+        copies = {'fTm': [[self.call(8), self.call(16, 'A')], [self.call(16, 'B')]]}
+        key = S.witness_key(0x1000, ['_fTm'], offset, copies, {0x1000: {'fTm'}}, set(), {})
+        result = S.tie(['fTm'], [], [], (None, 0, 0), copies, {'fTm'}, key)
+        self.assertEqual(result, (self.call(16)['truth'], 'witness offset', []))
+        rows = {0x100c: {'state': 'proven', 'table': 'valueWitness', 'offset': 8}}
+        report = S.score(rows, {0x100c: result}, {}, {}, [0x1000], lambda _: (None, 0, 0), {})
+        self.assertEqual(report['wrong'][0]['faults'], ['offset 8 not 16'])
+
+    def test_an_unread_definition_blocks_the_symbol(self):
+        lines = ['define void @f() {', '  call void %fn()', '  call void @direct()', '}']
+        self.assertEqual(S.incomplete_definitions(lines, {'f': [{'text': 1}]}), set())
+        self.assertEqual(S.incomplete_definitions(lines, {}), {'f'})
+        for other in ('invoke void %fn()', 'callbr void asm "x"', 'call void %missing()'):
+            self.assertEqual(S.incomplete_definitions(lines[:-1] + [other, '}'], {'f': [{'text': 1}]}), {'f'})
+        self.assertEqual(S.incomplete_definitions(['define void @g() {', 'ret void', '}'], {}), {'g'})
+
+    def test_no_join_clobber_or_stack_reload(self):
+        for middle in [('b', '0x108'), ('mov', 'w8, w0'), ('bl', '0x200'), ('mystery', ''),
+                       ('ldr', 'x8, [sp, #0x10]'), ('ldp', 'x7, x8, [sp], #0x10'), ('ldr', 'x8, [x29]')]:
+            code = [(0x100, 'ldr', 'x8, [x9, #8]'), (0x104, *middle), (0x108, 'blr', 'x8')]
+            self.assertEqual(S.witness_offsets(code, set()), {}, middle)
+        code = [(0x100, 'ldr', 'x8, [x9, #8]'), (0x104, 'br', 'x8')]
+        self.assertEqual(S.witness_offsets(code, {0x104}), {})
+        self.assertEqual(S.witness_offsets(code + [(0x108, 'cbnz', 'x0, 0x104 <f+4>')], set()), {})
+
+    def test_local_prefix_is_removed_once(self):
+        self.assertEqual(S.bare('___swift_get_extra_inhabitant_index.4'), '__swift_get_extra_inhabitant_index.4')
+        self.assertEqual(S.bare('l_$s3Foo'), '$s3Foo')
+        code = [(0x100, 'ldr', 'x3, [x8, #0x30]'), (0x104, 'ldp', 'x29, x30, [sp], #0x10'),
+                (0x108, 'br', 'x3')]
+        offset = S.witness_offsets(code, set())[0x108]
+        self.assertEqual(offset, (48, False))
+        by_name = {'__f': [[self.call(48)]]}
+        single = S.single_locals(code, [0x100], [(0x100, 'l___f'), (0x200, 'l___f')])
+        self.assertEqual(single, {0x100: {'l___f'}})
+        self.assertFalse(S.single_locals(code + [(0x10c, 'blr', 'x7')], [0x100], [(0x100, 'l___f')]))
+        self.assertIsNone(S.witness_key(0x100, ['l___f'], (16, True), by_name, {}, set(), single))
+        self.assertIsNone(S.witness_key(0x100, ['l___g'], offset, by_name, {}, set(), single))
+        key = S.witness_key(0x100, ['l___f'], None, by_name, {}, set(), single)
+        self.assertEqual(S.tie(['__f'], [], [], (None, 0, 0), by_name, set(), key)[:2],
+                         (self.call(48)['truth'], 'local name'))
+        self.assertIsNone(S.witness_key(0x200, ['l___f'], None, by_name, {}, set(), single))
+        by_name['__f'].append([self.call(56)])
+        key = S.witness_key(0x100, ['l___f'], None, by_name, {}, set(), single)
+        self.assertIsNone(S.tie(['__f'], [], [], (None, 0, 0), by_name, set(), key)[0])
+
+    def test_a_late_name_is_scoped_to_the_object(self):
+        at = {0x100: ['_f']}
+        pieces = {0x100: [(0x100, 'ret', '')], 0x104: [(0x104, 'br', 'x3')]}
+        obj = {'l___fn': [(4, 'br', 'x3')]}
+        labels = '0000000000000000 T _f\n0000000000000004 t l___fn'
+        recovered = []
+        with mock.patch.dict(S.CODE, {}, clear=True), mock.patch.dict(S.PIECES, pieces, clear=True), \
+                mock.patch.object(S, 'tool', return_value=labels), mock.patch.object(S.T, 'disassembly', return_value=obj):
+            S.name_locals([Path('o')], at, recovered, attach=False)
+            self.assertEqual(recovered, [(0x104, 'l___fn')])
+            self.assertEqual(at, {0x100: ['_f']})
+            self.assertEqual(S.CODE, {})
+
+    def test_reproduction_stays_at_its_address(self):
+        by_name = {'f': [[self.call(8)]]}
+        for address, unread in [(0x200, set()), (0x100, {'f'})]:
+            self.assertIsNone(S.witness_key(0x100, ['_f'], (8, True), by_name, {address: {'f'}}, unread, {}))
+
+    def test_mixed_unknown_conflicting_and_unreproduced_copies_stay_untied(self):
+        a, b = self.call(8), self.call(16)
+        for copies, load, reproduced in [([[a, b]], (8, False), {'f'}), ([[a], [b]], (8, True), {'f'}),
+                                         ([[a, {'truth': slot()}]], (8, True), {'f'}),
+                                         ([[a, {'truth': {'gap': 'unknown'}}]], (8, True), {'f'}),
+                                         ([[a]], (8, True), set()), ([[a]], (16, True), {'f'})]:
+            self.assertIsNone(S.witness_key(0x100, ['_f'], load, {'f': copies}, {0x100: reproduced}, set(), {}))
+        self.assertIsNone(S.witness_key(0x100, ['_f', '_g'], (8, True), {'f': [[a]]},
+                                        {0x100: {'f', 'g'}}, set(), {}))
+        # A conflict or an explicit gap from the primary keys cannot be replaced.
+        for exact in [[a['truth'], b['truth']], [{'gap': 'unknown'}]]:
+            key = ('witness offset', [a['truth']])
+            self.assertIsNone(S.tie(['f'], exact, [], (None, 0, 0), {'f': [[a]]}, {'f'}, key)[0])
+
+
 class TargetTests(unittest.TestCase):
     def test_overloads_and_nested_classes(self):
         tables = S.Tables(SIL)
