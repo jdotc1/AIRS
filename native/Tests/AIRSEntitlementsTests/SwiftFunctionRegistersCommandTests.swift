@@ -3,6 +3,10 @@ import XCTest
 @testable import AIRSEntitlements
 
 final class SwiftFunctionRegistersCommandTests: XCTestCase {
+    private static let fixtures = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { url, _ in
+        url.deletingLastPathComponent()
+    }.appendingPathComponent("fixtures/swift-function-registers")
+
     func testRejectsInvalidArguments() {
         for arguments in [[], ["--input", "a", "--lines", "--lines"], ["--input", "a", "--lines", "yes"],
                           ["--input", "a", "--arch", "x86_64"], ["--input", "--lines", "a"]] {
@@ -12,10 +16,17 @@ final class SwiftFunctionRegistersCommandTests: XCTestCase {
         }
     }
 
+    func testDirectCallersInCompilerOrder() throws {
+        let input = Self.fixtures.appendingPathComponent("images/frame-registers.macho")
+        let command = try SwiftFunctionRegistersCommand(arguments: ["--input", input.path, "--lines"])
+        let result = try command.run()
+        XCTAssertEqual(result.exitStatus, 0)
+        XCTAssertNil(result.diagnostic)
+        try checkLines(result.standardOutput, against: "frame-registers")
+    }
+
     func testLinesAndOutputProtection() throws {
-        let repository = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
-        let fixtures = repository.appendingPathComponent("fixtures/swift-function-registers")
-        let input = fixtures.appendingPathComponent("images/synthetic-registers.macho")
+        let input = Self.fixtures.appendingPathComponent("images/synthetic-registers.macho")
         let base = ProcessInfo.processInfo.environment["AIRS_TEST_OUTPUT_ROOT"]
             .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
         let output = base.appendingPathComponent("registers-" + UUID().uuidString + ".jsonl")
@@ -27,14 +38,24 @@ final class SwiftFunctionRegistersCommandTests: XCTestCase {
         XCTAssertEqual(result.exitStatus, 0)
         XCTAssertNil(result.diagnostic)
         XCTAssertEqual(result.standardOutput, try Data(contentsOf: output))
-        XCTAssertEqual(result.standardOutput.last, 10)
+        try checkLines(result.standardOutput, against: "synthetic-registers")
 
-        let expected = try Data(contentsOf: fixtures.appendingPathComponent("expected/synthetic-registers.json"))
+        let protected = try SwiftFunctionRegistersCommand(arguments: ["--input", input.path, "--output", output.path])
+        XCTAssertThrowsError(try protected.run()) { error in
+            guard case SwiftMetadataCommandError.outputExists = error else {
+                return XCTFail("The command must refuse an existing destination before reading the input.")
+            }
+        }
+    }
+
+    private func checkLines(_ output: Data, against name: String) throws {
+        XCTAssertEqual(output.last, 10)
+        let expected = try Data(contentsOf: Self.fixtures.appendingPathComponent("expected/\(name).json"))
         var header = try XCTUnwrap(JSONSerialization.jsonObject(with: expected) as? [String: Any])
         let rows = try XCTUnwrap(header.removeValue(forKey: "functions") as? [[String: Any]])
         let image = try XCTUnwrap(header["image"] as? [String: Any])
         header["row"] = "image"
-        let parsed = try result.standardOutput.split(separator: 10).map { line in
+        let parsed = try output.split(separator: 10).map { line in
             try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line)) as? NSDictionary)
         }
         XCTAssertEqual(parsed.first, header as NSDictionary)
@@ -44,13 +65,6 @@ final class SwiftFunctionRegistersCommandTests: XCTestCase {
             row["image"] = image["uuid"]
             row["row"] = "function"
             XCTAssertEqual(found, row as NSDictionary)
-        }
-
-        let protected = try SwiftFunctionRegistersCommand(arguments: ["--input", input.path, "--output", output.path])
-        XCTAssertThrowsError(try protected.run()) { error in
-            guard case SwiftMetadataCommandError.outputExists = error else {
-                return XCTFail("The command must refuse an existing destination before reading the input.")
-            }
         }
     }
 }

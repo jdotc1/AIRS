@@ -1005,3 +1005,23 @@ def word_access_x(word):
     if word & 0xFFC00000 in (0xF9400000, 0xF9000000):
         return False, word >> 22 & 1, (word >> 10 & 0xFFF) * 8
     return None
+
+
+def register_fp_sources(word):
+    """Vector source indices for the register contract's scalar FP and vector moves.
+
+    None means another instruction group. 'unknown' is a SIMD or FP operation
+    outside that subset. An empty tuple is a transfer from a general register.
+    """
+    if word >> 25 & 7 != 7:
+        return None
+    if word & 0xFFE0FC00 == 0x4EA01C00 and rn(word) == rm(word):
+        return (rn(word),)  # MOV.16B is ORR.16B with identical sources
+    transfer = word & 0xFFFFFC00
+    if transfer in (0x1E260000, 0x9E660000):  # FMOV Wd, Sn or Xd, Dn
+        return (rn(word),)
+    if transfer in (0x1E270000, 0x9E670000):  # FMOV Sd, Wn or Dd, Xn
+        return ()
+    if word & 0xFFA0FC00 in (0x1E200800, 0x1E201800, 0x1E202800, 0x1E203800):
+        return rn(word), rm(word)  # two sources, S or D: FMUL, FDIV, FADD, FSUB
+    return 'unknown'
