@@ -62,8 +62,13 @@ class Image:
     base: str = ""
     # A module of ours, built for each image with library evolution, whose types are those of another module.
     beside: str = ""
+    beside_source: str = ""
     # An assembly file that is linked in, for words that the compiler does not write.
     assembly: str = ""
+
+    @property
+    def dependency(self) -> str:
+        return self.beside_source or f"{self.beside}.swift"
 
     @property
     def leaf(self) -> str:
@@ -211,6 +216,13 @@ IMAGES += tuple(
     Image(f"meeting-{suffix}", "Meeting.swift", "Meeting", OPTIMIZED, target, assembly="Meeting.S")
     for suffix, target in (("o", TARGET), ("arm64e", ARM64E))
 )
+# Two modules. The drawing library and the older single-module fixture both build as Protocols.
+IMAGES += (
+    Image("drawing-o", "DrawingProtocols.swift", "Protocols", LIBRARY, base="libProtocols.dylib"),
+    Image("drawing-arm64e", "DrawingProtocols.swift", "Protocols", LIBRARY, ARM64E, base="libProtocols.dylib"),
+    Image("client-o", "Client.swift", "Client", OPTIMIZED, beside="Protocols", beside_source="DrawingProtocols.swift"),
+    Image("client-onone", "Client.swift", "Client", ONONE, beside="Protocols", beside_source="DrawingProtocols.swift"),
+)
 BY_NAME = {image.name: image for image in IMAGES}
 
 
@@ -253,10 +265,11 @@ def build_beside(image: Image, cache: Path) -> None:
     """The module whose types the image takes from another module. It is linked against and not published."""
     folder, module = beside_folder(image, cache), image.beside
     folder.mkdir(parents=True, exist_ok=True)
-    run(["xcrun", "swiftc", "-swift-version", "6", "-target", image.target, *OPTIMIZED, "-enable-library-evolution",
+    options = image.options if image.beside_source else OPTIMIZED
+    run(["xcrun", "swiftc", "-swift-version", "6", "-target", image.target, *options, "-enable-library-evolution",
          "-module-name", module, "-module-cache-path", str(cache), "-emit-library", "-emit-module",
          "-emit-module-path", str(folder / f"{module}.swiftmodule"), "-Xlinker", "-install_name",
-         "-Xlinker", f"@rpath/lib{module}.dylib", f"sources/{module}.swift", "-o", str(folder / f"lib{module}.dylib")])
+         "-Xlinker", f"@rpath/lib{module}.dylib", f"sources/{image.dependency}", "-o", str(folder / f"lib{module}.dylib")])
 
 
 def build_one(image: Image, output: Path, cache: Path) -> None:
@@ -315,7 +328,8 @@ def main() -> int:
             failed.append(image.name)
             continue
         data = (output / f"{image.name}.macho").read_bytes()
-        records.append({"name": image.name, "sources": [f"sources/{name}.swift" for name in (image.source[:-6], image.beside) if name]
+        records.append({"name": image.name, "sources": [f"sources/{image.source}"]
+                        + ([f"sources/{image.dependency}"] if image.beside else [])
                         + ([f"sources/{image.assembly}"] if image.assembly else []),
                         "flags": published_flags(image),
                         "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
