@@ -5,7 +5,8 @@ import Foundation
 public struct SwiftFunctionRegistersCommand: Sendable {
     public static let usage = """
     Usage: airs-entitlements swift-function-registers --input <binary or app> [--arch arm64|arm64e] [--lines] [--output <new-file.json>]
-    Report the registers preserved and the entry values used at each listed function.
+    Report preserved registers, entry values used and last writes to x0, x1 and d0.
+    byConvention marks dependence on an imported function's platform convention.
     An unknown answer gives its reason. The model reports arm64e functions as unknown.
     An app selects its principal executable. Use --arch when both slices are present.
     Read the input as data without loading or running it. Write canonical JSON on stdout,

@@ -82,7 +82,7 @@ final class SwiftFunctionRegistersCommandTests: XCTestCase {
 
     private func checkLines(_ output: Data, against name: String) throws {
         XCTAssertEqual(output.last, 10)
-        let expected = try Data(contentsOf: Self.fixtures.appendingPathComponent("expected/\(name).json"))
+        let expected = try Data(contentsOf: Self.fixtures.appendingPathComponent("expected-v2/\(name).json"))
         var header = try XCTUnwrap(JSONSerialization.jsonObject(with: expected) as? [String: Any])
         let rows = try XCTUnwrap(header.removeValue(forKey: "functions") as? [[String: Any]])
         let image = try XCTUnwrap(header["image"] as? [String: Any])

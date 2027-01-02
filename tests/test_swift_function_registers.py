@@ -30,7 +30,7 @@ def read(name):
 
 
 def wanted(name):
-    return (FIXTURES / 'expected' / (name + '.json')).read_bytes()
+    return (FIXTURES / 'expected-v2' / (name + '.json')).read_bytes()
 
 
 def body(words):
@@ -45,7 +45,8 @@ class FixtureTests(unittest.TestCase):
         for name, row in zip(C.CASES, result['functions']):
             with self.subTest(name):
                 self.assertEqual({k: row[k] for k in ('inputs', 'preservation')}, C.CASES[name][1])
-        self.assertEqual(result['counts'], {'functions': 132, 'inputsComplete': 106, 'preservationComplete': 94})
+        self.assertEqual(result['counts'], {'functions': 132, 'inputsComplete': 106, 'preservationComplete': 94,
+                                            'preservationByConvention': 0, 'resultsComplete': 107, 'resultsByConvention': 0})
         self.assertEqual(R.canonical(result), wanted('synthetic-registers'))
         lines = [json.loads(line) for line in R.lines(result).splitlines()]
         head, rows = lines[0], lines[1:]
@@ -84,13 +85,43 @@ class FixtureTests(unittest.TestCase):
                     self.assertEqual(row['inputs']['registers'], ['x0', 'x1', 'v0', 'v1'])
         self.assertEqual(R.canonical(document), wanted('frame-registers'))
 
+    def test_last_writes_and_imported_calls(self):
+        result = R.read_function_registers(read('result-registers'))
+        expected = wanted('result-registers')
+        for row, wanted_row in zip(result['functions'], json.loads(expected)['functions'], strict=True):
+            with self.subTest(address=row['address']):
+                self.assertEqual(row, wanted_row)
+        self.assertEqual(result['counts'], {'functions': 35, 'inputsComplete': 17, 'preservationComplete': 19,
+                                            'preservationByConvention': 10, 'resultsComplete': 18, 'resultsByConvention': 2})
+        self.assertEqual(R.canonical(result), expected)
+
+    def test_binding_refusals(self):
+        self.check_bindings('binding-changes')
+
+    def test_provider_and_page_bounds(self):
+        self.check_bindings('provider-changes')
+
+    def check_bindings(self, name):
+        raw = read('result-registers')
+        for edit in json.loads((FIXTURES / (name + '.json')).read_text()):
+            with self.subTest(edit=edit['label']):
+                copy = bytearray(raw)
+                start, replacement = edit['at'], bytes(edit['bytes'])
+                self.assertNotEqual(copy[start:start + len(replacement)], replacement)
+                copy[start:start + len(replacement)] = replacement
+                code = R.Code(bytes(copy))
+                expected = {code.reader.image.base + 1128 + i * 12 for i in edit.get('remaining', [])}
+                self.assertEqual(code.imports, expected)
+
     def test_arm64e_is_explicitly_unknown(self):
         data = bytearray(read('compiled-registers'))
         struct.pack_into('<I', data, 8, 2)
         document = R.read_function_registers(bytes(data))
         self.assertEqual(document['image']['architecture'], 'arm64e')
-        self.assertEqual(document['counts'], {'functions': 10, 'preservationComplete': 0, 'inputsComplete': 0})
+        self.assertEqual(document['counts'], {'functions': 10, 'preservationComplete': 0, 'inputsComplete': 0,
+                                              'preservationByConvention': 0, 'resultsComplete': 0, 'resultsByConvention': 0})
         for row in document['functions']:
+            self.assertEqual(row['results'], {key: dict(state='unknown', reason='arm64e') for key in ('x0', 'x1', 'd0')})
             self.assertEqual(row['inputs'], C.answer([], 'arm64e'))
             self.assertEqual(row['preservation'], C.answer([], 'arm64e'))
 

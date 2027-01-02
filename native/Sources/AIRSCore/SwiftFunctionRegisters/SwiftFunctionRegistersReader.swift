@@ -7,7 +7,9 @@ public struct SwiftFunctionRegistersReader: Sendable {
         var metadata = SMReading(image, pointerVersion: 2)
         let identity = try metadata.document().image
         let code = try SDCodeReader(functionsIn: image, maximumWords: 8_388_608, maximumFunctions: 100_000)
-        let program = FRProgram(starts: code.functionStarts, end: code.functionsEnd, word: code.instructionWord)
+        let imports = try FRImports.read(image, code: code)
+        let program = FRProgram(starts: code.functionStarts, end: code.functionsEnd,
+                                imports: imports, word: code.instructionWord)
         let functions = try program.functions(arm64e: identity.architecture == "arm64e")
         return try SwiftFunctionRegisters(image: identity, declined: code.declined, functions: functions)
     }
@@ -17,7 +19,7 @@ enum FRReason: String, Error {
     case arm64e, functionLimit, dataInCode, instruction, outsideFunction, returnState
     case notRestored, noReturn, vectorRead, callerStack, frameAddress, frameEscape
     case partialSave, uninitializedFrame, indirectBranch, indirectCall, externalCall
-    case calleeUnknown, dependencyCycle
+    case calleeUnknown, dependencyCycle, importedCall, importedResult, unknownWidth
 }
 
 /// X registers use bits 0 through 30, V registers use 32 through 63. SP has its own representation.
@@ -58,6 +60,11 @@ struct FRSummary {
     var exits: Set<UInt64> = []
     var frameEscapes = false
     var borrow: FRBorrow?
+    var conditional = false
+    var results = FRResults()
+
+    static let imported = FRSummary(inputFailure: .importedCall, exits: [FRRegisters.saves],
+                                    conditional: true, results: .imported)
 
     var kept: UInt64 {
         guard block == nil, !exits.isEmpty else { return 0 }
@@ -73,9 +80,11 @@ struct FRSummary {
     func row(_ address: UInt64) -> SwiftFunctionRegisters.Function {
         let given = FRRegisters.names(kept, preserving: true)
         let used = FRRegisters.names(inputs & FRRegisters.inputs, preserving: false)
-        return .init(address: address,
-                     preservation: .init(registers: given, reason: preservationFailure?.rawValue),
-                     inputs: .init(registers: used, reason: (inputFailure ?? block)?.rawValue))
+        return .init(address: address, usesConvention: conditional,
+                     preservation: .init(registers: given, reason: preservationFailure?.rawValue,
+                                         conditional: conditional),
+                     inputs: .init(registers: used, reason: (inputFailure ?? block)?.rawValue, conditional: false),
+                     results: results.answers(block ?? (exits.isEmpty ? .noReturn : nil), conditional: conditional))
     }
 }
 
@@ -95,17 +104,24 @@ struct FRProgram {
     let starts: [UInt64]
     let end: UInt64
     let word: (UInt64) -> UInt32?
+    let imports: Set<UInt64>
     private let index: [UInt64: Int]
 
-    init(starts: [UInt64], end: UInt64, word: @escaping (UInt64) -> UInt32?) {
+    init(starts: [UInt64], end: UInt64, imports: Set<UInt64> = [], word: @escaping (UInt64) -> UInt32?) {
         self.starts = starts
         self.end = end
+        self.imports = imports
         self.word = word
         // Each decoded function-start delta is strictly positive.
         index = Dictionary(uniqueKeysWithValues: starts.enumerated().map { ($0.element, $0.offset) })
     }
 
     func number(_ address: UInt64) -> Int? { index[address] }
+
+    func callee(_ target: UInt64, _ finished: [FRSummary]) -> FRSummary? {
+        if let i = index[target] { return finished[i] }
+        return imports.contains(target) ? .imported : nil
+    }
 
     private func bounds(_ i: Int) -> FRRange {
         FRRange(start: starts[i], end: i + 1 < starts.count ? starts[i + 1] : end)

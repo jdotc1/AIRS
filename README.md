@@ -54,8 +54,9 @@ It has two parts:
   [four pages](docs/NATIVE_SWIFT_PAGES.md). [`airs-entitlements`](docs/ENTITLEMENT_CLI.md) also
   reports [calls through function parameters](docs/swift/pages/parameter-calls.md) and
   [register use](docs/swift/pages/function-registers.md). For each arm64 function,
-  `swift-function-registers` reports which registers it preserves and which entry values
-  it reads. Either answer can be incomplete. The report explains why.
+  `swift-function-registers` reports which registers it preserves, which entry values
+  it reads and whether every normal return writes `x0`, `x1` or `d0`. The report marks
+  conclusions that depend on an imported function's calling convention.
 - **Saved reports.** Results are saved as files that can be reopened, summarised and
   compared across builds ([examples](docs/SAVED_REPORT_COMMAND_EXAMPLES.md)).
 

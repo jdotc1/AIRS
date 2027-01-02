@@ -135,6 +135,19 @@ struct SDCodeReader {
     /// Where the last function ends.
     var functionsEnd: UInt64 { codeEnd }
 
+    /// A stub can be considered code only if all nonempty data records stay inside __text.
+    var dataConfinedToText: Bool {
+        guard let command = linkeditCommands().data else { return true }
+        guard let range = contents(command), range.count % 8 == 0 else { return false }
+        for at in stride(from: range.lowerBound, to: range.upperBound, by: 8) {
+            let length = UInt64(image.u16(file: at + 4))
+            guard length > 0 else { continue }
+            let (address, overflow) = image.imageBase.addingReportingOverflow(UInt64(image.u32(file: at)))
+            if overflow || address < codeAddress || address >= codeEnd || length > codeEnd - address { return false }
+        }
+        return true
+    }
+
     /// The first command of each kind: where it is and how long it is.
     private func linkeditCommands() -> (functions: (at: Int, size: Int)?, data: (at: Int, size: Int)?) {
         var functions: (at: Int, size: Int)?, data: (at: Int, size: Int)?
@@ -327,6 +340,19 @@ struct SDCodeReader {
                 continue
             }
         }
+    }
+
+    /// The 12-byte form with only interprocedural scratch registers and no address wrap.
+    func scratchStubSlot(at address: UInt64) -> UInt64? {
+        guard let at = try? image.offset(address, 12), let slot = stubSlot(at, address, 12),
+              abs(Int128(slot) - Int128(address)) <= 0x1_0000_8000 else { return nil }
+        let first = image.u32(file: at)
+        if first != 0xd503_201f {
+            guard first & 31 == 16 || first & 31 == 17,
+                  let page = ARM64Effect.decode(first, at: address)?.value,
+                  abs(Int128(page) - Int128(address)) <= 0x1_0000_1000 else { return nil }
+        }
+        return slot
     }
 
     /// The pointer slot that the words of a stub name (contract §3.2).

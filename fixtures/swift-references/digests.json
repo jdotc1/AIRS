@@ -53,6 +53,7 @@
  "swift-function-map/images/tables.macho": "b8c5a042c35c49eb797cce93f6988fd32f07fec10960dd88f1cc4b1bb483cb54",
  "swift-function-registers/images/compiled-registers.macho": "ab7e2716e59c6c73169881d9355221809fb08963dfda8eb61366d65b6c6cabcc",
  "swift-function-registers/images/frame-registers.macho": "6b3cbb8507f0d87f17ad83b476cc5eb1fde5c5a1c18a280b9f1cdf92c9e24a67",
+ "swift-function-registers/images/result-registers.macho": "12d0a0a192a45f6d29fecb54da8a2cc883720f42841c57c47fcf5a059af39d89",
  "swift-function-registers/images/synthetic-registers.macho": "82d2b387ec17b99646d8b33854b0a14a21a712ad1399ca69d8b6e3be7d184781",
  "swift-metadata-comparison/images/after.macho": "b72b110625161d6ae4f8669168b83106db0a920e735898f515c55abdc4b79ed5",
  "swift-metadata-comparison/images/before-names-off.macho": "c2a8103a6ffec7b176a1c4831552cc5a24ec9e1d154e1fd9c52412b5feda1fa6",

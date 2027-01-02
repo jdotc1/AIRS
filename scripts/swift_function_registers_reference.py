@@ -26,7 +26,7 @@ def _reader():
 D = _reader()
 A, W, M = D.A, D.W, D.M
 Refusal, canonical = M.Refusal, M.canonical
-MODEL = 'swift-function-registers-v1'
+MODEL = 'swift-function-registers-v2'
 KIND = 'airs.swift-function-registers'
 FUNCTION_LIMIT, WORD_LIMIT, WORK_LIMIT = 100_000, 8_388_608, 16_777_216
 BODY_LIMIT, STATE_LIMIT, EXIT_LIMIT = 4096, 4096, 32
@@ -50,11 +50,27 @@ def bits(mask):
         mask ^= bit
 
 
-def answer(mask, reason, vector):
+def answer(mask, reason, vector, conditional=False):
     names = [f'x{r}' if r < 32 else f'{vector}{r - 32}' for r in bits(mask)]
     if reason:
         return {'state': 'unknown', 'reason': reason, 'registers': names}
-    return {'state': 'complete', 'registers': names}
+    return {'state': 'byConvention' if conditional else 'complete', 'registers': names}
+
+
+UNTOUCHED, FULL, NARROW, IMPORT_RESULT, UNKNOWN_WIDTH = 1, 2, 4, 8, 16
+WRITES = {'full': FULL, 'narrow': NARROW, 'unknownWidth': UNKNOWN_WIDTH}
+RESULTS = ('x0', 'x1', 'd0')
+
+
+def result_answer(mask, reason, conditional):
+    if not mask:
+        return {'state': 'unknown', 'reason': reason}
+    if mask & (IMPORT_RESULT | UNKNOWN_WIDTH):
+        return {'state': 'unknown', 'reason': 'importedResult' if mask & IMPORT_RESULT else 'unknownWidth'}
+    known = {'state': 'byConvention' if conditional else 'complete'}
+    if mask & UNTOUCHED:
+        return dict(known, written=False)
+    return dict(known, written=True, width={FULL: 'full', NARROW: 'narrow', FULL | NARROW: 'mixed'}[mask])
 
 
 class Summary(NamedTuple):
@@ -65,15 +81,141 @@ class Summary(NamedTuple):
     exits: tuple = ()
     escapes: bool = False
     borrow: tuple | None = None
+    conditional: bool = False
+    results: tuple = (0, 0, 0)
 
     def row(self, start):
-        return {'address': M.hexadecimal(start),
-                'preservation': answer(self.kept, self.preservation_reason, 'd'),
-                'inputs': answer(self.inputs, self.inputs_reason, 'v')}
+        return {'address': M.hexadecimal(start), **({'usesConvention': True} if self.conditional else {}),
+                'preservation': answer(self.kept, self.preservation_reason, 'd', self.conditional),
+                'inputs': answer(self.inputs, self.inputs_reason, 'v'),
+                'results': {key: result_answer(mask, self.preservation_reason, self.conditional)
+                            for key, mask in zip(RESULTS, self.results)}}
 
 
 def unknown(reason):
     return Summary(0, reason, 0, reason)
+
+
+# §5. A confirmed import is a condition for a separate answer, never a proof.
+IMPORTED = Summary(SAVED, None, 0, 'importedCall', (SAVED | LINK,), conditional=True, results=(IMPORT_RESULT,) * 3)
+
+
+def import_layout(image):
+    """Only regular, named dependencies in the two-level namespace, counting every load kind."""
+    cursor, ordinal, libraries = 32, 0, set()
+    protections, offsets = {}, {}
+    segments = iter(image.segments)
+    for _ in range(struct.unpack_from('<I', image.data, 16)[0]):
+        cmd, size = struct.unpack_from('<II', image.data, cursor)
+        if cmd in (0x0C, 0x80000018, 0x8000001F, 0x20, 0x80000023):
+            ordinal += 1
+            if cmd == 0x0C and size >= 24 and ordinal <= 240:
+                start, marker = struct.unpack_from('<II', image.data, cursor + 8)
+                plain = start >= 24
+                if marker == 0x1A741800:
+                    plain = size >= 28 and start == 28 and struct.unpack_from('<I', image.data, cursor + 24)[0] == 0
+                if plain and start < size:
+                    end = image.data.find(b'\0', cursor + start, cursor + size)
+                    if end > cursor + start:
+                        try:
+                            image.data[cursor + start:end].decode('utf-8')
+                        except UnicodeDecodeError:
+                            pass
+                        else:
+                            libraries.add(ordinal)
+        elif cmd == M.LC_SEGMENT_64:
+            segment = next(segments)
+            protections[segment] = struct.unpack_from('<I', image.data, cursor + 60)[0]
+            if segment.name == b'__TEXT':
+                for i, (_, address, _) in enumerate(segment.sections):
+                    offsets[address] = struct.unpack_from('<I', image.data, cursor + 72 + 80 * i + 48)[0]
+        cursor += size
+    return libraries, protections, offsets
+
+
+def regular_binding(reader, slot, libraries):
+    """A format-1 entry in a closed 64-bit chain. Reject addends and weak or special selectors."""
+    image, fixups = reader.image, reader.fixups
+    raw = int.from_bytes(image.read(slot, 8), 'little')
+    index = raw & 0xFFFFFF
+    if not raw >> 63 or raw >> 24 & 0x7FFFFFF or index >= fixups.import_count:
+        return False
+    record = struct.unpack_from('<I', fixups.blob, fixups.imports + 4 * index)[0]
+    if record & 0x1FF not in libraries:  # includes the weak bit
+        return False
+    name_at = fixups.symbols + (record >> 9)
+    if fixups.blob.find(b'\0', name_at, name_at + 257) <= name_at:
+        return False
+    try:
+        kind, name = fixups.resolve(slot)
+    except M.Declined:
+        return False
+    segment = image.segment_of(slot, 8)
+    starts = struct.unpack_from('<I', fixups.blob, 4)[0]
+    at = fixups.table[image.segments.index(segment)]
+    length = struct.unpack_from('<I', fixups.blob, at)[0]
+    pages = struct.unpack_from('<H', fixups.blob, at + 20)[0]
+    if (starts < 28 or at < starts + 4 + 4 * len(fixups.table) or length < 22 + 2 * pages or
+            at + length > fixups.imports or fixups.imports + 4 * fixups.import_count > fixups.symbols):
+        return False
+    page = (segment.address, (slot - segment.address) // 0x4000)
+    return (kind == 'import' and name and page not in fixups.broken and
+            not name.startswith(('$s', '$S', '_T')))
+
+
+def register_imports(reader, records):
+    """Admit only disjoint, bounded, ordinary stub sections with scratch-register veneers."""
+    image, fixups = reader.image, reader.fixups
+    flags = struct.unpack_from('<I', image.data, 24)[0]
+    if (flags & 0x180 != 0x80 or image.opcode_commands or fixups.failure or fixups.table is None
+            or fixups.imports_format != 1 or not set(fixups.formats) <= {2, 6}
+            or len(image.segments) > 128 or len(records) % 8):
+        return set()
+    text = [s for s in image.segments if s.name == b'__TEXT']
+    if len(text) != 1 or len(text[0].sections) > 4096 or len(reader.stubs) > 64:
+        return set()
+    libraries, protections, offsets = import_layout(image)
+    spans = sorted((s.offset, s.offset + s.filesize) for s in image.segments if s.filesize)
+    if (not libraries or protections[text[0]] != 5 or
+            any(end > start for (_, end), (start, _) in zip(spans, spans[1:]))):
+        return set()
+    code, size = reader.code
+    if (image.segment_of(code, size) is not text[0] or
+            offsets.get(code) != text[0].offset + code - text[0].address):
+        return set()
+    for offset, length, _ in struct.iter_unpack('<IHH', records):
+        if length and not code <= image.base + offset <= code + size - length:
+            return set()
+    found = set()
+    count = 0
+    for start, length, stride in reader.stubs:
+        if not length:
+            continue
+        if (start % 4 or stride != 12 or length % 12 or image.segment_of(start, length) is not text[0]
+                or offsets.get(start) != text[0].offset + start - text[0].address
+                or start + length >= 1 << 64 or start < code + size and code < start + length):
+            continue
+        overlaps = sum(bool(n and lo < start + length and start < lo + n) for _, lo, n in text[0].sections)
+        if overlaps != 1:
+            continue
+        count += length // stride
+        if count > 65_536:
+            return set()
+        blob = image.read(start, length)
+        for index, words in enumerate(struct.iter_unpack('<3I', blob)):
+            if words[0] != 0xD503201F and W.rd(words[0]) not in (16, 17):
+                continue
+            address = start + index * stride
+            slot = reader.stub_slot(words, address)
+            if slot is None or slot % 8 or abs(slot - address) > 0x100008000:
+                continue
+            if words[0] != 0xD503201F and abs(A.decode_effect(words[0], address).value - address) > 0x100001000:
+                continue
+            segment = image.segment_of(slot, 8)
+            if (segment is not None and segment.name in (b'__DATA_CONST', b'__DATA')
+                    and protections[segment] in (1, 3) and regular_binding(reader, slot, libraries)):
+                found.add(address)
+    return found
 
 
 # §1. Read the start deltas with a bound before allocating an array of instructions.
@@ -84,6 +226,7 @@ class Code:
         self.reader = D.Reader(data)
         self.info = self.reader.metadata['image']
         self.starts = []
+        self.imports = set()
         self.data = bytearray()
         self.declined = self.read()
 
@@ -143,6 +286,8 @@ class Code:
                         raise Refusal('workLimit')
                 if length and hi > lo:
                     self.data[lo:hi] = b'\1' * (hi - lo)
+        if self.info['architecture'] == 'arm64':
+            self.imports = register_imports(reader, entries)
         return None
 
     def body(self, start, end):
@@ -252,11 +397,60 @@ def borrower(body):
     return None
 
 
+def result_flow(start, body, finished, imports):
+    """Last writes on a closed frame graph. Each new visit adds at least one of 15 bits."""
+    state = [(0, 0, 0)] * len(body)
+    queue = deque()
+    exits = (0, 0, 0)
+
+    def enqueue(i, incoming):
+        merged = tuple(a | b for a, b in zip(state[i], incoming))
+        if state[i] != merged:
+            state[i] = merged
+            queue.append(i)
+
+    enqueue(0, (UNTOUCHED,) * 3)
+    visits = 0
+    while queue:
+        i = queue.popleft()
+        visits += 1
+        if visits > 15 * len(body):
+            raise Refusal('workLimit')
+        current = state[i]
+        word, effect = body[i]
+        kind = effect.kind
+        if kind == 'trap':
+            continue
+        if kind in ('branch', 'branch_if'):
+            dest = (effect.target - start) // 4
+            if 0 <= dest < len(body):
+                enqueue(dest, current)
+                if kind == 'branch_if':
+                    enqueue(i + 1, current)
+                continue
+        if kind in ('call', 'branch'):
+            callee = finished.get(effect.target)
+            if callee is None and effect.target in imports:
+                callee = IMPORTED
+            current = tuple((old if out & UNTOUCHED else 0) | (out & ~UNTOUCHED)
+                            for old, out in zip(current, callee.results))
+        elif kind != 'return':
+            widths = W.register_result_widths(word, effect)
+            current = tuple(WRITES[width] if width else old for width, old in zip(widths, current))
+        if kind in ('branch', 'return'):
+            exits = tuple(a | b for a, b in zip(exits, current))
+        else:
+            enqueue(i + 1, current)
+    return exits
+
+
 class Walk:
     """One function, expanded only against final summaries. No call-stack recursion."""
 
-    def __init__(self, start, body, finished):
+    def __init__(self, start, body, finished, imports=()):
         self.start, self.body, self.finished = start, body, finished
+        self.imports = imports
+        self.conditional = False
         self.pending = deque()
         self.queued = set()
         self.visits = 0
@@ -329,6 +523,7 @@ class Walk:
             self.use(frame, r)
         vectors = W.register_fp_sources(word)
         if vectors == 'unknown':
+            # An independent gap must also prevent propagation after an earlier import.
             self.incomplete = 'vectorRead'
             if kind != 'vector' or any(r != 31 for r in sources):
                 raise Blocked('vectorRead')
@@ -376,12 +571,20 @@ class Walk:
 
     def call(self, frame, target, continuation):
         callee = self.finished.get(target)
+        if callee is None and target in self.imports:
+            callee = IMPORTED
         if callee is None:
             raise Blocked('externalCall' if continuation is not None else 'outsideFunction')
-        if callee.inputs_reason or callee.preservation_reason:
+        if callee.preservation_reason or (callee.inputs_reason and
+                                          not (callee.conditional and callee.inputs_reason == 'importedCall')):
             raise Blocked('calleeUnknown')
         if continuation is None:
             self.return_state(frame)
+        if callee.conditional:
+            if any(r != 29 for r in frame.aliases):
+                raise Blocked('frameEscape')
+            self.conditional = True
+            self.incomplete = self.incomplete or 'importedCall'
         self.inputs |= callee.inputs & frame.live
         if callee.escapes:
             raise Blocked('frameEscape')
@@ -450,14 +653,15 @@ class Walk:
                 self.visits += 1
                 self.step(index, Frame(state))
         except Blocked as stop:
-            return Summary(0, str(stop), self.inputs, self.incomplete or str(stop))
+            return Summary(0, str(stop), self.inputs, self.incomplete or str(stop), conditional=self.conditional)
         if not self.exits:
-            return Summary(0, 'noReturn', self.inputs, self.incomplete)
+            return Summary(0, 'noReturn', self.inputs, self.incomplete, conditional=self.conditional)
         kept = SAVED
         for mask in self.exits:
             kept &= mask
         return Summary(kept, 'notRestored' if kept != SAVED else None, self.inputs, self.incomplete,
-                       tuple(sorted(self.exits)), self.escapes, borrower(self.body))
+                       tuple(sorted(self.exits)), self.escapes, borrower(self.body), self.conditional,
+                       result_flow(self.start, self.body, self.finished, self.imports))
 
 
 def dependencies(start, body, starts):
@@ -509,7 +713,7 @@ def summaries(code):
     while ready:
         start = ready.popleft()
         if start not in finished:
-            walk = Walk(start, code.body(start, ends[start]), finished)
+            walk = Walk(start, code.body(start, ends[start]), finished, code.imports)
             finished[start] = walk.run()
             work += walk.visits
             if work > WORK_LIMIT:
@@ -527,7 +731,8 @@ def summaries(code):
 def read_function_registers(data: bytes) -> dict:
     code = Code(data)
     functions = []
-    counts = {'functions': 0, 'preservationComplete': 0, 'inputsComplete': 0}
+    counts = {'functions': 0, 'preservationComplete': 0, 'preservationByConvention': 0, 'inputsComplete': 0,
+              'resultsComplete': 0, 'resultsByConvention': 0}
     result = {'kind': KIND, 'model': MODEL, 'schemaVersion': 1, 'image': code.info,
               'functions': functions, 'counts': counts}
     if code.declined:
@@ -545,8 +750,11 @@ def read_function_registers(data: bytes) -> dict:
             raise Refusal('documentLimit')
         functions.append(row)
         counts['functions'] += 1
-        counts['preservationComplete'] += item.preservation_reason is None
+        counts['preservationComplete'] += row['preservation']['state'] == 'complete'
+        counts['preservationByConvention'] += row['preservation']['state'] == 'byConvention'
         counts['inputsComplete'] += item.inputs_reason is None
+        if all(info['state'] != 'unknown' for info in row['results'].values()):
+            counts['resultsByConvention' if item.conditional else 'resultsComplete'] += 1
     return result
 
 
@@ -559,7 +767,7 @@ def lines(document: dict) -> bytes:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Read preserved registers and inputs of arm64 functions.')
+    parser = argparse.ArgumentParser(description='Read preserved registers, inputs and result writes of arm64 functions.')
     parser.add_argument('image')
     parser.add_argument('--arch', choices=('arm64', 'arm64e'))
     parser.add_argument('--lines', action='store_true')
