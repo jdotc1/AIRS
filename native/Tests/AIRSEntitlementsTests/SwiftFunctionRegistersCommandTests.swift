@@ -3,9 +3,41 @@ import XCTest
 @testable import AIRSEntitlements
 
 final class SwiftFunctionRegistersCommandTests: XCTestCase {
-    private static let fixtures = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { url, _ in
+    private static let repository = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { url, _ in
         url.deletingLastPathComponent()
-    }.appendingPathComponent("fixtures/swift-function-registers")
+    }
+    private static let fixtures = repository.appendingPathComponent("fixtures/swift-function-registers")
+
+    func testExecutableHelpAndGuideCoverTheSameSwiftCommands() throws {
+        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        func help(_ arguments: [String]) throws -> String {
+            let task = Process()
+            let pipe = Pipe()
+            task.executableURL = products.appendingPathComponent("airs-entitlements")
+            task.arguments = arguments + ["--help"]
+            task.standardOutput = pipe
+            try task.run()
+            let data = try pipe.fileHandleForReading.readToEnd() ?? Data()
+            task.waitUntilExit()
+            XCTAssertEqual(task.terminationStatus, 0)
+            return String(decoding: data, as: UTF8.self)
+        }
+
+        XCTAssertEqual(try help(["swift-function-registers"]), SwiftFunctionRegistersCommand.usage + "\n")
+        let all = try help([])
+        XCTAssertTrue(all.contains(SwiftFunctionRegistersCommand.usage))
+        let guide = try String(contentsOf: Self.repository.appendingPathComponent("docs/ENTITLEMENT_CLI.md"),
+                               encoding: .utf8)
+        func commands(in text: String, after prefix: String) -> Set<String> {
+            Set(text.split(separator: "\n").compactMap { line in
+                guard line.hasPrefix(prefix + "swift-") else { return nil }
+                return line.dropFirst(prefix.count).split(separator: " ").first.map(String.init)
+            })
+        }
+        let commandsInHelp = commands(in: all, after: "Usage: airs-entitlements ")
+        XCTAssertTrue(commandsInHelp.contains("swift-function-registers"))
+        XCTAssertEqual(commands(in: guide, after: "airs-entitlements "), commandsInHelp)
+    }
 
     func testRejectsInvalidArguments() {
         for arguments in [[], ["--input", "a", "--lines", "--lines"], ["--input", "a", "--lines", "yes"],

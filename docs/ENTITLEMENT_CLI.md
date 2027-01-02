@@ -103,6 +103,26 @@ open parameters do not count.
 airs-entitlements swift-parameter-calls --input Example.app --arch arm64e --lines --output example-swift-parameter-calls.jsonl
 ```
 
+## Swift function registers
+
+`swift-function-registers` reports which registers each listed arm64 function preserves
+and which incoming values it reads. The two answers have separate completion states.
+A private save and restore alone does not count as an input. Preservation includes
+`x19` through `x29` and only the low 64 bits of `v8` through `v15`. An `unknown` answer
+gives the reason and can still list established facts. Both answers are unknown on arm64e.
+
+The command prints one canonical `airs.swift-function-registers` JSON document.
+With `--lines` it writes an image header followed by one object per function.
+The input and output rules are those of `swift-metadata`. Exit status 0 means a
+document was written, even when some answers are unknown. Status 2 means the input,
+arguments or output were refused or an I/O error occurred. See the
+[worked example](swift/pages/function-registers.md) and
+[reader contract](swift/SWIFT_FUNCTION_REGISTERS_CONTRACT.md).
+
+```sh
+airs-entitlements swift-function-registers --input Example.app --arch arm64 --lines --output example-swift-function-registers.jsonl
+```
+
 ## Swift references
 
 `swift-references` says for each Swift record of one ARM64 slice which bytes are references and to
