@@ -49,6 +49,38 @@ final class SwiftMetadataTableTests: XCTestCase {
         try SwiftTables.check(changed: rows, image: SwiftMetadataFixtures.image, Self.document)
     }
 
+    func testAssociatedNameLimitKeepsOtherChanges() throws {
+        let table = try decoded(SwiftTables.CaseTable.self, "cases-records.json")
+        func metadata(_ name: String) throws -> SwiftMetadataDocument {
+            let entry = try XCTUnwrap(table.cases.first { $0.name == name })
+            let image = try SwiftMetadataFixtures.image(entry.image)
+            return try SwiftMetadataReader().read(SwiftTables.changed(image, entry.edits ?? []))
+        }
+        let before = try metadata("associated-limit-before")
+        let after = try metadata("associated-limit-after")
+        XCTAssertTrue(before.isComplete)
+        XCTAssertFalse(after.isComplete)
+        XCTAssertEqual(after.sections.reduce(0) { $0 + $1.read }, 14)
+        XCTAssertTrue(after.sections.allSatisfy { $0.read == $0.records && $0.declined.isEmpty })
+        XCTAssertEqual(after.typeReferences.declined, ["textLimit": 1])
+        XCTAssertEqual(after.typeReferences.read, 19)
+        let result = try SwiftMetadataComparison(before: before.canonicalData(), after: after.canonicalData())
+        XCTAssertFalse(result.isComplete)
+        XCTAssertTrue(result.hasDifferences)
+        XCTAssertEqual(result.totals.associatedType.unchanged, 1)
+        XCTAssertEqual(result.totals.associatedType.notCompared, 1)
+        XCTAssertEqual(result.totals.associatedType.changed, 1)
+        XCTAssertEqual(result.rows.count, 2)
+        let gap = try XCTUnwrap(result.rows.first { $0.disposition == .notCompared })
+        XCTAssertEqual(gap.key, ["Demo.Point", "Demo.Shape", "Element"])
+        XCTAssertEqual(gap.gaps.first?.facet, "type")
+        XCTAssertEqual(gap.gaps.first?.after, "textLimit")
+        let change = try XCTUnwrap(result.rows.first { $0.disposition == .changed })
+        XCTAssertEqual(change.key, ["Demo.Point", "Demo.Shape", "x"])
+        XCTAssertEqual(change.changes.first?.before, .string("Swift.Int"))
+        XCTAssertEqual(change.changes.first?.after, .string("Swift.String"))
+    }
+
     /// A value is dropped with the name it was made for, so a reader holds few of them at any size of image.
     func testFewValuesAreHeld() throws {
         func held(_ bytes: [UInt8]) throws -> Int {

@@ -1722,6 +1722,23 @@ def table_cases() -> None:
           [base.at(END - 4, b"\xc0\0"), base.point("assoc.one", 16, END - 4)], {"type": SI, "declined": "invalidText"})
     entry("associated-type-null", "A null type is a declined type reference, not a declined entry.",
           [base.word("assoc.one", 20, 0)], {"name": "Element", "type": NULL_NAME})
+    # Give the last entry its own key so that the comparison can match all three.
+    distinct = [base.point("assoc.two", 16, a("field.x"))]
+    last = dict(two, types=[{"name": "x", "type": SI}])
+    case("associated-limit-before", base, "§11", "Three associated types with readable names.",
+         [("/associatedTypes", [one, last]), ("/typeReferences", {"read": 20, "total": 20})], distinct)
+    # 2,048 copies of a 126-byte type, 2,047 separators, two parentheses and one question mark.
+    spelling = "4Main121" + "a" * 121 + "V_A2047CtSg"
+    address = END - len(spelling) - 1
+    unread = {"name": "Element", "type": {"mangled": spelling, "declined": "textLimit"}}
+    case("associated-limit-after", base, "§5, §11", "One 262,145-byte type, an intact sibling and a later change.",
+         [("/associatedTypes", [dict(one, types=[unread, one["types"][1]]),
+                                dict(two, types=[{"name": "x", "type": SS}])]),
+          ("/typeReferences", {"read": 19, "total": 20, "declined": {"textLimit": 1}}),
+          ("/sections/2/read", 2), ("/sections/2/records", 2), ("/sections/2/declined", None),
+          ("/builtinLayouts", [layout, second])],
+         distinct + [base.at(address, spelling.encode() + b"\0"), base.point("assoc.one", 20, address),
+                     base.point("assoc.two", 20, a("ss"))])
     case("associated-conforming-null", base, "§5, §11", "A null conforming type.",
          [("/associatedTypes/0/conforming", NULL_NAME), ("/associatedTypes/0/protocol", shape), ("/sections/2/read", 2)],
          [base.word("assoc.one", 0, 0)])

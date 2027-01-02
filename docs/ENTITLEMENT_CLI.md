@@ -14,7 +14,8 @@ and its bytes are treated as data: nothing is loaded or executed. `--arch arm64`
 to a new file; an existing file, or a destination inside the selected app, is refused. Exit
 status 0 means that nothing was declined. Status 2 means either that the document is
 incomplete (it is still printed, gives the reasons, and one sentence on standard error
-counts the declined records and names) or that the command failed, in which case standard
+reports how many section records were read and counts declined records and type names
+separately) or that the command failed, in which case standard
 output is empty. A type that is absent from the document may still exist in the program.
 
 ```sh

@@ -950,6 +950,11 @@ name (direct) and a type (direct, mangled name). `protocol` is a type reference 
 a protocol. The `declined` of an entry is about its name; `nullReference`, `emptyName` or the reason
 for which it is not a C string.
 
+If the expanded type name exceeds the text limit in §5, the entry keeps its name and
+`type.declined` is `textLimit`. This counts once in `typeReferences.declined` for that
+occurrence. The section counts the enclosing record as read. The reader continues with
+the remaining entries and records. The image and document limits in §2 and §3.1 still apply.
+
 **Built-in layouts.** A record is: type (direct, mangled name), size u32, a word, stride u32, extra
 inhabitants u32. The word holds the alignment in bits 0–15 and `bitwiseTakable` in bit 16; with
 another bit set the record is declined `builtinFlags`.

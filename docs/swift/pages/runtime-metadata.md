@@ -44,6 +44,11 @@ The document is one line of JSON. It holds 11 types and 11 conformances, and
   standard error and exits 2.
 - A part of a record that cannot be read is named in that record's `declined` list. Each section
   counts its declined records by reason (`declined`, `declinedAt`). The rest stays readable.
+- For example, an associated type can have a readable entry name and a type whose expanded
+  text exceeds 262,144 UTF-8 bytes. The record is still read. Only the type reference has
+  `declined: "textLimit"`. The command reports section records read separately from
+  declined records and type names. A comparison can keep other differences even if it
+  [cannot compare that type](metadata-comparison.md).
 - A flag, kind or operator that the contract does not name is declined or listed as unrecognized.
 - Exit 0: nothing was declined. Exit 2 with a document: something was declined or not recognized,
   and one sentence on standard error says what.
