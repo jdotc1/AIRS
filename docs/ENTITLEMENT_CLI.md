@@ -104,6 +104,26 @@ open parameters do not count.
 airs-entitlements swift-parameter-calls --input Example.app --arch arm64e --lines --output example-swift-parameter-calls.jsonl
 ```
 
+## Swift protocol witness entries
+
+`swift-witness-entries` reads one ARM64 image as data. For each conformance it
+lists the stored ordinary or resilient entries, including data, imported targets
+and adapting thunks. A callable entry retains its local address even if the reader
+cannot establish a signature. When the signature is available, the reader reports
+where the Swift convention places the incoming arguments.
+
+`--declarations` optionally supplies assumptions for the selected slice. Use a
+canonical declaration file bound to its SHA-256. Rows using it say `supplied`.
+The default output is one `airs.swift-witness-entries` document. With `--lines`
+the image header precedes the conformances and entries. The input and output
+rules follow `swift-metadata`. Status 0 includes documents with unknown entries.
+Status 2 reports an input, argument or output error. See the [worked example](swift/pages/witness-entries.md)
+and [contract](swift/SWIFT_WITNESS_ENTRIES_CONTRACT.md).
+
+```sh
+airs-entitlements swift-witness-entries --input fixtures/swift-slot-calls/images/client-o.macho --declarations fixtures/swift-witness-entries/declarations/client-o.json --lines
+```
+
 ## Swift function registers
 
 `swift-function-registers` reports which registers each listed arm64 function preserves

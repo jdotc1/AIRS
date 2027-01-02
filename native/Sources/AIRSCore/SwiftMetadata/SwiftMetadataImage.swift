@@ -15,6 +15,9 @@ public struct SwiftMetadataRefusal: Error, LocalizedError, Equatable, Sendable {
         case "documentLimit": "The metadata is too large to report in one document."
         case "workLimit": "Reading this image would take more work than the reader allows."
         case "invalidDocument": "The data is not a canonical Swift metadata document."
+        case "invalidDeclarations": "Expected a bounded, canonical Swift witness declaration document."
+        case "declarationImage": "The declarations belong to another image or slice."
+        case "ambiguousWitnessTable": "A stored witness slot cannot be assigned to a unique table."
         case "modelMismatch": "The document was not written with the metadata model that this version compares."
         default: "The image was refused (\(code))."
         }
