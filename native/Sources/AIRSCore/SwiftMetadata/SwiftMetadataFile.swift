@@ -107,6 +107,24 @@ public enum SwiftMetadataFile {
         return (try SwiftParameterCallsReader().read(loaded.bytes), loaded.slice, loaded.image)
     }
 
+    /// A regular file of declarations may accompany the image. Open it once, without following a final link.
+    public static func readWitnessEntries(_ url: URL, architecture: String? = nil, declarations: URL? = nil) throws
+        -> (witnesses: SwiftWitnessEntries, slice: SwiftMetadataSlice, image: URL) {
+        let supplied = try declarations.map { file -> [UInt8] in
+            guard file.isFileURL else { throw SWDeclarations.invalid }
+            let fd = Darwin.open(file.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+            guard fd >= 0 else { throw SwiftMetadataFileError.cannotOpen(String(cString: strerror(errno))) }
+            defer { Darwin.close(fd) }
+            let info = try status(fd)
+            guard info.st_mode & S_IFMT == S_IFREG, info.st_size >= 0,
+                  info.st_size <= SWDeclarations.maximumBytes else { throw SWDeclarations.invalid }
+            return try unchanged(fd, since: info) { try contents(fd, offset: 0, count: Int(info.st_size)) }
+        }
+        let loaded = try load(url, architecture: architecture)
+        let document = try SwiftWitnessEntriesReader().read(loaded.bytes, declarations: supplied)
+        return (document, loaded.slice, loaded.image)
+    }
+
     /// Register preservation and input evidence for the selected ARM64 slice.
     public static func readFunctionRegisters(_ url: URL, architecture: String? = nil) throws
         -> (registers: SwiftFunctionRegisters, slice: SwiftMetadataSlice, image: URL) {

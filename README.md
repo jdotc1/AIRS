@@ -52,7 +52,8 @@ It has two parts:
   ([references contract](docs/swift/SWIFT_REFERENCES_CONTRACT.md)).
 - **Swift on the command line.** The application groups Swift results on
   [four pages](docs/NATIVE_SWIFT_PAGES.md). [`airs-entitlements`](docs/ENTITLEMENT_CLI.md) also
-  reports [calls through function parameters](docs/swift/pages/parameter-calls.md) and
+  reports [protocol witness entries](docs/swift/pages/witness-entries.md),
+  [calls through function parameters](docs/swift/pages/parameter-calls.md) and
   [register use](docs/swift/pages/function-registers.md). For each arm64 function,
   `swift-function-registers` reports which registers it preserves and which entry values
   it reads. Either answer can be incomplete. The report explains why.
@@ -90,7 +91,8 @@ It requires macOS 27 on Apple silicon and adds the imported-callee Swift error-f
 profile ([release record](docs/RELEASE_0_4_0_BUILD33.md)).
 
 The [Swift reader index](docs/swift/README.md) describes the current source. Build
-`airs-entitlements` from source for the newer commands, including `swift-function-registers`.
+`airs-entitlements` from source for the newer commands, including `swift-function-registers`
+and `swift-witness-entries`.
 
 ## Requirements
 

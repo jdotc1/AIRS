@@ -6,7 +6,7 @@ import AIRSEntitlements
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments == ["--help"] {
-    do { try FileHandle.standardOutput.write(contentsOf: Data((ComparisonCommand.usage.replacingOccurrences(of: "entitlementdiff-cli", with: "airs-entitlements") + "\n\n" + EntitlementBatchCommand.usage + "\n\n" + ReviewPolicyCommand.usage + "\n\n" + PolicyAcknowledgementCommand.usage + "\n\n" + PortableProjectCommand.usage + "\n\n" + PortableSettledProjectCommand.usage + "\n\n" + SwiftMetadataCommand.usage + "\n\n" + SwiftFunctionMapCommand.usage + "\n\n" + SwiftStaticDataCommand.usage + "\n\n" + SwiftDispatchSlotsCommand.usage + "\n\n" + SwiftSlotCallsCommand.usage + "\n\n" + SwiftParameterCallsCommand.usage + "\n\n" + SwiftFunctionRegistersCommand.usage + "\n\n" + SwiftViewTreesCommand.usage + "\n\n" + SwiftReferencesCommand.usage + "\n\n" + SwiftCompareCommand.usage + "\n").utf8)) }
+    do { try FileHandle.standardOutput.write(contentsOf: Data((ComparisonCommand.usage.replacingOccurrences(of: "entitlementdiff-cli", with: "airs-entitlements") + "\n\n" + EntitlementBatchCommand.usage + "\n\n" + ReviewPolicyCommand.usage + "\n\n" + PolicyAcknowledgementCommand.usage + "\n\n" + PortableProjectCommand.usage + "\n\n" + PortableSettledProjectCommand.usage + "\n\n" + SwiftMetadataCommand.usage + "\n\n" + SwiftFunctionMapCommand.usage + "\n\n" + SwiftStaticDataCommand.usage + "\n\n" + SwiftDispatchSlotsCommand.usage + "\n\n" + SwiftWitnessEntriesCommand.usage + "\n\n" + SwiftSlotCallsCommand.usage + "\n\n" + SwiftParameterCallsCommand.usage + "\n\n" + SwiftFunctionRegistersCommand.usage + "\n\n" + SwiftViewTreesCommand.usage + "\n\n" + SwiftReferencesCommand.usage + "\n\n" + SwiftCompareCommand.usage + "\n").utf8)) }
     catch { exit(2) }
     exit(0)
 }
@@ -48,6 +48,7 @@ do {
         "swift-functions": (SwiftFunctionMapCommand.usage, { try SwiftFunctionMapCommand(arguments:$0).run() }),
         "swift-static-data": (SwiftStaticDataCommand.usage, { try SwiftStaticDataCommand(arguments:$0).run() }),
         "swift-dispatch-slots": (SwiftDispatchSlotsCommand.usage, { try SwiftDispatchSlotsCommand(arguments:$0).run() }),
+        "swift-witness-entries": (SwiftWitnessEntriesCommand.usage, { try SwiftWitnessEntriesCommand(arguments:$0).run() }),
         "swift-slot-calls": (SwiftSlotCallsCommand.usage, { try SwiftSlotCallsCommand(arguments:$0).run() }),
         "swift-parameter-calls": (SwiftParameterCallsCommand.usage, { try SwiftParameterCallsCommand(arguments:$0).run() }),
         "swift-function-registers": (SwiftFunctionRegistersCommand.usage, { try SwiftFunctionRegistersCommand(arguments:$0).run() }),
