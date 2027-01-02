@@ -81,6 +81,26 @@ class TableTests(unittest.TestCase):
                     for pointer, value in case['values']:
                         self.assertEqual(value_at(found, pointer), value, pointer)
 
+    def test_associated_name_limit_keeps_other_changes(self):
+        comparison = load('swift_comparison', 'scripts/swift_metadata_comparison_reference.py')
+        cases = json.loads((FIXTURES / 'cases-records.json').read_text(encoding='utf-8'))['cases']
+
+        def metadata(name):
+            case = next(row for row in cases if row['name'] == name)
+            data = E.changed(E.image(case['image']), case['edits'])
+            return R.canonical(R.read_image(data))
+
+        result = comparison.compare(metadata('associated-limit-before'), metadata('associated-limit-after'))
+        totals = result['totals']['associatedType']
+        self.assertEqual((totals['unchanged'], totals['notCompared'], totals['changed']), (1, 1, 1))
+        gap, change = result['rows']
+        self.assertEqual(gap['key'], ['Demo.Point', 'Demo.Shape', 'Element'])
+        self.assertEqual(gap['disposition'], 'notCompared')
+        self.assertEqual(gap['gaps'], [{'facet': 'type', 'after': 'textLimit'}])
+        self.assertEqual(change['key'], ['Demo.Point', 'Demo.Shape', 'x'])
+        self.assertEqual(change['disposition'], 'changed')
+        self.assertEqual(change['changes'], [{'facet': 'type', 'before': 'Swift.Int', 'after': 'Swift.String'}])
+
     def test_generators_give_the_committed_files(self):
         """The scripts that need no tool, in a folder that holds only what they read."""
         scripts = ('names.py', 'cases_records.py', 'cases_image.py')

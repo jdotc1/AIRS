@@ -48,8 +48,7 @@ public struct SwiftMetadataCommand:Sendable {
     public func run() throws -> Result {
         try run {input,architecture in
             let document=try SwiftMetadataFile.read(input,architecture:architecture).document
-            let bytes=document.canonicalData()
-            return (bytes,document.isComplete ? nil:Self.diagnostic(for:bytes))
+            return (document.canonicalData(),document.isComplete ? nil:Self.diagnostic(for:document))
         }
     }
     /// What `swift-functions` shares. `read` gives the document and, only when it is incomplete, the diagnostic.
@@ -72,18 +71,16 @@ public struct SwiftMetadataCommand:Sendable {
         return result
     }
     static func count(_ value:Int,_ noun:String)->String {"\(value) \(noun)\(value == 1 ? "":"s")"}
-    /// Counts from the document: declined section records, and type references without a name.
-    static func diagnostic(for document:Data)->String {
-        let object=(try? JSONSerialization.jsonObject(with:document)) as? [String:Any]
-        func declined(_ value:Any?)->Int {
-            ((value as? [String:Any])?["declined"] as? [String:Any])?.values.reduce(0) {$0+(($1 as? NSNumber)?.intValue ?? 0)} ?? 0
-        }
-        let records=(object?["sections"] as? [Any])?.reduce(0) {$0+declined($1)} ?? 0
-        let names=declined(object?["typeReferences"])
-        guard records+names > 0 else {
-            return "Swift metadata is incomplete: no record or name was declined, but some parts or flags were declined or not recognized; the document gives the reasons."
-        }
-        return "Swift metadata is incomplete: \(count(records,"record")) and \(count(names,"name")) were declined; the document gives the reasons."
+    /// A declined type name can belong to a record that was read successfully.
+    static func diagnostic(for document:SwiftMetadataDocument)->String {
+        let read = document.sections.reduce(0) { $0 + $1.read }
+        let records = document.sections.reduce(0) { $0 + $1.declined.values.reduce(0, +) }
+        let names = document.typeReferences.declined.values.reduce(0, +)
+        var facts = ["\(count(read, "section record")) read"]
+        if records > 0 { facts.append("\(count(records, "section record")) declined") }
+        if names > 0 { facts.append("\(count(names, "type name")) declined") }
+        if records == 0 && names == 0 { facts.append("some parts or flags could not be interpreted") }
+        return "Swift metadata is incomplete (\(facts.joined(separator: ", ")))."
     }
 }
 public enum SwiftMetadataCommandError:Error,LocalizedError,Sendable {

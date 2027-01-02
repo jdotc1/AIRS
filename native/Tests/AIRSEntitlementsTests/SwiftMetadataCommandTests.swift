@@ -68,17 +68,34 @@ final class SwiftMetadataCommandTests:XCTestCase {
         _=try write(image(declined:true),"declined")
         let result=try run(["--input","declined","--output","declined.json"])
         XCTAssertEqual(result.exitStatus,2)
-        XCTAssertEqual(result.diagnostic,"Swift metadata is incomplete: 1 record and 0 names were declined; the document gives the reasons.")
+        XCTAssertEqual(result.diagnostic,"Swift metadata is incomplete (0 section records read, 1 section record declined).")
         XCTAssertEqual(try Data(contentsOf:root.appendingPathComponent("declined.json")),result.standardOutput)
         XCTAssertFalse(try SwiftMetadataDocument.decode(result.standardOutput).isComplete)
     }
 
-    func testDiagnosticCountsRecordsAndNamesByReason() {
-        let counted=Data(#"{"sections":[{"declined":{"a":2,"b":1}},{"read":4},{"declined":{"a":1}}],"typeReferences":{"declined":{"c":1},"read":3,"total":4}}"#.utf8)
-        XCTAssertEqual(SwiftMetadataCommand.diagnostic(for:counted),
-            "Swift metadata is incomplete: 4 records and 1 name were declined; the document gives the reasons.")
-        let parts=Data(#"{"sections":[{"read":1}],"typeReferences":{"read":0,"total":0}}"#.utf8)
-        XCTAssertTrue(SwiftMetadataCommand.diagnostic(for:parts).contains("no record or name was declined"))
+    func testDiagnosticCountsRecordsAndNamesByReason() throws {
+        var document = try SwiftMetadataReader().read(Array(image(declined:true)))
+        var section = try XCTUnwrap(document.sections.first)
+        section.read = 4
+        section.records = 4
+        section.declined = [:]
+        section.declinedAt = [:]
+        document.sections = [section]
+        document.typeReferences.total = 4
+        document.typeReferences.read = 3
+        document.typeReferences.declined = ["textLimit": 1]
+        XCTAssertEqual(SwiftMetadataCommand.diagnostic(for: document),
+            "Swift metadata is incomplete (4 section records read, 1 type name declined).")
+        section.records = 8
+        section.declined = ["a": 3, "b": 1]
+        document.sections.append(section)
+        XCTAssertEqual(SwiftMetadataCommand.diagnostic(for: document),
+            "Swift metadata is incomplete (8 section records read, 4 section records declined, 1 type name declined).")
+        document.sections.removeLast()
+        document.typeReferences.read = 4
+        document.typeReferences.declined = [:]
+        document.contextsDeclined = "workLimit"
+        XCTAssertTrue(SwiftMetadataCommand.diagnostic(for: document).contains("some parts or flags"))
     }
 
     func testArchitectureIsRequiredOnlyForTwoARM64Slices() throws {
@@ -144,7 +161,7 @@ final class SwiftMetadataCommandTests:XCTestCase {
         XCTAssertEqual(complete.output,try run(["--input","thin"]).standardOutput)
         let declined=try execute(["swift-metadata","--input","declined"])
         XCTAssertEqual(declined.status,2);XCTAssertEqual(declined.output,try run(["--input","declined"]).standardOutput)
-        XCTAssertEqual(declined.error,"airs-entitlements: Swift metadata is incomplete: 1 record and 0 names were declined; the document gives the reasons.\n")
+        XCTAssertEqual(declined.error,"airs-entitlements: Swift metadata is incomplete (0 section records read, 1 section record declined).\n")
         let failed=try execute(["swift-metadata","--input","text"])
         XCTAssertEqual(failed.status,2);XCTAssertTrue(failed.output.isEmpty)
         XCTAssertEqual(failed.error,"airs-entitlements: The input is not a Mach-O file.\n")

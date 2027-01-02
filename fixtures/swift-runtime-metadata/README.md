@@ -35,6 +35,12 @@ are worked out from the contract by hand. `python3 cases_records.py` writes the 
 `synthetic-records-*` images without any tool. Two cases use `kinds-onone` instead. The
 synthetic images are not listed in `manifest.json`.
 
+The cases `associated-limit-before` and `associated-limit-after` give three distinct
+associated types in two records. In the second case, the expanded type of `Element` is
+one byte over the text limit. The next entry, `Index`, stays the same. The last entry,
+`x`, changes from `Swift.Int` to `Swift.String`. Both section records are read. Comparing
+the documents gives one gap, one unchanged type and one change.
+
 `cases-image.json` holds cases in the same form for §2–§6 of the reader contract: the image,
 sections, limits, pointers, text, contexts, extensions and the imported names of types.
 `python3 cases_image.py` writes the file and the five `synthetic-image*` images without any
