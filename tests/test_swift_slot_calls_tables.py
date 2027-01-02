@@ -144,6 +144,22 @@ class TableTests(unittest.TestCase):
                 self.assertEqual(self.M.outcome(self.R, data)[0], expected)
 
 
+class FrameObservationTests(unittest.TestCase):
+    def test_store_overlapping_writeback_still_invalidates_slots(self):
+        reader = load('swift_slot_calls_reference', 'scripts/swift_slot_calls_reference.py')
+        # STP X17, X19, [X17, #0]! and STP X17, X19, [X17], #16.
+        for word in (0xA9804E31, 0xA8814E31):
+            with self.subTest(word=word):
+                flow = object.__new__(reader.Flow)
+                flow.base, flow.words = 0x1000, [word]
+                old = (('number', 2), None)
+                other = (('number', 3), None)
+                flow.notes = {17: old, 19: other, ('slot', -16): old, ('slot', -8): old}
+                state = reader.State(regs={17: ('s', -16)})
+                flow.note_word(state, reader.D.classify(word, flow.base), flow.base)()
+                self.assertEqual(flow.notes, {19: other, ('slot', -8): other})
+
+
 class NameTests(unittest.TestCase):
     def test_a_composed_and_a_decomposed_symbol_are_two_symbols(self):
         # As `SwiftSlotCallsTests` has it: the composed name is bound in a writable slot, the other in `__got`.

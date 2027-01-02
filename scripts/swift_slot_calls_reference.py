@@ -1718,7 +1718,7 @@ class Flow(D.Flow):
                     gone = at, at + effect.size
                     if general and effect.kind == 'store':
                         for i, r in enumerate(effect.registers):
-                            if r != 31:
+                            if r != 31 and not (number and r == effect.rn):
                                 made['slot', at + 8 * i] = notes.get(r, NO_NOTE)
 
         def apply():

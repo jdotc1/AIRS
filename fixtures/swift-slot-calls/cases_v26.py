@@ -316,6 +316,22 @@ def build(G):
     made("frame-carries-whole-words", "a 32-bit store and a 32-bit load carry no stamp",
          [frame[0], movz(17, K), str_w(17, SP, 8), ldr(17, SP, 8), call(untracked),
           movz(17, K), str_(17, SP, 8), ldr_w(17, SP, 8), call(untracked), frame[1]])
+    made("frame-repeated-destination", "neither half of a load to one destination carries a stamp",
+         [frame[0], movz(17, K), str_(17, SP, 8), ldp(17, 17, SP), call(untracked), frame[1]])
+    made("frame-repeated-destination-signature", "the same ambiguity drops an earlier signature",
+         [frame[0], signing(4, 9), str_(9, SP, 8), ldp(9, 9, SP), plain(blr(9)), frame[1]])
+    made("frame-writeback-by-zero", "the pre-indexed base is a second write even at offset zero",
+         [frame[0], movz(16, K), str_(16, SP), addi(17, SP, 0), ldr_pre(17, 17, 0),
+          call(untracked), frame[1]])
+    made("frame-base-without-writeback", "a plain load can replace its base with the saved value",
+         [frame[0], movz(16, K), str_(16, SP), addi(17, SP, 0), ldr(17, 17), call(constant), frame[1]])
+    store_twice = 0xA9000000 | 16 << 10 | SP << 5 | 16  # STP X16, X16, [SP]
+    load_post = 0xA8C00000 | 2 << 15 | 19 << 10 | 17 << 5 | 17  # LDP X17, X19, [X17], #16
+    made("frame-writeback-one-of-two", "only the register distinct from the post-indexed base takes a stamp",
+         [frame[0], movz(16, K), store_twice, addi(17, SP, 0), load_post,
+          call(untracked), call(constant, 19), frame[1]])
+    made("frame-repeated-source", "the two slots of a store with the same source both carry its stamp",
+         [frame[0], movz(16, K), store_twice, ldp(17, 19, SP), call(constant), call(constant, 19), frame[1]])
     fixups = struct.unpack_from("<I", images[IMAGE].data, images[IMAGE].command(0x80000034) + 8)[0]
 
     def unread(signed):

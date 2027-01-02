@@ -1508,6 +1508,10 @@ a constant of 16 bits nor an address with such a constant.
 register, and an 8-byte load of a general register from a slot takes it, one register of a pair like a single one; the
 zero register has no stamp, so a store of `XZR` gives the slot none, unlike a move from it. A store
 of another size or of another kind of register leaves the slot without a stamp, and a load of another size gives none.
+As in §3, a repeated load destination takes nothing. A register that is also the base written back by the
+instruction carries no stamp or signature through that transfer, even for a writeback of zero. The usual
+register and slot invalidation still applies. Read the other member of a pair independently. A store can
+use one source twice.
 A stamp is kept and lost as a term is: by calls, by the walk through a callee and the registers that it restores, by
 stores that cannot be placed and by refused words, but that `PACGA` gives its own `Xd` its stamp. A `number` in `x21` is
 lost at a call, as `zero` is. A stamp is no term: nothing that forgets terms built on a load or on a result forgets it,

@@ -851,8 +851,14 @@ struct SCFlow {
             // Only whole words go through the frame.
             guard !effect.vector, effect.width == 8, let rn = effect.rn, let displacement = effect.offset,
                   case .stack(let base) = terms[state.registers[Int(rn)].term] else { break }
+            let writesBase = Self.writesBase(word)
             for index in 0..<Int(effect.registerCount) where effect.register(index) != 31 {
                 let register = effect.register(index)
+                // Invalidate the usual destinations, but carry no observation through an ambiguous transfer.
+                if writesBase && register == Int(rn) { continue }
+                if effect.kind == .load && effect.registerCount == 2 && effect.register(1 - index) == register {
+                    continue
+                }
                 let offset = base &+ Int64(displacement) &+ Int64(index * 8)
                 if effect.kind == .store {
                     result.slots.append((offset, signs.stamps[register], signs.signatures[register]))

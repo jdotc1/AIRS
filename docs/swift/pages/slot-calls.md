@@ -51,8 +51,9 @@ The first line counts 67 sites: 39 `proven`, 7 `function`, 2 `indicated`, 4 `not
     function.
 - The checks compare rows of the compiled fixtures with the compiler's SIL and IR. A wrong proven
   row fails the tests.
-- On AIRS's own app, 33,879 `proven` rows agree with the compiler and none disagrees; 5,878 more could
-  not be tied to it.
+- In the [v25 comparison](../HOW_FAR_TO_TRUST_IT.md#airss-own-app) on the stripped copy of
+  AIRS's SwiftPM release build, 34,476 of 39,757 `proven` rows agreed with the compiler.
+  No matched row disagreed. The remaining 5,281 had no match. The comparison did not cover v26.
 - A `function` row with `contextAlsoRead` true rests on the two words standing side by side in memory, as a
   stored function value does: this is no proof. Models v17 to v24 also gave such rows in the context of
   async functions, where a few were wrong; v25 does not.
