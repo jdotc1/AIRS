@@ -42,6 +42,16 @@ line's image identifier and row tag omitted.
 - On an `unknown` input answer, the registers already found are a lower bound. Only a
   `complete` empty list says that the function reads no tracked entry values.
 
+On the packaged arm64 executable of AIRS 0.5.0 build 36 (`f433c67a`), the Swift and Python
+readers produced identical documents for 85,264 listed functions. Preservation was complete
+for 15,953, inputs for 15,283 and both for 15,279. Those counts measure coverage. The
+[compiler examples](../../../fixtures/swift-function-registers/README.md) provide a separate
+check on the answers.
+
+For example, one function in that build copies `x21` to `x19` across a call and then copies
+it back. This version follows a restore from a private save, but cannot prove a restore
+through another register. Its `notRestored` reason for that function leaves `x21` unproven.
+
 ## What it declines, and how it says so
 
 An unresolved call, a dependency cycle, an unsupported use of a frame address or a limit
